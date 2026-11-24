@@ -88,7 +88,8 @@ A held key moves the handle without asking; the point is set when the key lifts.
 | ++delete++ / ++backspace++ | Delete (asks first: ++enter++ confirms, ++esc++ cancels) |
 | ++shift+delete++ | Delete without asking |
 | ++i++ | Show or hide the details |
-| ++esc++ | Close the shortcut list, then the viewer |
+| ++f++ | Full screen: only the picture, edge to edge; ++f++ again, ++esc++ or ++i++ bring the controls back. With a keyboard on a tablet, hide or show the controls |
+| ++esc++ | Leave full screen, then close the shortcut list, then the viewer |
 
 Which videos offer **Upscale** is in [Upscaling a finished video](../concepts/upscaling.md#upscaling-an-existing-video).
 

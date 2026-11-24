@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **A memory tag for every job.** **Fits**, **Tight** or **Too large** beside **Model** and **Quant** on the Image, Video and Audio tabs; its popover shows the other choices. See [The memory tag](https://knuthelge.github.io/ZVisionGenerator/concepts/memory/#the-memory-tag).
 - **Memory warnings on the command line.** `ziv-image`, `ziv-video` and `ziv-audio` warn before anything downloads when a job is **Tight** or **Too large**. See [*Memory for this …*](https://knuthelge.github.io/ZVisionGenerator/reference/troubleshooting/#memory-for-this).
 - **Live memory use on the job card.** A running job shows the machine's memory in use. See [Memory while a job runs](https://knuthelge.github.io/ZVisionGenerator/concepts/memory/#memory-while-a-job-runs).
+- **Full screen in the viewer.** Press `F` on a computer and the picture fills the screen, with the bar, the strip, the details and the arrows hidden; `F`, `Esc` or `I` bring them back, and closing the viewer leaves full screen. Pictures and videos are never shown larger than their own size. With a keyboard on a tablet, `F` hides and shows the controls as a tap does. See [Keyboard shortcuts](https://knuthelge.github.io/ZVisionGenerator/web-ui/shortcuts/#viewer).
 
 ### Changed
 - **The Gallery and the viewer list a file's actions the same way everywhere.** ⋯, right-click and press and hold open one [file panel](https://knuthelge.github.io/ZVisionGenerator/web-ui/gallery/#the-file-panel) whose choices say what they make, and the viewer's toolbar and touch docks follow its order. A narrow window shows icons instead of hiding actions, Copy prompt is on every tile, a touch tile's star is one tap, and E starts Audio track on an audio take.
@@ -25,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Klein 9B at `q4` no longer runs out of memory on 10 to 12 GB cards.** It runs slower there than on a larger card. When other programs hold part of the GPU, an [*Only … GB of GPU memory is free*](https://knuthelge.github.io/ZVisionGenerator/reference/troubleshooting/#gpu-memory-is-free) notice says so, and a model that no longer has room on the card takes turns with system memory instead of sitting on it.
 
 ### Fixed
+- **A tap brings back the viewer's controls on a tablet with the details open.** They could stay hidden until the details were closed.
 - **The Web UI added to a phone's Home Screen picks up an update.** It could keep loading the old version of the app for hours after an update, even when closed and opened again.
 - **Sliders, checkboxes and path boxes are finger-sized on touch screens.** The larger touch sizes were being overridden by the desktop ones.
 - **A zoomed image fills the screen once a tap hides the viewer's controls.** It stopped at the edges of the hidden bar, dock and strip, which stayed black; on a tablet the viewer now also reaches the screen's edges.

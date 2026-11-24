@@ -132,6 +132,9 @@
   });
 
   let detailsOpen = $state(loadDetailsOpen());
+  // F on a desktop: the page goes to the browser's full screen and shows the picture alone, edge to edge. The saved details preference is left alone.
+  let fullView = $state(false);
+  const showDetails = $derived(detailsOpen && !fullView);
   // The one popup open over the viewer, and the element it opens from, taken when it opens: a button's, the one a key names, or none.
   // Use as and Upscale open the panel's own choices, More the whole panel, Move the project list.
   let popup = $state<'useas' | 'upscale' | 'move' | 'more' | null>(null);
@@ -217,12 +220,14 @@
   let stageEl = $state<HTMLDivElement | null>(null);
   // The stage's whole width, padding included.
   let stageWidth = $state(0);
+  let stageHeight = $state(0);
   let barHeight = $state(0);
   let footHeight = $state(0);
   let dockWidth = $state(0);
   // The stage runs under the bar, the foot and a phone's side rail, so a zoomed image fills the screen once a tap hides them;
   // its padding keeps the fitted image clear of them. A phone held sideways lays its bar over the picture on a scrim, so only its rail covers an edge.
-  const cover = $derived<Cover>({ top: chrome === 'rail' ? 0 : barHeight, right: chrome === 'rail' ? dockWidth : 0, bottom: footHeight });
+  // The full-screen view lays the bar and the foot out of the flow, so nothing is left to cover.
+  const cover = $derived<Cover>(fullView ? { top: 0, right: 0, bottom: 0 } : { top: chrome === 'rail' ? 0 : barHeight, right: chrome === 'rail' ? dockWidth : 0, bottom: footHeight });
   let mediaEl = $state<HTMLImageElement | null>(null);
   let zoom = $state<Zoom>(FIT);
   let zoomAnimated = $state(false);
@@ -323,7 +328,11 @@
         flight = null;
       });
     });
-    return () => { flight = null; phase = 'open'; chromeHidden = false; drag = null; helpOpen = false; popup = null; };
+    return () => {
+      flight = null; phase = 'open'; chromeHidden = false; drag = null; helpOpen = false; popup = null;
+      fullView = false;
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    };
   });
 
   // The stand-in thumbnail shows until the image's own load event, so the flag resets only when the source changes: a new
@@ -354,6 +363,13 @@
     const scale = actualPixelsScale({ width: mediaEl.naturalWidth, height: mediaEl.naturalHeight }, { width: mediaEl.clientWidth, height: mediaEl.clientHeight });
     actualScale = scale > 1.05 ? scale : null;
   }
+
+  // Real pixels are measured again when the stage resizes: the browser's full-screen resize can change only the height, after the async request.
+  $effect(() => {
+    void stageWidth;
+    void stageHeight;
+    untrack(measureActual);
+  });
 
   /** A point on screen, from the fitted image's centre. */
   function fromCentre(clientX: number, clientY: number): { x: number; y: number } {
@@ -410,6 +426,15 @@
   let settling = $state(false);
   // A tap hides the bar and the strip for a clean look at the image; another brings them back.
   let chromeHidden = $state(false);
+  // The browser ends full screen on its own (Esc, F11): the page follows.
+  $effect(() => {
+    if (!open) return;
+    const onChange = () => {
+      if (!document.fullscreenElement && fullView) leaveFull();
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  });
   // The stage's padding: the neighbours sit that much further out, so they stay clear of the stage's edges at any width.
   // A shown side rail covers its band, so the next file waits just behind it; a hidden one leaves the band open, so the next file waits past it.
   let trackWidth = $state(0);
@@ -548,8 +573,25 @@
     clearTimeout(tapTimer);
     tapTimer = setTimeout(() => {
       lastTap = null;
-      if (!detailsOpen) chromeHidden = !chromeHidden;
+      toggleChrome();
     }, DOUBLE_TAP_MS);
+  }
+
+  /** Hide the bar and the strip, or bring them back; with the details open they stay, but a tap still brings hidden ones back. */
+  function toggleChrome(): void {
+    if (chromeHidden) chromeHidden = false;
+    else if (!detailsOpen) chromeHidden = true;
+  }
+
+  /** Leave the full-screen view, and the browser's full screen with it. */
+  function leaveFull(): void {
+    fullView = false;
+    zoom = FIT;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    // The bar is inert while the mode lasts, which drops the focus to the page: Close takes it back once the bar is live again.
+    void tick().then(() => {
+      if (document.activeElement === document.body || document.activeElement === document.documentElement) closeButton?.focus({ preventScroll: true });
+    });
   }
 
   // A hold on the image, or a right-click, opens the same menu as the ⋯ button, at the pointer on a desktop.
@@ -705,8 +747,23 @@
         return runKey('adjust');
       case 'copy':
         return runKey('copy-prompt');
+      case 'fullscreen':
+        if (chrome === 'dock') { toggleChrome(); return true; }
+        if (chrome !== 'toolbar') return false;
+        if (fullView) leaveFull();
+        // Only the video player is full screen: F leaves that instead.
+        else if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+        else {
+          fullView = true;
+          zoom = FIT;
+          void document.documentElement.requestFullscreen?.().catch(() => undefined);
+        }
+        return true;
       case 'details':
-        toggleDetails();
+        if (fullView) {
+          leaveFull();
+          if (!detailsOpen) toggleDetails();
+        } else toggleDetails();
         return true;
       case 'help':
         helpOpen = !helpOpen;
@@ -737,13 +794,19 @@
     const back = returnFocus ? (buttonFor('adjust') ?? buttonFor('more')) : null;
     returnFocus = false;
     queueMicrotask(() => (back ?? closeButton)?.focus());
-    // On the overlay stack like every layer: Escape closes it, innermost first (the shortcut list before it).
-    const release = pushEscapeLayer(close);
+    // On the overlay stack like every layer: Escape peels the innermost first (the shortcut list, then the full-screen view or a tablet's hidden controls), then closes.
+    // The state is read in the callback, not here, so the layer is pushed once and keeps its place under the shortcut list's.
+    const release = pushEscapeLayer(() => {
+      if (fullView) leaveFull();
+      else if (chromeHidden && chrome === 'dock') chromeHidden = false;
+      else close();
+    });
     // When X began waiting for its 2 or 4. Only that completing key is the viewer's; every other digit reaches the player and jumps.
     let upscaleWaitingSince: number | null = null;
     /** Space on the viewer's Close, where a video or take opens, plays it instead of closing the viewer (the focus moves to the player, so the key's release does not click Close); Enter, Esc and a click still close it. */
     function playsFromClose(e: KeyboardEvent): boolean {
-      return e.key === ' ' && e.target === closeButton && player !== null && !(popup !== null || helpOpen);
+      // The bar is inert in the full-screen view, which moves the focus to the page: a key there plays too. Elsewhere the page's own Space belongs to the player.
+      return e.key === ' ' && (e.target === closeButton || (fullView && (e.target === document.body || e.target === document.documentElement))) && player !== null && !(popup !== null || helpOpen);
     }
     /** Finish a waiting X with 2 or 4. It runs before the player hears the key and marks it handled, so the playhead stays; no other key is taken. */
     function handleChordKey(e: KeyboardEvent): void {
@@ -776,8 +839,8 @@
         }
       }
       const action = viewerActionFor(e);
-      // A held Del must not open a second confirmation, and a held S must not toggle the star again and again.
-      if ((action === 'delete' || action === 'delete-now' || action === 'star') && e.repeat) {
+      // A held Del must not open a second confirmation, a held S must not toggle the star again and again, and a held F must not flip the full screen.
+      if ((action === 'delete' || action === 'delete-now' || action === 'star' || action === 'fullscreen') && e.repeat) {
         e.preventDefault();
         return;
       }
@@ -807,7 +870,8 @@
     data-film={assets.length > 1}
     data-phase={phase}
     data-flight={flight !== null}
-    data-chrome={chromeHidden ? 'hidden' : 'shown'}
+    data-chrome={chromeHidden || fullView ? 'hidden' : 'shown'}
+    data-full={fullView}
     style:--viewer-cover-top="{cover.top}px"
     style:--viewer-cover-right="{cover.right}px"
     style:--viewer-cover-bottom="{cover.bottom}px"
@@ -816,7 +880,7 @@
     <!-- On a desktop or a tablet the viewer is a panel over the page; a click on the backdrop closes it. -->
     <button type="button" class="viewer-backdrop" aria-label="Close viewer" tabindex="-1" inert={adjusting} onclick={close}></button>
     <div class="viewer-panel" inert={adjusting}>
-    <div class="viewer-bar" data-bar={chrome} bind:offsetHeight={barHeight}>
+    <div class="viewer-bar" data-bar={chrome} inert={fullView} bind:offsetHeight={barHeight}>
       <div class="vb">
         <div class="vb-head">
           <div class="vb-title">
@@ -895,6 +959,7 @@
       <div
         bind:this={stageEl}
         bind:clientWidth={stageWidth}
+        bind:clientHeight={stageHeight}
         class="viewer-stage"
         data-touch={touchLayer}
         use:hold={{ onhold: () => { contextAt = pressAt; openPopup('more', null); }, ignore: 'button, [data-own-drag]' }}
@@ -905,16 +970,18 @@
         ontouchend={onStageTouchEnd}
         ontouchcancel={() => { gesture = null; drag = null; }}
       >
-        {#if compact && detailsOpen}
+        {#if compact && showDetails}
           <button type="button" class="viewer-details-scrim" aria-label="Close details" tabindex="-1" onclick={toggleDetails}></button>
         {/if}
-        <button
-          type="button"
-          class="viewer-nav prev ui-btn ui-btn-icon"
-          aria-label="Previous file"
-          disabled={!hasPrev}
-          onclick={() => hasPrev && onnavigate(index - 1)}
-        ><Icon name="chevleft" size={20} /></button>
+        {#if !fullView}
+          <button
+            type="button"
+            class="viewer-nav prev ui-btn ui-btn-icon"
+            aria-label="Previous file"
+            disabled={!hasPrev}
+            onclick={() => hasPrev && onnavigate(index - 1)}
+          ><Icon name="chevleft" size={20} /></button>
+        {/if}
         <!-- The pager: the shown asset between its neighbours' thumbnails, which a finger drags into view. -->
         <div bind:this={trackEl} bind:clientWidth={trackWidth} class="viewer-track" style:--pane-gap="{paneGap}px" style:transform={drag?.axis === 'x' ? `translateX(${drag.offset}px)` : undefined}>
           {#if touchLayer && hasPrev}
@@ -975,16 +1042,18 @@
             <div class="viewer-pane viewer-pane-next" aria-hidden="true">{@render neighbour(assets[index + 1])}</div>
           {/if}
         </div>
-        <button
-          type="button"
-          class="viewer-nav next ui-btn ui-btn-icon"
-          aria-label="Next file"
-          disabled={!hasNext}
-          onclick={() => hasNext && onnavigate(index + 1)}
-        ><Icon name="chevright" size={20} /></button>
+        {#if !fullView}
+          <button
+            type="button"
+            class="viewer-nav next ui-btn ui-btn-icon"
+            aria-label="Next file"
+            disabled={!hasNext}
+            onclick={() => hasNext && onnavigate(index + 1)}
+          ><Icon name="chevright" size={20} /></button>
+        {/if}
       </div>
 
-      {#if detailsOpen}
+      {#if showDetails}
         <aside id="asset-viewer-details" class="viewer-details" class:ui-sheet={compact} aria-label="File details" use:sheetDrag={{ enabled: compact, onclose: () => { if (detailsOpen) toggleDetails(); } }}>
           {#if compact}
             <div class="ui-sheet-grab" data-sheet-handle aria-hidden="true"></div>
@@ -1063,7 +1132,7 @@
     </div>
 
     <!-- The foot, dock and film strip, publishes its height (`--viewer-foot`) so a toast sits above it, as the Workspace's controls do. -->
-    <div class="viewer-foot" use:dockHeight={'--viewer-foot'} bind:offsetHeight={footHeight}>
+    <div class="viewer-foot" inert={fullView} use:dockHeight={'--viewer-foot'} bind:offsetHeight={footHeight}>
       <!-- A finger gets the toolbar's actions in a dock under the picture: the full list on a tablet, four slots on a phone, a rail on the right when a phone is held sideways. -->
       {#if acts && (chrome === 'dock' || chrome === 'phone' || chrome === 'rail')}
         <div bind:offsetWidth={dockWidth} class="viewer-dock ui-tool-row" class:ui-tool-row-four={chrome !== 'dock'} class:ui-tool-row-wrap={chrome === 'dock'} data-dock={chrome} role="toolbar" aria-label="Actions">
@@ -1412,4 +1481,10 @@
   @keyframes viewer-fade-in { from { opacity: 0; } }
   @keyframes viewer-fade-out { to { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .asset-viewer[data-phase] { animation: none; } }
+  /* The full-screen view (F on a desktop): the picture alone, edge to edge. The bar and the foot leave the layout but keep a box, so a key-opened menu still has an anchor. */
+  .asset-viewer[data-full='true'] .viewer-bar { position: absolute; top: 0; left: 0; right: 0; }
+  .asset-viewer[data-full='true'] .viewer-foot { position: absolute; left: 0; right: 0; bottom: 0; }
+  .asset-viewer[data-full='true'] .viewer-stage { padding: 0; }
+  .asset-viewer[data-full='true'] .viewer-media { border-radius: 0; }
+  .asset-viewer[data-full='true'] .viewer-panel { background: #000; }
 </style>

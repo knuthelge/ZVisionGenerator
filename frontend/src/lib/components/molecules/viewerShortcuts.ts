@@ -3,7 +3,7 @@ import type { UpscaleFactor } from '$lib/types';
 
 export type ViewerAction =
   | 'close' | 'prev' | 'next' | 'first' | 'last' | 'details' | 'reuse' | 'reference' | 'edit' | 'adjust'
-  | 'download' | 'star' | 'copy' | 'delete' | 'delete-now' | 'help';
+  | 'download' | 'star' | 'copy' | 'delete' | 'delete-now' | 'help' | 'fullscreen';
 
 type KeyInput = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'altKey'>;
 
@@ -30,8 +30,9 @@ export const VIEWER_SHORTCUTS: readonly ShortcutEntry[] = [
   { keys: ['Del', '⌫'], label: 'Delete' },
   { keys: ['⇧+Del'], label: 'Delete without asking' },
   { keys: ['I'], label: 'Toggle details' },
+  { keys: ['F'], label: 'Full screen' },
   { keys: ['?'], label: 'Show shortcuts' },
-  { keys: ['Esc'], label: 'Close' },
+  { keys: ['Esc'], label: 'Leave full screen, then close' },
 ];
 
 /** The shortcuts the viewer lists for an asset: a take cannot be upscaled, edited or adjusted, so it has no X chord, M or A, a video has no A, and only a video steps by frames. */
@@ -50,6 +51,7 @@ const KEY_ACTIONS: Record<string, ViewerAction> = {
   Home: 'first',
   End: 'last',
   i: 'details',
+  f: 'fullscreen',
   r: 'reuse',
   e: 'reference',
   m: 'edit',
