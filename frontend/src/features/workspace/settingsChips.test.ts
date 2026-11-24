@@ -196,3 +196,25 @@ describe('the Size and Length chips', () => {
     expect(clip.find((chip) => chip.key === 'seconds')?.warn).toBeUndefined();
   });
 });
+
+describe('the Length chip while Auto chain makes the job in parts', () => {
+  const videoCaps = { ...imageCaps, isImageMode: false, showFrameCount: true, showImageUpscale: false } as WorkspaceCapabilities;
+  const extendCaps = { ...videoCaps, showFrameCount: false, showExtendLength: true, showSourceVideo: true } as WorkspaceCapabilities;
+  const length = (f: Partial<ChipFacts>, key: 'seconds' | 'extendSeconds') => settingsChips(facts(f)).find((chip) => chip.key === key);
+
+  it('names the parts after the clip length, in the accent', () => {
+    expect(length({ caps: videoCaps, seconds: 20, chainParts: 5 }, 'seconds')).toMatchObject({ label: 'Length', value: '20 s · 5 parts', on: true });
+  });
+
+  it('names the parts after the extension\'s new seconds', () => {
+    expect(length({ caps: extendCaps, extendSeconds: 20, videoKind: 'extend', chainParts: 4 }, 'extendSeconds')).toMatchObject({ value: '+20 s · 4 parts', on: true });
+  });
+
+  it('reads as today with no mark while the job runs as one clip, whether or not the switch is on', () => {
+    for (const chainParts of [null, undefined, 0]) {
+      expect(length({ caps: videoCaps, seconds: 20, chainParts }, 'seconds')).toMatchObject({ value: '20 s', on: false });
+      expect(length({ caps: extendCaps, extendSeconds: 20, chainParts }, 'extendSeconds')).toMatchObject({ value: '+20 s', on: false });
+    }
+    expect(length({ caps: videoCaps, seconds: 20, chainParts: null }, 'seconds')?.warn).toBeUndefined();
+  });
+});

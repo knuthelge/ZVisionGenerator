@@ -234,6 +234,16 @@ class TestGenerateFilenameStage:
         assert "ltx" not in arts.filename
         assert "seed" not in arts.filename
 
+    def test_a_fixed_filename_is_kept_even_when_the_file_exists(self, tmp_path):
+        (tmp_path / ".ziv-tmp-chain.mp4").write_bytes(b"stale")
+        req = make_video_request(filename=".ziv-tmp-chain.mp4", filename_base="sunset", output_dir=str(tmp_path))
+        arts = VideoWorkingArtifacts()
+
+        outcome = generate_filename_stage(req, arts)
+
+        assert outcome is StageOutcome.success
+        assert arts.filename == ".ziv-tmp-chain.mp4"
+
     def test_taken_name_gets_counter(self, tmp_path):
         req = make_video_request(filename_base="sunset", output_dir=str(tmp_path), output_format="mp4")
         with patch("zvisiongenerator.utils.filename.generate_filename", return_value="sunset_2026-10-04_14-03-22"):
@@ -452,6 +462,41 @@ class TestLogVideoStage:
         assert call_payload["frame_count"] == 49
         assert call_payload["workflow"] == "img2vid"
 
+    def test_embeds_the_requests_record_instead_of_building_one(self, tmp_path):
+        video_path = tmp_path / "out.mp4"
+        video_path.write_bytes(b"fake-video")
+        record = MagicMock(return_value={"schema": "s", "frame_count": 193, "parts": 2})
+        req = make_video_request(prompt="not recorded", record=record)
+        arts = VideoWorkingArtifacts(video_path=video_path, generation_time=12.5, filename="out.mp4")
+
+        with patch("zvisiongenerator.workflows.video_stages.embed_mp4_config") as mock_embed:
+            outcome = log_video_stage(req, arts)
+
+        assert outcome is StageOutcome.success
+        record.assert_called_once_with(arts)
+        mock_embed.assert_called_once_with(video_path, {"schema": "s", "frame_count": 193, "parts": 2})
+
+    def test_a_failed_embed_of_a_record_warns_and_succeeds(self, tmp_path):
+        video_path = tmp_path / "out.mp4"
+        video_path.write_bytes(b"fake-video")
+        req = make_video_request(record=lambda artifacts: {"parts": 2})
+
+        with patch("zvisiongenerator.workflows.video_stages.embed_mp4_config", side_effect=subprocess.CalledProcessError(1, "ffmpeg", stderr=b"mux error")):
+            with pytest.warns(UserWarning, match="metadata embed failed"):
+                outcome = log_video_stage(req, VideoWorkingArtifacts(video_path=video_path))
+
+        assert outcome is StageOutcome.success
+
+    def test_without_a_record_the_payload_is_built_from_the_request(self, tmp_path):
+        video_path = tmp_path / "out.mp4"
+        video_path.write_bytes(b"fake-video")
+        req = make_video_request(prompt="a scene", num_frames=49)
+
+        with patch("zvisiongenerator.workflows.video_stages.embed_mp4_config") as mock_embed:
+            log_video_stage(req, VideoWorkingArtifacts(video_path=video_path))
+
+        assert mock_embed.call_args[0][1]["frame_count"] == 49
+
     def test_warns_and_succeeds_on_ffmpeg_embed_failure(self):
         req = make_video_request(prompt="test", model_name="ltx")
         arts = VideoWorkingArtifacts(video_path=Path("/tmp/out.mp4"), generation_time=5.0)
@@ -608,6 +653,23 @@ class TestJoinClipsStage:
         assert arts.video_path == tmp_path / "out.mp4"
         assert not segment_dir.exists()
         assert "extend_segment" not in arts.metadata
+
+    def test_a_chain_part_joins_into_the_hidden_staging_file_beside_the_chains_file(self, tmp_path):
+        from zvisiongenerator.utils.ffmpeg import STAGING_FILE_PREFIX, staging_path
+
+        chain_file = tmp_path / "clip.mp4"
+        chain_file.write_bytes(b"\x00" * 8)
+        staging = staging_path(chain_file)
+        source = _source(tmp_path)
+        req = _extend_req(source, output_dir=str(tmp_path), filename=staging.name)
+        arts, segment, _ = self._arts(tmp_path)
+
+        assert generate_filename_stage(req, arts) is StageOutcome.success
+        with patch("zvisiongenerator.workflows.video_stages.splice_clips", return_value=staging) as splice:
+            assert join_clips_stage(req, arts) is StageOutcome.success
+
+        splice.assert_called_once_with(source, segment, staging, extend_frames=48, include_audio=True)
+        assert arts.filename.startswith(STAGING_FILE_PREFIX) and arts.video_path == staging and staging.parent == chain_file.parent
 
     @pytest.mark.parametrize(("has_audio", "no_audio", "expected"), [(True, True, False), (False, False, False)])
     def test_include_audio_needs_source_sound_and_no_no_audio(self, tmp_path, has_audio, no_audio, expected):

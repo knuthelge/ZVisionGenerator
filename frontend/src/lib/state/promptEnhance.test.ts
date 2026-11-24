@@ -156,6 +156,17 @@ describe('sound, direction and context', () => {
     expect(enhanceContext(state({ workflow: 'img2img' }), true, null, true).end_image).toBe(false);
   });
 
+  it('writes for part 1 while the job is made in parts: a clip\'s frames, an extension\'s new frames', () => {
+    const video = state({ workflow: 'txt2vid', frameCount: 481, fps: 24 });
+    expect(enhanceContext(video, true, null, false, 0, false, 97)).toMatchObject({ frames: 97 });
+    expect(enhanceContext(video, true, null, false, 0, false, null)).toMatchObject({ frames: 481 });
+    expect(enhanceContext(video)).toMatchObject({ frames: 481 });
+    const extending = state({ workflow: 'extend', extendSourcePath: '/in/c.mp4', extendFrames: 160, model: 'ltx-8' });
+    expect(enhanceContext(extending, true, true, false, 0, false, 40)).toMatchObject({ extend_frames: 40 });
+    expect(enhanceContext(extending, true, true)).toMatchObject({ extend_frames: 160 });
+    expect(enhanceContext(state({ workflow: 'txt2img' }), true, null, false, 0, false, 97).frames).toBeNull();
+  });
+
   it('has no audio where the video backend writes none', () => {
     const video = state({ workflow: 'txt2vid', frameCount: 97, fps: 24, audio: true });
     expect(hasAudio(video, false)).toBe(false);

@@ -13,14 +13,22 @@ import pytest
 
 from tests._audio_presets import audio_config
 from tests._factories import make_probe
+from tests._memory_limits import MemoryLimits
 from tests._paths import FIXTURES
 from tests.web._helpers import post_video, stub_video_submission, make_web_config
 
 from zvisiongenerator.web import extend_api as extend_api_module
+from zvisiongenerator.web import memory_api as memory_api_module
+from zvisiongenerator.web import video_clip as video_clip_module
 from zvisiongenerator.web import server as web_server
+from zvisiongenerator.utils import auto_chain as auto_chain_module
+from zvisiongenerator.utils import video_support as video_support_module
 from zvisiongenerator.utils import video_cut as video_cut_module
 from zvisiongenerator.utils import video_extend as video_extend_module
 from zvisiongenerator.utils.config import load_config
+from zvisiongenerator.utils.memory_verdict import MemoryWeights
+from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
+from zvisiongenerator.web.memory_api import memory_response
 
 
 _EXTEND_SCENE = "A woman in a red raincoat on a rainy street at night."
@@ -738,3 +746,262 @@ def test_the_plan_route_checks_the_point_and_makes_no_cut(monkeypatch, tmp_path,
     assert fine.status_code == 200
     assert too_early.status_code == 422 and "at least 25 frames" in too_early.json()["detail"]
     assert list(tmp_path.glob("**/.ziv-tmp-cut-*")) == []
+
+
+# ---------------------------------------------------------------------------
+# Auto chain: the server judges the job and makes the plan
+# ---------------------------------------------------------------------------
+
+
+def _post_new(data: dict[str, object]):
+    return post_video({"frames": "481", "prompt": "a dog", **data})
+
+
+def _limit_memory(monkeypatch, *, new: int | dict[bool, int], extend: int | dict[bool, int], budget: MemoryBudget | None = None) -> MemoryLimits:
+    """Give the machine a memory budget and the memory engine the limits of the frames a New clip and an Extend window fit."""
+    monkeypatch.setattr(web_server, "memory_budget", lambda: budget or MemoryBudget(16 * GIB))
+    monkeypatch.setattr(auto_chain_module, "video_weights", lambda *_args, **_kwargs: MemoryWeights())
+    return MemoryLimits(new=new, extend=extend).install(monkeypatch)
+
+
+@pytest.fixture
+def new_clip(monkeypatch, tmp_path):
+    """Stub a New submission whose model can extend; returns the list of submitted jobs."""
+    submitted = stub_video_submission(monkeypatch, tmp_path)
+    monkeypatch.setattr(web_server, "supports_video_extend", lambda: True)
+    # The default stub ignores the asked length; a chain needs the real one.
+    monkeypatch.setattr(video_clip_module, "resolve_video_defaults", lambda _family, _config, overrides: {"steps": 8, "width": 704, "height": 448, "num_frames": overrides.get("num_frames", 49)})
+    return submitted
+
+
+def test_a_too_large_new_clip_is_made_in_the_servers_plan(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new=161, extend=121)
+
+    response = _post_new({"auto_chain": "true"})
+
+    assert response.status_code == 200
+    (job,) = new_clip
+    args = job["args"]
+    assert [part.frames for part in args.video_parts] == [161, 80, 80, 80, 80]
+    assert (args.num_frames, job["request"].num_frames) == (161, 161)
+    assert job["context"]["meta"].endswith("481 frames · 8 steps · 5 parts")
+    assert job["context"]["settings"]["auto_chain"] == "true"
+    assert not {"parts", "first_frames"} & set(job["context"]["settings"])
+
+
+def test_the_plan_is_the_servers_whatever_parts_the_form_carries(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new=161, extend=121)
+
+    assert _post_new({"auto_chain": "true", "parts": "2", "first_frames": "25"}).status_code == 200
+
+    (job,) = new_clip
+    assert [part.frames for part in job["args"].video_parts] == [161, 80, 80, 80, 80]
+
+
+def test_a_too_large_h3_clip_is_made_in_the_servers_plan(new_clip, monkeypatch):
+    monkeypatch.setattr(
+        video_clip_module,
+        "detect_video_model",
+        lambda _model: SimpleNamespace(family="h3", supports_i2v=True, resolution_alignment=64, frame_alignment=17, default_fps=24),
+    )
+    _limit_memory(monkeypatch, new=158, extend=124)
+
+    response = _post_new({"auto_chain": "true"})
+
+    assert response.status_code == 200
+    (job,) = new_clip
+    args = job["args"]
+    assert len(args.video_parts) == 5 and args.video_parts[0].frames == 158
+    assert (args.num_frames, job["request"].num_frames) == (158, 158)
+    assert sum(part.frames for part in args.video_parts) == 481
+    assert job["context"]["meta"].endswith("481 frames · 8 steps · 5 parts")
+
+
+@pytest.mark.parametrize("fields", [{"auto_chain": "false"}, {}])
+def test_a_too_large_new_clip_without_auto_chain_runs_as_asked(new_clip, monkeypatch, fields):
+    limits = _limit_memory(monkeypatch, new=161, extend=121)
+
+    assert _post_new(fields).status_code == 200
+
+    (job,) = new_clip
+    assert not hasattr(job["args"], "video_parts") and job["args"].num_frames == 481
+    assert limits.calls == []
+
+
+@pytest.mark.parametrize("new", [481, 500])
+def test_a_new_clip_that_is_not_too_large_is_one_clip(new_clip, monkeypatch, new):
+    _limit_memory(monkeypatch, new=new, extend=121)
+
+    assert _post_new({"auto_chain": "true"}).status_code == 200
+
+    (job,) = new_clip
+    assert not hasattr(job["args"], "video_parts") and job["args"].num_frames == 481
+    assert job["context"]["meta"].endswith("481 frames · 8 steps")
+
+
+def test_without_a_memory_budget_a_new_clip_is_one_clip(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new=161, extend=121)
+    monkeypatch.setattr(web_server, "memory_budget", lambda: None)
+
+    assert _post_new({"auto_chain": "true"}).status_code == 200
+
+    (job,) = new_clip
+    assert not hasattr(job["args"], "video_parts") and job["args"].num_frames == 481
+
+
+def test_a_too_large_clip_with_low_memory_off_is_made_in_parts_at_that_level_even_if_low_memory_would_fit(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new={True: 481, False: 161}, extend=121)
+
+    assert _post_new({"auto_chain": "true", "low_memory": "false"}).status_code == 200
+
+    (job,) = new_clip
+    args = job["args"]
+    assert args.low_memory is False
+    assert len(args.video_parts) == 5
+
+
+def test_a_clip_with_low_memory_already_on_that_is_too_large_is_made_in_parts(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new={True: 161, False: 481}, extend=121)
+
+    assert _post_new({"auto_chain": "true", "low_memory": "true"}).status_code == 200
+
+    (job,) = new_clip
+    assert job["args"].low_memory is True
+    assert len(job["args"].video_parts) == 5
+
+
+def test_a_too_large_new_clip_with_an_upscale_is_one_clip(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new=161, extend=121)
+
+    assert _post_new({"auto_chain": "true", "upscale": "2"}).status_code == 200
+
+    (job,) = new_clip
+    assert not hasattr(job["args"], "video_parts")
+
+
+def test_a_too_large_new_clip_with_a_last_frame_is_one_clip(new_clip, monkeypatch, tmp_path):
+    for name in ("first.png", "last.png"):
+        (tmp_path / name).write_bytes(b"\x89PNG")
+    _limit_memory(monkeypatch, new=161, extend=121)
+
+    response = _post_new({"auto_chain": "true", "image_path": str(tmp_path / "first.png"), "end_image_path": str(tmp_path / "last.png")})
+
+    assert response.status_code == 200
+    (job,) = new_clip
+    assert not hasattr(job["args"], "video_parts") and job["args"].num_frames == 481
+
+
+def test_a_too_large_new_clip_whose_shortest_part_does_not_fit_is_one_clip(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new=17, extend=17)
+
+    assert _post_new({"auto_chain": "true"}).status_code == 200
+
+    (job,) = new_clip
+    assert not hasattr(job["args"], "video_parts") and job["args"].num_frames == 481
+
+
+def test_a_too_large_extension_is_split_into_the_fewest_extends_that_fit(monkeypatch, tmp_path, clip):
+    submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
+    _limit_memory(monkeypatch, new=1000, extend=41)
+
+    response = _post_extend({"source_video": str(clip.path), "extend_frames": "48", "auto_chain": "true"})
+
+    assert response.status_code == 200
+    (job,) = submitted
+    args = job["args"]
+    assert [part.frames for part in args.video_parts] == [16, 16, 16]
+    assert (args.extend_frames, args.num_frames, job["request"].num_frames) == (48, 41, 41)
+    assert job["context"]["meta"] == "512x256 · +48 frames · 8 steps · 3 parts"
+
+
+def test_an_extension_that_fits_is_one_extend(monkeypatch, tmp_path, clip):
+    submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
+    _limit_memory(monkeypatch, new=1000, extend=1000)
+
+    _post_extend({"source_video": str(clip.path), "extend_frames": "48", "auto_chain": "true"})
+
+    (job,) = submitted
+    assert not hasattr(job["args"], "video_parts") and job["args"].num_frames == 73
+    assert job["context"]["meta"] == "512x256 · +48 frames · 8 steps"
+
+
+def test_an_extension_whose_shortest_part_does_not_fit_is_one_extend(monkeypatch, tmp_path, clip):
+    submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
+    _limit_memory(monkeypatch, new=1000, extend=17)
+
+    _post_extend({"source_video": str(clip.path), "extend_frames": "48", "auto_chain": "true"})
+
+    (job,) = submitted
+    assert not hasattr(job["args"], "video_parts") and job["args"].num_frames == 73
+
+
+# ---------------------------------------------------------------------------
+# The server's plan is the plan the Workspace's memory tag shows
+# ---------------------------------------------------------------------------
+
+
+def _memory_answer(monkeypatch, payload: dict[str, object]) -> dict[str, object]:
+    """Return ``/api/memory``'s answer for *payload*, with the same engine, weights and machine as the submission."""
+    monkeypatch.setattr(memory_api_module, "video_weights", lambda *_args, **_kwargs: MemoryWeights())
+    monkeypatch.setattr(memory_api_module, "model_downloaded", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(video_support_module, "video_capabilities", lambda *_args, **_kwargs: SimpleNamespace(extend=True))
+    return memory_response({"media": "video", "model": "ltx-8", **payload}, make_web_config(), budget=MemoryBudget(16 * GIB), downloading_loras={})
+
+
+def _memory_row_chain(monkeypatch, payload: dict[str, object]) -> dict[str, object]:
+    """Return the ``chain`` of the current row of ``/api/memory``'s answer for *payload*."""
+    answer = _memory_answer(monkeypatch, payload)
+    row = next(row for row in answer["rows"] if row["key"] == answer["current"])
+    assert row["status"] == "too_large"
+    return row["chain"]
+
+
+@pytest.mark.parametrize(("new", "extend"), [(161, 121), (241, 97), (81, 81)])
+def test_a_too_large_new_clip_is_made_in_the_parts_the_memory_tag_shows(new_clip, monkeypatch, new, extend):
+    _limit_memory(monkeypatch, new=new, extend=extend)
+    shown = _memory_row_chain(monkeypatch, {"kind": "clip", "frames": 481, "low_memory": True})
+
+    assert _post_new({"auto_chain": "true", "low_memory": "true"}).status_code == 200
+
+    (job,) = new_clip
+    parts = job["args"].video_parts
+    assert (len(parts), parts[0].frames) == (shown["parts"], shown["part_frames"])
+
+
+@pytest.mark.parametrize("extend", [41, 57])
+def test_a_too_large_extension_is_made_in_the_parts_the_memory_tag_shows(monkeypatch, tmp_path, clip, extend):
+    submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
+    _limit_memory(monkeypatch, new=1000, extend=extend)
+    monkeypatch.setattr(extend_api_module, "load_source_video", lambda path, key: SimpleNamespace(width=512, height=256, fps=24.0))
+    shown = _memory_row_chain(monkeypatch, {"kind": "extension", "source": str(clip.path), "extend_frames": 48, "low_memory": True})
+
+    assert _post_extend({"source_video": str(clip.path), "extend_frames": "48", "auto_chain": "true", "low_memory": "true"}).status_code == 200
+
+    (job,) = submitted
+    parts = job["args"].video_parts
+    assert (len(parts), parts[0].frames) == (shown["parts"], shown["part_frames"])
+
+
+def test_a_too_large_clip_with_low_memory_off_is_made_in_the_parts_the_memory_tag_shows_at_that_level(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new={True: 241, False: 161}, extend=121)
+    shown = _memory_row_chain(monkeypatch, {"kind": "clip", "frames": 481, "low_memory": False})
+
+    assert _post_new({"auto_chain": "true", "low_memory": "false"}).status_code == 200
+
+    (job,) = new_clip
+    parts = job["args"].video_parts
+    assert job["args"].low_memory is False
+    assert (len(parts), parts[0].frames) == (shown["parts"], shown["part_frames"])
+
+
+def test_a_clip_that_has_parts_only_with_low_memory_on_says_so_in_the_memory_tag_and_runs_as_one_clip(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new={True: 161, False: 17}, extend=121)
+    answer = _memory_answer(monkeypatch, {"kind": "clip", "frames": 481, "low_memory": False})
+    rows = {row["key"]: row for row in answer["rows"]}
+
+    assert _post_new({"auto_chain": "true", "low_memory": "false"}).status_code == 200
+
+    (job,) = new_clip
+    assert (rows["off"]["status"], rows["on"]["status"]) == ("too_large", "too_large")
+    assert rows["off"]["chain"] is None and answer["parts_reason"] == "low_memory"
+    assert job["args"].low_memory is False and not hasattr(job["args"], "video_parts")

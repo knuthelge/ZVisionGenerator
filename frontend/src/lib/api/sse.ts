@@ -1,4 +1,4 @@
-import type { SSEEvent, AudioProgressEvent, BatchCompletedEvent, GenerationFinishedEvent, MemoryUsageEvent } from '$lib/types';
+import type { SSEEvent, AudioProgressEvent, BatchCompletedEvent, GenerationFinishedEvent, MemoryUsageEvent, PartFinishedEvent } from '$lib/types';
 
 export type SSEEventHandler<T extends SSEEvent = SSEEvent> = (event: T) => void;
 
@@ -14,6 +14,8 @@ export function connectJobSSE(
     /** An audio take moved on: the phase the model is in and how far it is. */
     onAudioProgress?: SSEEventHandler<AudioProgressEvent>;
     onGenerationFinished?: SSEEventHandler<GenerationFinishedEvent>;
+    /** A video made in parts finished one part: it is the newest part, which the preview plays. */
+    onPartFinished?: SSEEventHandler<PartFinishedEvent>;
     onBatchCompleted?: SSEEventHandler<BatchCompletedEvent>;
     onJobCompleted?: SSEEventHandler;
     onJobFailed?: SSEEventHandler;
@@ -73,6 +75,7 @@ export function connectJobSSE(
         handlers.onStatus?.(type, ev);
         break;
       }
+      case 'part_finished': handlers.onPartFinished?.(data as PartFinishedEvent); break;
       case 'batch_completed': {
         const ev = data as BatchCompletedEvent;
         handlers.onBatchCompleted?.(ev);
@@ -91,7 +94,7 @@ export function connectJobSSE(
 
   }
 
-  const eventTypes = ['prompt_started', 'step_progress', 'audio_progress', 'batch_completed', 'job_completed', 'job_failed', 'job_cancelled', 'progress_text', 'job_paused', 'job_resumed', 'memory_usage', 'model_loading', 'model_downloading', 'batch_started', 'workflow_stage_started', 'workflow_stage_completed', 'generation_finished', 'enhancer_loading', 'prompt_enhanced', 'preflight_started', 'prompts_enhancing', 'prompt_enhance_failed', 'preflight_finished', 'job_started', 'workflow_started', 'generation_repeat', 'control_queued'];
+  const eventTypes = ['prompt_started', 'step_progress', 'audio_progress', 'batch_completed', 'job_completed', 'job_failed', 'job_cancelled', 'progress_text', 'job_paused', 'job_resumed', 'memory_usage', 'model_loading', 'model_downloading', 'batch_started', 'workflow_stage_started', 'workflow_stage_completed', 'generation_finished', 'part_finished', 'enhancer_loading', 'prompt_enhanced', 'preflight_started', 'prompts_enhancing', 'prompt_enhance_failed', 'preflight_finished', 'job_started', 'workflow_started', 'generation_repeat', 'control_queued'];
   eventTypes.forEach(type => {
     es.addEventListener(type, (event: Event) => {
       try {

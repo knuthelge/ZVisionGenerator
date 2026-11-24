@@ -136,6 +136,9 @@ class _TransformerSource:
 class _LoadedVideoModel:
     """Reusable loaded diffusers video pipelines for one request mode.
 
+    With ``also_extend`` the extend pipeline is a sibling of the t2v or i2v one over the same modules, and the single
+    transformer moves between the two (see :func:`_hand_over`).
+
     The pipelines have no text encoder: it loads for a new prompt and is set only while encoding
     (see :func:`_encode_prompt`). Without *text_encoder* the pipeline encodes prompts itself. With *transformer* the
     pipeline's transformer may be absent until a prompt is encoded (see :func:`_ensure_transformer`).
@@ -363,6 +366,25 @@ def _ensure_transformer(model: _LoadedVideoModel, pipeline: Any) -> None:
 
     if model.transformer is not None and getattr(pipeline, "transformer", None) is None:
         _attach_transformer(pipeline, model.transformer, model.runtime.torch)
+
+
+def _hand_over(model: _LoadedVideoModel, pipeline: Any) -> None:
+    """Move the attached transformer, and the patch sizes the pipeline read from it, from a sibling pipeline to *pipeline*.
+
+    The pipelines of one handle share their modules but not the transformer: it is attached to one of them at a time, so
+    two copies are never in memory. Without a transformer on a sibling, or with one already on *pipeline*, nothing moves.
+    """
+
+    if getattr(pipeline, "transformer", None) is not None:
+        return
+    for sibling in (model.text_to_video, model.image_to_video, model.extend):
+        if sibling is None or sibling is pipeline or getattr(sibling, "transformer", None) is None:
+            continue
+        pipeline.transformer = sibling.transformer
+        pipeline.transformer_spatial_patch_size = sibling.transformer_spatial_patch_size
+        pipeline.transformer_temporal_patch_size = sibling.transformer_temporal_patch_size
+        sibling.transformer = None
+        return
 
 
 def _absent_optional_components(repo_dir: Path) -> dict[str, None]:
@@ -669,10 +691,7 @@ def _preview_small_render(model: _LoadedVideoModel, pipeline: Any, stage1: Any, 
     with tempfile.TemporaryDirectory(prefix="ziv-review-", ignore_cleanup_errors=True) as directory:
         path = Path(directory) / "small-render.mp4"
         _export_video(model, _decode_clip(pipeline, stage1), str(path))
-        if model.low_memory:
-            for component in _codec_components(pipeline):
-                component.to("cpu")
-            model.runtime.torch.cuda.empty_cache()
+        _send_codecs_to_cpu(model, pipeline)
         review(path)
 
 
@@ -900,11 +919,27 @@ def _apply_loras(pipeline: Any, loras: list[tuple[str, float]]) -> None:
         raise RuntimeError("The installed diffusers adapter API does not support multiple LoRAs or explicit LoRA scales.")
 
 
-def _cleanup(runtime: _RuntimeDependencies) -> None:
-    """Release transient CUDA allocations after generation."""
+def _send_codecs_to_cpu(model: _LoadedVideoModel, pipeline: Any) -> None:
+    """In low-memory mode, send the VAEs and vocoder, which a decode left on the GPU, back to the CPU and free what they held."""
 
-    if hasattr(runtime.torch.cuda, "empty_cache"):
-        runtime.torch.cuda.empty_cache()
+    if model.low_memory:
+        for component in _codec_components(pipeline):
+            component.to("cpu")
+        model.runtime.torch.cuda.empty_cache()
+
+
+def _cleanup(model: _LoadedVideoModel, pipeline: Any) -> None:
+    """Release transient CUDA allocations after generation.
+
+    The codecs leave the GPU too: the next clip of the same load (a later part of a video) encodes its pinned frames and
+    sound before its transformer runs, which is when the transformer's own hook would send them back, so they would
+    otherwise sit on the GPU beneath that encode.
+    """
+
+    if model.low_memory:
+        _send_codecs_to_cpu(model, pipeline)  # frees the cache too
+    elif hasattr(model.runtime.torch.cuda, "empty_cache"):
+        model.runtime.torch.cuda.empty_cache()
 
 
 def _build_generation_kwargs(
@@ -1177,6 +1212,7 @@ def _generate_clip(
     sampler is configured.
     """
 
+    _hand_over(model, pipeline)  # before the prompt: a swap-mode release must act on the pipeline that holds the transformer
     prompt_inputs = _encode_prompt(model, pipeline, prompt)
     track_tokens = _encode_track(pipeline, track_waveform, num_frames, fps) if track_waveform is not None else None
     _ensure_transformer(model, pipeline)
@@ -1287,6 +1323,8 @@ class DiffusersVideoBackend:
                 the pipeline's own. An Extend pass always keeps the pipeline's own.
             image_crf: The H.264 CRF an i2v image is re-compressed at before it is fitted; ``None`` leaves the image to
                 the pipeline's own default.
+            also_extend: Also serve :meth:`extend_video` from a t2v or i2v load: an extend pipeline is built over the loaded
+                modules (the condition pipeline itself with ``end_image``), and the one transformer moves between them.
             end_image: Whether the clips of an i2v load end on a last-frame image (see :meth:`image_to_video`); they
                 run on the condition pipeline instead of the image-to-video one.
 
@@ -1345,6 +1383,12 @@ class DiffusersVideoBackend:
             repo_ignore=kwargs.get("repo_ignore", ()),
         )
 
+        extend_pipeline = active_pipeline if mode == "extend" else None
+        if kwargs.get("also_extend") and extend_pipeline is None:
+            extend_pipeline = (
+                active_pipeline if end_image else runtime.pipeline_classes.condition(**{**active_pipeline.components, "transformer": None})
+            )  # over the same modules; _hand_over lends it the transformer
+
         upsample_pipeline = None
         if upsampler_weights is not None:
             upsampler = _load_latent_upsampler(
@@ -1359,7 +1403,7 @@ class DiffusersVideoBackend:
             _LoadedVideoModel(
                 text_to_video=active_pipeline if mode == "t2v" else None,
                 image_to_video=active_pipeline if mode == "i2v" else None,
-                extend=active_pipeline if mode == "extend" else None,
+                extend=extend_pipeline,
                 upsample_pipeline=upsample_pipeline,
                 runtime=runtime,
                 model_info=model_info,
@@ -1422,7 +1466,7 @@ class DiffusersVideoBackend:
                 )
                 output = _export_video(model, clip, output_path)
         finally:
-            _cleanup(model.runtime)
+            _cleanup(model, model.text_to_video)
         return output
 
     def image_to_video(
@@ -1499,7 +1543,7 @@ class DiffusersVideoBackend:
                 )
                 output = _export_video(model, clip, output_path)
         finally:
-            _cleanup(model.runtime)
+            _cleanup(model, model.image_to_video)
         return output
 
     def extend_video(
@@ -1586,5 +1630,5 @@ class DiffusersVideoBackend:
                 )
                 segment = _write_extend_segment(clip, source, extend_frames, Path(segment_dir), audio=audio_output and source.has_audio)
         finally:
-            _cleanup(model.runtime)
+            _cleanup(model, pipeline)
         return segment

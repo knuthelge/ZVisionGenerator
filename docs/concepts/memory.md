@@ -34,6 +34,10 @@ Hover, focus or tap the tag for the details: what was judged, what the status me
 
 When it says **Tight** or **Too large**, pick a row that **Fits**, make the picture smaller or the clip shorter, use fewer reference images, or [switch to the smaller model](#switch-to-the-smaller-model). On Windows and Linux, `q4` can read **Tight** where `q8` fits; see [Quantization](#quantization).
 
+### A video made in parts { #the-tag-in-parts }
+
+On the **Video** tab, [Auto chain](../guides/video.md#auto-chain) makes a **Too large** job in parts, each continuing the last, and the tag then judges one part, not the whole clip.
+
 ## The memory check { #the-memory-check }
 
 Before a job loads, the app compares what it needs with the machine.

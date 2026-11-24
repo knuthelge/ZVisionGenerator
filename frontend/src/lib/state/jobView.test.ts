@@ -271,6 +271,43 @@ describe('jobView', () => {
     expect(outcome(batch())).toBeNull();
   });
 
+  describe('a video made in parts', () => {
+    const video = (overrides: Partial<ActiveJobState> = {}) => job({ workflow: 'txt2vid', ...overrides });
+    const asset = { id: 'a' } as ActiveJobState['outputs'][number];
+
+    it('says a stop during a part names that part', () => {
+      expect(headline(video({ status: 'cancelled', videoPart: { part: 3, parts: 5, finished: 2 } }))).toBe('Stopped in part 3 of 5');
+    });
+
+    it('says a stop between parts names the parts that finished', () => {
+      expect(headline(video({ status: 'cancelled', videoPart: { part: 2, parts: 5, finished: 2 } }))).toBe('Stopped after part 2 of 5');
+    });
+
+    it('keeps the plain headline for a stop in a video made in one go, and "The video failed" on a failure in a part', () => {
+      expect(headline(video({ status: 'cancelled' }))).toBe('Stopped');
+      expect(headline(video({ status: 'failed', videoPart: { part: 3, parts: 5, finished: 2 } }))).toBe('The video failed');
+    });
+
+    it('names the chain only for a single video; a batch keeps its count of videos', () => {
+      expect(headline(video({ runs: 3, itemFinished: true, status: 'cancelled', batchIndex: 0, outputs: [asset], videoPart: { part: 3, parts: 5, finished: 2 } }))).toBe('Stopped after 1 of 3 videos');
+    });
+
+    it('says how many parts the saved file holds, when it was stopped or failed with some done', () => {
+      expect(outcome(video({ status: 'cancelled', message: 'Job stopped.', outputs: [asset], videoPart: { part: 3, parts: 5, finished: 2 } }))).toEqual({ text: 'You stopped the job.', error: false, saved: 'Saved to the Gallery · 2 of 5 parts' });
+      expect(outcome(video({ status: 'failed', message: 'Part 3 of 5 failed: out of memory.', outputs: [asset], videoPart: { part: 3, parts: 5, finished: 2 } }))).toEqual({ text: 'Part 3 of 5 failed: out of memory.', error: true, saved: 'Saved to the Gallery · 2 of 5 parts' });
+    });
+
+    it('says nothing saved when no part finished, and plainly "Saved" for a finished video', () => {
+      expect(outcome(video({ status: 'cancelled', message: 'Job stopped.', videoPart: { part: 1, parts: 5, finished: 0 } }))?.saved).toBe('Nothing saved');
+      expect(outcome(video({ status: 'completed', outputs: [asset] }))?.saved).toBe('Saved to the Gallery');
+      expect(outcome(video({ status: 'completed', outputs: [asset], videoPart: { part: 5, parts: 5, finished: 5 } }))?.saved).toBe('Saved to the Gallery');
+    });
+
+    it('leaves a running job without an outcome', () => {
+      expect(outcome(video({ videoPart: { part: 2, parts: 5, finished: 1 } }))).toBeNull();
+    });
+  });
+
   it('tones the job by status, connection and phase', () => {
     expect(jobTone(job({ phase: 'load' }))).toBe('preparing');
     expect(jobTone(batch({ connection: 'reconnecting' }))).toBe('stale');

@@ -85,6 +85,43 @@ describe('caption', () => {
   });
 });
 
+describe('a video made in parts', () => {
+  const video = (overrides: Partial<ActiveJobState> = {}) => job({ workflow: 'txt2vid', ...overrides });
+
+  it('leads the step with the part', () => {
+    expect(caption(video({ videoPart: { part: 2, parts: 5, finished: 1 } }))).toEqual({ lead: ['Part 2 of 5', 'Step 5 of 8'], line: [] });
+  });
+
+  it('leads a batch\'s step with the part as well, one video at a time', () => {
+    expect(caption(video({ runs: 2, batchIndex: 1, videoPart: { part: 3, parts: 5, finished: 2 } }))).toEqual({ lead: ['Part 3 of 5', 'Step 5 of 8'], line: [] });
+  });
+
+  it('leaves the caption as it is for a video made in one go, or before generation', () => {
+    expect(caption(video())).toEqual({ lead: ['Step 5 of 8'], line: [] });
+    expect(caption(video({ phase: 'load', videoPart: { part: 1, parts: 5, finished: 0 } }))?.lead.join(' ')).not.toContain('Part');
+  });
+
+  it('says a pause between parts resumes with the next part', () => {
+    expect(caption(video({ status: 'paused', paused: true, itemFinished: false, videoPart: { part: 2, parts: 5, finished: 2 } }))).toEqual({ lead: ['Resumes with part 3 of 5.'], line: [], wrap: true });
+  });
+
+  it('keeps "Resumes with the next video" for a pause after the last part', () => {
+    expect(caption(video({ runs: 2, status: 'paused', paused: true, itemFinished: true, videoPart: { part: 5, parts: 5, finished: 5 } }))).toEqual({ lead: ['Resumes with the next video.'], line: [], wrap: true });
+  });
+
+  it('names the part on a failure, with the step it stopped at', () => {
+    expect(caption(video({ status: 'failed', currentStep: 4, videoPart: { part: 3, parts: 5, finished: 2 } }))).toEqual({ lead: ['Part 3 of 5', 'Stopped at step 4 of 8'], line: [] });
+  });
+
+  it('says "You stopped the job." for a stop, with the part in the headline instead', () => {
+    expect(caption(video({ status: 'cancelled', videoPart: { part: 3, parts: 5, finished: 2 } }))).toEqual({ lead: ['You stopped the job.'], line: [], wrap: true });
+  });
+
+  it('puts the part in the bar\'s subline while it runs', () => {
+    expect(barSubline(video({ videoPart: { part: 2, parts: 5, finished: 1 } }), 'About 2 min left', '1:14')).toEqual({ lead: 'Part 2 of 5', eta: 'About 2 min left', text: 'Step 5 of 8' });
+  });
+});
+
 describe('headline text', () => {
   it('drops "Generating" from a count of image or video', () => {
     expect(shortHeadline('Generating image 33 of 100')).toBe('Image 33 of 100');
@@ -128,11 +165,15 @@ describe('timeParts', () => {
 
 describe('barSubline', () => {
   it('leads with the ETA and says what is moving', () => {
-    expect(barSubline(job({ runs: 4, batchIndex: 2 }), 'About 2 min left', '1:14')).toEqual({ eta: 'About 2 min left', text: 'Step 5 of 8' });
+    expect(barSubline(job({ runs: 4, batchIndex: 2 }), 'About 2 min left', '1:14')).toEqual({ lead: null, eta: 'About 2 min left', text: 'Step 5 of 8' });
+  });
+
+  it('keeps a non-chain job\'s step line unchanged, with no part', () => {
+    expect(barSubline(job({ workflow: 'txt2vid' }), 'About 2 min left', '1:14')).toEqual({ lead: null, eta: 'About 2 min left', text: 'Step 5 of 8' });
   });
 
   it('reads the job\'s total once it ended, and the lost connection while reconnecting', () => {
-    expect(barSubline(job({ status: 'completed' }), '', '2:42')).toEqual({ eta: null, text: '2:42 total' });
+    expect(barSubline(job({ status: 'completed' }), '', '2:42')).toEqual({ lead: null, eta: null, text: '2:42 total' });
     expect(barSubline(job({ connection: 'reconnecting' }), 'About 2 min left', '1:14').eta).toBeNull();
   });
 
@@ -173,6 +214,15 @@ describe('pendingNotice', () => {
     expect(pendingNotice(job(overrides), action)).toEqual({ text, tone });
   });
 
+  it('says a pause waits for the part, not the video, while a video made in parts has parts left', () => {
+    const inPart = (part: number) => job({ workflow: 'txt2vid', videoPart: { part, parts: 3, finished: part - 1 } });
+
+    expect(pendingNotice(inPart(1), 'pause')).toEqual({ text: 'Pausing after this part', tone: 'warning' });
+    expect(pendingNotice(inPart(2), 'pause')).toEqual({ text: 'Pausing after this part', tone: 'warning' });
+    expect(pendingNotice(inPart(3), 'pause')).toEqual({ text: 'Pausing after this video', tone: 'warning' });
+    expect(pendingNotice(inPart(1), 'repeat')?.text).toBe('Repeating after this video');
+  });
+
   it('says nothing for a control that does not wait, or for none', () => {
     expect(pendingNotice(job(), 'resume')).toBeNull();
     expect(pendingNotice(job(), null)).toBeNull();
@@ -198,6 +248,6 @@ describe('an HDR copy', () => {
 
   it('has no time left, and reads the share done on the phone bar', () => {
     expect(timeParts({ active: true, offline: false, eta: '', elapsed: '0:04', sinceUpdate: 0 }).map((part) => part.text)).toEqual(['0:04 elapsed']);
-    expect(barSubline(hdr(), '', '0:04')).toEqual({ eta: null, text: 'Vivid' });
+    expect(barSubline(hdr(), '', '0:04')).toEqual({ lead: null, eta: null, text: 'Vivid' });
   });
 });

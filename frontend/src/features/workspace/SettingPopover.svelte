@@ -8,6 +8,7 @@
   import { galleryStore } from '$lib/state/gallery.svelte';
   import { memoryCheck } from '$lib/state/memoryCheck.svelte';
   import { clipTime as clipTimeText } from '$lib/state/clipTime';
+  import { chainPlanFor } from '$lib/state/videoParts';
   import { lowMemoryLevelKey, quantLevelKey } from '$lib/state/memoryEstimate';
   import { addLoraChip, removeLoraChip } from '$lib/state/loraActions';
   import { chipDownload } from '$lib/state/loraDownloads';
@@ -175,6 +176,9 @@
     if (seconds !== null && sourceFps) draft.update('extendFrames', extendFramesFromSeconds(seconds, sourceFps, extendStep));
   }
 
+  // Auto chain's plan for the job as set; the time line under the length stays as it is, whatever the switch holds.
+  const chain = $derived(chainPlanFor(memoryCheck.answer, s, caps));
+
   // --- Seed ---
   const latestSeed = $derived(galleryStore.allRecent[0]?.seed ?? null);
 
@@ -277,6 +281,13 @@
   }
 </script>
 
+{#snippet chainSwitch()}
+  {#if caps.showAutoChain}
+    <label class="pop-row">Auto chain{#if chain.value}<span class="pop-plan" class:accent={chain.chaining} class:pop-dim={memoryCheck.pending} aria-busy={memoryCheck.pending || undefined}>{chain.value}</span>{/if}<Toggle ariaLabel="Auto chain" title="When a video is too large to make in one go, make it in parts, each continuing the last." ariaDescribedby={chain.hint ? 'pop-chain-hint' : undefined} checked={s.autoChain} onchange={(e) => draft.update('autoChain', (e.currentTarget as HTMLInputElement).checked)} /></label>
+    <div class="pop-live" aria-live="polite">{#if chain.hint}<p id="pop-chain-hint" class="ui-help">{chain.hint}</p>{/if}</div>
+  {/if}
+{/snippet}
+
 <div class="setting-popover ui-sheet" class:image-pop={key === 'images' || key === 'track' || key === 'voice' || key === 'delivery'} use:sheetDrag={{ onclose }} use:popoverRoom in:fly={{ y: 24, duration: 180 }} role="dialog" aria-label={title} data-testid="setting-popover" data-key={key}>
   <div class="ui-sheet-grab" data-sheet-handle aria-hidden="true"></div>
   <div class="ui-sheet-head" data-sheet-handle>
@@ -306,6 +317,7 @@
       {/if}
       <p class="ui-help">{s.frameCount} frames at {timing.fps} fps.</p>
       {#if jobTime}<p class="ui-help">{jobTime}</p>{/if}
+      {@render chainSwitch()}
     {:else if key === 'length' && lengthRange && autoLength !== null && vocabulary}
       <InspectorNumber ariaLabel="Length in seconds, empty for Auto" value={lockedLength} step={1} min={lengthRange.min} max={lengthRange.max} nullable nudgeFrom={autoLength} placeholder="auto · {autoSecondsText(s.soundType, vocabulary)}" stepper size="lg" commitOnly onchange={setLength} />
       <input class="ui-range pop-range" type="range" aria-label="Length" min={lengthRange.min} max={lengthRange.max} step={1} value={lockedLength ?? autoLength} style:--fill={rangeFill(lockedLength ?? autoLength, lengthRange)} oninput={(e) => setLength(Number(e.currentTarget.value))}>
@@ -344,6 +356,7 @@
       <InspectorNumber ariaLabel="Extend by, in seconds" value={shownExtendSeconds} {...extendSecondsSpec} stepper size="lg" commitOnly disabled={sourceFps === null} onchange={setExtendSeconds} />
       <p class="ui-help">{sourceFps === null ? 'Choose a video to extend first.' : extendLength ? `Total ${extendLength.seconds.toFixed(2)} s · ${extendLength.frames} frames${s.extendFrames !== null ? ` · +${s.extendFrames} new` : ''}` : ''}</p>
       {#if jobTime}<p class="ui-help">{jobTime}</p>{/if}
+      {@render chainSwitch()}
     {:else if key === 'seed'}
       <InspectorNumber ariaLabel="Seed" value={s.seed} {...SPEC.seed} nullable placeholder="Random each run" stepper={false} size="lg" onchange={(v) => draft.update('seed', v)} />
       <div class="pop-list">
@@ -516,6 +529,11 @@
   .pop-terms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; line-height: 1.45; color: var(--color-text-muted); }
   .pop-facts { font-family: var(--font-mono); font-size: var(--text-meta); color: var(--color-text-muted); }
   .pop-item:disabled { opacity: 0.5; }
+  .pop-dim { opacity: 0.5; }
+  /* The live region is always there; empty, it takes no gap of its own. */
+  .pop-live:empty { margin-top: -12px; }
+  .pop-plan { margin-left: auto; font-family: var(--font-mono); font-size: var(--text-ui); color: var(--color-text-muted); }
+  .pop-plan.accent { color: var(--color-primary-main); }
   .pop-fold { color: var(--color-text-muted); }
   .pop-body :global(.pop-path) { height: 40px; font-family: var(--font-mono); font-size: 13px; }
 </style>

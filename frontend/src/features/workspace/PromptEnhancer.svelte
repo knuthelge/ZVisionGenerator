@@ -68,6 +68,8 @@
     references?: number;
     /** An audio track is in effect: it is the clip's sound, so the rewrite has no Sound options. */
     track?: boolean;
+    /** Part 1's frames while the job is made in parts (Auto chain): the rewrite is written for the first part. */
+    partFrames?: number | null;
     /** The image model takes JSON captions, so the popover offers Write as: Text or JSON. */
     jsonCapable?: boolean;
   }
@@ -81,6 +83,7 @@
     endImage = false,
     references = 0,
     track = false,
+    partFrames = null,
     maxWords,
     enhancing = $bindable(false),
     streamingText = $bindable(''),
@@ -212,7 +215,7 @@
           mode: requestMode,
           settings: settingsPayload(requested, mode, audio),
           max_words: maxWords,
-          context: enhanceContext(draft.state, audioSupported, sourceHasAudio, endImage, references, track),
+          context: enhanceContext(draft.state, audioSupported, sourceHasAudio, endImage, references, track, partFrames),
           ...(runTier === 'smart' ? { enhance_model: 'smart' as const } : {}),
           ...(runCaption ? { format: 'json' as const } : {}),
         },

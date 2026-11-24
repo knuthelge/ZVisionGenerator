@@ -281,6 +281,8 @@ def _job_context(args: argparse.Namespace, *, mode: str, family: VideoFamily | N
 
     A video job that extends a clip (``args.extend_source``) describes the generation window: the source's displayed
     size and frame rate, the carried plus new frames, and the new frames and the source's prompt for the extend modes.
+    A chain (``args.video_parts``) is described by its first part: an Extend chain by part 1's frames, a New chain by
+    ``args.num_frames``, which is part 1's length.
     ``prompt_is_original`` depends on each prompt and is set per iteration (see ``_iteration_context``). The family
     sets how many frames an extension carries.
     """
@@ -290,7 +292,10 @@ def _job_context(args: argparse.Namespace, *, mode: str, family: VideoFamily | N
     source = getattr(args, "extend_source", None) if mode == "video" else None
     references = len(getattr(args, "reference_paths", None) or ())
     if source is not None:
-        return extend_enhance_context(source, args.extend_frames, no_audio=no_audio, family=family, track=track, references=references)
+        # A chain's rewrite is planned for part 1, the length every later part has to match in style.
+        chain = getattr(args, "video_parts", None)
+        frames = chain[0].frames if chain else args.extend_frames
+        return extend_enhance_context(source, frames, no_audio=no_audio, family=family, track=track, references=references)
     return enhance_context(
         mode=mode,
         width=getattr(args, "width", None),

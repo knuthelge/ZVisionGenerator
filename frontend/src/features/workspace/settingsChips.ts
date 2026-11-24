@@ -71,6 +71,8 @@ export interface ChipFacts {
   presetSlug: string | null;
   /** The form differs from the applied preset. */
   presetChanged: boolean;
+  /** Auto chain: the parts the job is made in while it chains; null when it runs as one clip (or the switch is off). */
+  chainParts?: number | null;
   /** The chip whose popover is open; Transparent stays while its popover is, so switching it off there does not pull the chip away. */
   openKey?: ChipKey | null;
 }
@@ -89,9 +91,9 @@ export function settingsChips(f: ChipFacts): SettingChip[] {
     f.videoKind ? { key: 'kind', label: '', value: VIDEO_KIND_INFO[f.videoKind].label, changed: false, icon: VIDEO_KIND_INFO[f.videoKind].icon } : null,
     caps.isImageMode ? { key: 'kind', label: '', value: kindOfTab.label, changed: false, icon: kindOfTab.icon } : null,
     caps.showPreset ? { key: 'preset', label: 'Preset', value: f.presetName ?? 'none', changed: f.presetChanged, on: f.presetName !== null, applied: f.presetSlug ?? '' } : null,
-    caps.showFrameCount && f.seconds !== null ? { key: 'seconds', label: 'Length', value: `${fmt(f.seconds)} s`, changed: f.changed('seconds') } : null,
+    caps.showFrameCount && f.seconds !== null ? { key: 'seconds', label: 'Length', value: `${fmt(f.seconds)} s${f.chainParts ? ` · ${f.chainParts} parts` : ''}`, changed: f.changed('seconds'), on: Boolean(f.chainParts) } : null,
     // The Kind chip already says Extend, so the length chip reads Length in both kinds.
-    caps.showExtendLength ? { key: 'extendSeconds', label: 'Length', value: f.extendSeconds === null ? '—' : `+${fmt(f.extendSeconds)} s`, changed: f.changed('extendSeconds') } : null,
+    caps.showExtendLength ? { key: 'extendSeconds', label: 'Length', value: f.extendSeconds === null ? '—' : `+${fmt(f.extendSeconds)} s${f.chainParts ? ` · ${f.chainParts} parts` : ''}`, changed: f.changed('extendSeconds'), on: Boolean(f.chainParts) } : null,
     caps.showSteps ? { key: 'steps', label: 'Steps', value: fmt(s.steps), changed: f.changed('steps') } : null,
     caps.showGuidance ? { key: 'guidance', label: 'Guidance', value: fmt(s.guidance), changed: f.changed('guidance') } : null,
     caps.showSeed ? { key: 'seed', label: 'Seed', value: s.seed === null ? 'random' : String(s.seed), changed: f.changed('seed'), on: s.seed !== null } : null,

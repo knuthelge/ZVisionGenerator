@@ -40,6 +40,17 @@ describe('MemoryTag', () => {
     expect(tag.querySelector('.ui-badge')?.textContent?.trim()).toBe(word);
   });
 
+  it('reads Word · N parts while the job is made in parts, and the bare word otherwise', () => {
+    const tag = render(imageMemory('8'), { suffix: '5 parts' });
+
+    expect(tag.querySelector('.ui-badge')?.textContent?.trim()).toBe('Fits · 5 parts');
+    expect(tag.querySelector('[data-status]')?.getAttribute('data-status')).toBe('fits');
+  });
+
+  it('leaves the word alone with no suffix', () => {
+    expect(render(imageMemory('8'), { suffix: null }).querySelector('.ui-badge')?.textContent?.trim()).toBe('Fits');
+  });
+
   it('is a tab stop whose popover opens on focus and is described to a screen reader in words', () => {
     const tag = render(imageMemory('4'));
     const bubble = tag.querySelector('[role="tooltip"]') as HTMLElement;

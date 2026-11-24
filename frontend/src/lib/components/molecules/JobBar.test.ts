@@ -168,4 +168,27 @@ describe('JobBar', () => {
       expect(button(target, 'Job details')).not.toBeNull();
     });
   });
+
+  describe('a video made in parts', () => {
+    it('joins the part to the step on its line, and the ring speaks for the whole job', () => {
+      const { target } = mountComponent(JobBar, { job: makeJob({ workflow: 'txt2vid', currentStep: 6, totalSteps: 8, videoPart: { part: 2, parts: 5, finished: 1 } }), ondetails: vi.fn() });
+
+      expect(bar(target).querySelector('[data-testid="job-bar-sub"]')?.textContent).toContain('Part 2 of 5 · Step 6 of 8');
+      expect(target.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('Part 2 of 5, step 6 of 8, 35 percent of the job');
+    });
+
+    it('puts the part before the ETA, so a truncated line cuts the estimate and keeps the part', () => {
+      const { target } = mountComponent(JobBar, { job: makeJob({ workflow: 'txt2vid', runs: 2, batchIndex: 0, currentStep: 6, totalSteps: 8, remaining: 600, videoPart: { part: 1, parts: 2, finished: 0 } }), ondetails: vi.fn() });
+      const sub = bar(target).querySelector('[data-testid="job-bar-sub"]');
+
+      expect(sub?.textContent).toBe('Part 1 of 2 · About 10 min left · Step 6 of 8');
+      expect(sub?.querySelector('b')?.textContent).toBe('About 10 min left');
+    });
+
+    it('names the part it stopped in on the last job', () => {
+      const { target } = mountComponent(JobBar, { job: makeJob({ workflow: 'txt2vid', status: 'cancelled', videoPart: { part: 3, parts: 5, finished: 2 } }), ondetails: vi.fn() });
+
+      expect(bar(target).querySelector('[data-testid="job-bar-headline"]')?.textContent).toBe('Stopped in part 3 of 5');
+    });
+  });
 });

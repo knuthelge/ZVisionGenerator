@@ -43,6 +43,11 @@ export function jobPreviewUrl(jobId: string, version: number): string {
   return `/jobs/${jobId}/preview?v=${version}`;
 }
 
+/** URL of the newest finished part of a video made in parts; the version busts the browser cache when a newer part lands. */
+export function jobPartUrl(jobId: string, version: number): string {
+  return `/jobs/${jobId}/part?v=${version}`;
+}
+
 /** URL of the small render of a video that waits for review; `iteration` and `attempt` make each review load fresh. */
 export function jobReviewUrl(jobId: string, iteration: number, attempt: number): string {
   return `/jobs/${jobId}/review?v=${iteration}-${attempt}`;

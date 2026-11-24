@@ -7,8 +7,8 @@ import { sourceInfo } from '$lib/state/extend.fixtures';
 import { presetDraftKeys } from '$lib/state/presets';
 import { keysOf } from '$lib/state/resetScope';
 import type { DraftState, WorkspaceContext } from '$lib/types';
-import { workspaceCapabilities } from './capabilities';
-import { changedRowCount, chipChanged, chipKeys, rowChanged, SETTING_ROWS } from './settingRows';
+import { workspaceCapabilities, type WorkspaceCapabilities } from './capabilities';
+import { changedRowCount, chipChanged, chipKeys, rowChanged, rowDefaults, SETTING_ROWS } from './settingRows';
 import { openKind } from '../../test-utils/draftKind';
 
 const base = makeContext();
@@ -66,7 +66,7 @@ describe('the Extend length (C3)', () => {
     expect(rowChanged('extendLength', state, defaults)).toBe(true);
     expect(chipChanged('extendSeconds', caps, state, defaults)).toBe(true);
     expect(changedRowCount(caps, state, defaults)).toBe(1);
-    expect(chipKeys('extendSeconds', caps, state)).toEqual(['extendFrames']);
+    expect(chipKeys('extendSeconds', caps, state)).toEqual(['extendFrames', 'autoChain']);
   });
 
   it('is unchanged at the default length', () => {
@@ -244,5 +244,47 @@ describe('the Delivery row', () => {
     expect(chipKeys('delivery', recordedCaps, recorded.state)).toEqual([]);
     expect(chipChanged('delivery', recordedCaps, recorded.state, recorded.defaults)).toBe(false);
     expect(changedRowCount(recordedCaps, recorded.state, recorded.defaults)).toBe(1); // the voice alone
+  });
+});
+
+describe('the Auto chain setting', () => {
+  function onKind(kind: 'new' | 'extend'): { state: DraftState; defaults: DraftState } {
+    draft.hydrateFromContext(ctx, null);
+    draft.setTab('video');
+    openKind('video', kind, ctx);
+    draft.onTabChange(ctx);
+    if (kind === 'extend') draft.applyExtendSource(sourceInfo(), ctx);
+    return { state: draft.state, defaults: defaultsFor(ctx, draft.state, draft.extendSource) };
+  }
+
+  it.each([['new', 'chain', 'seconds'], ['extend', 'extendChain', 'extendSeconds']] as const)('is one row of %s, on the Length chip, and counts once it is on', (kind, id, chip) => {
+    const { state, defaults } = onKind(kind);
+    const caps = workspaceCapabilities(ctx, state);
+    expect(caps.showAutoChain).toBe(true);
+    expect(rowChanged(id, state, defaults)).toBe(false);
+    expect(changedRowCount(caps, state, defaults)).toBe(0);
+
+    draft.update('autoChain', true);
+
+    expect(rowChanged(id, draft.state, defaults)).toBe(true);
+    expect(chipChanged(chip, caps, draft.state, defaults)).toBe(true);
+    expect(changedRowCount(caps, draft.state, defaults)).toBe(1);
+    expect(chipKeys(chip, caps, draft.state)).toContain('autoChain');
+  });
+
+  it('is put back by the row\'s reset to off, the model default', () => {
+    const { defaults } = onKind('new');
+    draft.update('autoChain', true);
+
+    expect(rowDefaults('chain', defaults)).toEqual({ autoChain: false });
+  });
+
+  it('counts once where both kinds could show it, never twice', () => {
+    const { state, defaults } = onKind('new');
+    draft.update('autoChain', true);
+    const caps = workspaceCapabilities(ctx, draft.state);
+
+    expect(SETTING_ROWS.filter((row) => row.id === 'chain' || row.id === 'extendChain').filter((row) => (row.visible as (c: WorkspaceCapabilities, s: DraftState) => boolean)(caps, state)).map((row) => row.id)).toEqual(['chain']);
+    expect(changedRowCount(caps, draft.state, defaults)).toBe(1);
   });
 });

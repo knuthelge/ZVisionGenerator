@@ -64,6 +64,7 @@ def public_job_snapshot(
     result_path: str | None,
     outputs: list[dict[str, Any]] | None = None,
     preview_version: int = 0,
+    part_version: int = 0,
     started_at: float | None = None,
     queue_position: int | None = None,
     review: dict[str, Any] | None = None,
@@ -92,6 +93,8 @@ def public_job_snapshot(
         "memory": dict(memory) if memory is not None else None,
         "outputs": outputs or [],
         "preview_version": preview_version,
+        # Counts the finished parts of a video made in parts while its newest part is the live preview; 0 otherwise.
+        "part_version": part_version,
         "prompt": context.get("prompt", ""),
         "model": context.get("model", ""),
         "model_label": context.get("model_label") or context.get("model", ""),

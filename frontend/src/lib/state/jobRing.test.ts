@@ -313,3 +313,99 @@ describe('the ring of an HDR copy', () => {
     expect(view.valuetext).toContain('50 percent of the job');
   });
 });
+
+describe('ringView: a video made in parts', () => {
+  /** Part 2 of 5, step 5 of 8, with the first part finished. */
+  const chained = (overrides: Partial<ActiveJobState> = {}) => job({ workflow: 'txt2vid', currentStep: 5, videoPart: { part: 2, parts: 5, finished: 1 }, ...overrides });
+
+  it('draws one arc per part: finished parts full, the running part by its step, the rest empty', () => {
+    const view = ringView(chained());
+
+    expect(view.arcs.map((arc) => arc.fill)).toEqual([1, 0.625, 0, 0, 0]);
+    expect(view.head).toBe(1);
+  });
+
+  it('reads the whole job as its percent, in the stamp and in the spoken text', () => {
+    const view = ringView(chained());
+
+    expect(view.percent).toBe(Math.floor(((1 + 0.625) / 5) * 100));
+    expect(view.stamp).toBe(view.percent);
+    expect(view.valuetext).toBe(`Part 2 of 5, step 5 of 8, ${view.percent} percent of the job`);
+  });
+
+  it('never runs back to empty when the next part starts: the finished part stays full', () => {
+    const view = ringView(chained({ currentStep: 0, videoPart: { part: 3, parts: 5, finished: 2 } }));
+
+    expect(view.arcs.map((arc) => arc.fill)).toEqual([1, 1, 0, 0, 0]);
+  });
+
+  it('shows the step ghost on the running part\'s arc, a part\'s share wide', () => {
+    const ghost = ringView(chained(), 1500).ghost!;
+
+    expect(ghost.arc).toBe(1);
+    expect(ghost.from).toBe(0.625);
+    expect(ghost.share).toBeCloseTo(1 / 8, 6);
+  });
+
+  it('makes a step a part\'s share of the arc in a batch, where one arc holds the whole chain', () => {
+    const ghost = ringView(chained({ runs: 2, batchIndex: 0, videoPart: { part: 2, parts: 5, finished: 1 } }), 1500).ghost!;
+
+    expect(ghost.arc).toBe(0);
+    expect(ghost.from).toBeCloseTo((1 + 0.625) / 5, 6);
+    expect(ghost.share).toBeCloseTo(1 / 8 / 5, 6);
+  });
+
+  it('leaves the running arc empty while paused between parts', () => {
+    const view = ringView(chained({ status: 'paused', paused: true, currentStep: 8, videoPart: { part: 2, parts: 5, finished: 2 } }));
+
+    expect(view.arcs.map((arc) => arc.fill)).toEqual([1, 1, 0, 0, 0]);
+    expect(view.mark).toBe('paused');
+  });
+
+  it('is full when the video is done', () => {
+    const view = ringView(chained({ status: 'completed', itemFinished: true, outputs: saved(1), videoPart: { part: 5, parts: 5, finished: 5 } }));
+
+    expect(view.arcs.every((arc) => arc.fill === 1 && arc.ink === 'done')).toBe(true);
+    expect(view.percent).toBe(100);
+  });
+
+  it('freezes a stop in a part at the step it reached, with the finished parts kept', () => {
+    const view = ringView(chained({ status: 'cancelled', currentStep: 3, videoPart: { part: 3, parts: 5, finished: 2 } }));
+
+    expect(view.arcs.map((arc) => [arc.fill, arc.ink])).toEqual([[1, 'done'], [1, 'done'], [0.375, 'stopped'], [0, 'done'], [0, 'done']]);
+  });
+
+  it('marks the part that failed, and keeps the finished ones', () => {
+    const view = ringView(chained({ status: 'failed', currentStep: 4, videoPart: { part: 3, parts: 5, finished: 2 } }));
+
+    expect(view.arcs.map((arc) => arc.ink)).toEqual(['done', 'done', 'failed', 'done', 'done']);
+    expect(view.arcs[2].fill).toBe(0.5);
+  });
+
+  it('draws one arc per video for a batch, each filled over its whole chain', () => {
+    const view = ringView(chained({ runs: 2, batchIndex: 0, videoPart: { part: 3, parts: 5, finished: 2 } }));
+
+    expect(view.arcs).toHaveLength(2);
+    expect(view.arcs[0].fill).toBeCloseTo((2 + 0.625) / 5, 6);
+    expect(view.arcs[1].fill).toBe(0);
+    expect(view.valuetext).toMatch(/^Video 1 of 2, part 3 of 5, step 5 of 8, \d+ percent of the job$/);
+  });
+
+  it('fills a finished video\'s arc and the second video\'s by its own chain', () => {
+    const view = ringView(chained({ runs: 2, batchIndex: 1, itemFinished: false, outputs: saved(1), videoPart: { part: 1, parts: 5, finished: 0 }, currentStep: 4 }));
+
+    expect(view.arcs[0].fill).toBe(1);
+    expect(view.arcs[1].fill).toBeCloseTo(0.5 / 5, 6);
+  });
+
+  it('keeps a stopped batch video\'s chain progress on its arc', () => {
+    const view = ringView(chained({ runs: 2, batchIndex: 0, status: 'cancelled', currentStep: 4, videoPart: { part: 3, parts: 5, finished: 2 } }));
+
+    expect(view.arcs[0].fill).toBeCloseTo((2 + 0.5) / 5, 6);
+    expect(view.arcs[0].ink).toBe('stopped');
+  });
+
+  it('is the job\'s ordinary one-arc ring for a video made in one go', () => {
+    expect(ringView(job({ workflow: 'txt2vid', currentStep: 4 })).arcs).toHaveLength(1);
+  });
+});

@@ -137,8 +137,9 @@ def make_step_progress_callback(
     set_name: str,
     prompt_index: int,
     total_prompts: int,
+    **extra: Any,
 ) -> ProgressCallback | None:
-    """Bind generation context to low-level denoising step events."""
+    """Bind generation context to low-level denoising step events; *extra* keys (such as a chain's ``part`` and ``n_parts``) are added to each."""
     if progress_callback is None:
         return None
 
@@ -154,6 +155,7 @@ def make_step_progress_callback(
             set_name=set_name,
             prompt_index=prompt_index,
             total_prompts=total_prompts,
+            **extra,
             **payload,
         )
 

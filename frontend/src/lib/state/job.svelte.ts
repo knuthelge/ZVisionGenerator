@@ -116,6 +116,19 @@ function audioProgressOf(event: AudioProgressEvent): NonNullable<ActiveJobState[
   };
 }
 
+/**
+ * The part a video made in parts is in, from an event that carries `part` and `n_parts` (`workflow_started`, step events and `part_finished`); `finished` is how
+ * many parts are done. A job made in one go sends neither field and keeps no `videoPart`. The first part's `workflow_started` begins a new chain (the next
+ * video of a batch), so it counts none finished. A step or start event counts the parts before its own as done; `part_finished` counts its own too, and never
+ * moves the part shown back.
+ */
+function chainProgress(job: ActiveJobState, { part = 0, n_parts: parts = 0 }: { part?: number; n_parts?: number }, kind: 'step' | 'start' | 'finished' = 'step'): Pick<ActiveJobState, 'videoPart'> | Record<string, never> {
+  if (parts < 2 || part < 1 || part > parts) return {};
+  const before = job.videoPart && job.videoPart.parts === parts ? job.videoPart.finished : 0;
+  const finished = kind === 'start' && part === 1 ? 0 : Math.min(Math.max(before, kind === 'finished' ? part : part - 1), parts);
+  return { videoPart: { part: kind === 'finished' ? Math.max(part, job.videoPart?.part ?? 0) : part, parts, finished } };
+}
+
 function statusMessageForEvent(type: string | undefined, event: Record<string, unknown> | null | undefined): string {
   if (type === 'model_loading') {
     const model = eventFieldString(event, 'model');
@@ -303,6 +316,7 @@ function makeJobStateFromSnapshot(snapshot: JobSnapshot): ActiveJobState {
     ...promptProgress(lastEvent),
     outputs: dedupeOutputs(snapshot.outputs ?? []),
     previewUrl: previewUrlFor(snapshot.job_id ?? snapshot.id, snapshot.preview_version),
+    ...(snapshot.part_version ? { partVersion: snapshot.part_version } : {}),
     memory: memoryReading(snapshot.memory),
     ...initialPhase(snapshot.status, snapshot.created_at, lastEvent),
     ...(download ? { download } : {}),
@@ -372,6 +386,7 @@ function applyStatusEvent(type: string, event: SSEEvent): void {
     // A new stage keeps the last preview until it sends its own.
     ...(type === 'prompt_started' && !isReplayedBeforeSnapshot(data) ? { previewUrl: null } : {}),
     ...(type === 'job_started' ? { status: 'running' as const } : {}),
+    ...(type === 'workflow_started' ? chainProgress(_job, { part: eventFieldNumber(data, 'part'), n_parts: eventFieldNumber(data, 'n_parts') }, 'start') : {}),
   };
 }
 
@@ -415,6 +430,7 @@ function attachJobEvents(jobId: string, afterEventId = 0): void {
         ..._job,
         status: _job.status === 'paused' ? 'paused' : 'running',
         ...promptProgress(event as unknown as Record<string, unknown>),
+        ...chainProgress(_job, ev),
         currentStep: ev.current_step,
         totalSteps: ev.total_steps,
         elapsed: ev.elapsed_secs,
@@ -443,17 +459,32 @@ function attachJobEvents(jobId: string, afterEventId = 0): void {
     onGenerationFinished(event) {
       if (!_job) return;
       track('generation_finished', event);
-      const asset = event.status === 'success' && isGalleryAsset(event.asset) ? event.asset : null;
+      const asset = isGalleryAsset(event.asset) ? event.asset : null;
       const outputs = asset
         ? dedupeOutputs([..._job.outputs, asset])
         : _job.outputs;
+      // A finished video is whole: its parts are over. One that was stopped, skipped or failed keeps where its chain stood, which the card tells.
+      const { videoPart: _chain, ...whole } = _job;
       _job = {
-        ..._job,
+        ...(event.status === 'success' ? whole : _job),
         outputs,
         batchIndex: typeof event.run_index === 'number' ? event.run_index : _job.batchIndex,
         // A finished image drops its preview. One that was stopped or skipped keeps its last frame, which a stopped job's stage still shows; the next prompt clears it.
         previewUrl: isReplayedBeforeSnapshot(event as unknown as Record<string, unknown>) || event.status !== 'success' ? _job.previewUrl : null,
         review: isReplayedBeforeSnapshot(event as unknown as Record<string, unknown>) ? _job.review : null,
+        // The finished (or stopped) video is an output now: the newest part is no longer the preview.
+        partVersion: isReplayedBeforeSnapshot(event as unknown as Record<string, unknown>) ? _job.partVersion : undefined,
+      };
+    },
+    onPartFinished(event) {
+      _recoveryAttempts = 0;
+      if (!_job) return;
+      track('part_finished', event);
+      // The newest part is the preview of the stage; a part the snapshot already holds is not counted again.
+      _job = {
+        ..._job,
+        ...chainProgress(_job, event, 'finished'),
+        partVersion: isReplayedBeforeSnapshot(event as unknown as Record<string, unknown>) ? _job.partVersion : event.part_version,
       };
     },
     onBatchCompleted(event) {
@@ -529,7 +560,7 @@ function attachJobEvents(jobId: string, afterEventId = 0): void {
 function finishCompleted(outputs: unknown): void {
   if (!_job) return;
   const terminalOutputs = validTerminalOutputs(outputs);
-  _job = { ..._job, status: 'completed', paused: false, review: null, outputs: dedupeOutputs(terminalOutputs ?? _job.outputs), message: 'Job completed.' };
+  _job = { ..._job, status: 'completed', paused: false, review: null, partVersion: undefined, outputs: dedupeOutputs(terminalOutputs ?? _job.outputs), message: 'Job completed.' };
   clearActiveJobId(_job.job_id);
   notifyLifecycle('onComplete', _job.outputs);
   void refreshJobs();
@@ -537,7 +568,7 @@ function finishCompleted(outputs: unknown): void {
 
 function finishFailed(message: string): void {
   if (!_job) return;
-  _job = { ..._job, status: 'failed', paused: false, review: null, message };
+  _job = { ..._job, status: 'failed', paused: false, review: null, partVersion: undefined, message };
   clearActiveJobId(_job.job_id);
   notifyLifecycle('onFailed');
   void refreshJobs();
@@ -545,7 +576,7 @@ function finishFailed(message: string): void {
 
 function finishCancelled(downloadStop?: ActiveJobState['downloadStop']): void {
   if (!_job) return;
-  _job = { ..._job, status: 'cancelled', paused: false, review: null, message: 'Job stopped.', ...(downloadStop ? { downloadStop } : {}) };
+  _job = { ..._job, status: 'cancelled', paused: false, review: null, partVersion: undefined, message: 'Job stopped.', ...(downloadStop ? { downloadStop } : {}) };
   clearActiveJobId(_job.job_id);
   notifyLifecycle('onCancelled');
   void refreshJobs();

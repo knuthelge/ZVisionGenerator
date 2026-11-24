@@ -195,6 +195,7 @@ export function settingsPayload(settings: EnhanceSettings, mode: WorkflowMode, a
  * @param endImage Whether the clip also ends on a last-frame image (chosen, or uploaded and pending).
  * @param references How many reference rows the draft has, uploads included (an uploaded row has an empty path in the draft).
  * @param track Whether an audio track is in effect; the context then says so, and the clip has no generated sound.
+ * @param partFrames While the job is made in parts (Auto chain), part 1's frames: the rewrite is written for the first part, as the job's own Enhance is (a clip's length, an extension's new frames).
  */
 export function enhanceContext(
   state: DraftState,
@@ -203,6 +204,7 @@ export function enhanceContext(
   endImage = false,
   references = 0,
   track = false,
+  partFrames: number | null = null,
 ): EnhanceContext {
   if (state.workflow === 'extend') {
     return {
@@ -216,7 +218,7 @@ export function enhanceContext(
       reference_image: false,
       references,
       source_video: state.extendSourcePath,
-      extend_frames: state.extendFrames,
+      extend_frames: partFrames ?? state.extendFrames,
       model: state.model || null,
     };
   }
@@ -226,7 +228,7 @@ export function enhanceContext(
     ratio: state.ratio || null,
     width: custom ? state.width : null,
     height: custom ? state.height : null,
-    frames: video ? state.frameCount : null,
+    frames: video ? (partFrames ?? state.frameCount) : null,
     fps: video ? state.fps : null,
     audio: hasAudio(state, audioSupported, null, track),
     ...(track ? { audio_track: true } : {}),

@@ -45,7 +45,15 @@ class _FakeLatent(str):
         return self
 
 
-class _FakeVae:
+class _Movable:
+    """A module stand-in that records the devices it is moved to."""
+
+    def to(self, device, *_args, **_kwargs):
+        self.moves = [*getattr(self, "moves", []), device]
+        return self
+
+
+class _FakeVae(_Movable):
     def __init__(self):
         self.tiling_enabled = False
         self.decoded_frames: list[str] = []  # what the fake streaming decode returns for this pipeline
@@ -122,8 +130,11 @@ class _FakeTorch:
 
 class _BaseFakePipeline:
     loaded_instances: list["_BaseFakePipeline"] = []
+    transformer_spatial_patch_size = 1
+    transformer_temporal_patch_size = 1
 
-    def __init__(self):
+    def __init__(self, **components):
+        self.transformer: object | None = None
         self.model_path: str | None = None
         self.load_kwargs: dict[str, object] = {}
         self.cpu_offload_enabled = False
@@ -136,6 +147,16 @@ class _BaseFakePipeline:
         self.calls: list[dict[str, object]] = []
         self.text_encoder = None
         self.encoded: list[dict[str, object]] = []
+        for name, module in components.items():  # a sibling built over another pipeline's modules, as ``Pipeline(**other.components)``
+            if module is not None:
+                setattr(self, name, module)
+        self.transformer = components.get("transformer")
+
+    @property
+    def components(self) -> dict[str, object]:
+        """The modules a sibling pipeline is built over, like diffusers' ``DiffusionPipeline.components``."""
+        names = ("vae", "scheduler", "audio_vae", "vocoder", "connectors", "text_encoder", "transformer")
+        return {name: getattr(self, name, None) for name in names}
 
     @classmethod
     def from_pretrained(cls, model_path: str, **kwargs):
@@ -252,7 +273,7 @@ class _FakeWaveform:
         return self
 
 
-class _FakeAudioVae:
+class _FakeAudioVae(_Movable):
     dtype = "bfloat16"
 
     def __init__(self):
@@ -263,7 +284,7 @@ class _FakeAudioVae:
         return (f"mel:{latents}",)
 
 
-class _FakeVocoder:
+class _FakeVocoder(_Movable):
     """Turns a mel spectrogram into a batch of waveforms, like LTX2VocoderWithBWE."""
 
     def __init__(self, sample_rate: int | None):
@@ -336,11 +357,15 @@ class _FakeConditionPipeline(_BaseFakePipeline):
     audio_hop_length = 160
     audio_vae_temporal_compression_ratio = 4
 
-    def __init__(self):
+    def __init__(self, **components):
         super().__init__()
         self.audio_vae = _FakeAudioVae()
         self.audio_vae.config = SimpleNamespace(sample_rate=16000)
         self.vocoder = _WindowVocoder(round(self.window / 24 * 48000))
+        for name, module in components.items():
+            if module is not None:
+                setattr(self, name, module)
+        self.transformer = components.get("transformer")
         self.transformer_at_call: list[object] = []
         self.keyframe_pixels: list[int] = []
 

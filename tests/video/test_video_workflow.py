@@ -162,6 +162,13 @@ class TestBuildExtendWorkflow:
         workflow = build_video_workflow(self._args(tmp_path, audio_track=AudioTrack("song.mp3", 0.0)), enhance=True)
         assert _stage_names(workflow) == ["resolve_prompt", "enhance_prompt", "generate_filename", "extend_video", "extend_audio_track", "join_clips", "log_video"]
 
+    def test_extend_builds_the_extending_stages_for_a_new_job(self):
+        """The Extend parts of a New chain run on a workflow built from the New job's own args."""
+        new_args = Namespace(image_path="/tmp/a.png", no_audio=True)
+        assert _stage_names(build_video_workflow(new_args, enhance=True, extend=True)) == ["resolve_prompt", "enhance_prompt", "generate_filename", "extend_video", "join_clips", "log_video"]
+        with_track = Namespace(image_path=None, audio_track=AudioTrack("song.mp3", 0.0))
+        assert "extend_audio_track" in _stage_names(build_video_workflow(with_track, extend=True))
+
     def test_a_source_of_none_is_not_an_extension(self):
         workflow = build_video_workflow(Namespace(image_path=None, extend_source=None, extend_frames=None))
         assert text_to_video_stage in workflow.stages

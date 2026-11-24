@@ -47,6 +47,21 @@ describe('connectJobSSE', () => {
     subscription.close();
   });
 
+  it('routes part_finished to onPartFinished only, and keeps the job open', () => {
+    const onPartFinished = vi.fn();
+    const onStatus = vi.fn();
+    const onClose = vi.fn();
+    const subscription = connectJobSSE('test-job', { onPartFinished, onStatus, onClose });
+    const event = { type: 'part_finished', job_id: 'test-job', part: 2, n_parts: 5, part_version: 2 };
+
+    latestEventSource().emit('part_finished', event);
+
+    expect(onPartFinished).toHaveBeenCalledExactlyOnceWith(event);
+    expect(onStatus).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    subscription.close();
+  });
+
   it('routes memory_usage to onMemory and never to the status or step handlers', () => {
     const onMemory = vi.fn();
     const onStep = vi.fn();

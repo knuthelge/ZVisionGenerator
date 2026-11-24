@@ -62,7 +62,7 @@
   <div class="row">
     <div class="text">
       <p class="headline" data-testid="job-bar-headline">{shortHeadline(headline(job))}</p>
-      <p class="sub" data-testid="job-bar-sub">{#if sub.eta}<b>{sub.eta}</b>{' · '}{/if}{sub.text}</p>
+      <p class="sub" data-testid="job-bar-sub">{#if sub.lead}{sub.lead}{sub.eta || sub.text ? ' · ' : ''}{/if}{#if sub.eta}<b>{sub.eta}</b>{sub.text ? ' · ' : ''}{/if}{sub.text}</p>
     </div>
     {#if active}
       {#if paused}

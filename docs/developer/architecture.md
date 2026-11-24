@@ -59,6 +59,7 @@ The desktop launcher, in `launcher/`, sits outside the Python package: it is a s
 |---|---|---|---|
 | Image generation | `image_cli.py` | `image_runner.py`, `workflows/image_stages.py` | `tests/image/` |
 | Video generation | `video_cli.py` | `video_runner.py`, `workflows/video_stages.py` | `tests/video/` |
+| Video made in parts (Auto chain, `--auto-chain`) | `video_cli.py`, `web/server.py` (`_parse_video_job`, `/jobs/{id}/part`), `frontend/src/lib/state/videoParts.ts` | `utils/video_parts.py`, `utils/video_memory_job.py`, `utils/auto_chain.py`, `video_runner.py`, `web/memory_api.py` | `tests/video/test_video_parts.py`, `tests/video/test_auto_chain.py`, `tests/video/test_video_runner.py` |
 | Music, speech and sound | `audio_cli.py` | `audio_runner.py`, `backends/audio/` | `tests/audio/`, `tests/backends/test_audio_*.py` |
 | Prompt files, `{a\|b}` choices, snippets | `utils/prompts.py` | `utils/prompt_document.py`, `utils/prompt_compose.py` | `tests/prompts/` |
 | Prompt enhancer | `enhance_cli.py`, `preflight.py` | `utils/prompt_enhance*.py`, `backends/*/prompt_enhancer.py` | `tests/prompts/` |

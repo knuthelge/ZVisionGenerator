@@ -8,6 +8,8 @@
   import { autogrow } from '$lib/actions/autogrow';
   import { hasOpenModal, isCommandKey } from '$lib/keyboard';
   import { layout } from '$lib/state/layoutMode.svelte';
+  import { memoryCheck } from '$lib/state/memoryCheck.svelte';
+  import { chainPlanFor } from '$lib/state/videoParts';
   import { Icon } from '$lib/components/atoms';
   import { HelpLine, PromptFileField, PromptTools, Segmented, TextBoxHeader } from '$lib/components/molecules';
   import { clearRewritesPatch, editEnhancedPatch, rewriteStepper, scratchRewritePatch, stepRewritePatch } from '$lib/state/rewriteHistory';
@@ -50,6 +52,8 @@
 
   const s = $derived(draft.state);
   const caps = $derived(workspaceCapabilities(context, s));
+  // The on-demand Enhance writes for part 1 while Auto chain makes the job in parts (the job's own Enhance does the same).
+  const partFrames = $derived(chainPlanFor(memoryCheck.answer, s, caps).partFrames);
   // Edit has no prompt file: its prompt is typed.
   const promptFileMode = $derived(caps.promptFileMode);
   const jsonMode = $derived(caps.showPromptInline && caps.supportsJsonPrompt && s.jsonPromptEnabled);
@@ -410,6 +414,7 @@
         endImage={images.sent.end !== null}
         references={images.references?.rows.length ?? 0}
         track={caps.audioTrackInEffect}
+        {partFrames}
         jsonCapable={caps.supportsJsonPrompt}
         maxWords={caps.enhanceMaxWords}
         onstart={() => { activeTab = 'enhanced'; clearMessages(); }}

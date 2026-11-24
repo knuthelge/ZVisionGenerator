@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import os
+import shutil
+import tempfile
 import time
 import warnings
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
 
 from zvisiongenerator.core.job_plan import JobPlan
 from zvisiongenerator.core.progress_events import ProgressCallback
@@ -19,16 +24,20 @@ from zvisiongenerator.core.progress_events import make_step_progress_callback as
 from zvisiongenerator.core.progress_events import exception_message as _exception_message
 from zvisiongenerator.core.progress_events import run_workflow_with_progress as _run_workflow_with_progress
 from zvisiongenerator.core.types import StageOutcome
-from zvisiongenerator.core.video_types import ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
+from zvisiongenerator.core.video_types import AudioTrack, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.core.workflow import GenerationWorkflow
 from zvisiongenerator.job_controls import announce_repeat, pause_until_resumed, seed_range
 from zvisiongenerator.review import REVIEW_PROMPT, await_review_decision, review_enabled
 from zvisiongenerator.utils.enhance_record import planned_enhance_record
+from zvisiongenerator.utils.filename import generate_filename, unique_output_path
 from zvisiongenerator.utils.interactive import SkipSignal
+from zvisiongenerator.utils.prompt_compose import strip_quoted_lines
+from zvisiongenerator.utils.provenance import build_video_config_payload, chain_config_payload
+from zvisiongenerator.utils.video_cut import sweep_stale_folders
+from zvisiongenerator.utils.video_extend import load_extend_source
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from zvisiongenerator.utils.video_parts import ExtendPart, is_new_chain, part_seed
+from zvisiongenerator.workflows import build_video_workflow
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +148,14 @@ def run_video_batch(
     decision. Approve continues with the upscale. Discard and Next skip the video (``generation_finished`` with status
     ``skipped``, not a failure) without the upscale. Quit cancels the batch.
 
+    A job whose ``args.video_parts`` holds more than one part makes each video in that many parts: part 1 as the job's
+    kind (a New clip or an Extend of the source), every later part an Extend of the file the earlier parts made. The
+    parts each write a new file (the earlier parts joined with the new one) in a hidden folder private to the video; at the
+    end the newest finished part is copied out as the one video. Quit and Next stop the running part; Pause waits between
+    parts; Repeat remakes the whole video after its last part. A part that fails ends the video with ``Part k of N failed: ...``
+    and keeps the parts made so far as the video. The events of a part carry ``part`` and ``n_parts``, and ``part_finished``
+    (with the private ``part_path``) follows each part.
+
     Args:
         backend: Video backend instance (satisfies VideoBackend Protocol).
         model: Loaded model handle from backend.load_model().
@@ -162,6 +179,12 @@ def run_video_batch(
         RuntimeError: When *plan*'s iteration order differs from the batch loop.
     """
     extend = _extend_spec(args)
+    parts = tuple(getattr(args, "video_parts", None) or ())
+    chained = bool(parts)
+    # The Extend parts after part 1: an Extend job's own workflow, or for a New chain the Extend workflow built from the same arguments.
+    extend_workflow = build_video_workflow(args, enhance=plan.has_rewrites, extend=True) if is_new_chain(args) else workflow
+    if chained and extend is not None:
+        extend = replace(extend, frames=parts[0].frames)
     total_prompts = sum(len(p) for p in prompts_data.values())
     total_iterations = args.runs * total_prompts
     plan.require_runnable(total_iterations)
@@ -250,7 +273,9 @@ def run_video_batch(
                         eta_secs=eta,
                     )
 
-                    if extend is not None:
+                    if chained:
+                        print(f"  {args.width}x{args.height}, {_chain_frames(parts, extend)} frames in {len(parts)} parts, seed={seed}")
+                    elif extend is not None:
                         print(f"  {args.width}x{args.height}, +{extend.frames} frames from {extend.original_path.name}, seed={seed}")
                     else:
                         print(f"  {args.width}x{args.height}, {args.num_frames} frames, seed={seed}")
@@ -259,6 +284,16 @@ def run_video_batch(
                     if getattr(args, "no_audio", False):
                         print("  Audio: off")
 
+                    step_context = {
+                        "mode": "video",
+                        "run_index": run_idx,
+                        "total_runs": args.runs,
+                        "ran_iterations": ran_iterations,
+                        "total_iterations": total_iterations,
+                        "set_name": set_name,
+                        "prompt_index": prompt_idx,
+                        "total_prompts": len(prompts),
+                    }
                     request = VideoGenerationRequest(
                         backend=backend,
                         model=model,
@@ -275,17 +310,7 @@ def run_video_batch(
                         seed=seed,
                         steps=args.steps,
                         step_callback=_interruptible_step_callback(
-                            _make_step_progress_callback(
-                                progress_callback,
-                                mode="video",
-                                run_index=run_idx,
-                                total_runs=args.runs,
-                                ran_iterations=ran_iterations,
-                                total_iterations=total_iterations,
-                                set_name=set_name,
-                                prompt_index=prompt_idx,
-                                total_prompts=len(prompts),
-                            ),
+                            _make_step_progress_callback(progress_callback, **step_context, **({"part": 1, "n_parts": len(parts)} if chained else {})),
                             skip,
                         ),
                         image_path=getattr(args, "image_path", None),
@@ -344,21 +369,49 @@ def run_video_batch(
                     }
                     next_stopped = False
                     started = time.monotonic()
+                    final_request = request
                     try:
-                        outcome = _run_workflow_with_progress(
-                            workflow,
-                            request,
-                            artifacts,
-                            progress_callback=progress_callback,
-                            event_context=event_context,
-                        )
+                        if chained:
+                            outcome, final_request = _run_parts(
+                                parts,
+                                request,
+                                artifacts,
+                                workflow=workflow,
+                                extend_workflow=extend_workflow,
+                                progress_callback=progress_callback,
+                                skip=skip,
+                                event_context=event_context,
+                                step_context=step_context,
+                                seeds=(seed_min, seed_max),
+                                completed_iterations=completed_iterations,
+                                total_iterations=total_iterations,
+                            )
+                        else:
+                            outcome = _run_workflow_with_progress(
+                                workflow,
+                                request,
+                                artifacts,
+                                progress_callback=progress_callback,
+                                event_context=event_context,
+                            )
                     except _VideoCancelled:
                         print("\n⏹ Video cancelled.")
+                        _print_partial_video(artifacts)
+                        if artifacts.video_path is not None:
+                            _emit_generation_finished(
+                                progress_callback,
+                                event_context=event_context,
+                                status="skipped",
+                                generation_time=artifacts.generation_time,
+                                output_path=str(artifacts.video_path),
+                            )
                         _emit_cancelled(progress_callback, completed_iterations, total_iterations)
                         return None
                     except (_VideoDiscarded, _VideoSkipped) as stop:
                         next_stopped = isinstance(stop, _VideoSkipped)
                         print("  Video skipped." if next_stopped else "  Small render discarded; skipping the upscale.")
+                        if next_stopped:
+                            _print_partial_video(artifacts)
                         outcome = StageOutcome.skipped
                         skipped_generations += 1
                         # A discarded small render took real time, so it counts toward the ETA (without the wait for the
@@ -374,8 +427,9 @@ def run_video_batch(
                     if outcome is StageOutcome.success:
                         successful_generations += 1
                         gen_times.append(artifacts.generation_time)
+                        print(f"  Video saved: {artifacts.video_path}  ({artifacts.generation_time:.1f}s)")
                         if request.audio_track is not None:
-                            print(f"  Audio track: {os.path.basename(request.audio_track.path)} {_track_range(request)}")
+                            print(f"  Audio track: {os.path.basename(request.audio_track.path)} {_track_range(request, final_request)}")
                         _emit_generation_finished(
                             progress_callback,
                             event_context=event_context,
@@ -392,9 +446,11 @@ def run_video_batch(
                             event_context=event_context,
                             status="skipped",
                             generation_time=artifacts.generation_time,
+                            output_path=str(artifacts.video_path) if artifacts.video_path is not None else None,
                         )
                     elif outcome is StageOutcome.failed:
                         print("  Video generation failed.")
+                        _print_partial_video(artifacts)
                         failed_generations += 1
                         last_failure = artifacts.failure_message or "Video generation failed."
                         _emit_generation_finished(
@@ -438,16 +494,246 @@ def run_video_batch(
     return (last_failure or "Video generation failed.") if batch_failed else None
 
 
+_CONTROL_EXCEPTIONS = (_VideoCancelled, _VideoSkipped, _VideoDiscarded)
+
+# Hidden (the gallery skips ``.ziv-tmp-`` names) folder in the save folder that holds the parts of one video while it is made; the process id follows the prefix.
+_CHAIN_FOLDER_PREFIX = ".ziv-tmp-chain-"
+
+
+def _print_partial_video(artifacts: VideoWorkingArtifacts) -> None:
+    """Print where the video is when a video that stopped or failed was still saved (a chain keeps its newest finished part)."""
+    if artifacts.video_path is not None:
+        print(f"  Video saved: {artifacts.video_path}")
+
+
+def _chain_frames(parts: tuple[ExtendPart, ...], extend: ExtendSpec | None) -> str:
+    """Return the frames a chain adds, as the job states them: ``+480`` for an Extend chain, ``481`` for a New one."""
+    total = sum(part.frames for part in parts)
+    return f"+{total}" if extend is not None else str(total)
+
+
+def _run_parts(
+    parts: tuple[ExtendPart, ...],
+    request: VideoGenerationRequest,
+    artifacts: VideoWorkingArtifacts,
+    *,
+    workflow: GenerationWorkflow,
+    extend_workflow: GenerationWorkflow,
+    progress_callback: ProgressCallback | None,
+    skip: SkipSignal,
+    event_context: dict[str, Any],
+    step_context: dict[str, Any],
+    seeds: tuple[int, int],
+    completed_iterations: int,
+    total_iterations: int,
+) -> tuple[StageOutcome, VideoGenerationRequest]:
+    """Make one video in parts: part 1 on *workflow*, every later part an Extend of the file the earlier ones made.
+
+    Every part writes ``part-k`` in a hidden folder made inside the save folder; part 1 is *request* as it stands, each later
+    part joins the newest part with its new frames, embeds the chain's record once and is the next part's source. The folder
+    is private to the video. When the chain ends (it finishes, fails, is stopped or is interrupted) and part 1 finished, the
+    newest finished part is copied to a new visible file, which is the video; the folder is then removed. A failure of part 1
+    saves nothing. The source an Extend chain started from is never touched.
+
+    Pause waits before a part, Quit and Next stop the video there (``_VideoCancelled`` / ``_VideoSkipped``) and Repeat stays
+    queued for the batch. The control exceptions of a part pass through. A failed stage ends the video as ``failed`` with
+    ``Part k of N failed: reason``; any other error is raised as a ``RuntimeError`` with that message for the batch loop's
+    handler, which fails the video the same way.
+
+    Raises:
+        RuntimeError: ``Part k of N failed: reason`` when a part raises an error that is not a control exception, or the
+            newest part could not be saved as the video.
+
+    Args:
+        parts: The parts of the video, at least two.
+        request: Part 1's request.
+        artifacts: Part 1's artifacts; on return they hold the saved video as ``video_path`` and its name (``None`` when part 1
+            failed), the summed generation time and, for a failure, the message.
+        workflow: Runs part 1.
+        extend_workflow: Runs the Extend parts after part 1.
+        progress_callback: Receives the events of every part and ``part_finished``.
+        skip: The job's control signal.
+        event_context: The iteration's event context; each part adds ``part`` and ``n_parts``.
+        step_context: The iteration's step-event context (the keys of ``make_step_progress_callback``).
+        seeds: The ``(seed_min, seed_max)`` the part seeds wrap in.
+        completed_iterations: Finished iterations, for the pause events.
+        total_iterations: Iterations in the batch.
+
+    Returns:
+        The outcome and the last request that ran (the end of the audio track range).
+    """
+    count = len(parts)
+    extends = request.extend is not None
+    save_dir = Path(request.output_dir)
+    suffix = f".{request.output_format}"
+    # A process makes one video at a time, so an earlier chain folder of this process is a leftover (a part still locked when it was removed); so is a killed process's.
+    sweep_stale_folders(save_dir, _CHAIN_FOLDER_PREFIX, own=True)
+    folder = Path(tempfile.mkdtemp(dir=save_dir, prefix=f"{_CHAIN_FOLDER_PREFIX}{os.getpid()}-"))
+    newest: Path | None = None
+    try:
+        first_request = replace(request, output_dir=str(folder), filename=f"part-1{suffix}")
+        print(_part_line(1, count, parts[0], request.seed, extends=extends))
+        with _part_errors(1, count):
+            outcome = _run_workflow_with_progress(workflow, first_request, artifacts, progress_callback=progress_callback, event_context={**event_context, "part": 1, "n_parts": count})
+        if outcome is not StageOutcome.success:
+            _label_failure(artifacts, 1, count, outcome)
+            return outcome, request
+        newest = Path(artifacts.video_path)
+        first = build_video_config_payload(first_request, artifacts)
+        spent = artifacts.generation_time
+        done = parts[0].frames
+        last = request
+        _emit_part_finished(progress_callback, event_context, 1, count, newest)
+        for index, part in enumerate(parts[1:], start=2):
+            _between_parts(skip, progress_callback=progress_callback, part=index, count=count, completed_iterations=completed_iterations, total_iterations=total_iterations)
+            part_artifacts = VideoWorkingArtifacts()
+            with _part_errors(index, count):
+                source = replace(load_extend_source(newest), prompt=None)
+                step_callback = _interruptible_step_callback(_make_step_progress_callback(progress_callback, **step_context, part=index, n_parts=count), skip)
+                last = _part_request(request, part, source=source, folder=folder, name=f"part-{index}{suffix}", done=done, seed=part_seed(request.seed, index, *seeds), step_callback=step_callback)
+                record = _chain_record(
+                    first,
+                    frame_count=source.frame_count + part.frames,
+                    audio_track_end=last.audio_track_end,
+                    earlier_time=spent,
+                    parts=index,
+                    extend_frames=done + part.frames if extends else None,
+                )
+                last = replace(last, record=record)
+                print(_part_line(index, count, part, last.seed, extends=True))
+                outcome = _run_workflow_with_progress(extend_workflow, last, part_artifacts, progress_callback=progress_callback, event_context={**event_context, "part": index, "n_parts": count})
+            if outcome is not StageOutcome.success:
+                artifacts.failure_message = part_artifacts.failure_message
+                artifacts.generation_time = spent
+                _label_failure(artifacts, index, count, outcome)
+                return outcome, last
+            newest = folder / last.filename
+            spent += part_artifacts.generation_time
+            done += part.frames
+            _emit_part_finished(progress_callback, event_context, index, count, newest)
+        artifacts.generation_time = spent
+        return StageOutcome.success, last
+    finally:
+        try:
+            if newest is None:
+                artifacts.video_path = artifacts.filename = None
+            else:
+                video = unique_output_path(save_dir, generate_filename(request.filename_base), suffix)
+                try:
+                    shutil.copyfile(newest, video)
+                except OSError as exc:
+                    raise RuntimeError(f"the video could not be saved as {video.name} ({exc})") from exc
+                artifacts.video_path, artifacts.filename = video, video.name
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _part_line(index: int, count: int, part: ExtendPart, seed: int, *, extends: bool) -> str:
+    """Return the line printed when part *index* of *count* starts."""
+    return f"  Part {index} of {count}: {'+' if extends else ''}{part.frames} frames, seed={seed}"
+
+
+@contextlib.contextmanager
+def _part_errors(index: int, count: int) -> Iterator[None]:
+    """Name part *index* of *count* in an error raised while it is made; the control exceptions pass through unchanged.
+
+    The batch loop handles the renamed error as it handles any failed video: it logs it, warns and fails the video.
+    """
+    try:
+        yield
+    except _CONTROL_EXCEPTIONS:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"Part {index} of {count} failed: {exc}") from exc
+
+
+def _label_failure(artifacts: VideoWorkingArtifacts, index: int, count: int, outcome: StageOutcome) -> None:
+    """Name the part in the message of a failed *outcome*; a skipped one has none."""
+    if outcome is StageOutcome.failed:
+        artifacts.failure_message = f"Part {index} of {count} failed: {artifacts.failure_message or 'no video was made'}"
+
+
+def _between_parts(skip: SkipSignal, *, progress_callback: ProgressCallback | None, part: int, count: int, completed_iterations: int, total_iterations: int) -> None:
+    """Act on a control queued before part *part* starts.
+
+    Pause waits for a resume, Quit raises ``_VideoCancelled`` and Next ``_VideoSkipped``. Repeat is left queued for the
+    batch, which acts on it after the last part.
+    """
+    if skip.pending() not in {"pause", "quit", "skip"}:
+        return
+    action = skip.consume()
+    if action == "pause":
+        print(f"  Resumes with part {part} of {count}")
+        action = pause_until_resumed(skip, progress_callback=progress_callback, mode="video", completed_iterations=completed_iterations, total_iterations=total_iterations)
+    if action == "quit":
+        raise _VideoCancelled
+    if action == "skip":
+        raise _VideoSkipped
+    if action == "repeat":
+        skip.queue_action("repeat")
+
+
+def _part_request(request: VideoGenerationRequest, part: ExtendPart, *, source: Any, folder: Path, name: str, done: int, seed: int, step_callback: ProgressCallback) -> VideoGenerationRequest:
+    """Return the request of an Extend part after part 1: it continues *source* and writes *name* in *folder*.
+
+    The job's prompt, scene, references and LoRAs stay; the start and last images and the spoken (quoted) lines belong to
+    part 1, and the audio track starts where the *done* frames so far end. Nothing is enhanced again.
+    """
+    track = request.audio_track
+    enhanced = request.enhanced_prompt
+    return replace(
+        request,
+        seed=seed,
+        num_frames=part.window,
+        extend=ExtendSpec(source, part.frames),
+        image_path=None,
+        end_image_path=None,
+        audio_track=AudioTrack(track.path, round(track.start + done / source.fps, 6)) if track is not None else None,
+        resolved_prompt=strip_quoted_lines(request.resolved_prompt) if request.resolved_prompt is not None else None,
+        enhanced_prompt=strip_quoted_lines(enhanced) if enhanced else None,
+        on_prompt_enhanced=None,
+        output_dir=str(folder),
+        filename=name,
+        step_callback=step_callback,
+    )
+
+
+def _chain_record(
+    first: dict[str, Any], *, frame_count: int, audio_track_end: float | None, earlier_time: float, parts: int, extend_frames: int | None
+) -> Callable[[VideoWorkingArtifacts], dict[str, Any]]:
+    """Return the builder of the payload a chain's file carries after part *parts* (part 1's payload brought up to date)."""
+
+    def _record(artifacts: VideoWorkingArtifacts) -> dict[str, Any]:
+        return chain_config_payload(
+            first,
+            frame_count=frame_count,
+            audio_track_end=audio_track_end,
+            generation_time=earlier_time + artifacts.generation_time,
+            parts=parts,
+            extend_frames=extend_frames,
+        )
+
+    return _record
+
+
+def _emit_part_finished(progress_callback: ProgressCallback | None, event_context: dict[str, Any], part: int, count: int, path: Path) -> None:
+    """Report that part *part* of *count* is finished and saved as the private file *path*."""
+    _emit_progress(progress_callback, "part_finished", **event_context, part=part, n_parts=count, part_path=str(path))
+
+
 def _clock(seconds: float) -> str:
     """Return *seconds* as ``m:ss.s``."""
     minutes, tenths = divmod(round(seconds * 10), 600)
     return f"{minutes}:{tenths / 10:04.1f}"
 
 
-def _track_range(request: VideoGenerationRequest) -> str:
-    """Return the stretch of the track a finished clip used, such as ``1:30.0-1:34.0``; only the start when the end is unknown."""
+def _track_range(request: VideoGenerationRequest, last: VideoGenerationRequest) -> str:
+    """Return the stretch of the track a finished clip used, such as ``1:30.0-1:34.0``; only the start when the end is unknown.
+
+    A video made in parts ends where its *last* part's sound ends.
+    """
     assert request.audio_track is not None
-    end = request.audio_track_end
+    end = last.audio_track_end
     start = _clock(request.audio_track.start)
     return start if end is None else f"{start}\u2013{_clock(end)}"
 

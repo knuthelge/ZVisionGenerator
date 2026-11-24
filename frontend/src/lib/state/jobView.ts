@@ -395,6 +395,8 @@ export function headline(job: ActiveJobState): string {
       return job.download?.role === 'matte' ? 'Stopped while downloading background removal' : 'Stopped while downloading the model';
     }
     if (!generating) return `Stopped ${ENDED_PHASE_WORDS[phase]}`;
+    const chain = job.videoPart ?? null;
+    if (chain && total === 1) return chain.finished >= chain.part ? `Stopped after part ${chain.finished} of ${chain.parts}` : `Stopped in part ${chain.part} of ${chain.parts}`;
     return total > 1 ? `Stopped after ${done} of ${total} ${noun}s` : 'Stopped';
   }
   if (tone === 'unknown') return 'Lost track of this job';
@@ -667,7 +669,8 @@ export function outcome(job: ActiveJobState): { text: string; error: boolean; sa
   if (job.status === 'cancelled' && !job.message.startsWith('Removed')) text = DOWNLOAD_STOP_TEXT[job.downloadStop ?? ''] ?? 'You stopped the job.';
   if (job.status === 'unknown') text = 'The server restarted and no longer has this job.';
   if (isVoiceDesignJob(job)) return { text, error: job.status === 'failed', saved: done === 0 ? 'No voices made' : `${done} of ${total} voices made` };
-  const savedText = saved === 0 ? 'Nothing saved' : total > 1 ? `${saved} of ${total} saved to the Gallery` : 'Saved to the Gallery';
+  const chain = job.videoPart && job.status !== 'completed' && job.videoPart.finished > 0 ? job.videoPart : null;
+  const savedText = saved === 0 ? 'Nothing saved' : total > 1 ? `${saved} of ${total} saved to the Gallery` : chain ? `Saved to the Gallery · ${chain.finished} of ${chain.parts} parts` : 'Saved to the Gallery';
   return { text, error: job.status === 'failed', saved: total > 1 && notRun > 0 ? `${savedText} · ${notRun} not run` : savedText };
 }
 

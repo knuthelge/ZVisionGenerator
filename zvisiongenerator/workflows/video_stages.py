@@ -118,9 +118,12 @@ def enhance_prompt_stage(request: VideoGenerationRequest, artifacts: VideoWorkin
 
 
 def generate_filename_stage(request: VideoGenerationRequest, artifacts: VideoWorkingArtifacts) -> StageOutcome:
-    """Populate artifacts.filename as ``{set_name}_{timestamp}.{format}``, with a counter when that name is taken."""
+    """Populate artifacts.filename as ``{set_name}_{timestamp}.{format}``, with a counter when that name is taken; ``request.filename`` is kept as set."""
     from zvisiongenerator.utils.filename import generate_filename, unique_output_path
 
+    if request.filename is not None:
+        artifacts.filename = request.filename
+        return StageOutcome.success
     base = generate_filename(request.filename_base)
     artifacts.filename = unique_output_path(request.output_dir, base, f".{request.output_format}").name
     return StageOutcome.success
@@ -313,17 +316,17 @@ def extend_audio_track_stage(request: VideoGenerationRequest, artifacts: VideoWo
 
 
 def log_video_stage(request: VideoGenerationRequest, artifacts: VideoWorkingArtifacts) -> StageOutcome:
-    """Embed config metadata in the video file and print generation info to console."""
-    path = artifacts.video_path or "unknown"
+    """Embed config metadata in the video file.
+
+    The payload is ``request.record(artifacts)`` when the request has one, else the one built from the request.
+    """
     if artifacts.video_path is not None:
-        payload = build_video_config_payload(request, artifacts)
+        payload = request.record(artifacts) if request.record is not None else build_video_config_payload(request, artifacts)
         try:
             embed_mp4_config(artifacts.video_path, payload)
         except subprocess.CalledProcessError as e:
             err_msg = e.stderr.decode("utf-8", "replace").strip() if e.stderr else str(e)
             warnings.warn(f"ffmpeg metadata embed failed: {err_msg}", stacklevel=2)
-    t = artifacts.generation_time
-    print(f"  Video saved: {path}  ({t:.1f}s)")
     return StageOutcome.success
 
 

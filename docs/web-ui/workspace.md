@@ -92,7 +92,7 @@ Recents are kept in the app database on the server, not in the browser, so they 
 | Group | Has | How to use it |
 |---|---|---|
 | **Size** | **Ratio**, **Resolution**, or a custom **W × H** | [Pick a size](../guides/images.md#pick-a-size) |
-| **Sampling** | **Steps**, **Guidance**, **Scheduler**, **Seed**, **Batch size**; in Video, **Duration (s)**, and in the Extend kind **Extend by (s)** and **Total** | [Set steps, guidance and seed](../guides/images.md#set-steps-guidance-and-seed) |
+| **Sampling** | **Steps**, **Guidance**, **Scheduler**, **Seed**, **Batch size**; in Video, **Duration (s)** and, in the Extend kind, **Extend by (s)** and **Total**, each followed by [**Auto chain**](#auto-chain) | [Set steps, guidance and seed](../guides/images.md#set-steps-guidance-and-seed) |
 | **Images** | The start image, [references](#references), or a video's first and last frame. See [Images](#images) | [Start from an image](../guides/images.md#start-from-an-image) |
 | **Image to edit** | In the Edit kind of Image, the picture to change and its paint. See [Edit an image](#edit-an-image) | [Edit a picture](../guides/images.md#edit) |
 | **Source video** | In the Extend kind of Video, the clip to continue. See [Source video](#source-video) | [Extend a clip](../guides/video.md#extend-a-clip) |
@@ -105,6 +105,13 @@ Groups and rows only show when the model and tab use them.
 
 - **Change a number** by typing it, or by dragging its label sideways.
 - **Batch size** is the number of runs. Every tab and kind keeps its own.
+
+### Auto chain { #auto-chain }
+
+In **Video**, in the **New** and **Extend** kinds, models that can extend have an **Auto chain** switch in **Sampling**, under **Duration (s)** in **New** and under **Total** in **Extend**. On a phone it is in the **Length** sheet. It makes a job that is too large for memory in parts that each continue the last; what it does and when is in [Make a long video in parts](../guides/video.md#auto-chain).
+
+- **Like Low memory,** it belongs to the job: each kind keeps its own, a dot marks it changed, **Reset** turns it off, a [preset](#presets) saves it, and **Load settings** and **Reuse settings** restore it.
+- **The memory tag** judges one part while the job is made in parts; see [A video made in parts](../concepts/memory.md#the-tag-in-parts).
 
 ### Seed
 
@@ -215,7 +222,7 @@ The **live preview** shows the current image taking shape after every step, so y
 
 Keys are in [Keyboard shortcuts](shortcuts.md#workspace); the same controls work in a terminal, see [Pause, skip or stop a run](../guides/batches.md#keys-during-a-run). On a phone, see [Workspace on a phone](devices.md#workspace-on-a-phone).
 
-- **Video:** **Skip** and **Cancel** act on the video being made. Nothing is saved for it unless it was on its final step, in which case it is saved first. On a Mac, MiniMax H3 text to video can't stop in the middle of a clip, so **Skip** and **Cancel** take effect when the clip finishes, and the clip is kept.
+- **Video:** **Skip** and **Cancel** act on the video being made. Nothing is saved for it unless it was on its final step, in which case it is saved first. A video made in parts keeps the parts that finished, with **Skip** as with **Cancel**; see [While it makes parts](../guides/video.md#while-it-makes-parts). On a Mac, MiniMax H3 text to video can't stop in the middle of a clip, so **Skip** and **Cancel** take effect when the clip finishes, and the clip is kept.
 - **While prompts are rewritten:** a job with **Enhance each image when generating** rewrites every prompt before the model loads. **Skip** skips the current rewrite, and that image uses your own prompt. **Cancel** stops the job before the model loads.
 - **Review before upscaling:** with [review](../concepts/upscaling.md#review-before-upscaling) on, the job waits for you to **Approve** or **Discard** the small render. A **Review** badge on the **Workspace** button shows it from the other pages.
 - **Cancelling a download:** **Cancel** stops a download at once. Finished files are kept and the file in progress starts over next time. A job that only waits for a download started from the [Models](models.md) page is cancelled, and the download keeps going.

@@ -11,7 +11,7 @@ A message that names a file, a setting or a model, or that says "use X instead",
 - [Stuck or slow](#stuck-or-slow): the first job seems stuck, Generate is greyed out, a job failed.
 - [Memory and slowdowns](#memory-and-slowdowns): the computer is slow, crawls, freezes or beachballs, out of memory, the terminal closes while a model loads, a model is refused for lack of memory.
 - [Images](#images): the size is refused, a grey frame, a flat cut-out, a negative prompt is ignored.
-- [Video](#video): a clip can't be extended, upscaled or made HDR, a first frame is needed, ffmpeg failed on a clip.
+- [Video](#video): a clip can't be extended, upscaled or made HDR, a first frame is needed, a part of a long video failed, ffmpeg failed on a clip.
 - [Audio](#audio): a bracketed word is refused, the model made no sound, the peak was scaled.
 - [Prompts and prompt files](#prompts-and-prompt-files): the prompt file isn't found, can't be read or names an undefined snippet, a set is skipped.
 - [Prompt enhancer](#prompt-enhancer): the rewrite failed or the original prompt was used, Smart changed to Fast, the enhancer is slow or won't load.
@@ -279,7 +279,7 @@ Windows and Linux. The job is refused before the model loads: the weights and yo
 Memory for this clip (5 s · 768×448 · Low memory off): Needs more GPU memory than this card has (about 15 of 12 GB). Continuing. Low memory on: Fits (5 GB)
 ```
 
-To fit the job, take a choice that **Fits** (`--quantize`, `--low-memory`), use a smaller `--size`, fewer `--reference` images or fewer `--frames`, or [switch to the smaller model](../concepts/memory.md#switch-to-the-smaller-model).
+To fit the job, take a choice that **Fits** (`--quantize`, `--low-memory`), use a smaller `--size`, fewer `--reference` images or fewer `--frames`, or [switch to the smaller model](../concepts/memory.md#switch-to-the-smaller-model). A **Too large** video that can be made in parts adds `Try --auto-chain to make it in parts.`; see [Make a long video in parts](../cli/video.md#parts).
 
 ### "Only … GB of GPU memory is free" { #gpu-memory-is-free }
 
@@ -352,6 +352,10 @@ Resize or crop the clip to the multiple the message names, or extend it with an 
 ### "--model is required: …"
 
 `ziv-video --extend` normally uses the model the source video was made with. Here the video records no model that is available on this computer, and no default video model is set. Pass `-m` with a video model, such as `-m ltx-4`, or set `default_models.video` under `ui` in `config.yaml` (the Config page's **Default video model**). See [Extending a video](../guides/video.md#extend-a-clip).
+
+### "Part … of … failed: …" { #a-part-failed }
+
+A video made in parts, with **Auto chain** or `--auto-chain`, stopped in the part the message names, and the reason follows the colon. A failure after part 1 saves the newest finished part as the video (shorter than asked); a failure in part 1 saves nothing. Fix the reason, which is often memory (see [Memory and slowdowns](#memory-and-slowdowns)), and make the video again, or [extend](../guides/video.md#extend-a-clip) the file you have to carry on. See [Make a long video in parts](../guides/video.md#auto-chain).
 
 ### "… can't be upscaled: …"
 

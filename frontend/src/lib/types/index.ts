@@ -257,7 +257,7 @@ export interface ExtendSourceInfo {
   /** The reference images the source was made with, in prompt order; empty when it had none. */
   reference_images: string[];
   problems: ExtendProblem[];
-  /** The new frames, snapped to a multiple of 8 (a 2 s default when none was requested); null when the frame rate is unknown. */
+  /** The new frames, snapped to a multiple of the model's extend step (8 on LTX, 17 on H3; a 2 s default when none was requested); null when the frame rate is unknown. */
   extend_frames: number | null;
   window_frames: number | null;
   /** The project folder the source sits in; null when it sits at the top of the output folder or outside it. */
@@ -375,6 +375,22 @@ export interface MemoryRow {
   sentence: string;
   /** What was judged at this level, small and muted (`1152×1728 · q4 · 3 references`); empty when there is nothing to name. */
   details: string;
+  /** Clip and extension, a row that is Too large: the same job made in the fewest parts that fit at this level (Auto chain), or null when it can't be split. */
+  chain?: MemoryChain | null;
+}
+
+/** A Too large row made in parts: the count, and the verdict of one part (the largest part window), in the row's own words. */
+export interface MemoryChain {
+  parts: number;
+  /** Part 1's frames (New: the longest first clip that fits; Extend: part 1's new frames). */
+  part_frames: number;
+  status: MemoryFitStatus;
+  word: string;
+  sentence: string;
+  gpu_gb: number;
+  ram_gb: number | null;
+  /** What one part is (`about 4 s · 768×448 · Low memory off`). */
+  details: string;
 }
 
 /**
@@ -400,6 +416,8 @@ export interface JobMemory {
   download_size_label: string | null;
   /** MiniMax H3 only: the estimated generation time, in seconds. */
   expected_seconds: number | null;
+  /** Clip and extension, a row that is Too large but has no `chain`: why it can't be made in parts. */
+  parts_reason?: 'upscale' | 'end_image' | 'low_memory' | 'too_large' | null;
   /** Present when the job was judged on something other than what was asked (a LoRA that is not available). */
   notes?: string[];
 }
@@ -1334,6 +1352,8 @@ export interface DraftState {
   fps: number;
   audio: boolean;
   lowMemory: boolean;
+  /** Auto chain: a job that is Too large for memory in one go is made in parts, each continuing the last. A setting like Low memory, kept per kind. */
+  autoChain: boolean;
   upscaleEnabled: boolean;
   upscaleFactor: number;
   quantize: number | null;
@@ -1619,6 +1639,8 @@ export interface JobSnapshot extends JobContext {
   outputs?: GalleryAsset[];
   /** Version of the job's current live preview; 0 when none is available. */
   preview_version?: number;
+  /** Version of the newest finished part of a video made in parts; 0 when there is none. */
+  part_version?: number;
   started_at?: number | null;
   /** The render waiting for approve or discard before its upscale; null otherwise. */
   review?: JobReview | null;
@@ -1633,6 +1655,8 @@ export interface JobList {
 }
 
 export interface ActiveJobState extends JobContext {
+  /** A video made in parts (Auto chain): the part running (from `workflow_started` and step events), the count, and how many parts are finished (`part_finished`). */
+  videoPart?: { part: number; parts: number; finished: number };
   status: JobStatus;
   currentStep: number;
   totalSteps: number;
@@ -1649,6 +1673,8 @@ export interface ActiveJobState extends JobContext {
   outputs: GalleryAsset[];
   /** URL of the latest live preview of the current generation; null when none is available. */
   previewUrl: string | null;
+  /** The version of the newest finished part of a video made in parts, which the stage plays in place of a live preview; unset when there is none. */
+  partVersion?: number;
   /** The render under review (shown as `previewUrl`); the job waits for approve or discard while this is set. */
   review?: JobReview | null;
   /** The newest live memory reading; null before the first sample or when the job is not measured. */
@@ -1734,6 +1760,9 @@ export type EnhanceStatus = 'off' | 'enhanced' | 'failed' | 'skipped';
 export interface StepEvent {
   type: 'step_progress';
   job_id: string;
+  /** A video made in parts: the part this step belongs to and the count; absent for any other job. */
+  part?: number;
+  n_parts?: number;
   current_step: number;
   total_steps: number;
   elapsed_secs: number;
@@ -1745,6 +1774,14 @@ export interface StepEvent {
   ran_iterations?: number;
   total_iterations?: number;
   preview_version?: number;
+}
+
+/** A video made in parts finished one part: the newest part, which `/jobs/{id}/part?v={part_version}` serves until the video is saved. */
+export interface PartFinishedEvent {
+  type: 'part_finished';
+  part: number;
+  n_parts: number;
+  part_version: number;
 }
 
 export interface AudioProgressEvent {
@@ -1877,6 +1914,7 @@ export type SSEEvent =
   | AudioProgressEvent
   | ModelDownloadingEvent
   | GenerationFinishedEvent
+  | PartFinishedEvent
   | BatchCompletedEvent
   | JobCompletedEvent
   | JobFailedEvent

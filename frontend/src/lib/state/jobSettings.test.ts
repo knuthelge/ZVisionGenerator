@@ -181,6 +181,16 @@ describe('jobSettingsPrefill', () => {
     expect(patch).not.toHaveProperty('upscaleEnabled');
   });
 
+  it('restores Auto chain from the job form, on or off, in both kinds', () => {
+    const on = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'waves', auto_chain: ['false', 'true'] });
+    const off = jobSettingsPrefill({ mode: 'video', workflow: 'extend', model: 'ltx-8', source_video: '/out/a.mp4', auto_chain: 'false' });
+    const none = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'waves' });
+
+    expect(on.patch.autoChain).toBe(true);
+    expect(off.patch.autoChain).toBe(false);
+    expect(none.patch.autoChain).toBe(false);
+  });
+
   it('restores a video scene and prompt into the boxes', () => {
     const { patch } = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', scene: 'A castle.', prompt: 'a knight' });
 

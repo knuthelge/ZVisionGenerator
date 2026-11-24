@@ -134,6 +134,12 @@ On Windows and Linux, `load_model(mode="extend")` loads `LTX2ConditionPipeline`,
 
 On macOS an audio track is held as a frozen audio state, the way the vendored `A2VidDistilledPipeline` does it; without Upscale, and in Extend, the window's sound is encoded before the transformer loads and passed as a frozen initial latent, so both denoising loops condition the model on sigma 0 for a frozen stream. Extend with a track writes no `segment.wav`.
 
+**One handle for a New clip in parts.** A New job made in parts ([Videos in parts](workflows.md#videos-in-parts)) loads with `also_extend=True`, so one handle makes part 1 as a New clip and the later parts as Extends. Callers never branch on the platform; each backend resolves the flag:
+
+- **LTX on Windows and Linux** builds the extend pipeline as a sibling of the t2v or i2v one over the same modules (built in the loader), because a second set of modules would be a second copy in system memory. The transformer is attached to one pipeline at a time, and `_hand_over` moves it to the pipeline about to run.
+- **LTX on macOS** has one pipeline for every mode, so the flag changes nothing.
+- **MiniMax H3** (`_H3Model.also_extend` on both platforms) lets a text-to-video handle take an Extend. Each clip says its own input mode (`_ClipSpec.mode` on CUDA) for the Ref2VA task tag, so a part of a New chain is tagged for what it is whichever mode the handle was loaded for. On macOS the carried tail is 1 frame, against 22 on Windows and Linux.
+
 `tests/contracts/test_diffusers_ltx2_contract.py` and `tests/contracts/test_ltx_mlx_contract.py` pin the names and layouts this relies on. Re-run them on every diffusers or LTX bump.
 
 ## Video colour

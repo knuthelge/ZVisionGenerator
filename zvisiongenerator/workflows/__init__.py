@@ -101,12 +101,14 @@ def build_seedvr2_upscale_workflow(*, transparent: bool = False) -> GenerationWo
     return GenerationWorkflow(name="upscale", stages=stages)
 
 
-def build_video_workflow(args: argparse.Namespace, *, enhance: bool = False) -> GenerationWorkflow:
+def build_video_workflow(args: argparse.Namespace, *, enhance: bool = False, extend: bool = False) -> GenerationWorkflow:
     """Build video generation workflow based on CLI args.
 
     Args:
         args: Parsed video CLI arguments. Must have ``image_path`` attribute; ``extend_source`` selects extending a clip.
         enhance: Add the auto prompt-enhancement stage after prompt resolution.
+        extend: Build the extending workflow for a job that is not itself an extension: the later parts of a New chain, which extend the
+            file part 1 made. ``extend_source`` selects it as well.
 
     Returns:
         GenerationWorkflow with stages for T2V, I2V or extending a clip. Extending ends with the joined clip, which
@@ -134,7 +136,7 @@ def build_video_workflow(args: argparse.Namespace, *, enhance: bool = False) -> 
         stages.append(video_enhance_prompt)
     stages.append(generate_filename_stage)
     track = getattr(args, "audio_track", None) is not None
-    if getattr(args, "extend_source", None) is not None:
+    if extend or getattr(args, "extend_source", None) is not None:
         stages.append(extend_video_stage)
         if track:
             stages.append(extend_audio_track_stage)

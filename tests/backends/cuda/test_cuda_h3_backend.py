@@ -1368,6 +1368,48 @@ class TestReferencesExtend:
         assert segment.audio_path is None
 
 
+class TestAlsoExtend:
+    """``also_extend``: a t2v or i2v handle also extends, and an Extend with references still carries the ``extend`` task tag."""
+
+    @staticmethod
+    def _extend(rig: Rig, tmp_path: Path, model: Any, **kwargs: Any) -> Any:
+        arguments: dict[str, Any] = dict(extend_frames=EXTEND, seed=7, steps=8, segment_dir=tmp_path, audio_output=True)
+        arguments.update(kwargs)
+        return H3VideoBackend().extend_video(model, make_extend_source(width=WIDTH, height=HEIGHT), "she waves", **arguments)
+
+    def test_the_load_key_is_accepted_and_off_by_default(self, rig):
+        assert H3VideoBackend().load_model("m", preset=PRESET, also_extend=True)[0].also_extend is True
+        assert H3VideoBackend().load_model("m", preset=PRESET)[0].also_extend is False
+
+    @pytest.mark.parametrize("mode", ["t2v", "i2v"])
+    def test_a_flagged_handle_extends(self, rig, tmp_path, mode):
+        segment = self._extend(rig, tmp_path, _load(rig, mode=mode, also_extend=True))
+        assert isinstance(segment, ExtendSegment) and rig.row_sets == ["extend"]
+
+    @pytest.mark.parametrize("mode", ["t2v", "i2v"])
+    def test_an_unflagged_handle_still_refuses(self, rig, tmp_path, mode):
+        with pytest.raises(RuntimeError, match="'extend'"):
+            self._extend(rig, tmp_path, _load(rig, mode=mode))
+
+    def test_the_flag_does_not_let_a_handle_make_the_other_new_modes(self, rig, tmp_path):
+        with pytest.raises(RuntimeError, match="'t2v'"):
+            _t2v(_load(rig, mode="i2v", also_extend=True), tmp_path / "out.mp4")
+
+    def test_the_flag_does_not_lift_the_upscale_refusal(self, rig, tmp_path):
+        with pytest.raises(ValueError, match="upscale"):
+            self._extend(rig, tmp_path, _load(rig, mode="t2v", also_extend=True, upscale=True))
+
+    @pytest.mark.parametrize("mode", ["t2v", "i2v"])
+    def test_an_extend_with_references_uses_the_extend_tag_whatever_the_handle_was_loaded_for(self, refs, tmp_path, mode):
+        self._extend(refs, tmp_path, _load_refs(refs, mode=mode, also_extend=True), references=[_picture(tmp_path / "a.png")])
+        assert refs.last("continuation")["prompt"] == ("[video continuation + reference generation] The target video continues <Video 1> as one continuous shot with no cut. she waves")
+
+    def test_a_new_clip_on_a_flagged_handle_keeps_its_own_tag(self, refs, tmp_path):
+        model = _load_refs(refs, mode="t2v", also_extend=True)
+        _t2v(model, tmp_path / "out.mp4", references=[_picture(tmp_path / "a.png")])
+        assert refs.last("presentation")["prompt"] == "[reference generation] waves"
+
+
 class TestReferencesUpscale:
     def _run(self, refs: Rig, tmp_path: Path, frames: int = FRAMES, **kwargs: Any) -> Any:
         model = _load_refs(refs, mode="i2v", upscale=True)

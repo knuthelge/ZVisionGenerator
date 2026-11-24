@@ -1,10 +1,31 @@
-"""Build the video :class:`~zvisiongenerator.utils.memory_verdict.MemoryJob` of a clip or an extension window, for the command line and the Web UI alike."""
+"""Build the video :class:`~zvisiongenerator.utils.memory_verdict.MemoryJob` of a clip or an extension window, for the command line and the Web UI alike.
+
+It also plans a job that is Too large in one go as a chain of parts: ``_fit_check`` turns a job into the "does *n* frames fit?" question that
+:mod:`~zvisiongenerator.utils.video_parts` asks, and :func:`plan_new_chain` and :func:`plan_extend_chain` judge the parts they find.
+"""
 
 from __future__ import annotations
 
-from zvisiongenerator.utils.memory_verdict import MemoryJob
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING
 
-__all__ = ["clip_memory_job"]
+from zvisiongenerator.utils.lora_size import lora_files_bytes
+from zvisiongenerator.utils.memory_grade import FITS
+from zvisiongenerator.utils.memory_verdict import MemoryJob, MemoryVerdict, MemoryWeights, judge
+from zvisiongenerator.utils.model_files import find_local_model_dir
+from zvisiongenerator.utils.video_parts import ExtendPart, fewest_parts, plan_new, split_extension
+from zvisiongenerator.utils.weight_totals import resolve_ltx_weights
+
+if TYPE_CHECKING:
+    import argparse
+
+    from zvisiongenerator.core.video_family import VideoFamily
+    from zvisiongenerator.utils.model_memory import MemoryBudget
+
+__all__ = ["ChainPlan", "args_memory_job", "clip_memory_job", "plan_extend_chain", "plan_new_chain", "video_weights"]
 
 _DEFAULT_FORWARDS = 8
 
@@ -52,3 +73,118 @@ def clip_memory_job(
         forwards=steps or _DEFAULT_FORWARDS,
         lora_bytes=lora_bytes,
     )
+
+
+def args_memory_job(args: argparse.Namespace, family: str) -> MemoryJob:
+    """Return the memory job of the clip a video run's arguments describe: ``num_frames`` is the clip's frames, or an extension's window.
+
+    Args:
+        args: The run's arguments, once its size, frames and steps are settled (``extend_source`` set makes it an extension).
+        family: The video family (``"ltx"`` or ``"h3"``).
+    """
+    mode = "extend" if getattr(args, "extend_source", None) is not None else "i2v" if getattr(args, "image_path", None) else "t2v"
+    return clip_memory_job(
+        family,
+        width=args.width,
+        height=args.height,
+        frames=args.num_frames,
+        low_memory=args.low_memory,
+        mode=mode,
+        references=len(getattr(args, "reference_paths", None) or ()),
+        upscale=bool(args.upscale),
+        review=bool(getattr(args, "review", False)),
+        steps=getattr(args, "steps", None),
+        lora_bytes=lora_files_bytes(getattr(args, "lora_paths", None) or ()),
+    )
+
+
+def video_weights(family: str, name: str, resolved_path: str, *, find_local_dir: Callable[[str], Path | None] = find_local_model_dir) -> MemoryWeights | None:
+    """Return what a video model's files hold, as the memory answer and a job's Auto chain judge it; ``None`` when the family has no estimate or the weights are unknown.
+
+    Args:
+        family: The video family (``"ltx"`` or ``"h3"``).
+        name: The model as picked.
+        resolved_path: What the name resolves to: a model folder or ``owner/repo[@revision]``.
+        find_local_dir: Locates a downloaded model directory.
+    """
+    if family == "ltx":
+        resolved = resolve_ltx_weights(name, resolved_path, platform_key=sys.platform, find_local_dir=find_local_dir)
+        return None if resolved is None else resolved.weights
+    return MemoryWeights() if family == "h3" else None
+
+
+@dataclass(frozen=True)
+class ChainPlan:
+    """A job made in parts and how one part fits.
+
+    Attributes:
+        parts: The parts in order (a New chain's part 1 first); at least two, as only a Too large job is planned.
+        verdict: The verdict of one part: the larger of part 1 (New only) and the largest Extend window. Every part Fits.
+        frames: The frames the model generates for that part, which *verdict* judged.
+    """
+
+    parts: tuple[ExtendPart, ...]
+    verdict: MemoryVerdict
+    frames: int
+
+
+def _fit_check(job: MemoryJob, machine: MemoryBudget, weights: MemoryWeights) -> Callable[[int], bool]:
+    """Return the question "does *job* with this many frames fit?": ``True`` for a verdict of Fits. A frame count the engine cannot judge does not fit.
+
+    Args:
+        job: The job in the mode and at the level it is judged at; its ``frames`` are replaced by the count asked about.
+        machine: The memory this machine offers.
+        weights: What the model's files hold.
+    """
+
+    def fits(frames: int) -> bool:
+        try:
+            return judge(replace(job, frames=frames), machine, weights).status == FITS
+        except ValueError:
+            return False
+
+    return fits
+
+
+def plan_new_chain(job: MemoryJob, family: VideoFamily, machine: MemoryBudget, weights: MemoryWeights) -> ChainPlan | None:
+    """Return the parts of a Too large New clip *job*: the longest clip that fits in its own mode, then the fewest Extends that fit; ``None`` when it cannot be split.
+
+    Args:
+        job: The clip as set (t2v or i2v, with its references); ``frames`` is the whole length asked, on the family's frame rule.
+        family: The model's family on this platform.
+        machine: The memory this machine offers.
+        weights: What the model's files hold.
+    """
+    extend_job = replace(job, mode="extend")
+    parts = plan_new(job.frames, family, _fit_check(job, machine, weights), _fit_check(extend_job, machine, weights))
+    if parts is None:
+        return None
+    return _plan(parts, job, extend_job, machine, weights)
+
+
+def plan_extend_chain(job: MemoryJob, new_frames: int, family: VideoFamily, machine: MemoryBudget, weights: MemoryWeights) -> ChainPlan | None:
+    """Return the parts of a Too large Extend *job*: the fewest Extends that fit; ``None`` when it cannot be split.
+
+    Args:
+        job: The extension as set (mode ``"extend"``); ``frames`` is its whole window.
+        new_frames: The frames the extension adds, a multiple of the family's extend step.
+        family: The model's family on this platform.
+        machine: The memory this machine offers.
+        weights: What the model's files hold.
+    """
+    count = fewest_parts(new_frames, family, _fit_check(job, machine, weights))
+    if count is None:
+        return None
+    return _plan(split_extension(new_frames, count, family), None, job, machine, weights)
+
+
+def _plan(parts: tuple[ExtendPart, ...], first_job: MemoryJob | None, extend_job: MemoryJob, machine: MemoryBudget, weights: MemoryWeights) -> ChainPlan:
+    """Return *parts* with the verdict of their largest part: part 1 when it is a New clip (*first_job*), or the largest Extend window."""
+    extends = parts[1:] if first_job is not None else parts
+    window = max(part.window for part in extends)
+    candidates = [(replace(extend_job, frames=window), window)]
+    if first_job is not None:
+        candidates.append((replace(first_job, frames=parts[0].frames), parts[0].frames))
+    judged = [(judge(candidate, machine, weights), frames) for candidate, frames in candidates]
+    verdict, frames = max(judged, key=lambda item: (item[0].gpu_bytes, item[0].ram_bytes or 0))
+    return ChainPlan(parts=parts, verdict=verdict, frames=frames)

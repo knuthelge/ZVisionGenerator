@@ -208,6 +208,7 @@ export function jobSettingsPrefill(settings: JobSettings, rememberedParts?: Enha
     // A job that followed an audio track sent no Audio switch (the track is its sound); the switch keeps its value.
     if (settings.audio !== undefined || settings.audio_track_path === undefined) patch.audio = checked(settings, 'audio');
     patch.lowMemory = checked(settings, 'low_memory');
+    patch.autoChain = checked(settings, 'auto_chain');
     patch.videoUpscaleEnabled = settings.video_upscale_factor !== undefined;
     const factor = numberOrNull(first(settings, 'video_upscale_factor'));
     if (factor !== null) patch.videoUpscaleFactor = factor;

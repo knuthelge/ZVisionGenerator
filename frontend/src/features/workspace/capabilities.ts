@@ -84,6 +84,8 @@ export interface WorkspaceCapabilities {
   /** An audio track is set on a model that follows one: the clip's sound is exactly that track. */
   audioTrackInEffect: boolean;
   showLowMemory: boolean;
+  /** Auto chain: the Video tab, on a machine that offers the Extend kind (the same check as the Kind options), for a model that can extend. */
+  showAutoChain: boolean;
   showVideoUpscale: boolean;
   showVideoUpscaleFactor: boolean;
 }
@@ -179,6 +181,7 @@ export function workspaceCapabilities(context: WorkspaceContext | null, state: D
     showAudioTrack,
     audioTrackInEffect,
     showLowMemory: visible.has('low_memory'),
+    showAutoChain: !isImageMode && !isAudio && (context?.workflow_contract.values ?? []).includes('extend') && videoDefaults?.supports_extend !== false && (visible.has('frame_count') || visible.has('extend_length')),
     showVideoUpscale: visible.has('video_upscale_enabled') && upscaleWithTrack,
     showVideoUpscaleFactor: visible.has('video_upscale_factor') && upscaleWithTrack,
     showVideoUpscaleReview: visible.has('video_upscale_enabled') && visible.has('video_upscale_review') && upscaleWithTrack,

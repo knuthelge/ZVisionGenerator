@@ -824,4 +824,50 @@ describe('JobCard', () => {
       expect(target.querySelector('.hero')!.compareDocumentPosition(line()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
   });
+  describe('a video made in parts', () => {
+    const video = (overrides: Partial<ActiveJobState> = {}): Partial<ActiveJobState> => ({ workflow: 'txt2vid', currentStep: 6, totalSteps: 8, remaining: 600, elapsed: 800, ...overrides });
+    const saved = () => target.querySelector<HTMLElement>('[data-testid="job-saved"]')?.textContent?.replace(/\s+/g, ' ').trim();
+
+    it('leads the step with the part, and names the whole job in the ring', () => {
+      render(video({ videoPart: { part: 2, parts: 5, finished: 1 } }));
+
+      expect(caption()!.textContent).toMatch(/Part 2 of 5\s*Step 6 of 8/);
+      expect(target.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('Part 2 of 5, step 6 of 8, 35 percent of the job');
+      expect(headline()).toBe('Generating video');
+    });
+
+    it('says a pause between parts resumes with the next part', () => {
+      render(video({ status: 'paused', paused: true, supported_controls: ['pause', 'resume', 'quit'], videoPart: { part: 2, parts: 5, finished: 2 } }));
+
+      expect(caption()!.textContent).toContain('Resumes with part 3 of 5.');
+    });
+
+    it('says a stop during a part, keeps "You stopped the job.", and counts the parts the saved file holds', () => {
+      render(video({ status: 'cancelled', outputs: [makeAsset('a.mp4')], videoPart: { part: 3, parts: 5, finished: 2 } }));
+
+      expect(headline()).toBe('Stopped in part 3 of 5');
+      expect(caption()!.textContent).toContain('You stopped the job.');
+      expect(saved()).toMatch(/Saved to the Gallery\s*2 of 5 parts/);
+    });
+
+    it('says a stop between parts', () => {
+      render(video({ status: 'cancelled', outputs: [makeAsset('a.mp4')], videoPart: { part: 2, parts: 5, finished: 2 } }));
+
+      expect(headline()).toBe('Stopped after part 2 of 5');
+    });
+
+    it('keeps "The video failed", names the part and the step it stopped at, and shows the server\'s reason', () => {
+      render(video({ status: 'failed', currentStep: 4, message: 'Part 3 of 5 failed: CUDA out of memory.', outputs: [makeAsset('a.mp4')], videoPart: { part: 3, parts: 5, finished: 2 } }));
+
+      expect(headline()).toBe('The video failed');
+      expect(caption()!.textContent).toMatch(/Part 3 of 5\s*Stopped at step 4 of 8/);
+      expect(notice()?.textContent).toContain('Part 3 of 5 failed: CUDA out of memory.');
+    });
+
+    it('leaves a video made in one go as it was', () => {
+      render(video({ status: 'cancelled' }));
+
+      expect(headline()).toBe('Stopped');
+    });
+  });
 });

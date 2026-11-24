@@ -123,6 +123,8 @@ class GalleryAsset:
     extend_frames: int | None = None
     # The time of the last frame of the source an extension kept, when it continued from a point rather than the end.
     extend_from: float | None = None
+    # How many parts a video made with Auto chain has so far (2 or more); None for a video made in one go.
+    parts: int | None = None
     upscaled: bool = False
     # The image a first-and-last-frame clip ends on.
     end_image_path: str | None = None
@@ -374,6 +376,9 @@ def gallery_asset_to_json(asset: GalleryAsset, web_config: WebUiConfig) -> dict[
             reuse_params["guidance"] = f"{asset.guidance:g}"
         if asset.seed is not None:
             reuse_params["seed"] = str(asset.seed)
+        if video_extend and asset.kind == "video" and asset.parts is not None:
+            # A video made in parts comes back as one job with Auto chain on; the plan is made again for this machine.
+            reuse_params["auto_chain"] = "1"
         if extending:
             # An extension takes its size, frame rate and length from the source; only the source and the new frames carry over.
             reuse_params.update(_extend_reuse_params(asset, source_missing="missing_source_video" in fallback_reasons))
@@ -910,6 +915,7 @@ def _build_gallery_asset(root: Path, file: ScannedFile, facts: dict[str, Any], s
         source_video=metadata["source_video"],
         extend_frames=metadata["extend_frames"],
         extend_from=metadata["extend_from"],
+        parts=metadata["parts"],
         upscaled=metadata["upscaled"],
         audio={**metadata["audio"], "bytes": file.size} if metadata["audio"] else metadata["audio"],
         starred=asset_id in starred,
@@ -991,6 +997,7 @@ def _asset_metadata(asset_path: Path, kind: str, facts: dict[str, Any]) -> dict[
         "source_video": recorded.source_video,
         "extend_frames": recorded.extend_frames,
         "extend_from": recorded.extend_from,
+        "parts": recorded.parts,
         "upscaled": bool(recorded.generation.get("upscale")),
         "audio": audio_asset_facts(config, facts.get("audio")) if kind == "audio" else {},
     }

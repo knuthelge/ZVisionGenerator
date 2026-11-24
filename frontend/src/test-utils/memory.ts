@@ -1,4 +1,4 @@
-import type { JobMemory, MemoryFitStatus, MemoryRow } from '$lib/types';
+import type { JobMemory, MemoryChain, MemoryFitStatus, MemoryRow } from '$lib/types';
 
 const WORDS: Record<MemoryFitStatus, string> = { fits: 'Fits', tight: 'Tight', too_large: 'Too large' };
 const LABELS: Record<string, string> = { none: 'None', '8': 'q8', '4': 'q4', on: 'On', off: 'Off', only: '' };
@@ -41,6 +41,36 @@ export function singleMemory(status: MemoryFitStatus, overrides: Partial<JobMemo
     title: 'Memory title of the track',
     control_title: null,
     table_heading: null,
+    download_size_label: null,
+    expected_seconds: null,
+    ...overrides,
+  };
+}
+
+/**
+ * The same job made in parts at one row's level, as the server sends it on a Too large row: the count, part 1's frames and the
+ * verdict of one part (the largest window), in stand-in words of its own so a test can tell it from the row's.
+ */
+export function memoryChain(parts: number, partFrames: number, status: MemoryFitStatus = 'fits', overrides: Partial<MemoryChain> = {}): MemoryChain {
+  return { parts, part_frames: partFrames, status, word: WORDS[status], sentence: `One part: the sentence of ${status}.`, gpu_gb: 7.5, ram_gb: 20, details: `One part of ${parts}`, ...overrides };
+}
+
+/** A row that carries its chain (or `null`, a Too large row that cannot be split). */
+export function withChain(row: MemoryRow, chain: MemoryChain | null): MemoryRow {
+  return { ...row, chain };
+}
+
+/** A discrete-GPU clip answer on LTX: the Off and On rows of Low memory, `current` being the level asked for. */
+export function lowMemoryClip(current: 'on' | 'off', rows: { off: MemoryRow; on: MemoryRow }, overrides: Partial<JobMemory> = {}): JobMemory {
+  return {
+    kind: 'discrete',
+    budget: { gpu_gb: 10, ram_gb: 30.3 },
+    control: 'low_memory',
+    current,
+    rows: [rows.off, rows.on],
+    title: 'Memory for this clip',
+    control_title: 'Low memory',
+    table_heading: 'Table heading of Low memory',
     download_size_label: null,
     expected_seconds: null,
     ...overrides,

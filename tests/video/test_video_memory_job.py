@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from zvisiongenerator.utils.video_memory_job import clip_memory_job
+import pytest
+
+from tests._memory_limits import MemoryLimits
+from zvisiongenerator.utils.config import load_config, video_family
+from zvisiongenerator.utils.memory_verdict import MemoryWeights
+from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
+from zvisiongenerator.utils.video_extend import window_frames
+from zvisiongenerator.utils import video_memory_job
+from zvisiongenerator.utils.video_memory_job import clip_memory_job, plan_extend_chain, plan_new_chain
 
 
 class TestClipMemoryJob:
@@ -19,3 +27,107 @@ class TestClipMemoryJob:
     def test_only_an_upscaled_clip_is_reviewed(self):
         assert clip_memory_job("h3", width=768, height=448, frames=124, upscale=True, review=True).review is True
         assert clip_memory_job("h3", width=768, height=448, frames=124, upscale=False, review=True).review is False
+
+
+FAMILIES = {"ltx": video_family(load_config(), "ltx"), "h3": video_family(load_config(), "h3")}
+MACHINE = MemoryBudget(10 * GIB, 30 * GIB)
+WEIGHTS = MemoryWeights()
+
+
+def _job(family: str, frames: int, *, mode: str = "t2v", low_memory: bool = True):
+    return clip_memory_job(family, width=768, height=448, frames=frames, mode=mode, low_memory=low_memory)
+
+
+class TestPlanNewChain:
+    def test_it_splits_a_new_clip_into_the_longest_clip_that_fits_then_the_fewest_extends(self, monkeypatch):
+        limits = MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+        plan = plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS)
+
+        assert [part.frames for part in plan.parts] == [161, 64, 64, 64, 64, 64]
+        assert [part.window for part in plan.parts] == [161, 89, 89, 89, 89, 89]
+        assert {mode for mode, _, _ in limits.calls} == {"t2v", "extend"}
+
+    def test_part_one_is_judged_in_its_own_mode_and_the_extends_as_extends(self, monkeypatch):
+        limits = MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+        plan_new_chain(_job("h3", 481, mode="i2v"), FAMILIES["h3"], MACHINE, WEIGHTS)
+
+        assert {mode for mode, _, _ in limits.calls} == {"i2v", "extend"}
+        assert all(frames <= 481 for mode, frames, _ in limits.calls if mode == "i2v")
+
+    def test_an_extend_tighter_than_the_clip_gives_a_long_first_part_and_more_extends(self, monkeypatch):
+        MemoryLimits(new=161, extend=57).install(monkeypatch)
+
+        plan = plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS)
+
+        assert plan.parts[0].frames == 161
+        assert len(plan.parts) == 1 + 10  # 320 frames = 40 steps, 4 steps (a 57-frame window) at most
+
+    def test_the_verdict_is_the_largest_part_judged_at_that_parts_frames(self, monkeypatch):
+        MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+        plan = plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS)
+
+        assert (plan.verdict.status, plan.frames, plan.verdict.gpu_bytes) == ("fits", 161, 161 * GIB // 100)
+
+    def test_a_larger_extend_window_can_be_the_worst_part(self, monkeypatch):
+        MemoryLimits(new=41, extend=161).install(monkeypatch)
+
+        plan = plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS)
+
+        assert plan.parts[0].frames == 41
+        assert plan.frames == max(part.window for part in plan.parts[1:])
+
+    @pytest.mark.parametrize("limits", [(10, 97), (161, 20)])
+    def test_a_job_with_no_part_that_fits_has_no_plan(self, monkeypatch, limits):
+        MemoryLimits(new=limits[0], extend=limits[1]).install(monkeypatch)
+
+        assert plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS) is None
+
+    def test_a_frame_count_the_engine_cannot_judge_does_not_fit(self, monkeypatch):
+        def refuse(job, machine, weights, **kwargs):
+            raise ValueError("no estimate")
+
+        monkeypatch.setattr(video_memory_job, "judge", refuse)
+
+        assert plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS) is None
+
+
+class TestPlanExtendChain:
+    @pytest.mark.parametrize(("family", "new_frames", "extend_limit", "first", "count"), [("ltx", 480, 97, 72, 7), ("h3", 476, 124, 102, 5)])
+    def test_it_makes_the_fewest_extends_that_fit(self, monkeypatch, family, new_frames, extend_limit, first, count):
+        MemoryLimits(new=0, extend=extend_limit).install(monkeypatch)
+        job = _job(family, window_frames(new_frames, FAMILIES[family]), mode="extend")
+
+        plan = plan_extend_chain(job, new_frames, FAMILIES[family], MACHINE, WEIGHTS)
+
+        assert (plan.parts[0].frames, len(plan.parts)) == (first, count)
+        assert sum(part.frames for part in plan.parts) == new_frames
+        assert plan.frames == plan.parts[0].window
+        assert plan.verdict.status == "fits"
+
+    def test_it_has_no_plan_when_not_even_one_step_fits(self, monkeypatch):
+        MemoryLimits(new=0, extend=20).install(monkeypatch)
+
+        assert plan_extend_chain(_job("ltx", 505, mode="extend"), 480, FAMILIES["ltx"], MACHINE, WEIGHTS) is None
+
+
+class TestPlanCost:
+    """The answer is asked on every settings change, so a plan judges a logarithmic number of times, never one per frame count."""
+
+    def test_a_very_long_new_clip_is_planned_with_a_few_dozen_judgements(self, monkeypatch):
+        limits = MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+        plan = plan_new_chain(_job("ltx", 8001), FAMILIES["ltx"], MACHINE, WEIGHTS)
+
+        assert len(plan.parts) > 100
+        assert len(limits.calls) <= 30
+
+    def test_a_very_long_extension_is_planned_with_a_few_dozen_judgements(self, monkeypatch):
+        limits = MemoryLimits(new=0, extend=97).install(monkeypatch)
+
+        plan = plan_extend_chain(_job("ltx", 8001, mode="extend"), 8000, FAMILIES["ltx"], MACHINE, WEIGHTS)
+
+        assert len(plan.parts) > 100
+        assert len(limits.calls) <= 30

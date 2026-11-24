@@ -85,7 +85,7 @@ __all__ = ["H3VideoBackend"]
 _MODEL_INFO = VideoModelInfo(family="h3", backend="h3", supports_i2v=True, default_fps=H3_FPS, frame_alignment=H3_FRAMES_PER_CHUNK, resolution_alignment=H3_ROW_PIXELS)
 _MODES = ("t2v", "i2v", "extend")
 # What ``load_model`` takes. ``low_memory`` (H3 always streams its blocks) is accepted for the callers that pass it to every backend, and ignored.
-_LOAD_KEYS = frozenset({"mode", "low_memory", "loras", "upscale", "model_name", "preset", "end_image", "references"})
+_LOAD_KEYS = frozenset({"mode", "low_memory", "loras", "upscale", "model_name", "preset", "end_image", "references", "also_extend"})
 _RESOLUTION_FOR_UPSCALE = 2 * H3_ROW_PIXELS  # stage 1 runs at half size, which must stay a multiple of 32
 _PHASE = "video"
 _PHASE_STAGE_1 = "video_upscale_stage_1"
@@ -103,6 +103,7 @@ class _H3Model:
     loras: tuple[tuple[Path, float], ...]
     upscale: bool
     device: Any
+    also_extend: bool = False
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,7 @@ class _ClipSpec:
         tail_audio: The sound that is held, ``(2, samples)`` float32 at the audio VAE's rate: the sound under the tail, or,
             with *track*, the sound of the whole clip.
         track: Whether *tail_audio* is a user's track that holds every audio row of the clip.
+        mode: The clip's own input mode for the Ref2VA task tag; ``None`` takes the handle's mode.
         on_step: Receives ``{"phase", "current_step", "total_steps"}`` after every forward.
     """
 
@@ -132,6 +134,7 @@ class _ClipSpec:
     tail: np.ndarray | None = None
     tail_audio: np.ndarray | None = None
     track: bool = False
+    mode: str | None = None
     on_step: Callable[[dict[str, Any]], None] | None = None
 
     @property
@@ -266,8 +269,8 @@ def _check_upscale_arguments(model: _H3Model, stage1_steps: int | None, review: 
 
 
 def _require_mode(model: _H3Model, mode: str) -> None:
-    """Raise unless *model* was loaded for *mode*."""
-    if model.mode != mode:
+    """Raise unless *model* was loaded for *mode*, or for ``"extend"`` as well (``also_extend``) when *mode* is ``"extend"``."""
+    if model.mode != mode and not (mode == "extend" and model.also_extend):
         raise RuntimeError(f"This loaded video model was loaded for mode {model.mode!r}, not {mode!r} (load it with mode={mode!r}).")
 
 
@@ -426,7 +429,7 @@ def _generate(model: _H3Model, spec: _ClipSpec, shared: _SharedTransformer | Non
     geo = geometry(spec.width, spec.height, spec.num_frames)
     images = [fit_image(image, spec.width, spec.height) for image in spec.keyframes]
     schedulers = schedule.build_schedulers(model.preset.schedules[spec.forwards], model.files.repo_dir)
-    prompt = f"{task_tag(model.mode, spec.track)} {spec.prompt}" if spec.references else spec.prompt
+    prompt = f"{task_tag(spec.mode or model.mode, spec.track)} {spec.prompt}" if spec.references else spec.prompt
     embeds, token_tags = _staged(_encode_text, model, prompt, images, spec.references, spec.tail, spec.tail_audio is not None)
     visuals = bool(images or spec.references) or spec.tail is not None
     keyframes, tail_latents, references = _staged(_encode_visuals, model, spec, images, spec.references) if visuals else ((), None, ())
@@ -704,6 +707,7 @@ def _extend(
         references=tuple(references),
         tail_audio=tail_audio,
         track=audio_track is not None,
+        mode="extend",
         on_step=_progress(step_callback, _PHASE),
     )
     with _out_of_memory_as_error(source.width, source.height, window):
@@ -769,6 +773,8 @@ class H3VideoBackend:
                 model_name: The name the model was picked by; the stored copy is named after it (see ``stored_copy.copy_name``).
                 references: Whether the clips take reference images. The Ref2VA transformer's stored copy is then loaded (and written on
                     the first load) whichever model was picked; user LoRAs apply to it as to any other.
+                also_extend: Whether the handle also extends clips, whichever mode it was loaded for (one handle then serves a New
+                    clip and the Extend parts that follow it).
                 low_memory, end_image: Accepted and ignored (a clip method takes its last-frame image).
 
         Returns:
@@ -816,7 +822,7 @@ class H3VideoBackend:
             copy_dir = stored_copy.ensure_copy(
                 _models_dir(), stored_copy.copy_name(kwargs.get("model_name"), model_path), shards, config, files.lora_file, preset.lora_scale, _all_fold_keys(preset, files.repo_dir), device
             )
-        return _H3Model(files=files, preset=preset, copy_dir=copy_dir, mode=mode, loras=loras, upscale=upscale, device=device), _MODEL_INFO
+        return _H3Model(files=files, preset=preset, copy_dir=copy_dir, mode=mode, loras=loras, upscale=upscale, device=device, also_extend=bool(kwargs.get("also_extend"))), _MODEL_INFO
 
     def text_to_video(
         self,

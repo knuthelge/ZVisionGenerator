@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { Icon, Waveform } from '$lib/components/atoms';
+  import { jobPartUrl } from '$lib/api/workspace';
   import { PEAK_COUNT } from '$lib/components/atoms/Waveform.svelte';
   import { activeDownload, headline, isActive, isAudioJob, isPaused, isVideo, isVoiceDesignJob, jobPhase, livePreviewNote, outputAspect, stepFraction } from '$lib/state/jobView';
   import type { ActiveJobState, AudioWorkflow } from '$lib/types';
   import AudioAurora from './AudioAurora.svelte';
+  import MediaPlayer from './MediaPlayer.svelte';
   import { lastTakeCaption } from './audioAurora';
   import { claimPlayback, releasePlayback } from '$lib/state/nowPlaying';
 
@@ -81,12 +84,38 @@
     if (held.paused) void held.play().catch(() => { heldPlaying = false; });
     else held.pause();
   }
-  const tag = $derived(savedShown ? 'Last saved image' : ended ? 'Last preview' : pausedBetween ? 'Last finished image' : `Live preview · ${Math.round(stepFraction(job) * 100)}%`);
+  // A video made in parts plays its newest finished part until the video is saved. A newer part replaces the shown one at once, unless
+  // the shown one is playing: then a chip offers it, and the click switches.
+  type PartShown = { version: number; part: number; parts: number };
+  const partVersion = $derived(job.partVersion ?? 0);
+  const partNumber = $derived(job.videoPart?.finished ?? 0);
+  const partCount = $derived(job.videoPart?.parts ?? 0);
+  let partShown = $state<PartShown | null>(null);
+  let partPending = $state<PartShown | null>(null);
+  let partPlaying = $state(false);
+  const partsShown = $derived(!shown && !audio && partShown !== null);
+  $effect(() => {
+    const next = { version: partVersion, part: partNumber, parts: partCount };
+    untrack(() => {
+      if (next.version === 0) { partShown = partPending = null; partPlaying = false; }
+      else if (partShown && partPlaying) partPending = next;
+      else { partShown = next; partPending = null; }
+    });
+  });
+  function showPending(): void {
+    partShown = partPending;
+    partPending = null;
+    partPlaying = false;
+  }
+  const partLabel = (part: PartShown): string => (part.parts > 0 ? `Part ${part.part} of ${part.parts}` : 'Latest part');
+  // The media the job makes, as the captions word it.
+  const medium = $derived(isVideo(job) ? 'video' : 'image');
+  const tag = $derived(savedShown ? `Last saved ${medium}` : ended ? 'Last preview' : pausedBetween ? `Last finished ${medium}` : `Live preview · ${Math.round(stepFraction(job) * 100)}%`);
   const endWord = $derived(job.status === 'failed' ? 'failed' : job.status === 'completed' ? 'finished' : 'stopped');
   const alt = $derived(
-    savedShown ? `The last image saved before the job ${endWord}`
+    savedShown ? `The last ${medium} saved before the job ${endWord}`
       : ended ? `Last preview before the job ${endWord}`
-      : pausedBetween ? 'The last finished image' : 'Live preview of the generation in progress'
+      : pausedBetween ? `The last finished ${medium}` : 'Live preview of the generation in progress'
   );
   // What fills the slot until a preview arrives, by phase.
   const note = $derived.by(() => {
@@ -120,7 +149,7 @@
 {/snippet}
 
 <!-- The forming image, as large as the stage allows; the job's facts sit in the card beside it. -->
-<figure class="job-preview {extraClass}" class:empty={!shown && !wave && !live && !designing} data-sheen={!shown && !wave && !live && !designing && !ended ? '' : undefined} style:aspect-ratio={aspect} style:--ar={aspect} data-testid="job-preview">
+<figure class="job-preview {extraClass}" class:empty={!shown && !wave && !live && !designing && !partsShown} data-sheen={!shown && !wave && !live && !designing && !partsShown && !ended ? '' : undefined} style:aspect-ratio={aspect} style:--ar={aspect} data-testid="job-preview">
   {#if shown && src}
     <img
       {src}
@@ -148,6 +177,17 @@
     <span class="job-preview-wave"><Waveform peaks={lastPeaks} /></span>
     {@render heldPlayer()}
     <figcaption class="media-tag job-preview-tag">{lastTakeCaption(lastOutput?.duration)}</figcaption>
+  {:else if partsShown && partShown}
+    <!-- The player's media events do not bubble, so the wrapper hears them on the way down. -->
+    <div class="job-preview-part" onplaycapture={() => { partPlaying = true; }} onpausecapture={() => { partPlaying = false; }} onendedcapture={() => { partPlaying = false; }}>
+      {#key partShown.version}
+        <MediaPlayer kind="video" size="stage" src={jobPartUrl(job.job_id, partShown.version)} label={partLabel(partShown)} muted />
+      {/key}
+    </div>
+    <figcaption class="media-tag job-preview-tag">{partLabel(partShown)}</figcaption>
+    {#if partPending}
+      <button type="button" class="job-preview-chip" onclick={showPending}>{`Part ${partPending.part} ready`}</button>
+    {/if}
   {:else}
     <figcaption class="job-preview-note">{#if audio}<Icon name="waveform" size={14} />{:else if isVideo(job)}<Icon name="film" size={14} />{/if}{note}</figcaption>
   {/if}
@@ -165,7 +205,11 @@
   .job-preview.empty[data-sheen] { background: linear-gradient(105deg, transparent 30%, color-mix(in srgb, var(--color-text-primary) 5%, transparent) 50%, transparent 70%) var(--color-bg-surface) no-repeat; background-size: 250% 100%; animation: job-preview-sheen 2.4s ease-in-out infinite; }
   @keyframes job-preview-sheen { from { background-position: 100% 0; } to { background-position: -150% 0; } }
   @media (prefers-reduced-motion: reduce) { .job-preview.empty[data-sheen] { animation: none; } }
-  .job-preview-tag { position: absolute; top: 8px; left: 8px; }
+  .job-preview-tag { position: absolute; top: 8px; left: 8px; z-index: 1; }
+  .job-preview-part { position: absolute; inset: 0; }
+  /* The newest part, waiting while the shown one plays. */
+  .job-preview-chip { position: absolute; top: 8px; right: 8px; z-index: 1; height: 28px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--color-bg-overlay) 88%, transparent); box-shadow: 0 2px 10px var(--color-scrim); font-size: var(--text-meta); font-weight: 600; color: var(--color-text-primary); cursor: pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  @media (hover: hover) { .job-preview-chip:hover { background: var(--color-bg-surface-hover); } }
   .job-preview-wave { position: absolute; inset: 14% 6%; display: block; }
   .job-preview-design { color: var(--color-text-muted); }
   .job-preview-play { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; color: var(--color-text-primary); background: color-mix(in srgb, var(--color-bg-surface) 80%, transparent); box-shadow: 0 0 0 1px var(--color-border-subtle); }

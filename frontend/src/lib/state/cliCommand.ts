@@ -225,6 +225,8 @@ export function cliCommand(settings: JobSettings, options: CliCommandOptions = {
   if (isVideo) {
     if (settings.audio !== undefined && !checked(settings, 'audio')) args.push('--no-audio');
     if (settings.low_memory !== undefined && !checked(settings, 'low_memory')) args.push('--no-low-memory');
+    // The Auto chain switch as set, whether or not this job needed parts: the command makes the same plan itself when the job is too large.
+    if (checked(settings, 'auto_chain')) args.push('--auto-chain');
     if (!isExtend) {
       const upscale = text(settings, 'video_upscale_factor') ?? text(settings, 'upscale');
       flag('--upscale', upscale);

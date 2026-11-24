@@ -210,6 +210,10 @@ class VideoGenerationRequest:
     output_dir: str = "."
     output_format: str = "mp4"
     filename_base: str | None = None
+    # A fixed output file name inside ``output_dir`` that the filename stage keeps instead of making one; ``None`` makes one.
+    filename: str | None = None
+    # Builds the config payload the log stage embeds instead of ``build_video_config_payload``; ``None`` builds that one.
+    record: Callable[[VideoWorkingArtifacts], dict[str, Any]] | None = None
 
     # Planned prompt text from preflight: ``{a|b}`` choices already made and the auto-enhanced rewrite, if any
     resolved_prompt: str | None = None

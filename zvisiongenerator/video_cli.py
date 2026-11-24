@@ -25,14 +25,24 @@ from zvisiongenerator.utils.config import load_config, resolve_video_defaults, s
 from zvisiongenerator.utils.ffmpeg import ensure_ffmpeg
 from zvisiongenerator.utils.interactive import SkipSignal, stdin_is_interactive
 from zvisiongenerator.utils.lora import parse_lora_arg, resolve_lora_references
-from zvisiongenerator.utils.lora_size import lora_files_bytes
 from zvisiongenerator.utils.references import check_reference_files, parse_reference_paths
 from zvisiongenerator.utils.memory_rows import judge_rows, low_memory_key, low_memory_rows
 from zvisiongenerator.utils.memory_verdict import MemoryJob, MemoryVerdict, MemoryWeights, judge
 from zvisiongenerator.utils.memory_wording import judged_heading, memory_rows_line, memory_warning
-from zvisiongenerator.utils.video_memory_job import clip_memory_job
+from zvisiongenerator.utils.memory_grade import TOO_LARGE
+from zvisiongenerator.utils.auto_chain import (
+    END_IMAGE,
+    LOW_MEMORY,
+    NO_ESTIMATE,
+    NO_PART_FITS,
+    REFUSED,
+    UPSCALE,
+    AutoChainDecision,
+    auto_chain,
+    decide_auto_chain,
+)
+from zvisiongenerator.utils.video_memory_job import args_memory_job, video_weights
 from zvisiongenerator.utils.model_memory import MemoryBudget
-from zvisiongenerator.utils.weight_totals import resolve_ltx_weights
 from zvisiongenerator.downloads import describe_refusal
 from zvisiongenerator.downloads.plans import video_model_downloaded, video_plan
 from zvisiongenerator.licence_cli import print_licence_notice
@@ -41,6 +51,7 @@ from zvisiongenerator.utils.prompt_compose import is_original_prompt
 from zvisiongenerator.utils.prompts import inspect_prompts_file
 from zvisiongenerator.utils.video_cut import applied_extend_cut, extend_cut_point, moved_track_end
 from zvisiongenerator.utils.video_extend import DEFAULT_EXTEND_SECONDS, EXTEND_FRAME_STEP, apply_extend_args, extend_step, load_extend_source, require_extend_family, resolve_extend_frames
+from zvisiongenerator.utils.video_parts import is_new_chain
 from zvisiongenerator.utils.video_support import unsupported_video_request
 from zvisiongenerator.utils.video_model_detect import detect_video_model
 from zvisiongenerator.video_runner import run_video_batch
@@ -112,6 +123,15 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         default=None,
         metavar="N",
         help=f"Frames to add with --extend, rounded to a multiple of the model's extension step ({EXTEND_FRAME_STEP} for LTX, 17 for MiniMax H3; at least one step).",
+    )
+    parser.add_argument(
+        "--auto-chain",
+        action="store_true",
+        default=False,
+        help="When the video is too large for memory in one go, make it in parts, each continuing the last; the parts are private to the run, and when it ends "
+        "the newest finished part is saved as the one video. "
+        "The same plan as the Web UI's Auto chain: a new clip's first part is the longest that fits, the rest are the fewest Extends that fit (a clip whose shortest part does not fit is made in one go). "
+        "Parts are planned at your --low-memory setting; with it off, the run says when --low-memory would make it fit. Not with --end-image or --upscale (the video is then made in one go).",
     )
     parser.add_argument("--image", dest="image_path", type=str, default=None, help="First frame for image-to-video.")
     parser.add_argument("--end-image", dest="end_image_path", type=str, default=None, help="Last frame: the clip runs from --image to it. Needs --image.")
@@ -278,44 +298,16 @@ def _warn_if_still_original_prompt(prompt: str | None, source: ExtendSource) -> 
         warnings.warn("Still the original prompt. Change it to what happens next.", stacklevel=2)
 
 
-def _fit_mode(args: argparse.Namespace) -> str:
-    """Return the generation mode the arguments ask for: ``extend``, ``i2v`` or ``t2v``."""
-    if getattr(args, "extend_source", None) is not None:
-        return "extend"
-    return "i2v" if getattr(args, "image_path", None) else "t2v"
-
-
 def _fit_frames(args: argparse.Namespace) -> int:
     """Return the frames the memory estimate covers: the clip, or an extension's window (``num_frames`` holds either)."""
     return args.num_frames
 
 
-def _clip_job(args: argparse.Namespace, *, upscale: bool) -> tuple[MemoryJob, MemoryWeights] | None:
+def _clip_job(args: argparse.Namespace) -> tuple[MemoryJob, MemoryWeights] | None:
     """Return the run's clip as a memory job with the weights it is judged on, or ``None`` when the family has no estimate or the model's weights cannot be sized."""
     family = getattr(args, "model_family", "ltx")
-    if family == "ltx":
-        resolved = resolve_ltx_weights(args.model_name, args.model, platform_key=sys.platform)
-        if resolved is None:
-            return None
-        weights = resolved.weights
-    elif family == "h3":
-        weights = MemoryWeights()
-    else:
-        return None
-    job = clip_memory_job(
-        family,
-        width=args.width,
-        height=args.height,
-        frames=_fit_frames(args),
-        low_memory=args.low_memory,
-        mode=_fit_mode(args),
-        references=len(getattr(args, "reference_paths", None) or ()),
-        upscale=upscale,
-        review=bool(getattr(args, "review", False)),
-        steps=getattr(args, "steps", None),
-        lora_bytes=lora_files_bytes(getattr(args, "lora_paths", None) or ()),
-    )
-    return job, weights
+    weights = video_weights(family, args.model_name, args.model)
+    return None if weights is None else (args_memory_job(args, family), weights)
 
 
 def _print_estimated_time(args: argparse.Namespace, verdict: MemoryVerdict) -> None:
@@ -340,15 +332,17 @@ def _memory_heading(args: argparse.Namespace, *, extending: bool) -> str:
     )
 
 
-def _warn_if_memory_tight(args: argparse.Namespace, *, extending: bool) -> None:
+def _warn_if_memory_tight(args: argparse.Namespace, *, extending: bool, config: dict[str, Any]) -> None:
     """Print an H3 run's estimated time, and warn once when the clip, or the window of an extension, is Tight or Too large for this machine; the run continues either way.
 
-    An LTX clip's warning also says how the clip fits with Low memory the other way round.
+    An LTX clip's warning also says how the clip fits with Low memory the other way round. A Too large run names ``--auto-chain``
+    when the flag is not already on and Auto chain would make it in parts; the same plan the Web UI offers. A run already in parts judges
+    its first part and has no estimated time.
     """
     machine = accelerator_memory_budget_or_none()
     if machine is None or not machine.gpu_bytes:
         return
-    setup = _clip_job(args, upscale=bool(args.upscale))
+    setup = _clip_job(args)
     if setup is None:
         return
     job, weights = setup
@@ -356,10 +350,42 @@ def _warn_if_memory_tight(args: argparse.Namespace, *, extending: bool) -> None:
         verdict = judge(job, machine, weights)
     except ValueError:
         return
-    _print_estimated_time(args, verdict)
-    text = memory_warning(_memory_heading(args, extending=extending), verdict, machine, other_choices=_other_low_memory(job, weights, machine))
+    in_parts = bool(getattr(args, "video_parts", None))
+    if not in_parts:
+        _print_estimated_time(args, verdict)
+    other_choices = _other_low_memory(job, weights, machine)
+    text = memory_warning(_memory_heading(args, extending=extending), verdict, machine, other_choices=other_choices)
+    if text and verdict.status == TOO_LARGE and not in_parts and not args.auto_chain and decide_auto_chain(args, config, args.model_family, weights, machine).parts is not None:
+        text = f"{text} Try --auto-chain to make it in parts."
     if text:
         warnings.warn(text, stacklevel=2)
+
+
+def _auto_chain(args: argparse.Namespace, config: dict[str, Any]) -> None:
+    """Apply Auto chain to the job as set, as the Web UI does, and print what it did.
+
+    Only a job that grades Too large changes; every other job is made as one clip, as without the flag. A Too large job is made in the parts of the Web UI's plan, which sets
+    ``args.video_parts``, at the Low memory level the run has. A job that cannot be judged or split prints why and runs as one clip. See
+    :func:`~zvisiongenerator.utils.auto_chain.auto_chain`.
+    """
+    decision = auto_chain(args, config, args.model_family, args.model_name, args.model, accelerator_memory_budget_or_none())
+    if decision.parts is not None:
+        print(f"Auto chain: {len(decision.parts)} parts, each continuing the last.")
+    elif decision.reason is not None:
+        print(f"Auto chain: {_one_clip_reason(decision)}")
+
+
+def _one_clip_reason(decision: AutoChainDecision) -> str:
+    """Return the sentence, in command-line terms (flags), that says why a job runs as one clip although ``--auto-chain`` is on."""
+    reasons = {
+        NO_ESTIMATE: "No memory estimate for this job, so this runs as one clip.",
+        UPSCALE: "--upscale can't be made in parts, so this runs as one clip.",
+        END_IMAGE: "--end-image can't be made in parts, so this runs as one clip.",
+        REFUSED: f"{decision.detail} This runs as one clip.",
+        LOW_MEMORY: "use --low-memory to make it fit; this runs as one clip.",
+        NO_PART_FITS: "No part fits comfortably on this computer, so this runs as one clip.",
+    }
+    return reasons[decision.reason]
 
 
 def _other_low_memory(job: MemoryJob, weights: MemoryWeights, machine: MemoryBudget) -> str | None:
@@ -531,7 +557,6 @@ def main(*, prog: str = "ziv-video") -> None:
             require_extend_family(source, video_family(config, model_info.family))
         except ValueError as e:
             parser.error(str(e))
-
     # Validate --image file exists
     if args.image_path and not os.path.isfile(args.image_path):
         parser.error(f"First frame not found: {args.image_path}")
@@ -641,7 +666,9 @@ def main(*, prog: str = "ziv-video") -> None:
     except RuntimeError as e:
         parser.error(str(e))
 
-    _warn_if_memory_tight(args, extending=source is not None)
+    if args.auto_chain:
+        _auto_chain(args, config)
+    _warn_if_memory_tight(args, extending=source is not None, config=config)
 
     # Determine mode hint
     mode = "extend" if source is not None else "i2v" if args.image_path else "t2v"
@@ -715,6 +742,7 @@ def main(*, prog: str = "ziv-video") -> None:
                     end_image=args.end_image_path is not None,
                     low_memory=args.low_memory,
                     loras=loras,
+                    also_extend=is_new_chain(args),
                     **video_load_options(model_info.family, config, model_name, platform_key=sys.platform, upscale=bool(args.upscale), references=bool(args.reference_paths)),
                 )
             except (RuntimeError, ValueError, OSError, ImportError) as e:
@@ -737,7 +765,8 @@ def main(*, prog: str = "ziv-video") -> None:
             )
             if failure is not None:
                 # Every clip failed (a runner reports a failure through its progress events, not by raising): exit as the
-                # audio CLI does for a failed generation, so a script or a bench sees that nothing was written.
+                # audio CLI does for a failed generation, so a script or a bench sees the failure. A chain that failed
+                # after its first part still saved the newest part (the runner printed where).
                 parser.error(failure)
     finally:
         skip.stop()

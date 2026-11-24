@@ -91,6 +91,11 @@ interface Shape {
 const sweep = (valuetext: string): Shape => ({ kind: 'busy', arcs: [], percent: 0, valuetext, head: null, ghost: null, numbered: false });
 const resting = (valuetext: string, percent = 0): Shape => ({ kind: 'rest', arcs: [], percent, valuetext, head: null, ghost: null, numbered: false });
 
+/** How far a video made in parts is: its finished parts plus the running part's step fraction, over the count. */
+function chainFraction(chain: { part: number; parts: number; finished: number }, step: number): number {
+  return Math.min(1, (Math.min(chain.finished, chain.part - 1) + (chain.finished >= chain.part ? 1 : step)) / chain.parts);
+}
+
 /** Decide what the phase the job is in draws: its kind, its arcs and its percent. */
 function phaseShape(job: ActiveJobState, stepMs: number | null): Shape {
   const tone = jobTone(job);
@@ -133,6 +138,7 @@ function phaseShape(job: ActiveJobState, stepMs: number | null): Shape {
   // The image that was interrupted, or skipped as the job stopped, keeps the fraction it reached.
   const stopFill = !active && (!job.itemFinished || job.itemSkipped) ? stepFraction(job) : 0;
   const passCount = Math.max(1, stageBars(job).length);
+  const chain = job.videoPart ?? null;
 
   let arcs: RingArc[];
   let fraction: number;
@@ -141,23 +147,40 @@ function phaseShape(job: ActiveJobState, stepMs: number | null): Shape {
   if (total > 1) {
     // A batch: one arc per item at any count. The gap rule shrinks the gaps as the arcs get shorter.
     head = Math.min(index, total - 1);
-    share = stepShare(job, passCount);
+    // A video made in parts fills its one arc over the whole chain, so a step is a part's share of it.
+    share = stepShare(job, passCount) / (chain?.parts ?? 1);
     arcs = Array.from({ length: total }, (_, k): RingArc => {
       if (tone === 'completed') return { fill: 1, ink: 'done' };
       if (tone === 'failed') {
         if (k < done) return { fill: 1, ink: 'done' };
-        return k === index ? { fill: Math.max(0.04, stopFill), ink: 'failed' } : { fill: 0, ink: 'done' };
+        return k === index ? { fill: Math.max(0.04, chain ? chainFraction(chain, stopFill) : stopFill), ink: 'failed' } : { fill: 0, ink: 'done' };
       }
       if (tone === 'stopped' || tone === 'unknown') {
         if (k < done) return { fill: 1, ink: 'done' };
-        return k === index ? { fill: stopFill, ink: 'stopped' } : { fill: 0, ink: 'done' };
+        return k === index ? { fill: chain ? chainFraction(chain, stopFill) : stopFill, ink: 'stopped' } : { fill: 0, ink: 'done' };
       }
       if (k < done) return { fill: 1, ink: liveInk };
       // The item in progress keeps its fill while paused; paused between items leaves the next arc empty.
+      // A video made in parts fills its arc over the whole chain: finished parts, then the steps of the one running.
+      if (k === index && active && chain) return { fill: chainFraction(chain, stepFraction(job)), ink: liveInk };
       if (k === index && active && !job.itemFinished) return { fill: isVoiceDesignJob(job) ? 0 : itemFraction(job), ink: liveInk };
       return { fill: 0, ink: liveInk };
     });
     fraction = tone === 'completed' ? 1 : arcs.reduce((sum, arc) => sum + arc.fill, 0) / total;
+  } else if (chain) {
+    // A video made in parts: one arc per part, as a batch has one per item, so the ring never runs back to empty when a part starts.
+    const { part, parts: count, finished } = chain;
+    head = Math.min(part - 1, count - 1);
+    share = stepShare(job, passCount);
+    const stepFill = active ? stepFraction(job) : stopFill;
+    arcs = Array.from({ length: count }, (_, k): RingArc => {
+      if (tone === 'completed') return { fill: 1, ink: 'done' };
+      const endInk: RingInk = tone === 'failed' ? 'failed' : 'stopped';
+      if (k < finished) return { fill: 1, ink: active ? liveInk : 'done' };
+      if (k === part - 1 && finished < part) return active ? { fill: stepFill, ink: liveInk } : { fill: tone === 'failed' ? Math.max(0.04, stepFill) : stepFill, ink: endInk };
+      return { fill: 0, ink: active ? liveInk : 'done' };
+    });
+    fraction = tone === 'completed' ? 1 : arcs.reduce((sum, arc) => sum + arc.fill, 0) / count;
   } else {
     // One item: its passes as arcs when it has two, otherwise one arc.
     const passes = active ? stageBars(job) : [];
@@ -185,6 +208,7 @@ function phaseShape(job: ActiveJobState, stepMs: number | null): Shape {
     const noun = itemNoun(job);
     parts.push(`${noun.charAt(0).toUpperCase()}${noun.slice(1)} ${index + 1} of ${total}`);
   }
+  if (chain) parts.push(total > 1 ? `part ${chain.part} of ${chain.parts}` : `Part ${chain.part} of ${chain.parts}`);
   if (job.totalSteps > 0 && active && !isHdrJob(job)) parts.push(`${stepUnit(job).toLowerCase()} ${job.currentStep} of ${job.totalSteps}`);
   // The stamp says the same number, so it is read out here while work moves.
   const working = active && !paused && job.connection !== 'reconnecting' && !job.review;

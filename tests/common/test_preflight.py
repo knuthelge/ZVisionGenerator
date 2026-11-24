@@ -17,6 +17,7 @@ from zvisiongenerator.core.job_plan import EnhancerUsed, EnhanceStatus
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSource
 from zvisiongenerator.downloads import DownloadTarget
 from zvisiongenerator.utils.config import load_config, video_family
+from zvisiongenerator.utils.video_parts import ExtendPart
 from zvisiongenerator.preflight import _iteration_context, _job_context, plan_iterations, run_preflight
 from zvisiongenerator.utils.interactive import SkipSignal
 from zvisiongenerator.utils.licences import NOTICE_HEADER
@@ -531,6 +532,14 @@ class TestVideoExtend:
 
         assert context.seconds == pytest.approx(39 / 24)
         assert context.new_seconds == pytest.approx(17 / 24)
+
+    def test_a_chains_context_describes_part_one(self):
+        chain = (ExtendPart(frames=32, window=57), ExtendPart(frames=16, window=41))
+
+        context = _job_context(self._extend_args(extend_frames=48, num_frames=57, video_parts=chain), mode="video")
+
+        assert context.seconds == pytest.approx(57 / 24)
+        assert context.new_seconds == pytest.approx(32 / 24)
 
     def test_context_knows_about_a_last_frame(self):
         with_both = _job_context(_args(width=704, height=448, num_frames=97, fps=24, no_audio=True, image_path="a.png", end_image_path="b.png"), mode="video")

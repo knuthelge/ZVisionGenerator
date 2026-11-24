@@ -435,6 +435,18 @@ describe('JobPreview once the job has ended', () => {
       expect(figure(target).hasAttribute('data-sheen')).toBe(false);
     });
 
+    it('words the captions by video for a video job', () => {
+      const clip = { ...(saved as object), id: 'a.mp4', url: '/media/a.mp4', filename: 'a.mp4', workflow: 'txt2vid', media_type: 'video' } as never;
+      const stopped = mountComponent(JobPreview, { job: { ...ended('cancelled'), workflow: 'txt2vid', previewUrl: null, itemFinished: true, outputs: [clip] } });
+      expect(stopped.target.querySelector('figcaption')?.textContent).toBe('Last saved video');
+      expect(stopped.target.querySelector('img')?.getAttribute('alt')).toBe('The last video saved before the job stopped');
+      expect(stopped.target.querySelector('img')?.getAttribute('src')).toBe('/media/thumb/a.png');
+
+      const paused = mountComponent(JobPreview, { job: { ...ended('paused'), workflow: 'txt2vid', paused: true, previewUrl: null, itemFinished: true, outputs: [clip] } });
+      expect(paused.target.querySelector('figcaption')?.textContent).toBe('Last finished video');
+      expect(paused.target.querySelector('img')?.getAttribute('alt')).toBe('The last finished video');
+    });
+
     it('falls back to the last saved image when the kept frame is gone from the server', () => {
       const { target } = mountComponent(JobPreview, { job: { ...ended('failed'), outputs: [saved] } });
       expect(target.querySelector('img')?.getAttribute('src')).toBe('/jobs/job-ended/preview?v=3');
@@ -469,5 +481,77 @@ describe('JobPreview once the job has ended', () => {
       const { target } = mountComponent(JobPreview, { job: { ...ended('running'), previewUrl: null } });
       expect(figure(target).hasAttribute('data-sheen')).toBe(true);
     });
+  });
+});
+
+describe('JobPreview of a video made in parts', () => {
+  const partJob = (partVersion: number | undefined, finished: number): ActiveJobState =>
+    makeJob({ workflow: 'txt2vid', meta: '704x448 · 169 frames · 8 steps', partVersion, videoPart: { part: finished + 1, parts: 3, finished } });
+  const video = (target: HTMLElement) => target.querySelector('[data-testid="job-preview"] video') as HTMLVideoElement | null;
+  const chip = (target: HTMLElement) => target.querySelector('.job-preview-chip') as HTMLButtonElement | null;
+  const tag = (target: HTMLElement) => target.querySelector('.job-preview-tag')?.textContent;
+
+  it('says there is no live preview until a part has finished', () => {
+    const { target } = mountComponent(JobPreview, { job: partJob(undefined, 0) });
+
+    expect(video(target)).toBeNull();
+    expect(target.textContent).toContain('No live preview for video');
+  });
+
+  it('plays the newest part from the job\'s part address, tagged with its place in the chain', async () => {
+    const { target } = mountComponent(JobPreview, { job: partJob(1, 1) });
+    await settle();
+
+    expect(video(target)?.getAttribute('src')).toBe('/jobs/job-1/part?v=1');
+    expect(tag(target)).toBe('Part 1 of 3');
+    expect(chip(target)).toBeNull();
+  });
+
+  it('switches to a newer part at once while the shown one is not playing', async () => {
+    const props = reactiveProps({ job: partJob(1, 1) });
+    const { target } = mountComponent(JobPreview, props);
+    await settle();
+
+    props.job = partJob(2, 2);
+    await settle();
+
+    expect(video(target)?.getAttribute('src')).toBe('/jobs/job-1/part?v=2');
+    expect(tag(target)).toBe('Part 2 of 3');
+    expect(chip(target)).toBeNull();
+  });
+
+  it('keeps the playing part and offers the newer one in a chip that switches on click', async () => {
+    const props = reactiveProps({ job: partJob(1, 1) });
+    const { target } = mountComponent(JobPreview, props);
+    await settle();
+    video(target)!.dispatchEvent(new Event('play'));
+
+    props.job = partJob(2, 2);
+    await settle();
+
+    expect(video(target)?.getAttribute('src')).toBe('/jobs/job-1/part?v=1');
+    expect(tag(target)).toBe('Part 1 of 3');
+    expect(chip(target)?.textContent).toBe('Part 2 ready');
+
+    chip(target)!.click();
+    await settle();
+
+    expect(video(target)?.getAttribute('src')).toBe('/jobs/job-1/part?v=2');
+    expect(tag(target)).toBe('Part 2 of 3');
+    expect(chip(target)).toBeNull();
+  });
+
+  it('goes back to the normal preview once the part is cleared', async () => {
+    const props = reactiveProps({ job: partJob(2, 2) });
+    const { target } = mountComponent(JobPreview, props);
+    await settle();
+    expect(video(target)).not.toBeNull();
+
+    props.job = partJob(undefined, 2);
+    await settle();
+
+    expect(video(target)).toBeNull();
+    expect(chip(target)).toBeNull();
+    expect(target.textContent).toContain('No live preview for video');
   });
 });

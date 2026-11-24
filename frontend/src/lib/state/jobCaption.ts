@@ -25,6 +25,21 @@ const parts = (lead: string[], line: string[] = []): Caption => ({ lead, line })
 
 /** The "now" caption beside the ring, or null when the headline and the mark already say it (Done). */
 export function caption(job: ActiveJobState): Caption | null {
+  // Paused between the parts of a video made in parts: the next thing is the next part, not the next video.
+  const between = job.videoPart && isActive(job) && isPaused(job) && job.videoPart.finished >= job.videoPart.part && job.videoPart.finished < job.videoPart.parts ? job.videoPart : null;
+  if (between) return sentence(`Resumes with part ${between.finished + 1} of ${between.parts}.`);
+  const now = _caption(job);
+  const chain = chainPart(job);
+  return now && chain && !now.wrap ? { ...now, lead: [chain, ...now.lead] } : now;
+}
+
+/** "Part 2 of 5" for a video made in parts while it generates and on a failure, otherwise null: the part leads the step progress ("Part 2 of 5 · Step 6 of 8"). */
+function chainPart(job: ActiveJobState): string | null {
+  const chain = job.videoPart && jobPhase(job) === 'generate' && (isActive(job) || jobTone(job) === 'failed') ? job.videoPart : null;
+  return chain ? `Part ${chain.part} of ${chain.parts}` : null;
+}
+
+function _caption(job: ActiveJobState): Caption | null {
   const phase = jobPhase(job);
   const tone = jobTone(job);
   if (!isActive(job)) {
@@ -96,9 +111,11 @@ export interface PendingNotice {
 export function pendingNotice(job: ActiveJobState, action: JobControlAction | null): PendingNotice | null {
   const phase = jobPhase(job);
   const noun = itemNoun(job);
+  // A video made in parts pauses between its parts, so with parts left it stops after this part, not after the video.
+  const pauseNoun = job.videoPart && job.videoPart.part < job.videoPart.parts ? 'part' : noun;
   switch (action) {
     case 'pause':
-      return { text: phase === 'load' ? 'Pauses once the model is loaded' : phase === 'enhance' ? 'Pausing after this rewrite' : `Pausing after this ${noun}`, tone: 'warning' };
+      return { text: phase === 'load' ? 'Pauses once the model is loaded' : phase === 'enhance' ? 'Pausing after this rewrite' : `Pausing after this ${pauseNoun}`, tone: 'warning' };
     case 'next':
       return { text: phase === 'enhance' ? 'Skipping this rewrite' : 'Skipping after this step', tone: 'info' };
     case 'repeat':
@@ -160,15 +177,18 @@ export function timeParts({ active, offline, eta, elapsed, sinceUpdate }: TimeSt
   return [{ text: eta, kind: eta.startsWith('Estimate') ? 'estimate' : 'eta' }, elapsedPart];
 }
 
-/** The phone bar's second line: the ETA (shown bold), then what is moving. */
+/** The phone bar's second line: the ETA (shown bold), then what is moving. A video made in parts puts its part (`lead`) before the ETA, so a truncated line cuts the estimate and keeps the part. */
 export interface BarSubline {
+  lead: string | null;
   eta: string | null;
   text: string;
 }
 
 export function barSubline(job: ActiveJobState, eta: string, elapsed: string): BarSubline {
-  if (job.connection === 'reconnecting') return { eta: null, text: 'Reconnecting · controls come back soon' };
-  if (!isActive(job)) return { eta: null, text: `${elapsed} total` };
+  if (job.connection === 'reconnecting') return { lead: null, eta: null, text: 'Reconnecting · controls come back soon' };
+  if (!isActive(job)) return { lead: null, eta: null, text: `${elapsed} total` };
   const now = caption(job);
-  return { eta: eta || null, text: now && !now.wrap ? now.lead.join(' · ') : jobStatusLine(job, 0).text };
+  if (!now || now.wrap) return { lead: null, eta: eta || null, text: jobStatusLine(job, 0).text };
+  const lead = chainPart(job);
+  return { lead, eta: eta || null, text: (lead ? now.lead.slice(1) : now.lead).join(' · ') };
 }

@@ -517,6 +517,15 @@ class TestLoadModel:
         _, info = H3MlxVideoBackend().load_model(MODEL_REF, preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models")
         assert (info.family, info.backend, info.supports_i2v, info.default_fps, info.frame_alignment, info.resolution_alignment) == ("h3", "h3", True, 24, 17, 32)
 
+    def test_also_extend_is_a_load_key_and_off_by_default(self, env):
+        assert _load(env, mode="t2v", also_extend=True).also_extend is True
+        assert _load(env, mode="t2v").also_extend is False
+
+    def test_the_handle_is_still_built_positionally_with_the_flag_last(self):
+        fields = [field.name for field in dataclasses.fields(h3_video._H3MlxModel)]
+        assert fields[-1] == "also_extend"
+        assert dataclasses.fields(h3_video._H3MlxModel)[-1].default is False
+
     @pytest.mark.parametrize(
         ("kwargs", "message"),
         [
@@ -713,6 +722,10 @@ class TestImageToVideo:
             H3MlxVideoBackend().image_to_video(_load(env, mode="t2v"), _image(tmp_path / "a.png", (64, 32)), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
         assert env.loads == [] and env.staged == []
 
+    def test_a_text_to_video_handle_loaded_with_also_extend_takes_images(self, env, written, tmp_path):
+        H3MlxVideoBackend().image_to_video(_load(env, mode="t2v", also_extend=True), _image(tmp_path / "a.png", (64, 32)), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
+        assert len(env.staged) == 1
+
     def test_upscale_is_refused(self, env, written, tmp_path):
         with pytest.raises(ValueError, match="upscale"):
             H3MlxVideoBackend().image_to_video(_load(env, mode="i2v"), _image(tmp_path / "a.png", (64, 32)), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"), stage1_steps=4)
@@ -728,7 +741,7 @@ class TestImageToVideo:
 # ---- Extend ----------------------------------------------------------------------------------------------------------
 
 
-def _extend(env, tmp_path, written, monkeypatch, *, extend_frames=51, audio_output=None, source=None, mode="extend", callback=None, audio_track=None, **extra):
+def _extend(env, tmp_path, written, monkeypatch, *, extend_frames=51, audio_output=None, source=None, mode="extend", callback=None, audio_track=None, load=None, **extra):
     source = source or make_extend_source(path=tmp_path / "clip.mp4", width=64, height=32, frame_count=49)
     tail = np.zeros((25, 32, 64, 3), dtype=np.uint8)
     tail[-1] = (10, 120, 230)
@@ -736,7 +749,7 @@ def _extend(env, tmp_path, written, monkeypatch, *, extend_frames=51, audio_outp
     segment_dir = tmp_path / "segment"
     segment_dir.mkdir(exist_ok=True)
     segment = H3MlxVideoBackend().extend_video(
-        _load(env, mode=mode),
+        _load(env, mode=mode, **(load or {})),
         source,
         "the fox stops",
         extend_frames=extend_frames,
@@ -820,6 +833,17 @@ class TestExtend:
     def test_a_model_loaded_for_text_to_video_cannot_extend(self, env, written, tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="text-to-video"):
             _extend(env, tmp_path, written, monkeypatch, mode="t2v")
+
+    def test_a_text_to_video_handle_loaded_with_also_extend_extends_from_the_last_frame(self, env, written, tmp_path, monkeypatch):
+        _, _, tail = _extend(env, tmp_path, written, monkeypatch, mode="t2v", load={"also_extend": True})
+        call = env.staged[0]
+        assert list(call["anchors"]) == ["first"]
+        assert np.array_equal(np.asarray(call["images"][0]), tail[-1])
+        assert written.frames.shape[0] == 51
+
+    def test_an_i2v_handle_extends_with_or_without_the_flag(self, env, written, tmp_path, monkeypatch):
+        _extend(env, tmp_path, written, monkeypatch, mode="i2v")
+        assert len(env.staged) == 1
 
     def test_a_short_pipeline_result_is_an_error(self, env, written, tmp_path, monkeypatch):
         monkeypatch.setattr(h3_video, "align_frames", lambda _count, _rule: 22)

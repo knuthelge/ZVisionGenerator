@@ -1488,3 +1488,146 @@ describe('jobStore review before upscaling', () => {
     });
   });
 });
+
+describe('jobStore: a video made in parts', () => {
+  // The saved video of a chain is `out/part-2.mp4`; the parts before it are private to the server.
+  const clip = (part: number) => ({ id: `out/part-${part}.mp4`, url: `/media/out/part-${part}.mp4`, thumbnail_url: `/thumbs/out/part-${part}.mp4`, filename: `part-${part}.mp4`, file_path: `/o/out/part-${part}.mp4`, created_at: '', workflow: 'txt2vid', prompt: 'P', model: 'h3', media_type: 'video', reuse_workspace_url: '' });
+  /** The event of part *part* finishing. */
+  const finished = (part: number, extra: Record<string, unknown> = {}) => ({
+    type: 'part_finished', part, n_parts: 5, part_version: part, ...extra,
+  });
+  const start = () => {
+    jobStore.startJob({ job_id: 'job-chain', workflow: 'txt2vid', prompt: 'P', model: 'h3', runs: 1, created_at: '' });
+    return lastEventSource();
+  };
+  const chain = () => jobStore.current?.videoPart;
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    jobStore.clearJob();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps no part for a job made in one go', () => {
+    const source = start();
+
+    source.emit('workflow_started', { type: 'workflow_started', stage_names: ['generate'] });
+    source.emit('step_progress', { type: 'step_progress', current_step: 1, total_steps: 8, elapsed_secs: 1 });
+
+    expect(chain()).toBeUndefined();
+  });
+
+  it('follows the part from workflow_started and from the steps, with none finished at the start', () => {
+    const source = start();
+
+    source.emit('workflow_started', { type: 'workflow_started', part: 1, n_parts: 5, stage_names: ['generate'] });
+    expect(chain()).toEqual({ part: 1, parts: 5, finished: 0 });
+    source.emit('step_progress', { type: 'step_progress', part: 1, n_parts: 5, current_step: 3, total_steps: 8, elapsed_secs: 4 });
+
+    expect(chain()).toEqual({ part: 1, parts: 5, finished: 0 });
+    expect(jobStore.current).toMatchObject({ currentStep: 3, totalSteps: 8 });
+  });
+
+  it('counts a part finished at part_finished and moves to the next part at its workflow_started', () => {
+    const source = start();
+    source.emit('workflow_started', { type: 'workflow_started', part: 1, n_parts: 5 });
+
+    source.emit('part_finished', finished(1));
+    expect(chain()).toEqual({ part: 1, parts: 5, finished: 1 });
+    source.emit('workflow_started', { type: 'workflow_started', part: 2, n_parts: 5 });
+    expect(chain()).toEqual({ part: 2, parts: 5, finished: 1 });
+    source.emit('step_progress', { type: 'step_progress', part: 2, n_parts: 5, current_step: 6, total_steps: 8, elapsed_secs: 40 });
+
+    expect(chain()).toEqual({ part: 2, parts: 5, finished: 1 });
+  });
+
+  it('never counts fewer finished parts when an event replays', () => {
+    const source = start();
+    source.emit('workflow_started', { type: 'workflow_started', part: 2, n_parts: 5 });
+    source.emit('part_finished', finished(2));
+    source.emit('part_finished', finished(1));
+
+    expect(chain()).toMatchObject({ finished: 2 });
+  });
+
+  it('keeps the newest part as the preview, and adds no output for a part', () => {
+    const source = start();
+
+    source.emit('part_finished', finished(1));
+    expect(jobStore.current?.partVersion).toBe(1);
+    source.emit('part_finished', finished(2));
+
+    expect(jobStore.current?.partVersion).toBe(2);
+    expect(jobStore.current?.outputs).toEqual([]);
+  });
+
+  it('clears the part when the generation finishes, whatever its outcome, and shows the saved video', () => {
+    const source = start();
+    source.emit('part_finished', finished(1, { n_parts: 2 }));
+    source.emit('part_finished', finished(2, { n_parts: 2 }));
+
+    source.emit('generation_finished', { type: 'generation_finished', status: 'skipped', asset: clip(2), run_index: 1 });
+
+    expect(jobStore.current?.partVersion).toBeUndefined();
+    expect(jobStore.current?.outputs.map((output) => output.id)).toEqual(['out/part-2.mp4']);
+  });
+
+  it('clears the part on a terminal event', () => {
+    const source = start();
+    source.emit('part_finished', finished(1));
+
+    source.emit('job_failed', { type: 'job_failed', job_id: 'job-chain', message: 'The run failed.' });
+
+    expect(jobStore.current?.partVersion).toBeUndefined();
+  });
+
+  it('keeps where the chain stood when the video is stopped or fails, for the card to say', () => {
+    const source = start();
+    source.emit('workflow_started', { type: 'workflow_started', part: 1, n_parts: 5 });
+    source.emit('part_finished', finished(1));
+    source.emit('workflow_started', { type: 'workflow_started', part: 2, n_parts: 5 });
+    source.emit('part_finished', finished(2));
+    source.emit('workflow_started', { type: 'workflow_started', part: 3, n_parts: 5 });
+
+    source.emit('generation_finished', { type: 'generation_finished', status: 'failed' });
+    source.emit('job_failed', { type: 'job_failed', job_id: 'job-chain', message: 'Part 3 of 5 failed: out of memory.' });
+
+    expect(chain()).toEqual({ part: 3, parts: 5, finished: 2 });
+    expect(jobStore.current).toMatchObject({ status: 'failed', message: 'Part 3 of 5 failed: out of memory.' });
+  });
+
+  describe('events the snapshot already holds, replayed after a reconnect', () => {
+    /** Reconnect to a job whose snapshot is at event *floor* and holds part 3 as the preview. */
+    async function reconnected(floor: number) {
+      await jobStore.reconnectActiveJob({ snapshot: {
+        id: 'job-chain', job_id: 'job-chain', workflow: 'txt2vid', job_type: 'txt2vid', status: 'running',
+        prompt: 'P', model: 'h3', runs: 1, created_at: '', event_count: floor, paused: false,
+        last_event: { type: 'step_progress', event_id: floor, current_step: 2, total_steps: 8 },
+        outputs: [], part_version: 3,
+      } } as never);
+      return lastEventSource();
+    }
+
+    it('keep the snapshot\'s part, while still counting toward the parts finished', async () => {
+      const source = await reconnected(10);
+      expect(jobStore.current?.partVersion).toBe(3);
+
+      source.emit('part_finished', finished(2, { event_id: 7 }));
+      source.emit('part_finished', finished(3, { event_id: 9 }));
+
+      expect(jobStore.current?.partVersion).toBe(3);
+      expect(chain()).toMatchObject({ finished: 3 });
+    });
+
+    it('apply once they are past the snapshot', async () => {
+      const source = await reconnected(10);
+
+      source.emit('part_finished', finished(4, { event_id: 11 }));
+
+      expect(jobStore.current?.partVersion).toBe(4);
+    });
+  });
+});

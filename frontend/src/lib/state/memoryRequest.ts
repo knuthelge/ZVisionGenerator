@@ -41,6 +41,8 @@ export interface MemoryRequest {
   frames?: number;
   /** Clip: the upscale factor, or null when the clip is not upscaled. Image: the factor of an upscale after the render; absent without one. */
   upscale?: number | null;
+  /** Clip: the clip also ends on a last-frame image, which a clip made in parts cannot have (the answer then says so). */
+  end_image?: boolean;
   /** Clip: an Image to Video clip, whose keyframe costs memory and time. Image: a start image is set (Image to Image). */
   image?: boolean;
   /** Clip and extension: the steps the job would run, for a model that offers the control. */
@@ -65,6 +67,8 @@ export interface ClipMemoryControls {
   review?: boolean;
   /** How many reference images the job would send. */
   references?: number;
+  /** A last-frame image would be sent with the clip. */
+  endImage?: boolean;
 }
 
 /** The size the form would submit: its custom width and height, or its ratio and size names; null while either is not complete yet. */
@@ -99,6 +103,7 @@ export function clipMemoryRequest(state: DraftState, controls: ClipMemoryControl
     ...(lora ? { lora } : {}),
     ...(upscale !== null && controls.review && state.videoUpscaleReview ? { review: true } : {}),
     ...(controls.references ? { references: controls.references } : {}),
+    ...(controls.endImage ? { end_image: true } : {}),
   };
 }
 

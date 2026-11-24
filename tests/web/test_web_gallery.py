@@ -254,6 +254,36 @@ def test_a_video_thumbnail_is_served_from_thumbs_while_its_url_stays_the_file(tm
     assert (payload["url"], payload["thumbnail_url"]) == ("/media/clip.mp4", "/thumbs/clip.mp4")
 
 
+@pytest.mark.parametrize(("parts", "auto_chain"), [(None, False), (2, True), (5, True)])
+def test_reuse_of_a_new_clip_turns_auto_chain_on_only_when_it_was_made_in_parts(tmp_path, monkeypatch, parts, auto_chain):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+    overrides = {"frame_count": 481, "prompt": "A knight rides in."} | ({} if parts is None else {"parts": parts})
+
+    _, params = _video_reuse(tmp_path, overrides)
+
+    assert ("auto_chain" in params) is auto_chain
+    assert params.get("auto_chain", "1") == "1"
+    assert params["frames"] == "481"
+    assert params["prompt"] == "A knight rides in."
+
+
+def test_reuse_of_an_extend_made_in_parts_names_the_original_source_and_the_whole_length(tmp_path, monkeypatch):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+
+    _, params = _video_reuse(tmp_path, _extend_config(Path("/clips/walk.mp4"), parts=3, extend_frames=476, frame_count=600, extend_from=2.5))
+
+    assert params["workflow"] == "extend"
+    assert (params["auto_chain"], params["source_video"], params["extend_frames"], params["extend_from"]) == ("1", "/clips/walk.mp4", "476", "2.5")
+
+
+def test_reuse_of_a_video_made_in_parts_leaves_auto_chain_off_without_the_extend_capability(tmp_path, monkeypatch):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: False)
+
+    _, params = _video_reuse(tmp_path, {"parts": 3, "frame_count": 481})
+
+    assert "auto_chain" not in params
+
+
 @pytest.mark.parametrize(
     ("overrides", "params_include", "params_absent", "payload_include"),
     [

@@ -1,0 +1,191 @@
+"""Tests for what Auto chain decides about a video job, and how the decision is applied to a run's arguments."""
+
+from __future__ import annotations
+
+import argparse
+
+import pytest
+
+from tests._factories import make_extend_source, video_config
+from tests._memory_limits import MemoryLimits
+from zvisiongenerator.utils import auto_chain as auto_chain_module
+from zvisiongenerator.utils.auto_chain import END_IMAGE, UPSCALE, AutoChainDecision, auto_chain, decide_auto_chain, unsplittable
+from zvisiongenerator.utils.memory_verdict import MemoryWeights
+from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
+from zvisiongenerator.utils.video_parts import is_new_chain
+
+CONFIG = video_config()
+MACHINE = MemoryBudget(16 * GIB)
+WEIGHTS = MemoryWeights()
+
+
+def _args(frames: int = 481, *, extend: bool = False, low_memory: bool = True, upscale: bool = False, end_image: bool = False) -> argparse.Namespace:
+    """Return the arguments of a New clip of *frames*, or of an extension of 48 frames whose window is *frames*."""
+    return argparse.Namespace(
+        width=704, height=448, num_frames=frames, low_memory=low_memory, upscale=2 if upscale else None, steps=None,
+        extend_source=make_extend_source() if extend else None, extend_frames=48 if extend else None,
+        end_image_path="end.png" if end_image else None, image_path=None, reference_paths=None, lora_paths=None,
+    )  # fmt: skip
+
+
+def _decide(args, *, machine=MACHINE, weights=WEIGHTS):
+    return decide_auto_chain(args, CONFIG, "ltx", weights, machine)
+
+
+class TestDecide:
+    def test_a_job_that_fits_or_is_tight_changes_nothing(self, monkeypatch):
+        MemoryLimits(new=481, extend=121).install(monkeypatch)
+        assert _decide(_args()) == AutoChainDecision()
+        MemoryLimits(new=450, extend=121).install(monkeypatch)  # 481 is within 10% above: Tight
+        assert _decide(_args()) == AutoChainDecision()
+
+    def test_a_too_large_new_clip_is_the_longest_clip_that_fits_then_the_fewest_extends(self, monkeypatch):
+        MemoryLimits(new=161, extend=121).install(monkeypatch)
+
+        decision = _decide(_args())
+
+        assert [part.frames for part in decision.parts] == [161, 80, 80, 80, 80]
+        assert decision.reason is None
+
+    def test_a_too_large_extension_is_the_fewest_extends_that_fit(self, monkeypatch):
+        MemoryLimits(new=1000, extend=41).install(monkeypatch)
+
+        decision = _decide(_args(73, extend=True))
+
+        assert [part.frames for part in decision.parts] == [16, 16, 16]
+
+    def test_low_memory_is_left_alone_when_parts_fit_at_the_jobs_own_setting(self, monkeypatch):
+        MemoryLimits(new={True: 481, False: 161}, extend=121).install(monkeypatch)
+
+        decision = _decide(_args(low_memory=False))
+
+        assert [part.frames for part in decision.parts] == [161, 80, 80, 80, 80]
+
+    @pytest.mark.parametrize("on", [pytest.param({"new": 481}, id="one-clip-fits"), pytest.param({"new": 161, "extend": 121}, id="parts-fit")])
+    def test_an_ltx_job_with_low_memory_off_that_has_no_part_but_would_with_it_on_says_to_turn_it_on(self, monkeypatch, on):
+        MemoryLimits(new={True: on["new"], False: 17}, extend={True: on.get("extend", 121), False: 17}).install(monkeypatch)
+
+        decision = _decide(_args(low_memory=False))
+
+        assert decision == AutoChainDecision(reason="low_memory")
+
+    @pytest.mark.parametrize("low_memory", [True, False])
+    def test_low_memory_that_does_not_help_leaves_no_part_fits(self, monkeypatch, low_memory):
+        MemoryLimits(new=17, extend=17).install(monkeypatch)
+
+        decision = _decide(_args(low_memory=low_memory))
+
+        assert decision.parts is None and decision.reason == "too_large"
+
+    def test_a_job_with_low_memory_on_never_says_to_turn_it_on(self, monkeypatch):
+        MemoryLimits(new={True: 17, False: 481}, extend=17).install(monkeypatch)
+
+        assert _decide(_args(low_memory=True)).reason == "too_large"
+
+    @pytest.mark.parametrize(
+        ("case", "code"),
+        [
+            pytest.param({"args": {"upscale": True}}, "upscale", id="upscale"),
+            pytest.param({"args": {"end_image": True}}, "end_image", id="end_image"),
+            pytest.param({"weights": None}, "no_estimate", id="no-weights"),
+            pytest.param({"machine": None}, "no_estimate", id="no-machine"),
+            pytest.param({"machine": MemoryBudget(0)}, "no_estimate", id="no-gpu"),
+        ],
+    )
+    def test_a_job_that_cannot_be_judged_or_split_is_one_clip_with_a_reason_code(self, monkeypatch, case, code):
+        MemoryLimits(new=161, extend=121).install(monkeypatch)
+        args = _args(**case.pop("args", {}))
+
+        decision = _decide(args, **case)
+
+        assert decision.parts is None
+        assert decision.reason == code
+
+    def test_a_family_the_config_says_cannot_extend_is_one_clip_with_a_reason(self, monkeypatch):
+        MemoryLimits(new=161, extend=121).install(monkeypatch)
+        monkeypatch.setattr(auto_chain_module, "unsupported_video_request", lambda *_args, extend, **_kwargs: "LTX can't extend a clip." if extend else None)
+
+        decision = _decide(_args())
+
+        assert decision.parts is None and decision.reason == "refused" and decision.detail == "LTX can't extend a clip."
+
+    @pytest.mark.parametrize(("new", "extend", "extending"), [(17, 17, False), (1000, 17, True), (161, 30, False), (1000, 30, True)])
+    def test_a_job_whose_shortest_part_does_not_fit_is_one_clip_with_a_reason(self, monkeypatch, new, extend, extending):
+        MemoryLimits(new=new, extend=extend).install(monkeypatch)
+
+        decision = _decide(_args(73 if extending else 481, extend=extending))
+
+        assert decision.parts is None and decision.reason == "too_large"
+
+    def test_a_job_the_engine_cannot_judge_is_one_clip_with_a_reason(self, monkeypatch):
+        def refuse(*_args, **_kwargs):
+            raise ValueError("no weights")
+
+        monkeypatch.setattr(auto_chain_module, "judge", refuse)
+
+        decision = _decide(_args())
+
+        assert decision.parts is None and decision.reason == "no_estimate"
+
+
+def _unsplittable(*, extending=False, upscale=False, end_image=False):
+    return unsplittable(CONFIG, "ltx", extending=extending, upscale=upscale, end_image=end_image)
+
+
+class TestUnsplittable:
+    def test_a_job_nothing_blocks_has_no_reason(self):
+        assert _unsplittable() is None
+        assert _unsplittable(extending=True) is None
+
+    def test_an_upscale_or_a_last_frame_blocks_a_new_clip_only(self):
+        assert _unsplittable(upscale=True).code == UPSCALE
+        assert _unsplittable(end_image=True).code == END_IMAGE
+        assert _unsplittable(extending=True, upscale=True, end_image=True) is None
+
+    def test_a_family_that_cannot_extend_carries_its_own_refusal(self, monkeypatch):
+        monkeypatch.setattr(auto_chain_module, "unsupported_video_request", lambda *_args, **_kwargs: "LTX can't extend a clip.")
+
+        reason = _unsplittable(upscale=True)
+
+        assert (reason.code, reason.detail) == ("refused", "LTX can't extend a clip.")
+
+
+class TestAutoChain:
+    @staticmethod
+    def _run(args):
+        return auto_chain(args, CONFIG, "ltx", "ltx-8", "ltx-8", MACHINE)
+
+    @pytest.fixture(autouse=True)
+    def _weights(self, monkeypatch):
+        monkeypatch.setattr(auto_chain_module, "video_weights", lambda *_args, **_kwargs: WEIGHTS)
+
+    def test_a_job_that_stays_one_clip_leaves_the_args_alone_and_returns_why(self, monkeypatch):
+        MemoryLimits(new=161, extend=121).install(monkeypatch)
+        args = _args(end_image=True)
+
+        decision = self._run(args)
+
+        assert decision.reason == "end_image"
+        assert args.num_frames == 481
+        assert not hasattr(args, "video_parts")
+
+    def test_the_parts_of_a_new_clip_become_the_args_and_part_ones_length(self, monkeypatch):
+        MemoryLimits(new=161, extend=121).install(monkeypatch)
+        args = _args()
+
+        decision = self._run(args)
+
+        assert args.video_parts == decision.parts
+        assert [part.frames for part in args.video_parts] == [161, 80, 80, 80, 80]
+        assert args.num_frames == 161
+        assert is_new_chain(args)
+
+    def test_the_parts_of_an_extension_size_part_ones_window_and_keep_the_new_frames(self, monkeypatch):
+        MemoryLimits(new=1000, extend=41).install(monkeypatch)
+        args = _args(73, extend=True)
+
+        self._run(args)
+
+        assert [part.frames for part in args.video_parts] == [16, 16, 16]
+        assert (args.extend_frames, args.num_frames) == (48, 41)
+        assert not is_new_chain(args)

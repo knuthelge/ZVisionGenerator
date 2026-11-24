@@ -53,6 +53,20 @@ describe('clipMemoryRequest', () => {
     expect(clipMemoryRequest(draftState({ lowMemory: false }), { ...CONTROLS, lowMemory: false })?.low_memory).toBe(true);
   });
 
+  it('sends end_image only while a last frame goes with the clip', () => {
+    expect(clipMemoryRequest(draftState({ workflow: 'img2vid' }), { ...CONTROLS, endImage: true })?.end_image).toBe(true);
+    expect(clipMemoryRequest(draftState({ workflow: 'img2vid' }), { ...CONTROLS, endImage: false })).not.toHaveProperty('end_image');
+    expect(clipMemoryRequest(draftState({ workflow: 'img2vid' }), CONTROLS)).not.toHaveProperty('end_image');
+  });
+
+  it('asks the same question with Auto chain on and off, for a clip and for an extension', () => {
+    expect(clipMemoryRequest(draftState({ autoChain: true }), CONTROLS)).toEqual(clipMemoryRequest(draftState({ autoChain: false }), CONTROLS));
+    const extend = (autoChain: boolean): DraftState => draftState({ workflow: 'extend', extendSourcePath: '/out/a.mp4', extendFrames: 160, autoChain });
+    const extension = { lowMemory: true, steps: false, references: 0 };
+    expect(extensionMemoryRequest(extend(true), extension)).toEqual(extensionMemoryRequest(extend(false), extension));
+    expect(JSON.stringify(clipMemoryRequest(draftState({ autoChain: true }), CONTROLS))).not.toContain('chain');
+  });
+
   it('sends the selected LoRAs as the job form submits them, and none when there are none', () => {
     expect(clipMemoryRequest(draftState({ loraString: 'detail:0.8,style:1' }), CONTROLS)?.lora).toBe('detail:0.8,style:1');
     expect(clipMemoryRequest(draftState({ loraString: '  ' }), CONTROLS)).not.toHaveProperty('lora');

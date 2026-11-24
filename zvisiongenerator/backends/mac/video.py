@@ -1110,7 +1110,7 @@ class LtxVideoBackend:
             model_path: Local path or HuggingFace repo ID.
             **kwargs: low_memory (bool), loras (list[tuple[str, float]]), upscale (bool), mlx_packs (the pinned
                 packs by reference, each a ``HubFiles``) and mlx_text_encoder (the Gemma 3 reference).
-                ``mode`` and ``end_image`` are accepted and ignored; the same pipeline serves t2v and i2v, with or without a last-frame image.
+                ``mode``, ``end_image`` and ``also_extend`` are accepted and ignored; the same pipeline serves t2v and i2v, with or without a last-frame image.
 
         Returns:
             Tuple of (backend-private model handle, VideoModelInfo).

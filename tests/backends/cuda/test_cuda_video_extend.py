@@ -399,3 +399,192 @@ class TestUpscaleReview:
         DiffusersVideoBackend().text_to_video(model=model, stage1_steps=4, **_text_to_video_args(tmp_path))
 
         assert encoded == [tmp_path / "upscaled.mp4"]
+
+
+class TestOneHandleForNewAndExtend:
+    """``also_extend``: the extend pipeline is a sibling over the loaded modules, and the one transformer moves between them."""
+
+    @pytest.fixture(autouse=True)
+    def tail_reads(self, monkeypatch):
+        """Replace the tail reader and the segment writer; the source has no sound."""
+        tail = np.zeros((25, 256, 512, 3), dtype=np.uint8)
+        monkeypatch.setattr("zvisiongenerator.utils.video_tail.read_source_tail", lambda source: tail)
+        monkeypatch.setattr("zvisiongenerator.utils.video_splice.write_segment_frames", lambda frames, command: None)
+
+    @staticmethod
+    def _load(monkeypatch, fake_weights, *, swap=False, **kwargs):
+        fake_weights.fits_together = not swap
+        _patch_runtime(monkeypatch, _make_runtime())
+        return DiffusersVideoBackend().load_model("diffusers/LTX-2.3-Distilled-Diffusers", quantize=4, **{"mode": "t2v", "also_extend": True, **kwargs})[0]
+
+    @staticmethod
+    def _pipelines(model):
+        return [pipeline for pipeline in (model.text_to_video, model.image_to_video, model.extend) if pipeline is not None]
+
+    @staticmethod
+    def _make(model, prompt, tmp_path, name):
+        DiffusersVideoBackend().text_to_video(model, prompt=prompt, width=512, height=384, num_frames=9, seed=1, steps=8, output_path=str(tmp_path / f"{name}.mp4"))
+
+    @staticmethod
+    def _extend(model, prompt, tmp_path):
+        source = make_extend_source(has_audio=False)
+        return DiffusersVideoBackend().extend_video(model, source, prompt, extend_frames=16, seed=7, steps=8, segment_dir=tmp_path, audio_output=False)
+
+    def _record_holders(self, monkeypatch, model):
+        """Record, at every transformer and text-encoder load, which pipelines hold a transformer."""
+        import zvisiongenerator.backends.cuda.video.weights as weights
+
+        seen: list[tuple[str, list[bool]]] = []
+
+        def _wrap(name, label):
+            real = getattr(weights, name)
+
+            def _recorded(*args, **kwargs):
+                seen.append((label, [pipeline.transformer is not None for pipeline in self._pipelines(model)]))
+                return real(*args, **kwargs)
+
+            monkeypatch.setattr(weights, name, _recorded)
+
+        _wrap("load_transformer", "transformer")
+        _wrap("load_text_encoder", "text encoder")
+        return seen
+
+    @pytest.mark.parametrize("mode", ["t2v", "i2v"])
+    def test_the_extend_pipeline_is_a_sibling_over_the_same_modules_without_a_transformer(self, monkeypatch, fake_weights, mode):
+        model = self._load(monkeypatch, fake_weights, mode=mode)
+        loaded = model.text_to_video or model.image_to_video
+        sibling = model.extend
+        assert isinstance(sibling, _FakeConditionPipeline) and sibling is not loaded
+        assert sibling.vae is loaded.vae
+        assert sibling.scheduler is loaded.scheduler
+        assert sibling.transformer is None
+        assert loaded.transformer is not None  # the loaded pipeline holds the one transformer
+        assert len(fake_weights.transformers) == 1
+
+    def test_the_sibling_is_built_with_the_transformer_left_out_explicitly(self, monkeypatch, fake_weights):
+        built: list[dict] = []
+        original = _FakeConditionPipeline.__init__
+
+        def _record(self, **components):
+            built.append(components)
+            original(self, **components)
+
+        monkeypatch.setattr(_FakeConditionPipeline, "__init__", _record)
+        self._load(monkeypatch, fake_weights)
+        assert [components["transformer"] for components in built if "transformer" in components] == [None]
+
+    def test_without_the_flag_there_is_no_extend_pipeline(self, monkeypatch, fake_weights):
+        model = self._load(monkeypatch, fake_weights, also_extend=False)
+        assert model.extend is None
+        assert len(_FakeConditionPipeline.loaded_instances) == 0
+
+    def test_an_i2v_load_ending_on_an_image_already_runs_on_the_condition_pipeline(self, monkeypatch, fake_weights):
+        model = self._load(monkeypatch, fake_weights, mode="i2v", end_image=True)
+        assert model.extend is model.image_to_video
+
+    def test_an_extend_load_is_unchanged_by_the_flag(self, monkeypatch, fake_weights):
+        model = self._load(monkeypatch, fake_weights, mode="extend")
+        assert model.extend is _FakeConditionPipeline.loaded_instances[0]
+        assert len(fake_weights.transformers) == 1
+
+    @pytest.mark.parametrize(("low_memory", "sent_back"), [(True, True), (False, False)])
+    def test_low_memory_sends_the_codecs_back_to_the_cpu_after_each_clip_so_the_next_part_encodes_without_them(self, monkeypatch, fake_weights, tmp_path, low_memory, sent_back):
+        model = self._load(monkeypatch, fake_weights, low_memory=low_memory)
+        vae = model.text_to_video.vae  # shared by both pipelines
+        sibling = model.extend
+
+        self._make(model, "a city", tmp_path, "one")
+        assert getattr(vae, "moves", []) == (["cpu"] if sent_back else [])
+
+        self._extend(model, "She closes the umbrella.", tmp_path)
+        assert getattr(vae, "moves", []) == (["cpu", "cpu"] if sent_back else [])
+        assert getattr(sibling.audio_vae, "moves", []) == (["cpu"] if sent_back else [])
+        assert getattr(sibling.vocoder, "moves", []) == (["cpu"] if sent_back else [])
+
+    def test_the_transformer_moves_between_the_pipelines_and_is_never_loaded_twice(self, monkeypatch, fake_weights, tmp_path):
+        model = self._load(monkeypatch, fake_weights)
+        part_one = model.text_to_video
+        self._make(model, "a city", tmp_path, "one")
+        self._extend(model, "She closes the umbrella.", tmp_path)
+        self._make(model, "a river", tmp_path, "two")
+        assert len(fake_weights.transformers) == 1
+        assert part_one.transformer == "transformer-1" and model.extend.transformer is None
+        assert model.extend.transformer_at_call == ["transformer-1"]
+        assert sum(pipeline.transformer is not None for pipeline in self._pipelines(model)) == 1
+
+    def test_the_patch_sizes_travel_with_the_transformer(self, monkeypatch, fake_weights, tmp_path):
+        model = self._load(monkeypatch, fake_weights)
+        model.text_to_video.transformer_spatial_patch_size = 2
+        model.text_to_video.transformer_temporal_patch_size = 3
+        self._extend(model, "She closes the umbrella.", tmp_path)
+        assert (model.extend.transformer_spatial_patch_size, model.extend.transformer_temporal_patch_size) == (2, 3)
+        assert model.text_to_video.transformer is None
+
+    def test_in_swap_mode_the_transformer_is_released_before_the_text_encoder_loads_whichever_pipeline_holds_it(self, monkeypatch, fake_weights, tmp_path):
+        model = self._load(monkeypatch, fake_weights, swap=True)
+        seen = self._record_holders(monkeypatch, model)
+        self._make(model, "a city", tmp_path, "one")
+        self._extend(model, "She closes the umbrella.", tmp_path)
+        self._make(model, "a river", tmp_path, "two")
+        self._extend(model, "She walks away.", tmp_path)
+        assert [label for label, _ in seen] == ["text encoder", "transformer"] * 4
+        for label, holders in seen:
+            assert not any(holders), f"a transformer was held while the {label} loaded"
+        assert len(fake_weights.transformers) == 4
+        assert sum(pipeline.transformer is not None for pipeline in self._pipelines(model)) == 1
+
+    def test_a_repeated_prompt_in_swap_mode_moves_the_transformer_without_loading_anything(self, monkeypatch, fake_weights, tmp_path):
+        model = self._load(monkeypatch, fake_weights, swap=True)
+        self._extend(model, "She closes the umbrella.", tmp_path)
+        loads = len(fake_weights.transformers)
+        fake_weights.events.clear()
+        self._make(model, "She closes the umbrella.", tmp_path, "one")
+        assert len(fake_weights.transformers) == loads
+        assert fake_weights.events == []
+        assert model.text_to_video.transformer == "transformer-1"
+        assert model.extend.transformer is None
+
+    def test_the_transformer_is_handed_over_before_the_prompt_is_encoded(self, monkeypatch, fake_weights, tmp_path):
+        model = self._load(monkeypatch, fake_weights)
+        order: list[str] = []
+        real_hand_over = video_diffusers_module._hand_over
+        real_encode = video_diffusers_module._encode_prompt
+        monkeypatch.setattr(video_diffusers_module, "_hand_over", lambda m, p: (order.append("hand over"), real_hand_over(m, p))[1])
+        monkeypatch.setattr(video_diffusers_module, "_encode_prompt", lambda m, p, prompt: (order.append("encode"), real_encode(m, p, prompt))[1])
+        self._extend(model, "She closes the umbrella.", tmp_path)
+        assert order == ["hand over", "encode"]
+
+    @staticmethod
+    def _lora(tmp_path) -> str:
+        path = tmp_path / "style.safetensors"
+        path.write_bytes(b"")
+        return str(path)
+
+    @staticmethod
+    def _track_unloads(monkeypatch) -> list[object]:
+        """Record, per ``unload_lora_weights`` call, the pipeline it ran on."""
+        unloaded: list[object] = []
+        monkeypatch.setattr(_FakeTextPipeline, "unload_lora_weights", lambda self: unloaded.append(self), raising=False)
+        monkeypatch.setattr(_FakeConditionPipeline, "unload_lora_weights", lambda self: unloaded.append(self), raising=False)
+        return unloaded
+
+    def test_a_lora_is_applied_once_when_the_transformer_stays_on_the_gpu_and_moves_between_pipelines(self, monkeypatch, fake_weights, tmp_path):
+        unloaded = self._track_unloads(monkeypatch)
+        model = self._load(monkeypatch, fake_weights, loras=[(self._lora(tmp_path), 0.5)])
+        self._make(model, "a city", tmp_path, "one")
+        self._extend(model, "She closes the umbrella.", tmp_path)
+        self._make(model, "a river", tmp_path, "two")
+        assert len(fake_weights.transformers) == 1
+        assert [len(pipeline.loaded_loras) for pipeline in self._pipelines(model)] == [1, 0]  # applied at the load, to the loaded pipeline only
+        assert unloaded == []
+
+    def test_in_swap_mode_a_lora_is_unloaded_from_the_pipeline_that_holds_the_transformer_and_applied_to_the_one_that_runs(self, monkeypatch, fake_weights, tmp_path):
+        unloaded = self._track_unloads(monkeypatch)
+        model = self._load(monkeypatch, fake_weights, swap=True, loras=[(self._lora(tmp_path), 0.5)])
+        part_one, sibling = model.text_to_video, model.extend
+        self._make(model, "a city", tmp_path, "one")  # attached to part_one
+        self._extend(model, "She closes the umbrella.", tmp_path)  # moves to the sibling, then released from it for the new prompt
+        self._make(model, "a river", tmp_path, "two")
+        assert unloaded == [sibling, part_one]
+        assert [len(p.loaded_loras) for p in (part_one, sibling)] == [2, 1]  # every attach applies the LoRA to the pipeline that runs
+        assert sum(pipeline.transformer is not None for pipeline in self._pipelines(model)) == 1

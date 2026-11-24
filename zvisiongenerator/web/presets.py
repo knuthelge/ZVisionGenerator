@@ -59,6 +59,7 @@ _VIDEO_KEYS: dict[str, type] = {
     "frames": int,
     "audio": bool,
     "low_memory": bool,
+    "auto_chain": bool,
     "video_upscale_factor": int,
     "review": bool,
 }

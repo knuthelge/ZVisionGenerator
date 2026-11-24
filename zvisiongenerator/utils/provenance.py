@@ -105,6 +105,8 @@ def build_video_config_payload(request: VideoGenerationRequest, artifacts: Video
     An extension that continued from a point records the original clip as ``source_video`` and the snapped time of the
     last frame it kept as ``extend_from``; the temporary cut it was made from is not recorded.
 
+    A chain's file carries part 1's payload updated by ``chain_config_payload`` (``parts`` from 2 on).
+
     A clip that followed an audio track records its ``audio_track_path``, ``audio_track_start`` and ``audio_track_end``
     (where in the track the clip's sound ends), and ``generation.audio`` is true.
     """
@@ -148,6 +150,37 @@ def build_video_config_payload(request: VideoGenerationRequest, artifacts: Video
             payload["extend_from"] = extend.cut.seconds
     payload.update(_enhance_fields(request.enhance_record))
     return _drop_unserializable(payload)
+
+
+def chain_config_payload(
+    first: Mapping[str, Any],
+    *,
+    frame_count: int,
+    audio_track_end: float | None,
+    generation_time: float,
+    parts: int,
+    extend_frames: int | None = None,
+) -> dict[str, Any]:
+    """Return the config payload of a chain's file after part *parts*, made from part 1's payload *first*.
+
+    Everything of *first* is kept (workflow, prompt, scene, seed, start image, references, track path and start,
+    ``source_video`` and ``extend_from`` of an Extend chain, enhance record). What changes is what the file holds now:
+    ``frame_count`` (the file's frames), ``audio_track_end`` (where the sound ends; dropped when unknown, so part 1's end
+    never stands for a longer file), ``generation.time`` (the summed part times) and ``parts`` (the parts made so far, from 2 on).
+    An Extend chain also takes ``extend_frames`` (the new frames so far). *first* is not modified: what changes is set on a copy, and
+    ``generation`` is replaced rather than updated.
+    """
+    payload = dict(first)
+    payload["frame_count"] = frame_count
+    payload.pop("audio_track_end", None)
+    if audio_track_end is not None:
+        payload["audio_track_end"] = audio_track_end
+    generation = _drop_empty({**payload.get("generation", {}), "time": _round_seconds(generation_time)})
+    payload["generation"] = generation
+    payload["parts"] = parts
+    if extend_frames is not None:
+        payload["extend_frames"] = extend_frames
+    return payload
 
 
 def build_audio_config_payload(request: AudioGenerationRequest, clip: AudioClip, *, parts: int | None, generation_time: float) -> dict[str, Any]:
@@ -476,6 +509,8 @@ class RecordedSettings:
     extend_frames: int | None = None
     # The time of the last frame of ``source_video`` an extension kept, when it continued from a point rather than the end.
     extend_from: float | None = None
+    # The parts a video was made in (an Auto chain, saved as a new file as each part landed, replacing the previous one); None for a single clip.
+    parts: int | None = None
     # The audio file a video followed, where in it the clip's sound started and where it ended.
     audio_track_path: str | None = None
     audio_track_start: float | None = None
@@ -521,6 +556,7 @@ def recorded_settings(config: dict[str, Any]) -> RecordedSettings:
         source_video=_local_path(optional_text(config.get("source_video"))),
         extend_frames=optional_int(config.get("extend_frames")),
         extend_from=optional_float(config.get("extend_from")),
+        parts=optional_int(config.get("parts")),
         audio_track_path=_local_path(optional_text(config.get("audio_track_path"))),
         audio_track_start=optional_float(config.get("audio_track_start")),
         audio_track_end=optional_float(config.get("audio_track_end")),

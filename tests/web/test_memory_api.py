@@ -8,10 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests._audio_presets import audio_preset, use_audio_models
+from tests._memory_limits import MemoryLimits
 from tests.web._helpers import make_web_config
 from zvisiongenerator.downloads.target import DownloadTarget
 from zvisiongenerator.processing.edit_region import edit_model_size
-from zvisiongenerator.utils import memory_rows, memory_verdict, model_memory
+from zvisiongenerator.utils import auto_chain, memory_rows, memory_verdict, model_memory, video_support
 from zvisiongenerator.utils.image_memory_job import sized_image_job
 from zvisiongenerator.utils.memory_verdict import MemoryWeights
 from zvisiongenerator.utils.model_memory import GIB, LtxCudaMemoryEstimate, MemoryBudget, WeightTotals
@@ -369,7 +370,7 @@ def video_model(monkeypatch):
     state = SimpleNamespace(family="ltx", fps=24, clip=VideoClip(steps=8, width=736, height=448, num_frames=121))
     monkeypatch.setattr(memory_api, "resolve_video_model", lambda config, name: (f"/resolved/{name}", SimpleNamespace(family=state.family, default_fps=state.fps)))
     monkeypatch.setattr(memory_api, "resolve_video_clip", lambda *args, **kwargs: state.clip)
-    monkeypatch.setattr(memory_api, "resolve_ltx_weights", lambda *args, **kwargs: _ltx_weights())
+    monkeypatch.setattr("zvisiongenerator.utils.video_memory_job.resolve_ltx_weights", lambda *args, **kwargs: _ltx_weights())
     monkeypatch.setattr(memory_api, "model_downloaded", lambda *args, **kwargs: True)
     monkeypatch.setattr(request_fields, "video_family", lambda config, family: None)
     return state
@@ -382,7 +383,7 @@ def _video(payload=None, *, budget=_CARD, **kwargs):
 def test_an_ltx_clip_has_a_row_for_low_memory_on_and_off(video_model, jobs):
     answer = _video({"model": "ltx-8", "frames": 121, "upscale": 2})
 
-    assert set(answer) == _ANSWER_KEYS
+    assert set(answer) == _ANSWER_KEYS | {"parts_reason"}  # the upscaled off row is Too large and cannot be split
     assert (answer["control"], answer["current"]) == ("low_memory", "on")
     assert [row["key"] for row in answer["rows"]] == ["on", "off"]
     assert [job.low_memory for job in jobs] == [True, False]
@@ -497,7 +498,7 @@ def test_a_clip_is_judged_on_the_steps_it_resolves_to(video_model, jobs):
 
 
 def test_an_ltx_model_without_resolvable_weights_has_no_answer(video_model, monkeypatch):
-    monkeypatch.setattr(memory_api, "resolve_ltx_weights", lambda *args, **kwargs: None)
+    monkeypatch.setattr("zvisiongenerator.utils.video_memory_job.resolve_ltx_weights", lambda *args, **kwargs: None)
 
     assert _video() is None
 
@@ -513,7 +514,7 @@ def test_a_mac_ltx_clip_is_judged_on_unified_memory(video_model, monkeypatch):
     from zvisiongenerator.utils.model_memory import LtxMlxWeights
 
     mlx = LtxMlxWeights(gemma=7 * GIB, connector=GIB, transformer=10 * GIB, decoders=GIB, upsampler=None)
-    monkeypatch.setattr(memory_api, "resolve_ltx_weights", lambda *args, **kwargs: ResolvedWeights(MemoryWeights(ltx_mlx=mlx), family="ltx"))
+    monkeypatch.setattr("zvisiongenerator.utils.video_memory_job.resolve_ltx_weights", lambda *args, **kwargs: ResolvedWeights(MemoryWeights(ltx_mlx=mlx), family="ltx"))
 
     answer = _video(budget=_MAC)
 
@@ -745,3 +746,234 @@ def test_an_h3_clip_with_an_upscale_that_is_reviewed_is_judged_as_the_run_is(vid
     _video({"review": True})
 
     assert [(job.upscale, job.review) for job in jobs] == [(True, True), (True, False), (False, False)]
+
+
+# --- chains: each Too large row made in parts ------------------------------------------------------------------------------------
+
+_CHAIN_KEYS = {"parts", "part_frames", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}
+
+
+@pytest.fixture
+def chain_model(video_model, monkeypatch):
+    """Serve an LTX model that can extend here, with a 481-frame clip as set."""
+    video_model.clip = VideoClip(steps=8, width=736, height=448, num_frames=481)
+    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=True))
+    return video_model
+
+
+def _extension(video_model, monkeypatch, *, family="ltx", extend_frames=480, width=1280, height=704):
+    video_model.family = family
+    monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=width, height=height, fps=24.0))
+    return {"kind": "extension", "source": "/clips/a.mp4", "extend_frames": extend_frames, "model": family}
+
+
+def _rows(answer):
+    return {row["key"]: row for row in answer["rows"]}
+
+
+def test_a_too_large_new_clip_row_carries_the_chain_of_its_own_level(chain_model, monkeypatch):
+    MemoryLimits(new={True: 161, False: 81}, extend={True: 97, False: 49}).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8"})
+
+    rows = _rows(answer)
+    assert [row["status"] for row in answer["rows"]] == ["too_large", "too_large"]
+    assert set(rows["on"]["chain"]) == _CHAIN_KEYS
+    assert (rows["on"]["chain"]["parts"], rows["on"]["chain"]["part_frames"]) == (6, 161)
+    assert (rows["off"]["chain"]["parts"], rows["off"]["chain"]["part_frames"]) == (18, 81)
+    assert "parts_reason" not in answer
+
+
+def test_a_chain_is_the_verdict_of_one_part_in_the_rows_own_words_with_its_details(chain_model, monkeypatch):
+    MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8"})
+
+    chain = _rows(answer)["on"]["chain"]
+    assert (chain["status"], chain["word"]) == ("fits", "Fits")
+    assert chain["sentence"] == memory_api.memory_sentence("fits", "gpu")
+    assert (chain["gpu_gb"], chain["ram_gb"]) == (round(161 / 100, 1), round(161 / 200, 1))
+    assert chain["details"] == "6.7 s · 736×448 · Low memory on"
+    assert "expected_seconds" not in chain
+
+
+def test_the_job_as_set_is_answered_as_it_is_without_a_chain(chain_model, monkeypatch):
+    MemoryLimits(new=161, extend=97).install(monkeypatch)
+    with_chain = _video({"model": "ltx-8", "low_memory": False})
+    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=False))
+    without = _video({"model": "ltx-8", "low_memory": False})
+
+    stripped = {**with_chain, "rows": [{key: value for key, value in row.items() if key != "chain"} for row in with_chain["rows"]]}
+    assert stripped == {**without, "rows": without["rows"]}
+    assert with_chain["current"] == "off"
+    assert all("chain" not in row for row in without["rows"]) and "parts_reason" not in without
+
+
+def test_a_new_clips_part_one_is_judged_in_its_mode_and_the_extends_as_extends(chain_model, monkeypatch):
+    limits = MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+    _video({"model": "ltx-8", "image": True})
+
+    assert {mode for mode, _, _ in limits.calls} == {"i2v", "extend"}
+
+
+def test_a_row_that_fits_or_is_tight_has_no_chain_and_the_answer_no_reason(chain_model, monkeypatch):
+    MemoryLimits(new={True: 481, False: 450}, extend=97).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8"})
+
+    assert [row["status"] for row in answer["rows"]] == ["fits", "tight"]
+    assert all("chain" not in row for row in answer["rows"]) and "parts_reason" not in answer
+
+
+def test_an_ltx_off_row_keeps_its_chain_at_its_own_level_while_the_on_row_avoids_too_large(chain_model, monkeypatch):
+    MemoryLimits(new={True: 481, False: 161}, extend={True: 505, False: 97}).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8", "low_memory": False})
+
+    rows = _rows(answer)
+    assert (rows["on"]["status"], rows["off"]["status"], answer["current"]) == ("fits", "too_large", "off")
+    assert "chain" not in rows["on"] and rows["off"]["chain"]["parts"] > 1 and "parts_reason" not in answer
+
+
+@pytest.mark.parametrize("on", [{"new": 481, "extend": 505}, {"new": 161, "extend": 97}], ids=["one-clip-fits", "parts-fit"])
+def test_an_ltx_off_row_with_no_part_that_fits_but_parts_with_low_memory_on_says_low_memory(chain_model, monkeypatch, on):
+    MemoryLimits(new={True: on["new"], False: 10}, extend={True: on["extend"], False: 10}).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8", "low_memory": False})
+
+    assert _rows(answer)["off"]["chain"] is None
+    assert answer["parts_reason"] == "low_memory"
+
+
+def test_the_row_with_low_memory_on_never_says_low_memory(chain_model, monkeypatch):
+    MemoryLimits(new={True: 10, False: 481}, extend=10).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8", "low_memory": False})
+
+    assert _rows(answer)["on"]["chain"] is None
+    assert answer["parts_reason"] == "too_large"
+
+
+_PLAN_LIMITS = [
+    pytest.param({"new": {True: 481, False: 161}, "extend": {True: 505, False: 97}}, id="parts-at-either-level"),
+    pytest.param({"new": {True: 481, False: 10}, "extend": {True: 505, False: 10}}, id="one-clip-with-low-memory-on"),
+    pytest.param({"new": {True: 161, False: 10}, "extend": {True: 97, False: 10}}, id="parts-with-low-memory-on"),
+    pytest.param({"new": {True: 10, False: 10}, "extend": {True: 10, False: 10}}, id="no-part-fits"),
+    pytest.param({"new": {True: 10, False: 481}, "extend": 10}, id="only-low-memory-off-fits"),
+]
+
+
+@pytest.mark.parametrize("limits", _PLAN_LIMITS)
+@pytest.mark.parametrize("low_memory", [True, False])
+def test_the_memory_answer_and_the_auto_chain_decision_plan_a_job_alike(chain_model, monkeypatch, limits, low_memory):
+    from tests._factories import video_config
+
+    MemoryLimits(**limits).install(monkeypatch)
+    config = video_config()
+    args = SimpleNamespace(width=736, height=448, num_frames=481, low_memory=low_memory, steps=8, upscale=None, extend_source=None, end_image_path=None)
+
+    row = _rows(_video({"model": "ltx-8", "low_memory": low_memory}))["off" if not low_memory else "on"]
+    decision = auto_chain.decide_auto_chain(args, config, "ltx", MemoryWeights(), _CARD)
+
+    if row["status"] != "too_large":
+        assert decision == auto_chain.AutoChainDecision()
+        return
+    answer = _video({"model": "ltx-8", "low_memory": low_memory})
+    chain = _rows(answer)["on" if low_memory else "off"]["chain"]
+    assert (None if decision.parts is None else len(decision.parts)) == (None if chain is None else chain["parts"])
+    if chain is None:
+        assert decision.reason == answer["parts_reason"]
+
+
+def test_an_ltx_off_row_keeps_its_chain_while_the_on_row_is_too_large_too(chain_model, monkeypatch):
+    MemoryLimits(new={True: 161, False: 81}, extend=97).install(monkeypatch)
+
+    rows = _rows(_video({"model": "ltx-8", "low_memory": False}))
+
+    assert rows["off"]["chain"]["parts"] > 1 and rows["on"]["chain"]["parts"] > 1
+
+
+def test_an_h3_clip_has_a_chain_on_its_one_row_and_keeps_todays_expected_time(chain_model, monkeypatch):
+    chain_model.family = "h3"
+    chain_model.clip = VideoClip(steps=8, width=768, height=448, num_frames=481)
+    MemoryLimits(new=158, extend=124).install(monkeypatch)
+
+    answer = _video({"model": "h3"})
+
+    chain = answer["rows"][0]["chain"]
+    assert (chain["parts"], chain["part_frames"]) == (5, 158)
+    assert answer["expected_seconds"] == 481 and "expected_seconds" not in chain
+
+
+@pytest.mark.parametrize(("family", "extend_frames", "limit", "parts", "part_frames"), [("ltx", 480, 97, 7, 72), ("h3", 476, 124, 5, 102)])
+def test_a_too_large_extension_row_carries_the_fewest_extends_that_fit(chain_model, monkeypatch, family, extend_frames, limit, parts, part_frames):
+    MemoryLimits(new=0, extend=limit).install(monkeypatch)
+    payload = _extension(chain_model, monkeypatch, family=family, extend_frames=extend_frames)
+
+    answer = _video(payload)
+
+    chain = answer["rows"][0]["chain"]
+    assert (chain["parts"], chain["part_frames"], chain["status"]) == (parts, part_frames, "fits")
+    assert "parts_reason" not in answer
+    assert answer["title"] == "Memory for this extension"
+
+
+def test_an_upscaled_clip_cannot_be_split(chain_model, monkeypatch):
+    MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8", "upscale": 2})
+
+    assert [row["chain"] for row in answer["rows"]] == [None, None]
+    assert answer["parts_reason"] == "upscale"
+
+
+def test_a_clip_with_a_last_frame_cannot_be_split(chain_model, monkeypatch):
+    MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8", "image": True, "end_image": True})
+
+    assert [row["chain"] for row in answer["rows"]] == [None, None]
+    assert answer["parts_reason"] == "end_image"
+    assert _video({"model": "ltx-8", "image": True, "end_image": False})["rows"][0]["chain"]["parts"] == 6
+
+
+@pytest.mark.parametrize("limits", [{"new": 10, "extend": 97}, {"new": 161, "extend": 20}])
+def test_a_clip_with_no_part_that_fits_has_no_chain_and_says_too_large(chain_model, monkeypatch, limits):
+    MemoryLimits(**limits).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8"})
+
+    assert [row["chain"] for row in answer["rows"]] == [None, None]
+    assert answer["parts_reason"] == "too_large"
+
+
+def test_an_extension_with_no_part_that_fits_has_no_chain_and_says_too_large(chain_model, monkeypatch):
+    MemoryLimits(new=0, extend=20).install(monkeypatch)
+
+    answer = _video(_extension(chain_model, monkeypatch))
+
+    assert answer["rows"][0]["chain"] is None
+    assert answer["parts_reason"] == "too_large"
+
+
+def test_a_model_that_cannot_extend_here_has_no_chains(chain_model, monkeypatch):
+    MemoryLimits(new=161, extend=97).install(monkeypatch)
+    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=False))
+
+    answer = _video({"model": "ltx-8", "upscale": 2})
+
+    assert all("chain" not in row for row in answer["rows"]) and "parts_reason" not in answer
+
+
+def test_a_listed_models_reference_clip_has_no_chain(chain_model, monkeypatch):
+    MemoryLimits(new=10, extend=10).install(monkeypatch)
+
+    answer = reference_video_memory("ltx-8", "/models/ltx", "ltx", budget=_CARD, downloaded=True)
+
+    assert all("chain" not in row for row in answer["rows"]) and "parts_reason" not in answer
+
+
+def test_a_bad_end_image_is_a_value_error(chain_model):
+    with pytest.raises(ValueError):
+        _video({"model": "ltx-8", "end_image": "yes"})

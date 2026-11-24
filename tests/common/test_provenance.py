@@ -24,6 +24,7 @@ from zvisiongenerator.utils.provenance import (
     build_video_config_payload,
     build_video_hdr_payload,
     build_video_upscale_payload,
+    chain_config_payload,
     config_from_probe,
     embed_mp4_config,
     read_config,
@@ -1097,3 +1098,88 @@ class TestBuildVideoHdrPayload:
     @pytest.mark.parametrize("hdr", [{"look": "strong"}, {"look": None}, {}, "vivid", 3, None])
     def test_an_unknown_look_is_not_read_back(self, hdr):
         assert "hdr" not in recorded_settings({"workflow": "txt2vid", "frame_count": 9, "generation": {"hdr": hdr}}).generation
+
+
+def _new_first_payload() -> dict:
+    """Part 1 of a New chain: an image clip that followed a track, enhanced, with references."""
+    request = _make_video_request(
+        prompt="She walks away.",
+        scene="A street at night.",
+        image_path="/in/start.png",
+        reference_paths=("/in/ref.png",),
+        audio_track=AudioTrack("/in/voice.mp3", 2.0),
+        fps=24.0,
+        num_frames=97,
+        enhance_record={"settings": {"scene": True}, "model": "m", "tier": "t", "format": "f"},
+    )
+    return build_video_config_payload(request, VideoWorkingArtifacts(generation_time=30.04, metadata={"scene": "A street at night."}))
+
+
+def _extend_first_payload() -> dict:
+    """Part 1 of an Extend chain that continued from a point of its source and followed a track."""
+    source = _make_extend_source(frame_count=61)
+    original = Path("/videos/walk.mp4")
+    spec = ExtendSpec(source, 48, ExtendCut(keep_frames=61, seconds=2.5, original=original))
+    request = _make_extend_request(source, extend=spec, audio_track=AudioTrack("/in/voice.mp3", 2.0), prompt="She walks away.")
+    return build_video_config_payload(request, VideoWorkingArtifacts(generation_time=20.0, metadata={"scene": "A woman.", "prompt_sent": "She walks away."}))
+
+
+class TestChainConfigPayload:
+    def test_a_new_chain_keeps_part_one_and_updates_what_the_file_holds_now(self):
+        first = _new_first_payload()
+
+        payload = chain_config_payload(first, frame_count=193, audio_track_end=10.0, generation_time=75.46, parts=3)
+
+        assert payload["frame_count"] == 193
+        assert payload["audio_track_end"] == 10.0
+        assert payload["generation"]["time"] == 75.5
+        assert payload["parts"] == 3
+        kept = {key: value for key, value in payload.items() if key not in ("frame_count", "audio_track_end", "generation", "parts")}
+        assert kept == {key: value for key, value in first.items() if key not in ("frame_count", "audio_track_end", "generation")}
+        assert payload["workflow"] == "img2vid" and "source_video" not in payload and "extend_frames" not in payload
+        assert payload["generation"] == {**first["generation"], "time": 75.5}
+
+    def test_an_extend_chain_keeps_its_source_and_point_and_counts_the_new_frames(self):
+        first = _extend_first_payload()
+
+        payload = chain_config_payload(first, frame_count=61 + 96, audio_track_end=6.0, generation_time=45.0, parts=2, extend_frames=96)
+
+        assert (payload["workflow"], payload["source_video"], payload["extend_from"]) == ("extend", first["source_video"], 2.5)
+        assert (payload["frame_count"], payload["extend_frames"], payload["parts"]) == (157, 96, 2)
+        assert first["extend_frames"] == 48
+
+    def test_an_unknown_track_end_is_dropped_not_carried_from_part_one(self):
+        first = _new_first_payload()
+        assert "audio_track_end" in first
+        assert "audio_track_end" not in chain_config_payload(first, frame_count=193, audio_track_end=None, generation_time=60.0, parts=2)
+
+    def test_part_one_is_not_modified(self):
+        first = _new_first_payload()
+        snapshot = json.loads(json.dumps(first))
+
+        chain_config_payload(first, frame_count=193, audio_track_end=10.0, generation_time=99.0, parts=2)
+
+        assert first == snapshot
+
+    def test_a_zero_time_leaves_no_time(self):
+        assert "time" not in chain_config_payload(_new_first_payload(), frame_count=193, audio_track_end=None, generation_time=0.0, parts=2)["generation"]
+
+    def test_the_chain_payload_round_trips_through_the_file_tag(self, tmp_path):
+        payload = chain_config_payload(_extend_first_payload(), frame_count=157, audio_track_end=6.0, generation_time=45.0, parts=2, extend_frames=96)
+
+        settings = recorded_settings(json.loads(json.dumps(payload)))
+
+        assert (settings.parts, settings.frame_count, settings.extend_frames, settings.audio_track_end) == (2, 157, 96, 6.0)
+        assert settings.workflow == "extend" and settings.generation["time"] == 45.0
+
+
+class TestRecordedParts:
+    @pytest.mark.parametrize(("recorded", "expected"), [(3, 3), ("3", 3), (None, None), ("many", None), (True, None), ("", None)])
+    def test_parts_is_read_as_a_top_level_int(self, recorded, expected):
+        assert recorded_settings({"workflow": "txt2vid", "parts": recorded}).parts == expected
+
+    def test_a_file_without_the_key_has_no_parts(self):
+        assert recorded_settings(build_video_config_payload(_make_video_request(), VideoWorkingArtifacts())).parts is None
+
+    def test_parts_in_the_generation_block_is_not_read(self):
+        assert recorded_settings({"generation": {"parts": 4}}).parts is None

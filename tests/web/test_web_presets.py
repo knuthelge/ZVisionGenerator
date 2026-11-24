@@ -100,6 +100,18 @@ def test_image_strength_and_runs_are_stored_and_runs_is_stored_for_video(client)
     assert "image_strength" not in video
 
 
+def test_a_video_preset_stores_auto_chain_and_a_file_without_it_reads_as_unset(client):
+    chained = client.post("/api/presets", json=_body(name="Chained", mode="video", auto_chain=True)).json()["settings"]
+    unset = client.post("/api/presets", json=_body(name="Plain", mode="video", low_memory=True)).json()["settings"]
+    (store._presets_dir() / "video" / "old.yaml").write_text("name: Old\nmodel: null\nsettings:\n  low_memory: false\n", encoding="utf-8")
+    old = next(item for item in client.get("/api/presets").json()["presets"] if item["slug"] == "old")["settings"]
+
+    assert chained["auto_chain"] is True
+    assert unset["auto_chain"] is None
+    assert (old["low_memory"], old["auto_chain"]) == (False, None)
+    assert "auto_chain" not in client.post("/api/presets", json=_body(name="Img", auto_chain=True)).json()["settings"]
+
+
 def test_unknown_keys_are_ignored(client):
     response = client.post("/api/presets", json={**_body(steps=5, bogus=1, frames=49), "extra": 1})
 

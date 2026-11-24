@@ -65,6 +65,7 @@ from zvisiongenerator.utils.provenance import UPSCALE_METHOD_SEEDVR2
 from zvisiongenerator.utils.seedvr2 import SEEDVR2_BITS, seedvr2_tier_label
 from zvisiongenerator.utils.upscale import upscale_output_size
 from zvisiongenerator.utils.video_cut import applied_extend_cut
+from zvisiongenerator.utils.video_parts import is_new_chain
 from zvisiongenerator.web.config import load_web_config
 from zvisiongenerator.web.gallery import audio_peaks, gallery_asset_for_output_path, gallery_asset_to_json
 from zvisiongenerator.web.job_downloads import (
@@ -258,6 +259,9 @@ class _JobRecord:
     last_eta_secs: float | None = None
     preview_jpeg: bytes | None = None
     preview_version: int = 0
+    # Finished parts of a video made in parts by ``part_version``, for the live preview; server-side only (the paths are never in events or snapshots).
+    part_paths: dict[int, str] = field(default_factory=dict)
+    part_version: int = 0
     # Generations that ended ``failed`` and the reason of the last one that said why; they survive a job that still ends
     # ``completed`` or ``cancelled``, and feed the job log.
     failed_runs: int = 0
@@ -694,6 +698,7 @@ class WebRunner:
                 result_path=record.result_path,
                 outputs=[dict(output) for output in record.outputs],
                 preview_version=record.preview_version if record.preview_jpeg is not None else 0,
+                part_version=record.part_version if record.part_paths else 0,
                 started_at=record.started_at,
                 queue_position=queue_position,
                 memory=record.memory,
@@ -710,6 +715,12 @@ class WebRunner:
         record = self._get_job(job_id)
         with record.lock:
             return record.review_path if record.review is not None else None
+
+    def get_job_part_path(self, job_id: str, version: int) -> str | None:
+        """Return the part of the job's video made in parts that came with ``part_version`` *version*, or ``None`` when there is none."""
+        record = self._get_job(job_id)
+        with record.lock:
+            return record.part_paths.get(version)
 
     def get_job_preview(self, job_id: str) -> bytes | None:
         """Return the latest in-memory live preview JPEG for a job, if one is current."""
@@ -1249,6 +1260,7 @@ class WebRunner:
                 end_image=getattr(args, "end_image_path", None) is not None,
                 low_memory=getattr(args, "low_memory", True),
                 loras=loras,
+                also_extend=is_new_chain(args),  # a New clip in parts keeps one handle for part 1 and the Extends after it
                 **video_load_options(
                     request.model_family, config, request.model_name or model_ref, platform_key=sys.platform, upscale=bool(request.upscale), references=bool(request.reference_paths), quiet=True
                 ),
@@ -1381,6 +1393,11 @@ class WebRunner:
             # A private key of the video runner: the file stays on the record and is never published.
             event = dict(event)
             review_path = event.pop("review_path")
+        part_path = None
+        if "part_path" in event:
+            # A private key of the video runner, like ``review_path``.
+            event = dict(event)
+            part_path = event.pop("part_path")
         event = self._normalize_event(event)
         if event["type"] == MEMORY_EVENT:
             with record.lock:
@@ -1404,6 +1421,11 @@ class WebRunner:
                 event["preview_version"] = record.preview_version
             elif event["type"] in _PREVIEW_RESET_EVENT_TYPES:
                 record.preview_jpeg = None
+                record.part_paths.clear()
+            if part_path is not None:
+                record.part_version += 1
+                record.part_paths[record.part_version] = part_path
+                event["part_version"] = record.part_version
             record.review = self._review_after_event(record.review, event)
             if record.review is None:
                 record.review_path = None
@@ -1432,7 +1454,7 @@ class WebRunner:
                 record.last_eta_secs = enriched_event["eta_secs"]
             elif record.last_eta_secs is not None and enriched_event["type"] not in self._TERMINAL_EVENT_TYPES:
                 enriched_event["eta_secs"] = record.last_eta_secs
-            if enriched_event["type"] == "generation_finished" and enriched_event.get("status") == "success":
+            if enriched_event["type"] == "generation_finished" and enriched_event.get("output_path") is not None:
                 record.result_path = enriched_event.get("output_path")
                 asset_payload = _output_asset_payload(record.context, enriched_event.get("output_path"))
                 if asset_payload is not None and all(output.get("id") != asset_payload.get("id") for output in record.outputs):

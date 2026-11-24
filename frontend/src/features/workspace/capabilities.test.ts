@@ -393,3 +393,37 @@ describe('workspaceCapabilities for the controls the contract lists per workflow
     expect(flagsOf(listing(['preset', 'negative_prompt', 'json_prompt', 'first_sigma']), none)).toEqual([true, false, false, false]);
   });
 });
+
+describe('workspaceCapabilities for Auto chain', () => {
+  const definition = (controls: string[]) => ({ mode: 'video', model_kind: 'video', visible_controls: controls, requires_reference_image: false, requires_source_video: false, clear_fields: [] });
+  const context = (values: string[], models: Record<string, VideoModelDefaults>): WorkspaceContext => ({
+    video_model_defaults: models,
+    prompt_sources: ['inline'],
+    scheduler_options: [],
+    workflow_contract: {
+      values,
+      definitions: { txt2vid: definition(VIDEO_CONTROLS), extend: definition([...VIDEO_CONTROLS.filter((control) => control !== 'frame_count'), 'extend_length']) },
+      field_precedence: { defaults: [], dimensions: '' },
+    },
+  } as unknown as WorkspaceContext);
+  const stateOf = (workflow: 'txt2vid' | 'extend', model = 'ltx'): DraftState => ({ workflow, model, referenceImagePaths: [] }) as unknown as DraftState;
+
+  it('is offered in New and in Extend wherever the contract lists the extend workflow', () => {
+    const offered = context(['txt2vid', 'extend'], { ltx: videoDefaults() });
+
+    expect(workspaceCapabilities(offered, stateOf('txt2vid')).showAutoChain).toBe(true);
+    expect(workspaceCapabilities(offered, stateOf('extend')).showAutoChain).toBe(true);
+  });
+
+  it('is not offered where the machine cannot extend, nor for a model that cannot', () => {
+    expect(workspaceCapabilities(context(['txt2vid'], { ltx: videoDefaults() }), stateOf('txt2vid')).showAutoChain).toBe(false);
+    expect(workspaceCapabilities(context(['txt2vid', 'extend'], { ltx: videoDefaults({ supports_extend: false }) }), stateOf('txt2vid')).showAutoChain).toBe(false);
+  });
+
+  it('is not offered for an image or an audio job', () => {
+    const image = makeContext();
+    const withExtend: WorkspaceContext = { ...image, workflow_contract: { ...image.workflow_contract, values: [...image.workflow_contract.values, 'extend'] } };
+
+    expect(workspaceCapabilities(withExtend, { workflow: 'txt2img', model: image.current_image_model, referenceImagePaths: [] } as unknown as DraftState).showAutoChain).toBe(false);
+  });
+});

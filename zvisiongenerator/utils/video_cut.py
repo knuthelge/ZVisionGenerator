@@ -33,7 +33,7 @@ __all__ = [
     "cut_extend_source",
     "extend_cut_point",
     "moved_track_end",
-    "sweep_stale_cuts",
+    "sweep_stale_folders",
 ]
 
 # The fewest frames a cut may keep: the extension carries this many frames of the source's end into its window.
@@ -144,7 +144,7 @@ def applied_extend_cut(args: argparse.Namespace) -> Iterator[None]:
     A job with no ``extend_cut`` is left as it is. Otherwise the cut is made once, in a hidden folder under the save
     folder, which is created first because the workflow only creates it after the model has loaded. The folder is removed
     when the block ends, whether it finished, failed or was stopped, and the original source is put back. Folders of
-    earlier cuts that a killed process left behind are removed first (see :func:`sweep_stale_cuts`).
+    earlier cuts that a killed process left behind are removed first (see :func:`sweep_stale_folders`).
 
     Args:
         args: The job's arguments: ``extend_source`` (the original clip), ``extend_cut`` and ``output`` (the save folder).
@@ -159,7 +159,7 @@ def applied_extend_cut(args: argparse.Namespace) -> Iterator[None]:
     original = args.extend_source
     save_dir = Path(args.output)
     save_dir.mkdir(parents=True, exist_ok=True)
-    sweep_stale_cuts(save_dir)
+    sweep_stale_folders(save_dir)
     work_dir = Path(tempfile.mkdtemp(dir=save_dir, prefix=f"{CUT_DIR_PREFIX}{os.getpid()}-"))
     try:
         args.extend_source = cut_extend_source(original, cut, work_dir)
@@ -169,24 +169,30 @@ def applied_extend_cut(args: argparse.Namespace) -> Iterator[None]:
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def sweep_stale_cuts(save_dir: Path) -> None:
-    """Remove the cut folders in *save_dir* that a process which is gone left behind (a kill skips the cleanup).
+def sweep_stale_folders(save_dir: Path, prefix: str = CUT_DIR_PREFIX, *, own: bool = False) -> None:
+    """Remove the hidden work folders named ``<prefix><pid>-...`` in *save_dir* that a process which is gone left behind (a kill skips the cleanup).
 
-    A cut folder is named for the process that made it. It is removed only when that process no longer exists, or when a
+    A folder is named for the process that made it. It is removed only when that process no longer exists, or when a
     different process has since taken its id (it started after the folder was last written), so the folder of a job running
-    in another process, the CLI beside the Web UI for one, is never touched. A folder of this process is left alone, and so
-    is one whose name carries no process id. Whatever cannot be removed is skipped.
+    in another process, the CLI beside the Web UI for one, is never touched. A folder whose name carries no process id is
+    left alone. A folder of this process is left alone too, unless *own* is set, for a caller that knows none of its own is
+    in use. Whatever cannot be removed is skipped.
 
     Args:
         save_dir: The job's save folder.
+        prefix: The folder name up to the process id.
+        own: Whether the folders of this process count as stale too.
     """
     try:
-        folders = [entry for entry in save_dir.iterdir() if entry.name.startswith(CUT_DIR_PREFIX) and entry.is_dir() and not entry.is_symlink()]
+        folders = [entry for entry in save_dir.iterdir() if entry.name.startswith(prefix) and entry.is_dir() and not entry.is_symlink()]
     except OSError:
         return
     for folder in folders:
-        pid_text = folder.name.removeprefix(CUT_DIR_PREFIX).partition("-")[0]
-        if pid_text.isdigit() and int(pid_text) != os.getpid() and not _is_running_since(int(pid_text), folder):
+        pid_text = folder.name.removeprefix(prefix).partition("-")[0]
+        if not pid_text.isdigit():
+            continue
+        pid = int(pid_text)
+        if own if pid == os.getpid() else not _is_running_since(pid, folder):
             shutil.rmtree(folder, ignore_errors=True)
 
 

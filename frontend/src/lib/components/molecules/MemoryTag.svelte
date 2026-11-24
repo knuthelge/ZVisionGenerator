@@ -18,10 +18,12 @@
     selectable?: readonly string[];
     /** The answer is of the previous model or job while the new one is asked: the badge is dimmed and its rows cannot be chosen. */
     pending?: boolean;
+    /** After the word, while the job is made in parts (Auto chain): `5 parts` reads `Fits · 5 parts`. */
+    suffix?: string | null;
     testId?: string;
   }
 
-  let { memory, level = null, size = 'badge', align = 'start', onselect, selectable, pending = false, testId = 'memory-tag' }: Props = $props();
+  let { memory, level = null, size = 'badge', align = 'start', onselect, selectable, pending = false, suffix = null, testId = 'memory-tag' }: Props = $props();
 
   const current = $derived(currentRow(memory, level));
   const status = $derived(current.status);
@@ -32,7 +34,7 @@
 <Tooltip placement="bottom" {align} {testId} interactive={choose !== undefined}>
   <span data-status={status} aria-busy={pending ? 'true' : undefined} class="transition-opacity duration-150 {pending ? 'opacity-50' : 'opacity-100'}">
     <span class="sr-only">Memory:</span>
-    <Badge variant={MEMORY_VARIANTS[status]} class={size === 'control' ? 'ui-badge-control whitespace-nowrap' : 'whitespace-nowrap'}>{current.word}</Badge>
+    <Badge variant={MEMORY_VARIANTS[status]} class={size === 'control' ? 'ui-badge-control whitespace-nowrap' : 'whitespace-nowrap'}>{current.word}{suffix ? ` · ${suffix}` : ''}</Badge>
   </span>
   {#snippet content()}
     <MemoryEstimate {memory} {level} onselect={choose} selectable={pending ? undefined : selectable} />

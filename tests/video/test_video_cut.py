@@ -23,7 +23,7 @@ from zvisiongenerator.utils.video_cut import (
     cut_extend_source,
     extend_cut_point,
     moved_track_end,
-    sweep_stale_cuts,
+    sweep_stale_folders,
 )
 
 
@@ -338,7 +338,7 @@ def test_the_work_folder_is_named_for_the_process_that_made_it(cutting, tmp_path
 def test_a_cut_a_killed_process_left_behind_is_removed(dead_pid, tmp_path):
     stale = _leftover(tmp_path, dead_pid)
 
-    sweep_stale_cuts(tmp_path)
+    sweep_stale_folders(tmp_path)
 
     assert not stale.exists()
 
@@ -346,7 +346,7 @@ def test_a_cut_a_killed_process_left_behind_is_removed(dead_pid, tmp_path):
 def test_the_cut_of_a_job_still_running_in_another_process_is_left_alone(tmp_path):
     live = _leftover(tmp_path, os.getppid())
 
-    sweep_stale_cuts(tmp_path)
+    sweep_stale_folders(tmp_path)
 
     assert (live / "cut.mp4").is_file()
 
@@ -355,7 +355,7 @@ def test_a_cut_whose_process_id_another_process_has_taken_is_removed(tmp_path):
     reused = _leftover(tmp_path, os.getppid())
     os.utime(reused, (0, 0))  # last written before the process that holds the id now started
 
-    sweep_stale_cuts(tmp_path)
+    sweep_stale_folders(tmp_path)
 
     assert not reused.exists()
 
@@ -369,7 +369,7 @@ def test_the_sweep_leaves_this_process_s_folder_other_folders_and_files_alone(de
     (tmp_path / "clip.mp4").write_bytes(b"clip")
     (tmp_path / f"{CUT_DIR_PREFIX}{dead_pid}-file").write_bytes(b"not a folder")
 
-    sweep_stale_cuts(tmp_path)
+    sweep_stale_folders(tmp_path)
 
     assert own.is_dir()
     assert nameless.is_dir()
@@ -379,7 +379,7 @@ def test_the_sweep_leaves_this_process_s_folder_other_folders_and_files_alone(de
 
 
 def test_a_save_folder_that_is_not_there_has_nothing_to_sweep(tmp_path):
-    sweep_stale_cuts(tmp_path / "missing")
+    sweep_stale_folders(tmp_path / "missing")
 
 
 def test_a_job_with_a_cut_sweeps_the_leftovers_before_it_makes_its_own(cutting, dead_pid, tmp_path):
@@ -398,3 +398,18 @@ def test_a_job_without_a_cut_sweeps_nothing(cutting, dead_pid, tmp_path):
         pass
 
     assert stale.is_dir()
+
+
+def test_the_sweep_takes_another_prefix_and_this_process_s_folders_only_on_request(dead_pid, tmp_path):
+    prefix = ".ziv-tmp-chain-"
+    own = tmp_path / f"{prefix}{os.getpid()}-x"
+    stale = tmp_path / f"{prefix}{dead_pid}-x"
+    cut = _leftover(tmp_path, dead_pid)
+    own.mkdir()
+    stale.mkdir()
+
+    sweep_stale_folders(tmp_path, prefix)
+    assert own.is_dir() and not stale.exists() and cut.is_dir()
+
+    sweep_stale_folders(tmp_path, prefix, own=True)
+    assert not own.exists() and cut.is_dir()

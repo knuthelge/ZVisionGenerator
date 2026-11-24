@@ -125,9 +125,21 @@ An audio take plays in `MediaPlayer` with `kind="audio"` on the stage, in the vi
 
 Every `POST /api/memory` answer carries every row, so a Quant or Low memory change sends no request. Every sentence and heading comes from the server.
 
+## Auto chain
+
+`autoChain` is a per-kind setting like `lowMemory`: it sits in the draft's per-kind keys, is reset by Reset, is saved in presets and is set by Load settings and Reuse (`auto_chain` in the prefill). It is shown only where the kind's model can extend.
+
+- **The plan is a pure function of the memory answer, and is for display.** `lib/state/videoParts.ts` reads the `chain` of the row the form holds and returns whether the job chains, the count, part 1's frames, the value beside the switch and the hint. The memory tag's one-part view (`Fits · 5 parts`, the changed title and note) is built there from the same rows, so no request follows a switch.
+- **Low memory is left alone.** `parts_reason: 'low_memory'` in the answer maps to the hint *Turn on Low memory to make it fit.*
+- **The request.** `videoParts.ts` fills `auto_chain` alone; the server makes the plan. Enhance on demand writes for part 1's frames, from the page's plan.
+- **The newest part is the stage preview.** `part_finished` sets `partVersion` on the job (from the event's `part_version`, or the snapshot's) and moves `videoPart`; `generation_finished` and the terminal events clear it. A part adds no output. `JobPreview.svelte` plays `/jobs/{id}/part?v={partVersion}` in a `MediaPlayer` where a video would otherwise say there is no live preview, tagged *Part k of N*. A newer part replaces the shown one unless the player is playing (heard through the wrapper's `play`, `pause` and `ended` capture handlers): then a *Part k ready* chip switches on click. A part an event replays from before the snapshot (`isReplayedBeforeSnapshot`) does not change `partVersion`.
+- **The job card** leads its step line with `Part k of N`, and the stop and pause captions come from `lib/state/jobCaption.ts` and `jobView.ts`.
+
+Vitest tests sit beside `videoParts.ts`, `jobRing.ts`, `jobCaption.ts` and `JobPreview.svelte`, and in `WorkspacePage.autoChain.test.ts`.
+
 ## The media player
 
-`molecules/MediaPlayer.svelte` plays video and audio in the viewer (`size="viewer"`), on the stage (`size="stage"`) and in the file browser's preview (`size="pane"`). A caller keys the player on the file (`{#key asset.url}`), so paging builds a new element. The review stage and job preview keep native controls.
+`molecules/MediaPlayer.svelte` plays video and audio in the viewer (`size="viewer"`), on the stage (`size="stage"`) and in the file browser's preview (`size="pane"`). The viewer keys a player on its URL (`{#key asset.url}`), so paging builds a new element. The job preview keys its part player the same way, on the part's version. The review stage keeps native controls.
 
 - **Time and frames.** A video's facts come from `videoFacts` (one `GET /api/browse/info` per path) and its contact sheet from `videoSprite`; without facts the player works in plain seconds. `currentTime` runs ahead of the picture after a video has played, so the player reads the time of the picture itself from `requestVideoFrameCallback`.
 - **Seeking.** The timeline only seeks and never changes playing or paused. One seek is in flight at a time and a newer target replaces one still waiting. The target is the middle of a frame; `fastSeek` is never used, since on a clip with one keyframe it lands on frame 0.

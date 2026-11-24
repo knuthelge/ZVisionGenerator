@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { makeEditContext, makeExtendModelsContext } from '../../test-utils/workspace';
-import { draft } from './draft.svelte';
+import { changedSettings, draft, settingDefaultsFor } from './draft.svelte';
 import { sceneSource, sourceInfo } from './extend.fixtures';
 import { heldUploads } from './heldUploads.svelte';
 import { enhancedStaleReason } from './promptEnhance';
@@ -382,5 +382,58 @@ describe('Extend carries the source\'s references over', () => {
     expect(draft.state.videoReferencePaths).toEqual(['/in/a.png']);
     expect(draft.state.extendReferencePaths).toEqual(['/in/ext.png']);
     expect(heldUploads.extendReferences.map((held) => held?.name)).toEqual(['ext.png']);
+  });
+});
+
+describe('Auto chain, a setting each kind keeps for itself', () => {
+  it('is off by default and kept apart in New and Extend', () => {
+    setUpNewVideo();
+    expect(draft.state.autoChain).toBe(false);
+    draft.update('autoChain', true);
+
+    openKind('video', 'extend', ctx);
+    expect(draft.state.autoChain).toBe(false);
+    draft.update('autoChain', true);
+    openKind('video', 'new', ctx);
+    expect(draft.state.autoChain).toBe(true);
+    draft.update('autoChain', false);
+    openKind('video', 'extend', ctx);
+
+    expect(draft.state.autoChain).toBe(true);
+  });
+
+  it('is put back to off by a Reset of its kind only', () => {
+    setUpNewVideo();
+    draft.update('autoChain', true);
+    openKind('video', 'extend', ctx);
+    draft.update('autoChain', true);
+
+    draft.resetSelections(ctx);
+    expect(draft.state.autoChain).toBe(false);
+    openKind('video', 'new', ctx);
+
+    expect(draft.state.autoChain).toBe(true);
+  });
+
+  it('is named as a changed setting while it is on, and as the model default while it is off', () => {
+    setUpNewVideo();
+    expect(changedSettings(draft.state, settingDefaultsFor(ctx, draft.state))).not.toHaveProperty('autoChain');
+    draft.update('autoChain', true);
+
+    expect(changedSettings(draft.state, settingDefaultsFor(ctx, draft.state))).toMatchObject({ autoChain: true });
+  });
+
+  it('opens on with the Reuse param of a file made in parts, in both kinds, and stays off for one that names none', () => {
+    setUpNewVideo();
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', frames: '481', auto_chain: '1' }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state.autoChain).toBe(true);
+
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', frames: '97' }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state.autoChain).toBe(false);
+
+    draft.loadFromUrl({ workflow: 'extend', source_video: '/clips/walk.mp4', extend_frames: '160', auto_chain: '1' }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state).toMatchObject({ workflow: 'extend', autoChain: true });
+    openKind('video', 'new', ctx);
+    expect(draft.state.autoChain).toBe(false);
   });
 });

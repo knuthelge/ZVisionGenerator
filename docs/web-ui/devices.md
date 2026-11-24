@@ -75,7 +75,7 @@ A **Track** chip after **Images** (after **Source** in the **Extend** kind) open
 
 ### Video on a phone { #video-on-a-phone }
 
-In **Video**, the first chip is **Kind**: **New** or **Extend**, and in **Extend** **Source** takes the place of **Images**. Each kind keeps its own prompt, model, settings and inputs when you switch. See [Extend a clip](../guides/video.md#extend-a-clip).
+In **Video**, the first chip is **Kind**: **New** or **Extend**, and in **Extend** **Source** takes the place of **Images**. Each kind keeps its own prompt, model, settings and inputs when you switch. See [Extend a clip](../guides/video.md#extend-a-clip). [**Auto chain**](workspace.md#auto-chain) is in the **Length** sheet.
 
 ### Edit on a phone { #edit-on-a-phone }
 

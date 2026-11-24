@@ -11,6 +11,7 @@ from huggingface_hub.utils import httpx
 import pytest
 from huggingface_hub.errors import GatedRepoError
 
+from tests._memory_limits import MemoryLimits
 from tests._factories import make_extend_source, metadata_copy, packaged_metadata_copy, use_model_metadata, video_config
 from tests.video._helpers import make_ltx_info, patch_video_cli_for_preflight
 
@@ -18,6 +19,7 @@ from zvisiongenerator import video_cli
 from zvisiongenerator.utils.config import load_config
 from zvisiongenerator.utils.memory_verdict import MemoryVerdict, MemoryWeights
 from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
+from zvisiongenerator.utils.video_parts import is_new_chain
 from zvisiongenerator.utils.weight_totals import ResolvedWeights
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
 from zvisiongenerator.video_cli import _build_video_parser
@@ -328,8 +330,11 @@ def _run_cli(
     default_frames=49,
     run_error=None,
     run_result=None,
+    chain_judge=None,
 ):
     """Run ``main()`` with heavy steps patched out; return what the batch received plus the backend and memory-check mocks.
+
+    *chain_judge* answers the engine for a job's parts too (the first-part search of an Auto chain plan and the flag the warning names) and Auto chain's own judgement of the job; without it they judge for real.
 
     *by_low_memory* maps a Low memory setting to the verdict the engine gives the clip with it, for the row of the other setting; a setting it lacks cannot be judged.
     """
@@ -354,6 +359,9 @@ def _run_cli(
     monkeypatch.setattr(video_cli, "get_video_backend", lambda _family: backend)
     monkeypatch.setattr(video_cli, "accelerator_memory_budget_or_none", lambda: budget or MemoryBudget(16 * GIB))
     monkeypatch.setattr(video_cli, "judge", memory)
+    if chain_judge is not None:
+        monkeypatch.setattr("zvisiongenerator.utils.auto_chain.judge", chain_judge)
+        monkeypatch.setattr("zvisiongenerator.utils.video_memory_job.judge", chain_judge)
 
     def _judge_row(job, *_):
         if job.low_memory not in (by_low_memory or {}):
@@ -361,7 +369,7 @@ def _run_cli(
         return by_low_memory[job.low_memory]
 
     monkeypatch.setattr("zvisiongenerator.utils.memory_rows.judge", _judge_row)
-    monkeypatch.setattr(video_cli, "resolve_ltx_weights", resolve_weights)
+    monkeypatch.setattr("zvisiongenerator.utils.video_memory_job.resolve_ltx_weights", resolve_weights)
     monkeypatch.setattr(video_cli, "build_video_workflow", lambda _args, **_kwargs: object())
     loaded: list[str] = []
 
@@ -1591,13 +1599,15 @@ class TestEstimatedTimeLine:
             image_path=None,
             extend_source=None,
             lora_paths=None,
+            auto_chain=False,
+            end_image_path=None,
         )
         values.update(overrides)
         return argparse.Namespace(**values)
 
     def _run(self, monkeypatch, budget, args):
         monkeypatch.setattr(video_cli, "accelerator_memory_budget_or_none", lambda: budget)
-        video_cli._warn_if_memory_tight(args, extending=args.extend_source is not None)
+        video_cli._warn_if_memory_tight(args, extending=args.extend_source is not None, config=video_config())
 
     def test_the_line_names_the_size_the_frames_and_the_estimated_minutes(self, monkeypatch, capsys):
         self._run(monkeypatch, self._DISCRETE, self._args())
@@ -1639,7 +1649,7 @@ class TestEstimatedTimeLine:
     def test_the_judge_is_told_the_size_of_the_runs_lora_files(self, monkeypatch, tmp_path, family):
         judge = MagicMock(return_value=_verdict())
         monkeypatch.setattr(video_cli, "judge", judge)
-        monkeypatch.setattr(video_cli, "resolve_ltx_weights", MagicMock(return_value=ResolvedWeights(MemoryWeights(), family="ltx")))
+        monkeypatch.setattr("zvisiongenerator.utils.video_memory_job.resolve_ltx_weights", MagicMock(return_value=ResolvedWeights(MemoryWeights(), family="ltx")))
         first, second = tmp_path / "a.safetensors", tmp_path / "b.safetensors"
         first.write_bytes(b"x" * 300)
         second.write_bytes(b"y" * 45)
@@ -1650,13 +1660,13 @@ class TestEstimatedTimeLine:
 
     def test_ltx_prints_no_time_line(self, monkeypatch, capsys):
         monkeypatch.setattr(video_cli, "judge", MagicMock(return_value=_verdict()))
-        monkeypatch.setattr(video_cli, "resolve_ltx_weights", MagicMock(return_value=ResolvedWeights(MemoryWeights(), family="ltx")))
+        monkeypatch.setattr("zvisiongenerator.utils.video_memory_job.resolve_ltx_weights", MagicMock(return_value=ResolvedWeights(MemoryWeights(), family="ltx")))
 
         self._run(monkeypatch, self._DISCRETE, self._args(model_family="ltx"))
 
         assert capsys.readouterr().out == ""
 
-    def test_the_h3_warning_names_the_clip_and_gives_no_advice(self, monkeypatch):
+    def test_the_h3_warning_names_the_clip_and_gives_no_low_memory_advice(self, monkeypatch):
         with pytest.warns(UserWarning) as caught:
             self._run(monkeypatch, MemoryBudget(10 * 1024**3, system_bytes=16 * 1024**3), self._args(width=1920, height=1088, num_frames=345))
 
@@ -1664,6 +1674,15 @@ class TestEstimatedTimeLine:
         assert message.startswith("Memory for this clip (14.4 s · 1920×1088):")
         assert "Low memory" not in message and "ltx" not in message
         assert message.endswith("Continuing.")
+
+    def test_a_too_large_clip_that_parts_would_fit_names_the_flag(self, monkeypatch):
+        limits = MemoryLimits(new=161, extend=121).install(monkeypatch)
+        monkeypatch.setattr(video_cli, "judge", limits.judge)
+
+        with pytest.warns(UserWarning) as caught:
+            self._run(monkeypatch, self._DISCRETE, self._args(num_frames=481))
+
+        assert str(caught[0].message).endswith("Try --auto-chain to make it in parts.")
 
 
 class TestVideoCliExitStatus:
@@ -1679,3 +1698,289 @@ class TestVideoCliExitStatus:
 
     def test_a_batch_that_produced_a_clip_or_was_stopped_exits_0(self, monkeypatch, tmp_path):
         _run_cli(monkeypatch, tmp_path, list(self._argv), backend=MagicMock(), run_result=None)
+
+
+def _by_mode_judge(*, clip: int, extend: int):
+    """Return a judge that fits a clip of at most *clip* frames and an extension window of at most *extend*, and grades anything longer Too large."""
+    caps = {"t2v": clip, "i2v": clip, "extend": extend}
+
+    def judge(job, *_):
+        return _verdict("fits" if job.frames <= caps[job.mode] else "too_large")
+
+    return judge
+
+
+class TestVideoCliAutoChain:
+    """``--auto-chain`` is the Web UI's Auto chain: a job that grades Too large is made in the parts of the Web UI's plan or as one clip with the reason, and the warning points at the flag."""
+
+    _main = TestVideoCliExtend._main
+    _source = staticmethod(_cli_source)
+    _CLIP = ["-m", "ltx-8", "--prompt", "a dog"]
+    _EXTEND = ["--extend", "clip.mp4", "--extend-frames", "480"]
+
+    @staticmethod
+    def _too_large_beyond(*, clip: int, extend: int):
+        """Return the options that make a 481-frame clip Too large as set and give the engine its limits for a clip and an extension window."""
+        judge = _by_mode_judge(clip=clip, extend=extend)
+        return {"default_frames": 481, "memory": judge, "chain_judge": judge}
+
+    def test_the_flag_is_a_switch_that_is_off_by_default(self):
+        parser = _build_video_parser()
+
+        assert parser.parse_args(["-m", "m"]).auto_chain is False
+        assert parser.parse_args(["-m", "m", "--auto-chain"]).auto_chain is True
+
+    def test_without_the_flag_a_too_large_job_runs_as_it_is(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, self._CLIP, **self._too_large_beyond(clip=161, extend=121))
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert captured["args"].num_frames == 481
+        assert captured["backend"].load_model.call_args.kwargs["also_extend"] is False
+
+    @pytest.mark.parametrize("status", ["fits", "tight"])
+    def test_a_job_that_is_not_too_large_is_one_clip(self, monkeypatch, tmp_path, status):
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], default_frames=481, chain_judge=lambda *_: _verdict(status))
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert captured["args"].num_frames == 481
+        assert captured["backend"].load_model.call_args.kwargs["also_extend"] is False
+
+    def test_a_too_large_new_clip_is_the_plan_the_web_ui_makes(self, monkeypatch, tmp_path, capsys):
+        from zvisiongenerator.backends import video_family_on_platform
+        from zvisiongenerator.utils.video_parts import plan_new
+
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
+        assert "Auto chain: 5 parts, each continuing the last." in capsys.readouterr().out
+
+        args = captured["args"]
+        family = video_family_on_platform(video_config(), "ltx")
+        assert args.video_parts == plan_new(481, family, lambda frames: frames <= 161, lambda frames: frames <= 121)
+        assert [part.frames for part in args.video_parts] == [161, 80, 80, 80, 80]
+        assert args.num_frames == 161
+        load = captured["backend"].load_model.call_args.kwargs
+        assert (load["mode"], load["also_extend"]) == ("t2v", True)
+        assert is_new_chain(args)
+        assert captured["memory_warnings"] == []
+
+    def test_a_job_with_no_part_that_fits_is_one_clip_and_says_why(self, monkeypatch, tmp_path, capsys):
+        caps = {"t2v": 161, "i2v": 161, "extend": 121}
+
+        def judge(job, *_):
+            return _verdict("tight" if job.frames <= caps[job.mode] else "too_large")
+
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], default_frames=481, memory=judge, chain_judge=judge)
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert captured["args"].num_frames == 481
+        assert "No part fits comfortably on this computer, so this runs as one clip." in capsys.readouterr().out
+
+    def test_a_too_large_h3_clip_is_the_plan_the_web_ui_makes_and_loads_one_handle(self, monkeypatch, tmp_path):
+        from zvisiongenerator.backends import video_family_on_platform
+        from zvisiongenerator.utils.video_parts import plan_new
+
+        h3_info = make_ltx_info(family="h3", backend="h3", frame_alignment=17)
+        judge = _by_mode_judge(clip=158, extend=124)
+        captured = self._main(
+            monkeypatch,
+            tmp_path,
+            ["-m", "h3", "--prompt", "a dog", "--auto-chain"],
+            default_frames=481,
+            memory=judge,
+            chain_judge=judge,
+            detect=lambda _model: h3_info,
+            config=_H3_CONFIG,
+            resolve=_h3_repo,
+            local_models=None,
+        )
+
+        args = captured["args"]
+        family = video_family_on_platform(_H3_CONFIG, "h3")
+        assert args.video_parts == plan_new(481, family, lambda frames: frames <= 158, lambda frames: frames <= 124)
+        assert len(args.video_parts) == 5 and args.video_parts[0].frames == args.num_frames == 158
+        load = captured["backend"].load_model.call_args.kwargs
+        assert (load["mode"], load["also_extend"]) == ("t2v", True)
+        assert is_new_chain(args)
+
+    def test_a_too_large_extension_is_split_into_the_fewest_extends_that_fit(self, monkeypatch, tmp_path):
+        from zvisiongenerator.backends import video_family_on_platform
+        from zvisiongenerator.utils.video_parts import split_extension
+
+        options = {"source": self._source(frame_count=120), **self._too_large_beyond(clip=1000, extend=121)}
+        captured = self._main(monkeypatch, tmp_path, [*self._EXTEND, "--auto-chain"], **options)
+
+        args = captured["args"]
+        family = video_family_on_platform(video_config(), "ltx")
+        assert args.video_parts == split_extension(480, 5, family)
+        assert (args.extend_frames, args.num_frames) == (480, args.video_parts[0].window)
+        assert captured["backend"].load_model.call_args.kwargs["also_extend"] is False
+        assert not is_new_chain(args)
+        assert captured["memory_warnings"] == []
+
+    def test_an_extension_that_fits_is_one_extend(self, monkeypatch, tmp_path):
+        options = {"source": self._source(frame_count=120), "memory": _by_mode_judge(clip=1000, extend=1000), "chain_judge": _by_mode_judge(clip=1000, extend=1000)}
+        captured = self._main(monkeypatch, tmp_path, [*self._EXTEND, "--auto-chain"], **options)
+
+        assert not hasattr(captured["args"], "video_parts")
+
+    @staticmethod
+    def _by_low_memory_judge(*, off: int, on: int, extend: int = 121):
+        """Return a judge whose New clip fits *off* frames with Low memory off and *on* with it on, and whose Extend window fits *extend*."""
+
+        def judge(job, *_):
+            limit = extend if job.mode == "extend" else on if job.low_memory else off
+            return _verdict("fits" if job.frames <= limit else "too_large")
+
+        return judge
+
+    def test_low_memory_is_left_off_and_the_job_is_chained_at_that_level(self, monkeypatch, tmp_path):
+        judge = self._by_low_memory_judge(off=161, on=481)
+
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--no-low-memory", "--auto-chain"], memory=judge, chain_judge=judge, default_frames=481)
+
+        assert captured["args"].low_memory is False
+        assert captured["backend"].load_model.call_args.kwargs["low_memory"] is False
+        assert [part.frames for part in captured["args"].video_parts] == [161, 80, 80, 80, 80]
+
+    def test_low_memory_off_that_has_no_part_but_would_with_it_on_names_the_flag(self, monkeypatch, tmp_path, capsys):
+        judge = self._by_low_memory_judge(off=17, on=481)
+
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--no-low-memory", "--auto-chain"], memory=judge, chain_judge=judge, default_frames=481)
+
+        assert captured["args"].low_memory is False
+        assert not hasattr(captured["args"], "video_parts")
+        assert "Auto chain: use --low-memory to make it fit; this runs as one clip." in capsys.readouterr().out
+
+    def test_low_memory_stays_off_when_turning_it_on_would_not_help_and_the_job_is_chained(self, monkeypatch, tmp_path):
+        captured = self._main(
+            monkeypatch,
+            tmp_path,
+            [*self._CLIP, "--no-low-memory", "--auto-chain"],
+            by_low_memory={True: _TOO_LARGE, False: _TOO_LARGE},
+            **self._too_large_beyond(clip=161, extend=121),
+        )
+
+        assert captured["args"].low_memory is False
+        assert len(captured["args"].video_parts) == 5
+
+    def test_low_memory_already_on_is_not_flipped_and_the_job_is_chained(self, monkeypatch, tmp_path):
+        captured = self._main(
+            monkeypatch,
+            tmp_path,
+            [*self._CLIP, "--auto-chain"],
+            by_low_memory={True: _TOO_LARGE, False: _verdict("fits")},
+            **self._too_large_beyond(clip=161, extend=121),
+        )
+
+        assert captured["args"].low_memory is True
+        assert len(captured["args"].video_parts) == 5
+
+    @pytest.mark.parametrize("extra", [pytest.param(["--upscale", "2"], id="upscale"), pytest.param(["--image", "{a}", "--end-image", "{b}"], id="end-image")])
+    def test_a_clip_that_cannot_be_split_runs_as_one_clip(self, monkeypatch, tmp_path, capsys, extra):
+        (tmp_path / "a.png").write_bytes(b"x")
+        (tmp_path / "b.png").write_bytes(b"x")
+        extra = [item.format(a=tmp_path / "a.png", b=tmp_path / "b.png") for item in extra]
+
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, *extra, "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert captured["backend"].load_model.call_args.kwargs["also_extend"] is False
+        # The reason is worded with the command line's flag, not the Web UI's switch.
+        flag = "--upscale" if "--upscale" in extra else "--end-image"
+        line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("Auto chain:"))
+        assert flag in line and "runs as one clip" in line
+
+    def test_a_clip_whose_shortest_part_does_not_fit_runs_as_one_clip(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], **self._too_large_beyond(clip=17, extend=17))
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert captured["args"].num_frames == 481
+
+    def test_an_extension_whose_shortest_part_does_not_fit_runs_as_one_extend(self, monkeypatch, tmp_path):
+        options = {"source": self._source(frame_count=120), **self._too_large_beyond(clip=1000, extend=17)}
+        captured = self._main(monkeypatch, tmp_path, [*self._EXTEND, "--auto-chain"], **options)
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert captured["args"].extend_frames == 480
+
+    def test_a_family_that_cannot_extend_runs_a_new_clip_as_one_clip(self, monkeypatch, tmp_path):
+        monkeypatch.setattr("zvisiongenerator.utils.auto_chain.unsupported_video_request", lambda *_args, extend, **_kwargs: "LTX can't extend a clip." if extend else None)
+
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert captured["args"].num_frames == 481
+
+    @pytest.mark.parametrize("options", [{"weights": False}, {"budget": MemoryBudget(0)}])
+    def test_without_a_memory_estimate_it_runs_as_one_clip(self, monkeypatch, tmp_path, capsys, options):
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], default_frames=481, **options)
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert captured["args"].num_frames == 481
+        assert "Auto chain: No memory estimate" in capsys.readouterr().out
+
+    def test_the_help_does_not_claim_the_flag_turns_low_memory_on(self):
+        help_text = " ".join(_build_video_parser().format_help().split())
+        auto_chain = help_text[help_text.index("--auto-chain") :]
+
+        assert "turns Low memory on" not in auto_chain
+
+    def test_the_estimated_time_is_reported_for_a_plain_run_and_not_in_parts(self, monkeypatch, tmp_path):
+        options = {"default_frames": 481, "chain_judge": _by_mode_judge(clip=161, extend=121)}
+        reported = MagicMock()
+        monkeypatch.setattr(video_cli, "_print_estimated_time", reported)
+
+        self._main(monkeypatch, tmp_path, self._CLIP, **options)
+        plain = reported.call_count
+        self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], **options)
+
+        assert (plain, reported.call_count) == (1, 1)
+
+    @pytest.mark.parametrize(
+        ("argv", "options"),
+        [
+            pytest.param(_CLIP, {"default_frames": 481, "chain_judge": _by_mode_judge(clip=161, extend=121)}, id="new"),
+            pytest.param(["--extend", "clip.mp4", "--extend-frames", "480"], {"chain_judge": _by_mode_judge(clip=1000, extend=121), "source": _cli_source(frame_count=120)}, id="extend"),
+        ],
+    )
+    def test_a_too_large_run_names_the_flag(self, monkeypatch, tmp_path, argv, options):
+        captured = self._main(monkeypatch, tmp_path, argv, verdict=_TOO_LARGE, **options)
+
+        (warning,) = captured["memory_warnings"]
+        assert "--auto-chain" in warning
+
+    def test_the_hint_is_for_a_run_that_can_be_split(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, self._CLIP, verdict=_TOO_LARGE, default_frames=481, chain_judge=_by_mode_judge(clip=17, extend=17))
+
+        (warning,) = captured["memory_warnings"]
+        assert "--auto-chain" not in warning
+
+    def test_a_new_clip_with_an_upscale_is_not_pointed_at_the_flag(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--upscale", "2"], verdict=_TOO_LARGE, default_frames=481, chain_judge=_by_mode_judge(clip=161, extend=121))
+
+        (warning,) = captured["memory_warnings"]
+        assert "--auto-chain" not in warning
+
+    def test_a_tight_run_does_not_name_the_flag(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, self._CLIP, verdict=_verdict("tight"), default_frames=481, chain_judge=_by_mode_judge(clip=161, extend=121))
+
+        (warning,) = captured["memory_warnings"]
+        assert "--auto-chain" not in warning
+
+    def test_low_memory_the_other_way_that_avoids_too_large_is_named_beside_the_flag(self, monkeypatch, tmp_path):
+        rows = {True: _verdict("fits", need_gb=12.5), False: _TOO_LARGE}
+
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--no-low-memory"], verdict=_TOO_LARGE, by_low_memory=rows, default_frames=481, chain_judge=_by_mode_judge(clip=161, extend=121))
+
+        (warning,) = captured["memory_warnings"]
+        assert "Low memory on: Fits (12.5 GB)" in warning and "--auto-chain" in warning
+
+    def test_a_run_with_the_flag_on_is_not_told_to_use_it(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], verdict=_TOO_LARGE, default_frames=481, chain_judge=_by_mode_judge(clip=161, extend=121))
+
+        (warning,) = captured["memory_warnings"]
+        assert "--auto-chain" not in warning
+
+    def test_a_run_already_in_parts_does_not_name_the_flag(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], verdict=_TOO_LARGE, default_frames=481, chain_judge=_by_mode_judge(clip=161, extend=121))
+
+        assert not any("--auto-chain" in message for message in captured["warnings"])

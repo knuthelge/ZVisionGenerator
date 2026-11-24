@@ -18,6 +18,11 @@ The answer is ``None`` when the machine has no memory budget or the weights cann
   Every word comes from :mod:`zvisiongenerator.utils.memory_wording`.
 - ``download_size_label``: the download a model that is not on disk needs, as the model metadata words it (such as ``"35 GB"``), else ``None``.
 - ``expected_seconds``: MiniMax H3's estimated generation time, else ``None``.
+- ``rows[].chain`` and ``parts_reason``: only on the answer of a clip or an extension whose model can extend here. Each row that grades ``too_large``
+  gains ``chain``, the same job made in parts at that row's level: ``{"parts", "part_frames", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}``. ``parts`` is the
+  fewest that fit, ``part_frames`` part 1's frames, and the verdict is one part's (the larger of a New chain's first clip and the largest Extend window; it Fits) in the row's own words,
+  with ``details`` naming that part. A row that cannot be split has ``"chain": null``, and the answer's ``parts_reason`` says why (``"upscale"``, ``"end_image"``,
+  ``"low_memory"``: the Low memory off row of an LTX clip that would be made with Low memory on, or ``"too_large"``: no part Fits). A chain has no time estimate; ``expected_seconds`` is the job as set. The answer never depends on whether the Web UI's Auto chain is on.
 - ``notes``: present only when the job was judged on something other than what was asked: short sentences naming each LoRA that is not
   available (counted as 0 bytes). Only LoRAs produce notes; an Extend length that is not a multiple of the model's step is judged at the
   nearest multiple without one.
@@ -27,17 +32,18 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from zvisiongenerator.backends import video_family_on_platform
-from zvisiongenerator.core.video_family import UNDESCRIBED_UPSCALE_STEPS, settle_video_steps
+from zvisiongenerator.core.video_family import UNDESCRIBED_UPSCALE_STEPS, VideoFamily, settle_video_steps
 from zvisiongenerator.utils.audio_memory import audio_verdict
 from zvisiongenerator.utils.audio_preset import AudioPreset
 from zvisiongenerator.utils.edit_request import parse_extend
 from zvisiongenerator.utils.image_memory_job import file_megapixels, sized_edit_job, sized_image_job, starts_from_picture
 from zvisiongenerator.utils.lora import parse_lora_arg
+from zvisiongenerator.utils.memory_grade import TOO_LARGE
 from zvisiongenerator.utils.memory_rows import NONE_KEY, ONLY_KEY, judge_rows, level_key, low_memory_key, low_memory_rows, quantize_choices, quantize_rows
 from zvisiongenerator.utils.memory_verdict import MemoryJob, MemoryVerdict, MemoryWeights
 from zvisiongenerator.utils.memory_wording import control_title, judged_details, judged_title, level_label, memory_sentence, status_word, table_heading
@@ -46,8 +52,9 @@ from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
 from zvisiongenerator.utils.model_metadata import alias_map, model_download_size_label
 from zvisiongenerator.utils.paths import resolve_model_path
 from zvisiongenerator.utils.video_extend import extend_step, resolve_extend_frames, window_frames
-from zvisiongenerator.utils.video_memory_job import clip_memory_job
-from zvisiongenerator.utils.weight_totals import resolve_image_weights, resolve_ltx_weights
+from zvisiongenerator.utils.auto_chain import END_IMAGE, UPSCALE, plan_chain, unsplittable
+from zvisiongenerator.utils.video_memory_job import ChainPlan, clip_memory_job, video_weights
+from zvisiongenerator.utils.weight_totals import resolve_image_weights
 from zvisiongenerator.web.config import WebUiConfig
 from zvisiongenerator.web.browse_media import media_file
 from zvisiongenerator.web.json_fields import json_field
@@ -83,6 +90,21 @@ _REFERENCE_CLIP_SECONDS = 5.0
 _REFERENCE_IMAGE_SIZE = (1024, 1024)
 
 type FindLocalDir = Callable[[str], Path | None]
+
+
+@dataclass(frozen=True)
+class _ChainSpec:
+    """What a clip or extension answer needs to plan each Too large row in parts.
+
+    Attributes:
+        family: The model's family on this platform.
+        new_frames: The frames an extension adds; ``None`` for a New clip, whose ``job.frames`` are the whole length.
+        blocked: Why the job can never be split (``"upscale"`` or ``"end_image"``, the codes of :func:`~zvisiongenerator.utils.auto_chain.unsplittable`), or ``None``.
+    """
+
+    family: VideoFamily
+    new_frames: int | None
+    blocked: str | None
 
 
 def reference_video_memory(
@@ -179,11 +201,13 @@ def video_memory(
     downloaded: bool | None,
     loras: int = 0,
     notes: Sequence[str] = (),
+    chain: _ChainSpec | None = None,
     find_local_dir: FindLocalDir = find_local_model_dir,
 ) -> dict[str, Any] | None:
     """Return the memory answer of a video clip, or ``None`` when there is no budget, the family has no estimate or the weights are unknown.
 
     LTX has two rows, Low memory on and off. MiniMax H3 has one, and its answer carries the expected time.
+
     Args:
         name: The model as picked.
         resolved_path: What the name resolves to: a model folder or ``owner/repo[@revision]``.
@@ -194,25 +218,25 @@ def video_memory(
         downloaded: Whether the model is on disk; ``None`` when unknown.
         loras: How many LoRAs the job applies.
         notes: What the job was judged on instead of what was asked, as the answer's ``notes``.
+        chain: Plans each Too large row in parts (its ``chain``), or ``None`` for an answer without chains.
         find_local_dir: Locates a downloaded model directory.
     """
     if not _has_budget(budget):
         return None
-    if job.family == "ltx":
-        resolved = resolve_ltx_weights(name, resolved_path, platform_key=sys.platform, find_local_dir=find_local_dir)
-        if resolved is None:
-            return None
-        weights, switch = resolved.weights, True
-    elif job.family == "h3":
-        weights, switch = MemoryWeights(), False
-    else:
+    weights = video_weights(job.family, name, resolved_path, find_local_dir=find_local_dir)
+    if weights is None:
         return None
-    verdicts = judge_rows(low_memory_rows(job) if switch else [(ONLY_KEY, job)], budget, weights)
+    switch = job.family == "ltx"
+    rows = low_memory_rows(job) if switch else [(ONLY_KEY, job)]
+    verdicts = judge_rows(rows, budget, weights)
     if verdicts is None:
         return None
     judged = _judged(frame, width=job.width, height=job.height, seconds=seconds, low_memory=job.low_memory if switch else None, references=job.references, loras=loras)
     current = low_memory_key(job.low_memory) if switch else ONLY_KEY
-    return _answer(budget, verdicts, control="low_memory" if switch else None, current=current, judged=judged, download=_download_label(name, downloaded), notes=notes)
+    answer = _answer(budget, verdicts, control="low_memory" if switch else None, current=current, judged=judged, download=_download_label(name, downloaded), notes=notes)
+    if chain is not None and seconds:
+        _add_chains(answer, dict(rows), chain, budget, weights, judged, fps=job.frames / seconds)
+    return answer
 
 
 def audio_memory(preset: AudioPreset, *, platform_key: str, budget: MemoryBudget | None, downloaded: bool | None) -> dict[str, Any] | None:
@@ -249,7 +273,7 @@ def memory_response(
       ``extend`` (``side=amount``); the size judged is what the model draws, and the picture is its one reference. A plain image may send
       ``upscale`` (2 or 4) and ``image`` (a start image is set): it is judged at its final size, starting from a picture.
     - **Video:** ``low_memory`` (default on); a clip sends ``ratio``, ``size``, ``width``, ``height``, ``frames``, ``upscale``, ``steps``, ``image``
-      (an image to video clip), ``review``, ``references`` (how many) and ``lora``. An extension sends ``source`` (the clip's path),
+      (an image to video clip), ``end_image`` (a last frame is set, which keeps a Too large clip from being split), ``review``, ``references`` (how many) and ``lora``. An extension sends ``source`` (the clip's path),
       ``extend_frames`` (the default length when absent), ``steps``, ``references`` and ``lora``; the window the model generates is judged.
 
     Args:
@@ -327,10 +351,24 @@ def _video_response(
     references = json_field(payload, "references", int, "a non-negative whole number", minimum=0) or 0
     steps = json_field(payload, "steps", int, "a positive integer", minimum=1)
     if kind == EXTENSION_FRAME:
-        job, seconds = _extension_job(payload, family, web_config, steps=steps, references=references, low_memory=low_memory, lora_bytes=lora_size.total)
+        job, seconds, new_frames = _extension_job(payload, family, web_config, steps=steps, references=references, low_memory=low_memory, lora_bytes=lora_size.total)
+        end_image = False
     else:
         job, seconds = _clip_job(payload, web_config, model_info, steps=steps, references=references, low_memory=low_memory, lora_bytes=lora_size.total)
-    return video_memory(name, resolved_path, job, frame=kind, seconds=seconds, budget=budget, downloaded=downloaded, loras=loras, notes=notes, find_local_dir=find_local_dir)
+        new_frames = None
+        end_image = json_field(payload, "end_image", bool, "a boolean") is True
+    chain = _chain_spec(web_config, family, new_frames=new_frames, upscale=job.upscale, end_image=end_image)
+    return video_memory(name, resolved_path, job, frame=kind, seconds=seconds, budget=budget, downloaded=downloaded, loras=loras, notes=notes, chain=chain, find_local_dir=find_local_dir)
+
+
+def _chain_spec(web_config: WebUiConfig, family: str, *, new_frames: int | None, upscale: bool, end_image: bool) -> _ChainSpec | None:
+    """Return what planning a chain needs, or ``None`` when this machine cannot extend a clip of *family* (its rows then have no chain)."""
+    app_config = web_config.app_config
+    described = video_family_on_platform(app_config, family)
+    reason = unsplittable(app_config, family, extending=new_frames is not None, upscale=upscale, end_image=end_image)
+    if described is None or (reason is not None and reason.code not in (UPSCALE, END_IMAGE)):
+        return None
+    return _ChainSpec(family=described, new_frames=new_frames, blocked=None if reason is None else reason.code)
 
 
 def _clip_job(payload: dict[str, Any], web_config: WebUiConfig, model_info: Any, *, steps: int | None, references: int, low_memory: bool, lora_bytes: int) -> tuple[MemoryJob, float]:
@@ -357,8 +395,8 @@ def _clip_job(payload: dict[str, Any], web_config: WebUiConfig, model_info: Any,
     return job, clip.num_frames / (model_info.default_fps or 24)
 
 
-def _extension_job(payload: dict[str, Any], family: str, web_config: WebUiConfig, *, steps: int | None, references: int, low_memory: bool, lora_bytes: int) -> tuple[MemoryJob, float]:
-    """Return the job of an extension and the seconds of its window: the window is the frames the model generates, the carried frames plus the new ones.
+def _extension_job(payload: dict[str, Any], family: str, web_config: WebUiConfig, *, steps: int | None, references: int, low_memory: bool, lora_bytes: int) -> tuple[MemoryJob, float, int]:
+    """Return the job of an extension, the seconds of its window and the new frames it adds: the window is the frames the model generates, the carried frames plus the new ones.
 
     A length in frames that is not a multiple of the model's step is judged at the nearest multiple (the job itself refuses it).
     """
@@ -371,7 +409,7 @@ def _extension_job(payload: dict[str, Any], family: str, web_config: WebUiConfig
     window = window_frames(new_frames, described)
     settled = settle_video_steps(steps, upscale=False, family=described, default_upscale_steps=UNDESCRIBED_UPSCALE_STEPS)
     job = clip_memory_job(family, width=source.width, height=source.height, frames=window, low_memory=low_memory, mode="extend", references=references, steps=settled.steps, lora_bytes=lora_bytes)
-    return job, window / source.fps
+    return job, window / source.fps, new_frames
 
 
 def _image_size(payload: dict[str, Any], web_config: WebUiConfig) -> tuple[int, int]:
@@ -470,6 +508,34 @@ def _answer(
         "expected_seconds": chosen.expected_seconds,
     }
     return {**answer, "notes": list(notes)} if notes else answer
+
+
+def _add_chains(answer: dict[str, Any], jobs: Mapping[str, MemoryJob], spec: _ChainSpec, budget: MemoryBudget, weights: MemoryWeights, judged: dict[str, Any], *, fps: float) -> None:
+    """Add ``chain`` to each Too large row of *answer* (in place), and ``parts_reason`` when one cannot be split; a row that is not Too large is left as it is."""
+    reason = None
+    for row in answer["rows"]:
+        if row["status"] != TOO_LARGE:
+            continue
+        plan, why = (None, spec.blocked) if spec.blocked else plan_chain(jobs[row["key"]], spec.family, budget, weights, new_frames=spec.new_frames)
+        reason = reason or why
+        row["chain"] = None if plan is None else _chain_json(plan, judged, answer["control"], row["key"], fps)
+    if reason:
+        answer["parts_reason"] = reason
+
+
+def _chain_json(plan: ChainPlan, judged: dict[str, Any], control: str | None, key: str, fps: float) -> dict[str, Any]:
+    """Return a row's ``chain``: the count, part 1's frames, and the verdict of one part with what it judged (its own seconds), in the row's words."""
+    verdict = plan.verdict
+    return {
+        "parts": len(plan.parts),
+        "part_frames": plan.parts[0].frames,
+        "status": verdict.status,
+        "word": status_word(verdict.status),
+        "sentence": memory_sentence(verdict.status, verdict.resource),
+        "gpu_gb": _gb(verdict.gpu_bytes),
+        "ram_gb": None if verdict.ram_bytes is None else _gb(verdict.ram_bytes),
+        "details": _row_details({**judged, "seconds": round(plan.frames / fps, 1)}, control, key),
+    }
 
 
 def _row_details(judged: dict[str, Any], control: str | None, key: str) -> str:

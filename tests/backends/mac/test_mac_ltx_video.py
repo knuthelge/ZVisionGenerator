@@ -357,6 +357,15 @@ class TestLoadModel:
         assert handle.pipeline.kind == "base"
         assert handle.upscale is False
 
+    @pytest.mark.parametrize("mode", ["t2v", "i2v"])
+    def test_also_extend_is_accepted_and_changes_nothing(self, classes, mode):
+        with patch("zvisiongenerator.backends.mac.video.detect_video_model", return_value=_model_info()):
+            plain, _ = LtxVideoBackend().load_model("model/path", mode=mode)
+            flagged, _ = LtxVideoBackend().load_model("model/path", mode=mode, also_extend=True)
+
+        assert [call.kwargs for call in classes.base.call_args_list] == [{"model_dir": "model/path", "low_memory": True, "low_ram_streaming": False}] * 2
+        assert (flagged.upscale, flagged.pipeline.kind) == (plain.upscale, plain.pipeline.kind)
+
     def test_upscale_builds_the_audio_to_video_distilled_pipeline(self, classes):
         with patch("zvisiongenerator.backends.mac.video.detect_video_model", return_value=_model_info()):
             handle, _ = LtxVideoBackend().load_model("model/path", mode="i2v", upscale=True, low_memory=False)

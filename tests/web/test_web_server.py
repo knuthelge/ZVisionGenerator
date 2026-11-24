@@ -1460,6 +1460,44 @@ class TestJobReviewRoute:
             assert client.get("/jobs/job-1/review?v=1").status_code == 404
 
 
+class TestJobPartRoute:
+    """GET /jobs/{id}/part serves the newest finished part of a video made in parts."""
+
+    def test_serves_the_part_of_the_requested_version_and_never_takes_the_path_from_the_request(self, monkeypatch, tmp_path):
+        parts = {}
+        for version in (2, 3):
+            parts[version] = tmp_path / f"part-{version}.mp4"
+            parts[version].write_bytes(f"part {version}".encode())
+        secret = tmp_path / "secret.txt"
+        secret.write_bytes(b"secret")
+        monkeypatch.setattr(web_server.web_runner, "get_job_part_path", lambda _job_id, version: str(parts[version]))
+
+        with TestClient(web_server.app) as client:
+            response = client.get("/jobs/job-1/part", params={"v": "2", "path": str(secret), "part_path": str(secret)})
+            newer = client.get("/jobs/job-1/part", params={"v": "3"})
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "video/mp4"
+        assert response.content == b"part 2"
+        assert newer.content == b"part 3"
+
+    @pytest.mark.parametrize("case", ["no_part", "missing_file", "unknown_job"])
+    def test_is_404_when_there_is_nothing_to_serve(self, monkeypatch, tmp_path, case):
+        def _part_path(job_id, version):
+            if case == "unknown_job":
+                raise KeyError(job_id)
+            return None if case == "no_part" else str(tmp_path / "gone.mp4")
+
+        monkeypatch.setattr(web_server.web_runner, "get_job_part_path", _part_path)
+
+        with TestClient(web_server.app, raise_server_exceptions=False) as client:
+            assert client.get("/jobs/job-1/part?v=1").status_code == 404
+
+    def test_needs_a_version(self):
+        with TestClient(web_server.app, raise_server_exceptions=False) as client:
+            assert client.get("/jobs/job-1/part").status_code == 422
+
+
 @pytest.mark.parametrize(
     ("lora", "message"),
     [

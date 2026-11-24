@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 
+import os
 import threading
 import time
 from dataclasses import replace
@@ -20,6 +21,8 @@ from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.core.video_types import AudioTrack, ExtendCut, ExtendSpec
 from zvisiongenerator.utils.interactive import SkipSignal
 from zvisiongenerator.utils.prompt_enhance import EnhanceSettings
+from zvisiongenerator.utils.video_parts import ExtendPart
+from zvisiongenerator import video_runner as _video_runner
 from zvisiongenerator.video_runner import run_video_batch
 
 
@@ -870,3 +873,608 @@ class TestExtendBatch:
         prompts = {"default": [("a sunset", None)]}
         run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), workflow, prompts, {}, args, plan=_make_plan(prompts, args))
         assert workflow.run.call_args.args[0].extend is None
+
+
+class _ChainWorkflow:
+    """A fake workflow: each run is recorded, writes its output file under the request's name and acts as *script* says.
+
+    A run that carries ``request.filename`` (every part of a chain) writes that name in ``request.output_dir``; one without
+    writes ``clip.mp4`` in the workflow's own folder. The file holds the text ``part <n>``.
+    """
+
+    def __init__(self, label: str, runs: list, output_dir: Path, *, script=None):
+        self.name = label
+        self.label = label
+        self.runs = runs
+        self.output_dir = output_dir
+        self.script = script or (lambda number, request, artifacts: None)
+        self.records: list[dict] = []
+
+    def run(self, request, artifacts):
+        self.runs.append((self.label, request))
+        number = len(self.runs)
+        request.step_callback({"current_step": 1, "total_steps": 2})
+        name = request.filename or "clip.mp4"
+        path = Path(request.output_dir if request.filename else self.output_dir) / name
+        path.write_text(f"part {number}")
+        artifacts.filename = name
+        artifacts.video_path = path
+        artifacts.generation_time = 10.0
+        outcome = self.script(number, request, artifacts)
+        request.step_callback({"current_step": 2, "total_steps": 2})
+        if outcome is None and request.record is not None:
+            self.records.append(request.record(artifacts))
+        return StageOutcome.success if outcome is None else outcome
+
+
+class TestVideoChains:
+    """Verify a job with ``args.video_parts`` makes each video in parts, each part a file in a hidden folder; when the chain ends the newest part is the one video."""
+
+    PARTS = (ExtendPart(frames=65, window=65), ExtendPart(frames=64, window=89), ExtendPart(frames=40, window=65))
+
+    @staticmethod
+    def _source_at(_path: Path):
+        """Return a ``load_extend_source`` fake: the source of a chain's file, which grows by 64 frames each time it is read."""
+        frames = {"count": 65}
+
+        def _load(file):
+            assert Path(file).read_text().startswith("part ")
+            source = make_extend_source(path=Path(file), frame_count=frames["count"], scene="A woman on a street.", prompt="She walks.")
+            frames["count"] += 64
+            return source
+
+        return _load
+
+    def _run(self, tmp_path, *, parts=None, new=True, script_new=None, script_extend=None, runs=1, skip_signal=None, on_event=None, prompts=None, **arg_overrides):
+        parts = parts or self.PARTS
+        main_runs: list = []
+        first = _ChainWorkflow("new" if new else "extend", main_runs, tmp_path, script=script_new)
+        later = _ChainWorkflow("extend", main_runs, tmp_path, script=script_extend) if new else None
+        events: list[dict] = []
+
+        def _record(event):
+            events.append(event)
+            if on_event is not None:
+                on_event(event, tmp_path)
+
+        base = dict(runs=runs, steps=8, output=str(tmp_path), video_parts=parts, num_frames=parts[0].window, seed=100)
+        if new:
+            base.update(image_path="start.png", end_image_path="end.png", reference_paths=["ref.png"])
+        else:
+            base.update(extend_source=make_extend_source(path=tmp_path / "original.mp4"), extend_frames=sum(p.frames for p in parts), fps=24.0)
+        base.update(arg_overrides)
+        args = _make_video_args(**base)
+        prompts = prompts or {"default": [('She says "hello" loudly. She walks away.', None)]}
+        config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
+        with (
+            patch("zvisiongenerator.video_runner.build_video_workflow", return_value=later) as self.built,
+            patch("zvisiongenerator.video_runner.load_extend_source", side_effect=self._source_at(tmp_path / "clip.mp4")),
+            patch("zvisiongenerator.video_runner.generate_filename", return_value="chain"),  # a part's file is chain.mp4, then chain_2.mp4 and on
+        ):
+            failure = run_video_batch(
+                _make_mock_video_backend(),
+                MagicMock(),
+                make_ltx_info(),
+                first,
+                prompts,
+                config,
+                args,
+                progress_callback=_record,
+                plan=_make_plan(prompts, args, config=config),
+                skip_signal=skip_signal,
+            )
+        return main_runs, events, failure, (first, later)
+
+    # -- the parts -----------------------------------------------------------
+
+    def test_a_new_chain_runs_part_one_as_the_job_and_the_rest_as_extends_of_its_file(self, tmp_path):
+        runs, events, failure, (first, later) = self._run(tmp_path, audio_track=AudioTrack("song.mp3", 10.0), fps=24.0)
+
+        assert failure is None
+        assert [label for label, _ in runs] == ["new", "extend", "extend"]
+        one, two, three = (request for _, request in runs)
+        assert (one.num_frames, one.extend, one.image_path, one.end_image_path, one.reference_paths) == (65, None, "start.png", "end.png", ("ref.png",))
+        folder = Path(one.output_dir)
+        assert folder.parent == tmp_path and folder.name.startswith(".ziv-tmp-chain-") and not folder.exists()
+        assert (two.extend.source.path, two.extend.frames, two.num_frames) == (folder / "part-1.mp4", 64, 89)
+        assert (three.extend.source.path, three.extend.frames, three.num_frames) == (folder / "part-2.mp4", 40, 65)  # part 3 continues the file part 2 made
+        assert two.extend.source.prompt is None and two.extend.cut is None
+        assert [r.image_path for r in (two, three)] == [None, None] and [r.end_image_path for r in (two, three)] == [None, None]
+        assert two.reference_paths == three.reference_paths == ("ref.png",)
+        assert [r.seed for r in (one, two, three)] == [100, 4, 5]
+        assert [r.audio_track.start for r in (one, two, three)] == [10.0, pytest.approx(10.0 + 65 / 24), pytest.approx(10.0 + 129 / 24)]
+        assert [r.filename for r in (one, two, three)] == ["part-1.mp4", "part-2.mp4", "part-3.mp4"]
+        assert {r.output_dir for r in (one, two, three)} == {str(folder)}
+
+    def test_the_extend_workflow_of_the_later_parts_is_built_from_the_args_for_a_new_chain_only(self, tmp_path):
+        self._run(tmp_path)
+        new_chain_builds = self.built.call_args_list
+        self._run(tmp_path, new=False)
+
+        assert [(call.kwargs["extend"], call.kwargs["enhance"]) for call in new_chain_builds] == [(True, False)]
+        assert self.built.call_count == 0
+
+    def test_an_extend_chain_extends_the_source_in_part_one_and_its_own_file_after(self, tmp_path):
+        cut = ExtendCut(keep_frames=61, seconds=2.5, original=tmp_path / "original.mp4")
+        original = tmp_path / "original.mp4"
+        original.write_text("the user's clip")
+        runs, _, failure, (first, later) = self._run(tmp_path, new=False, extend_cut=cut)
+
+        assert failure is None and later is None
+        assert [label for label, _ in runs] == ["extend"] * 3
+        one, two, three = (request for _, request in runs)
+        assert one.extend.source is not None and one.extend.frames == 65 and one.extend.cut == cut and one.num_frames == 65
+        assert (two.extend.source.path, two.extend.frames, two.extend.cut) == (Path(one.output_dir) / "part-1.mp4", 64, None)
+        assert (three.extend.frames, three.num_frames) == (40, 65)
+        assert original.read_text() == "the user's clip"
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["chain.mp4", "original.mp4"]
+
+    def test_quoted_lines_are_spoken_in_part_one_only(self, tmp_path):
+        runs, *_ = self._run(tmp_path)
+
+        one, two, three = (request for _, request in runs)
+        assert one.resolved_prompt == 'She says "hello" loudly. She walks away.'
+        assert two.resolved_prompt == three.resolved_prompt == "She walks away."
+
+    def test_the_enhanced_rewrite_is_stripped_and_not_made_again(self, tmp_path):
+        prompts = {"default": [("A prompt.", None)]}
+        args = _make_video_args(video_parts=self.PARTS, num_frames=65, output=str(tmp_path), steps=8)
+        config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
+        plan = _make_plan(prompts, args, config=config)
+        plan = JobPlan(iterations=tuple(replace(it, enhance=EnhanceSettings(), enhance_status=EnhanceStatus.ENHANCED, enhanced_prompt='He says "hi". The camera follows.') for it in plan.iterations))
+        runs: list = []
+        events: list = []
+        with (
+            patch("zvisiongenerator.video_runner.build_video_workflow", return_value=_ChainWorkflow("extend", runs, tmp_path)),
+            patch("zvisiongenerator.video_runner.load_extend_source", side_effect=self._source_at(tmp_path / "clip.mp4")),
+        ):
+            run_video_batch(
+                _make_mock_video_backend(),
+                MagicMock(),
+                make_ltx_info(),
+                _ChainWorkflow("new", runs, tmp_path),
+                prompts,
+                config,
+                args,
+                progress_callback=events.append,
+                plan=plan,
+            )
+
+        one, two, three = (request for _, request in runs)
+        assert one.enhanced_prompt == 'He says "hi". The camera follows.' and one.on_prompt_enhanced is not None
+        assert two.enhanced_prompt == three.enhanced_prompt == "The camera follows."
+        assert two.on_prompt_enhanced is None and three.on_prompt_enhanced is None
+
+    def test_seeds_wrap_past_the_top_of_the_range(self, tmp_path):
+        runs, *_ = self._run(tmp_path, seed=99)
+
+        assert [request.seed for _, request in runs] == [99, 100, 4]
+
+    # -- the one file --------------------------------------------------------
+
+    def test_the_parts_are_private_and_the_newest_becomes_the_one_video(self, tmp_path):
+        seen: list[tuple[int, str, str]] = []
+
+        def _on_event(event, directory):
+            if event["type"] == "part_finished":
+                part = Path(event["part_path"])
+                seen.append((event["part"], part.read_text(), part.parent.name[:15]))
+                assert part.parent.parent == directory and not [p for p in directory.iterdir() if not p.name.startswith(".")]
+
+        runs, events, _, _ = self._run(tmp_path, on_event=_on_event)
+
+        assert seen == [(1, "part 1", ".ziv-tmp-chain-"), (2, "part 2", ".ziv-tmp-chain-"), (3, "part 3", ".ziv-tmp-chain-")]
+        assert [p.name for p in tmp_path.iterdir()] == ["chain.mp4"]
+        assert (tmp_path / "chain.mp4").read_text() == "part 3"
+        assert [request.record is None for _, request in runs] == [True, False, False]
+
+    def test_the_video_never_lands_on_an_existing_file(self, tmp_path):
+        (tmp_path / "chain.mp4").write_text("somebody else's clip")
+
+        _, events, failure, _ = self._run(tmp_path)
+
+        assert failure is None
+        assert (tmp_path / "chain.mp4").read_text() == "somebody else's clip"
+        assert (tmp_path / "chain_2.mp4").read_text() == "part 3"
+        assert [Path(e["output_path"]).name for e in events if e["type"] == "generation_finished"] == ["chain_2.mp4"]
+
+    def test_an_extend_chain_keeps_the_source_and_makes_one_video(self, tmp_path):
+        (tmp_path / "original.mp4").write_text("the user's clip")
+
+        self._run(tmp_path, new=False)
+
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["chain.mp4", "original.mp4"]
+        assert (tmp_path / "original.mp4").read_text() == "the user's clip"
+
+    def test_the_chain_record_is_embedded_once_per_part_from_part_ones_payload(self, tmp_path):
+        _, _, _, (first, later) = self._run(tmp_path)
+
+        payloads = later.records
+        assert [p["parts"] for p in payloads] == [2, 3]
+        assert [p["frame_count"] for p in payloads] == [65 + 64, 65 + 64 + 40]
+        assert [p["generation"]["time"] for p in payloads] == [20.0, 30.0]
+        assert all(p["workflow"] == "img2vid" for p in payloads)
+        assert all("extend_frames" not in p for p in payloads)
+
+    def test_an_extend_chain_records_the_new_frames_so_far(self, tmp_path):
+        _, _, _, (first, _) = self._run(tmp_path, new=False)
+
+        payloads = first.records
+        assert [p["parts"] for p in payloads] == [2, 3]
+        assert [p["extend_frames"] for p in payloads] == [65 + 64, 65 + 64 + 40]
+        assert all(p["workflow"] == "extend" for p in payloads)
+
+    def test_the_track_end_in_the_record_follows_each_part(self, tmp_path):
+        _, _, _, (_, later) = self._run(tmp_path, audio_track=AudioTrack("song.mp3", 10.0), fps=24.0)
+
+        assert [p["audio_track_end"] for p in later.records] == [pytest.approx(10.0 + 129 / 24), pytest.approx(10.0 + 169 / 24)]
+
+    # -- the events ----------------------------------------------------------
+
+    def test_a_chain_emits_part_events_and_one_generation_finished(self, tmp_path):
+        _, events, _, _ = self._run(tmp_path)
+
+        finished = [e for e in events if e["type"] == "part_finished"]
+        assert [(e["part"], e["n_parts"], Path(e["part_path"]).name, e["seed"], e["ran_iterations"]) for e in finished] == [
+            (1, 3, "part-1.mp4", 100, 1),
+            (2, 3, "part-2.mp4", 100, 1),
+            (3, 3, "part-3.mp4", 100, 1),
+        ]
+        assert not [e for e in finished if "output_path" in e]
+        done = [e for e in events if e["type"] == "generation_finished"]
+        assert len(done) == 1 and done[0]["status"] == "success" and done[0]["output_path"] == str(tmp_path / "chain.mp4") and done[0]["generation_time"] == 30.0
+        assert "part" not in done[0] and "n_parts" not in done[0]
+        assert [e["part"] for e in events if e["type"] == "workflow_started"] == [1, 2, 3]
+        assert [(e["part"], e["n_parts"]) for e in events if e["type"] == "step_progress"] == [(1, 3), (1, 3), (2, 3), (2, 3), (3, 3), (3, 3)]
+        kinds = [e["type"] for e in events]
+        assert [k for k in kinds if k in {"part_finished", "workflow_started", "generation_finished", "batch_completed"}] == [
+            "workflow_started",
+            "part_finished",
+            "workflow_started",
+            "part_finished",
+            "workflow_started",
+            "part_finished",
+            "generation_finished",
+            "batch_completed",
+        ]
+
+    def test_a_single_clip_has_no_part_events(self, tmp_path):
+        workflow = _ChainWorkflow("new", [], tmp_path)
+        events: list = []
+        args = _make_video_args(output=str(tmp_path), steps=8)
+        prompts = {"default": [("a sunset", None)]}
+        run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), workflow, prompts, {}, args, progress_callback=events.append, plan=_make_plan(prompts, args))
+
+        assert not [e for e in events if e["type"] == "part_finished" or "part" in e or "n_parts" in e]
+
+    def test_two_runs_make_two_chains_with_two_files(self, tmp_path):
+        runs, events, _, _ = self._run(tmp_path, runs=2)
+
+        assert len(runs) == 6
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["chain.mp4", "chain_2.mp4"]
+        done = [e for e in events if e["type"] == "generation_finished"]
+        assert [(e["status"], Path(e["output_path"]).name) for e in done] == [("success", "chain.mp4"), ("success", "chain_2.mp4")]
+
+    def test_the_console_names_the_final_file_of_each_video_once(self, tmp_path, capsys):
+        self._run(tmp_path, runs=2)
+
+        saved = [line.split("Video saved: ")[1].split("  (")[0] for line in capsys.readouterr().out.splitlines() if "Video saved:" in line]
+        assert saved == [str(tmp_path / "chain.mp4"), str(tmp_path / "chain_2.mp4")]
+
+    def test_a_single_clip_names_its_file_once(self, tmp_path, capsys):
+        workflow = _ChainWorkflow("new", [], tmp_path)
+        args = _make_video_args(output=str(tmp_path), steps=8)
+        prompts = {"default": [("a sunset", None)]}
+        run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), workflow, prompts, {}, args, progress_callback=lambda _event: None, plan=_make_plan(prompts, args))
+
+        assert [line for line in capsys.readouterr().out.splitlines() if "Video saved:" in line] == [f"  Video saved: {tmp_path / 'clip.mp4'}  (10.0s)"]
+
+
+class TestVideoChainControls:
+    """Verify the controls and failures of a video made in parts."""
+
+    PARTS = TestVideoChains.PARTS
+
+    _run = TestVideoChains._run
+    _source_at = staticmethod(TestVideoChains._source_at)
+
+    @staticmethod
+    def _visible(directory: Path) -> list[Path]:
+        """Return every file in *directory*, hidden folders included: a chain leaves exactly its video."""
+        return sorted(directory.iterdir())
+
+    @pytest.mark.filterwarnings("ignore::UserWarning")
+    @pytest.mark.parametrize(
+        ("how", "status", "content"),
+        [("success", "success", "part 3"), ("next", "skipped", "part 2"), ("quit", "skipped", "part 2"), ("failure", "failed", "part 1")],
+    )
+    def test_a_chain_ends_as_one_visible_video_however_it_ends(self, tmp_path, how, status, content):
+        skip_signal = SkipSignal()
+
+        def _end_in_part_two(number, request, artifacts):
+            if number != 2:
+                return None
+            if how == "failure":
+                raise RuntimeError("out of memory")
+            if how != "success":
+                skip_signal.queue_action("skip" if how == "next" else "quit")
+            return None
+
+        _, events, _, _ = self._run(tmp_path, script_extend=_end_in_part_two, skip_signal=skip_signal)
+
+        assert self._visible(tmp_path) == [tmp_path / "chain.mp4"]
+        assert (tmp_path / "chain.mp4").read_text() == content
+        done = [e for e in events if e["type"] == "generation_finished"]
+        assert [(e["status"], e["output_path"]) for e in done] == [(status, str(tmp_path / "chain.mp4"))]
+        if how == "quit":
+            assert [e["type"] for e in events][-2:] == ["generation_finished", "batch_cancelled"]
+
+    @pytest.mark.filterwarnings("ignore::UserWarning")
+    @pytest.mark.parametrize("how", ["next", "quit"])
+    def test_a_chain_stopped_in_part_two_prints_the_video_it_saved(self, tmp_path, capsys, how):
+        skip_signal = SkipSignal()
+
+        def _stop_in_part_two(number, request, artifacts):
+            if number == 2:
+                skip_signal.queue_action("skip" if how == "next" else "quit")
+
+        self._run(tmp_path, script_extend=_stop_in_part_two, skip_signal=skip_signal)
+
+        assert f"Video saved: {tmp_path / 'chain.mp4'}" in capsys.readouterr().out
+
+    def test_a_failed_part_one_saves_nothing_and_removes_the_folder(self, tmp_path):
+        def _fail(number, request, artifacts):
+            artifacts.failure_message = "no model"
+            return StageOutcome.failed
+
+        _, events, failure, _ = self._run(tmp_path, script_new=_fail)
+
+        assert failure == "Part 1 of 3 failed: no model"
+        assert self._visible(tmp_path) == []
+        assert [e["output_path"] for e in events if e["type"] == "generation_finished" and "output_path" in e] == []
+
+    def test_pause_queued_in_a_part_waits_before_the_next_one(self, tmp_path):
+        skip_signal = SkipSignal()
+        order: list[str] = []
+
+        def _pause_in_part_one(number, request, artifacts):
+            if number == 1:
+                skip_signal.queue_action("pause")
+
+        def _on_event(event, _):
+            if event["type"] in {"job_paused", "job_resumed"}:
+                order.append(event["type"])
+            if event["type"] == "workflow_started":
+                order.append(f"part {event['part']}")
+
+        TestVideoControls._resume_once_waiting(skip_signal)
+        runs, events, failure, _ = self._run(tmp_path, script_new=_pause_in_part_one, skip_signal=skip_signal, on_event=_on_event)
+
+        assert failure is None and len(runs) == 3
+        assert order == ["part 1", "job_paused", "job_resumed", "part 2", "part 3"]
+        assert [e["type"] for e in events].count("job_paused") == 1
+
+    def test_quit_at_a_step_of_part_two_cancels_and_keeps_part_one_as_the_video(self, tmp_path):
+        skip_signal = SkipSignal()
+
+        class _QuitAtStep(_ChainWorkflow):
+            def run(self, request, artifacts):
+                self.runs.append((self.label, request))
+                path = Path(request.output_dir) / request.filename
+                path.write_text("half done")
+                skip_signal.queue_action("quit")
+                request.step_callback({"current_step": 1, "total_steps": 4})
+                raise AssertionError("the step should have stopped the part")
+
+        runs: list = []
+        first = _ChainWorkflow("new", runs, tmp_path)
+        later = _QuitAtStep("extend", runs, tmp_path)
+        events: list = []
+        args = _make_video_args(video_parts=self.PARTS, num_frames=65, output=str(tmp_path), steps=8)
+        prompts = {"default": [("a walk", None)]}
+        config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
+        with (
+            patch("zvisiongenerator.video_runner.build_video_workflow", return_value=later),
+            patch("zvisiongenerator.video_runner.load_extend_source", side_effect=self._source_at(tmp_path / "clip.mp4")),
+        ):
+            failure = run_video_batch(
+                _make_mock_video_backend(),
+                MagicMock(),
+                make_ltx_info(),
+                first,
+                prompts,
+                config,
+                args,
+                progress_callback=events.append,
+                plan=_make_plan(prompts, args, config=config),
+                skip_signal=skip_signal,
+            )
+
+        assert failure is None
+        assert [e["type"] for e in events][-2:] == ["generation_finished", "batch_cancelled"]
+        (video,) = self._visible(tmp_path)
+        assert video.read_text() == "part 1"
+
+    def test_ctrl_c_still_saves_the_newest_part(self, tmp_path):
+        def _interrupt(number, request, artifacts):
+            if number == 3:
+                raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            self._run(tmp_path, script_extend=_interrupt)
+
+        assert self._visible(tmp_path) == [tmp_path / "chain.mp4"]
+        assert (tmp_path / "chain.mp4").read_text() == "part 2"
+
+    def test_repeat_queued_in_part_two_remakes_the_whole_chain_after_part_three(self, tmp_path):
+        skip_signal = SkipSignal()
+        queued = []
+
+        def _repeat_in_part_two(number, request, artifacts):
+            if number == 2 and not queued:
+                queued.append(True)
+                skip_signal.queue_action("repeat")
+
+        with patch("zvisiongenerator.job_controls.random.randint", return_value=50):
+            runs, events, failure, _ = self._run(tmp_path, script_extend=_repeat_in_part_two, skip_signal=skip_signal)
+
+        assert failure is None
+        assert [(label, request.seed) for label, request in runs] == [("new", 100), ("extend", 4), ("extend", 5), ("new", 50), ("extend", 51), ("extend", 52)]
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success", "success"]
+
+    def test_a_real_error_in_part_two_names_the_part(self, tmp_path):
+        def _fail(number, request, artifacts):
+            if number == 2:
+                raise RuntimeError("out of memory")
+
+        with pytest.warns(UserWarning, match="out of memory"):
+            runs, events, failure, _ = self._run(tmp_path, script_extend=_fail)
+
+        assert len(runs) == 2
+        assert failure == "Part 2 of 3 failed: out of memory"
+        done = [e for e in events if e["type"] == "generation_finished"]
+        assert [(e["status"], e["message"]) for e in done] == [("failed", "Part 2 of 3 failed: out of memory")]
+        assert events[-1]["type"] == "batch_failed" and events[-1]["message"] == "Part 2 of 3 failed: out of memory"
+
+    def test_a_stage_failure_in_part_three_uses_the_stage_message(self, tmp_path):
+        def _fail(number, request, artifacts):
+            if number == 3:
+                artifacts.failure_message = "Joining the clips failed"
+                return StageOutcome.failed
+
+        _, _, failure, _ = self._run(tmp_path, script_extend=_fail)
+
+        assert failure == "Part 3 of 3 failed: Joining the clips failed"
+
+    def test_a_chain_that_failed_after_part_one_names_the_video_it_saved_and_one_that_failed_in_part_one_names_none(self, tmp_path, capsys):
+        def _fail_in_part_two(number, request, artifacts):
+            return StageOutcome.failed if number == 2 else None
+
+        self._run(tmp_path, script_extend=_fail_in_part_two)
+        assert f"Video saved: {tmp_path / 'chain.mp4'}" in capsys.readouterr().out
+
+        self._run(tmp_path, script_new=lambda number, request, artifacts: StageOutcome.failed)
+        assert "Video saved:" not in capsys.readouterr().out
+
+    def test_a_chain_folder_left_by_this_process_is_removed_when_the_next_chain_starts(self, tmp_path):
+        leftover = tmp_path / f".ziv-tmp-chain-{os.getpid()}-old"
+        leftover.mkdir()
+        (leftover / "part-1.mp4").write_bytes(b"locked")
+
+        self._run(tmp_path)
+
+        assert not leftover.exists()
+
+    def test_a_failed_chain_is_not_a_cancelled_batch_and_the_next_video_still_runs(self, tmp_path):
+        def _fail(number, request, artifacts):
+            if number == 2:
+                raise RuntimeError("boom")
+
+        with pytest.warns(UserWarning):
+            runs, events, failure, _ = self._run(tmp_path, script_extend=_fail, runs=2)
+
+        assert failure is None
+        assert len(runs) == 5
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["failed", "success"]
+        assert "batch_cancelled" not in [e["type"] for e in events]
+
+    def test_next_at_a_step_of_part_two_skips_the_video_and_keeps_part_one_as_the_video(self, tmp_path):
+        skip_signal = SkipSignal()
+
+        class _NextAtStep(_ChainWorkflow):
+            def run(self, request, artifacts):
+                self.runs.append((self.label, request))
+                (Path(request.output_dir) / request.filename).write_text("half done")
+                skip_signal.queue_action("skip")
+                request.step_callback({"current_step": 1, "total_steps": 4})
+                raise AssertionError("the step should have stopped the part")
+
+        runs: list = []
+        events: list = []
+        args = _make_video_args(video_parts=self.PARTS, num_frames=65, output=str(tmp_path), steps=8)
+        prompts = {"default": [("a walk", None)]}
+        config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
+        with (
+            patch("zvisiongenerator.video_runner.build_video_workflow", return_value=_NextAtStep("extend", runs, tmp_path)),
+            patch("zvisiongenerator.video_runner.load_extend_source", side_effect=self._source_at(tmp_path / "clip.mp4")),
+        ):
+            failure = run_video_batch(
+                _make_mock_video_backend(),
+                MagicMock(),
+                make_ltx_info(),
+                _ChainWorkflow("new", runs, tmp_path),
+                prompts,
+                config,
+                args,
+                progress_callback=events.append,
+                plan=_make_plan(prompts, args, config=config),
+                skip_signal=skip_signal,
+            )
+
+        assert failure is None and len(runs) == 2
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["skipped"]
+        assert events[-1]["type"] == "batch_completed" and "batch_failed" not in [e["type"] for e in events]
+        (video,) = self._visible(tmp_path)
+        assert video.read_text() == "part 1"
+
+    def test_a_repeat_queued_while_paused_between_parts_is_kept_for_after_the_last_part(self, tmp_path):
+        skip_signal = SkipSignal()
+        queued = []
+
+        def _pause_in_part_one(number, request, artifacts):
+            if number == 1 and not queued:
+                queued.append(True)
+                skip_signal.queue_action("pause")
+
+        def _on_event(event, _):
+            if event["type"] == "job_paused":
+                skip_signal.queue_action("repeat")
+                skip_signal.resume()
+
+        TestVideoControls._resume_once_waiting(skip_signal)
+        with patch("zvisiongenerator.job_controls.random.randint", return_value=50):
+            runs, events, failure, _ = self._run(tmp_path, script_new=_pause_in_part_one, skip_signal=skip_signal, on_event=_on_event)
+
+        assert failure is None
+        assert [(label, request.seed) for label, request in runs] == [("new", 100), ("extend", 4), ("extend", 5), ("new", 50), ("extend", 51), ("extend", 52)]
+        assert [e["type"] for e in events].count("job_paused") == 1
+
+    def test_quit_while_paused_between_parts_cancels_and_keeps_part_one_as_the_video(self, tmp_path):
+        skip_signal = SkipSignal()
+
+        def _pause_in_part_one(number, request, artifacts):
+            if number == 1:
+                skip_signal.queue_action("pause")
+
+        def _on_event(event, _):
+            if event["type"] == "job_paused":
+                skip_signal.queue_action("quit")
+                skip_signal.resume()
+
+        runs, events, failure, _ = self._run(tmp_path, script_new=_pause_in_part_one, skip_signal=skip_signal, on_event=_on_event)
+
+        assert failure is None and len(runs) == 1
+        assert [e["type"] for e in events][-2:] == ["generation_finished", "batch_cancelled"]
+        assert (tmp_path / "chain.mp4").read_text() == "part 1"
+
+
+class TestPartErrors:
+    """``_part_errors`` names the part in an ordinary error and leaves the control exceptions of a run untouched."""
+
+    @pytest.mark.parametrize("control", [_video_runner._VideoCancelled, _video_runner._VideoSkipped, _video_runner._VideoDiscarded])
+    def test_a_control_exception_passes_through_unchanged(self, control):
+        raised = control()
+
+        with pytest.raises(control) as caught, _video_runner._part_errors(2, 3):
+            raise raised
+
+        assert caught.value is raised
+
+    def test_any_other_error_is_named_by_its_part_and_keeps_its_cause(self):
+        cause = ValueError("out of memory")
+
+        with pytest.raises(RuntimeError) as caught, _video_runner._part_errors(2, 3):
+            raise cause
+
+        assert str(caught.value) == "Part 2 of 3 failed: out of memory"
+        assert caught.value.__cause__ is cause

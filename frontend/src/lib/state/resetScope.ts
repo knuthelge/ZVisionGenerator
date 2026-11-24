@@ -70,6 +70,7 @@ export const FIELD_SCOPE: Record<keyof DraftState, Scope> = {
   frameCount: 'settings',
   audio: 'settings',
   lowMemory: 'settings',
+  autoChain: 'settings',
   upscaleEnabled: 'settings',
   upscaleFactor: 'settings',
   upscaleDenoise: 'settings',

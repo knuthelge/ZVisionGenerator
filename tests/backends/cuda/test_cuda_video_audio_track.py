@@ -118,7 +118,7 @@ class _TrackPipelineMixin:
     audio_vae_temporal_compression_ratio = 4
 
     def _init_audio(self):
-        self.audio_vae = SimpleNamespace(config=SimpleNamespace(sample_rate=16000))
+        self.audio_vae = SimpleNamespace(config=SimpleNamespace(sample_rate=16000), to=lambda device: None)
 
 
 class _TrackTextPipeline(_TrackPipelineMixin, _FakeTextPipeline):

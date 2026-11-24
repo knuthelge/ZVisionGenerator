@@ -72,7 +72,7 @@ _FPS_TEXT = f"{H3_FPS}/1"
 _MODEL_INFO = VideoModelInfo(family="h3", backend="h3", supports_i2v=True, default_fps=H3_FPS, frame_alignment=H3_FRAMES_PER_CHUNK, resolution_alignment=H3_ROW_PIXELS)
 
 _MODES = ("t2v", "i2v", "extend")
-_LOAD_KEYS = frozenset({"mode", "low_memory", "loras", "upscale", "model_name", "preset", "lora", "lora_scale", "verbose", "models_dir", "end_image", "references"})
+_LOAD_KEYS = frozenset({"mode", "low_memory", "loras", "upscale", "model_name", "preset", "lora", "lora_scale", "verbose", "models_dir", "end_image", "references", "also_extend"})
 _PROGRESS_PHASE = "video_generate"
 
 # The text-encoder copy: its folder is ``<models>/<name>@mlx-te<bits>``; the vision tower goes into its own shard.
@@ -110,6 +110,7 @@ class _H3MlxModel:
     verbose: bool
     frame_rule: FrameRule
     schedules: dict[int, H3Schedule]
+    also_extend: bool = False
 
 
 @dataclass(frozen=True)
@@ -552,7 +553,7 @@ def _generate(
     import mlx.core as mx
     import numpy as np
 
-    if images and model.mode == "t2v":
+    if images and model.mode == "t2v" and not model.also_extend:
         raise ValueError("This MiniMax H3 model was loaded for text-to-video; reload it for image-to-video to use images.")
     pipe = None
     try:
@@ -675,6 +676,8 @@ class H3MlxVideoBackend:
                 verbose: Whether the fork prints its progress; defaults to True (the web runner passes False).
                 references: Whether the clips carry reference images. The model then loads the Ref2VA copy ``h3@ref2va-q8``
                     (written on the first load) through the converted-folder route, whichever H3 model *model_path* names.
+                also_extend: Whether the handle also extends clips, whichever mode it was loaded for; a text-to-video handle then takes
+                    ``extend_video`` and keyframe images too (one handle serves a New clip and the Extend parts that follow it).
                 low_memory, end_image: Accepted and ignored (a clip method takes its last-frame image). upscale: Must be falsy.
 
         Returns:
@@ -732,7 +735,7 @@ class H3MlxVideoBackend:
             if directory is not None:
                 shutil.rmtree(directory, ignore_errors=True)
             raise
-        model = _H3MlxModel(files, text_encoder_dir, lora_path, alpha, adapter_scale, mode, bool(kwargs.get("verbose", True)), preset.frame_rule, preset.schedules)
+        model = _H3MlxModel(files, text_encoder_dir, lora_path, alpha, adapter_scale, mode, bool(kwargs.get("verbose", True)), preset.frame_rule, preset.schedules, bool(kwargs.get("also_extend")))
         if directory is not None:
             weakref.finalize(model, shutil.rmtree, directory, True)
         return model, _MODEL_INFO
@@ -904,7 +907,7 @@ class H3MlxVideoBackend:
             raise ValueError(f"MiniMax H3 extends 24 fps clips only; the source runs at {source.fps:g} fps.")
         if source.width % H3_ROW_PIXELS or source.height % H3_ROW_PIXELS:
             raise ValueError(f"MiniMax H3 extends clips whose size is a multiple of {H3_ROW_PIXELS}; the source is {source.width}x{source.height}.")
-        if model.mode == "t2v":
+        if model.mode == "t2v" and not model.also_extend:
             raise ValueError("This MiniMax H3 model was loaded for text-to-video; reload it with mode='extend' to extend a clip.")
         _schedule(model, steps)
 

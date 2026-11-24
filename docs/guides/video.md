@@ -40,7 +40,7 @@ Keeping the scene apart pays off when you make several clips of the same place a
 
 ## Set the length, size and steps
 
-- **Duration (s)** is the clip's length in seconds, not frames. It snaps to a length the model can make, at the model's frame rate, and shows the frame count beside it. The default is 5 s (121 frames for LTX, 124 for MiniMax H3). There is no upper limit, but a longer clip needs more memory.
+- **Duration (s)** is the clip's length in seconds, not frames. It snaps to a length the model can make, at the model's frame rate, and shows the frame count beside it. The default is 5 s (121 frames for LTX, 124 for MiniMax H3). There is no upper limit, but a longer clip needs more memory; [Auto chain](#auto-chain) makes one that is too large in parts.
 - **Ratio** and **Resolution** set the size. The default is `16:9` at `s` (768×448). `xs` is for quick tests; `m` and `l` are 576p and 720p. Every preset is a multiple of 64, so a 2× [upscale](../concepts/upscaling.md#video-upscale) keeps its exact size.
 - **Higher resolution:** to make a finished clip bigger, [upscale it](../concepts/upscaling.md#upscaling-an-existing-video) from the Gallery; see [Upscale a video](../web-ui/gallery.md#upscale-a-video).
 - **Steps** is at most 8 for LTX, which is also its default; fewer steps are faster and rougher. MiniMax H3 takes 4 or 8, with 8 the default.
@@ -129,7 +129,7 @@ Extend continues a clip from where it ends: it generates what happens next, with
 2. Write in **Action** what happens next, and set **Extend by (s)**.
 3. Press **Generate**.
 
-The extension takes the source's size and frame rate, and starts from its model and LoRAs when they're still installed. In the Web UI, Extend keeps its own prompt, model, settings, **Batch size** and **Seed** apart from **New**'s, and offers only the models that can extend: choosing a source never changes what **New** holds. **Reuse settings** on an extension brings back its source, scene, prompt and length. **On a phone,** the **Extend** kind's **Source** chip takes the place of **Images**.
+The extension takes the source's size and frame rate, and starts from its model and LoRAs when they're still installed. In the Web UI, Extend keeps its own prompt, model, settings, **Batch size** and **Seed** apart from **New**'s, and offers only the models that can extend: choosing a source never changes what **New** holds. **Reuse settings** on an extension brings back its source, scene, prompt and length, and **Auto chain** when it was made in parts. **On a phone,** the **Extend** kind's **Source** chip takes the place of **Images**.
 
 ### Extend from a point { #from-a-point }
 
@@ -170,6 +170,43 @@ If the source's model isn't downloaded, the default video model runs instead, an
 
 If an extension is refused, see [A video can't be extended](../reference/troubleshooting.md#a-video-cant-be-extended).
 
+## Make a long video in parts { #auto-chain }
+
+A clip too large for your computer's memory can be made in parts: each part continues the one before, and the parts join into one video. Switch **Auto chain** on and **Generate** does what you would otherwise do by hand, a short clip and then one [Extend](#extend-a-clip) after another.
+
+**Auto chain** is a switch in **Sampling**, under **Duration (s)** in **New** and under **Total** in **Extend**. **On a phone,** it is in the **Length** sheet. It shows wherever the **Extend** kind does.
+
+### When it makes parts
+
+Auto chain acts only on a job the [memory tag](../concepts/memory.md#the-memory-tag) calls **Too large**, as you have set it. A job that is **Tight** or **Fits** is made as one clip.
+
+- **When a job can't be split,** the hint says why and the job is made as one clip: **Upscale** is on, a **Last frame** is set, or no part **Fits** comfortably on this computer (*No part fits comfortably on this computer, so this runs as one clip.*). Auto chain never changes **Low memory**: on LTX with it off, a job that has no part that fits but would with it on reads *Turn on Low memory to make it fit.* Turn it on yourself; see [Fit a clip in memory](#fit-a-clip-in-memory).
+- **A chain has no time estimate.**
+
+### How the parts are made
+
+- **New:** the first part is the longest clip that fits, then the fewest Extends that fit, split evenly.
+- **Extend:** the fewest Extends that fit, split evenly. The result is your clip followed by the new length, in one file; your clip itself is never changed or removed.
+- **The seed** of part *k* is your seed plus *k* − 1, so a locked seed makes the same video again.
+- **Scene and Action are the same for every part.** Write an action that can go on, as a camera move or a walk can. A line in quotes is spoken in part 1 only. With the [enhancer](../concepts/prompt-enhancer.md) on, the prompt is rewritten once, for part 1's length.
+
+??? note "Seams"
+
+    Each part starts from the last frames of the one before, so a seam can show as a small jump in the picture or the sound. LTX carries 25 frames from one part to the next. MiniMax H3 carries 22 on Windows and Linux but 1 on a Mac, so its seams show more there.
+
+### While it makes parts
+
+- **Nothing reaches the Gallery until the video ends.** The Workspace preview plays the newest finished part, muted, and a newer part waits behind a *Part 3 ready* chip while you watch one. When the video ends, the newest part is saved as one normal video.
+- **Cancel** and **Skip** keep the parts that finished: the newest one is saved as the video. A part that was stopped is not in the file.
+- **A failure after part 1** says *Part 3 of 5 failed*, with the reason, and the saved video keeps the parts that finished. A failure in part 1 saves nothing.
+- **If the app is killed mid-run,** nothing is saved.
+- **Pause** waits until the running part ends.
+- **Repeat** makes the whole video again, with a new seed, after the last part.
+
+### What the file records
+
+A **New** video made in parts records the New job at its full length, with its parts. An **Extend** records one Extend of the original clip by the full length. **Reuse settings** brings either back with **Auto chain** on; see [Reuse settings](../web-ui/gallery.md#reuse-settings).
+
 ## Make an HDR copy { #hdr }
 
 **HDR** on a video makes `<name>_hdr.mp4`, a copy with a wider range of brightness, in a **Natural** or a **Vivid** look. The original is never changed.
@@ -181,6 +218,7 @@ The copy plays as HDR only on a screen that can show it: Safari on a Mac, iPhone
 The [memory tag](../concepts/memory.md#the-memory-tag) beside **Model** says when a clip may not fit; it never blocks **Generate**. If the clip is slow or fails:
 
 - **Make it shorter or smaller:** lower **Duration (s)** or **Resolution**. An extension needs only the memory of about the last second of the source plus the new frames, not of the whole result.
+- **Make it in parts:** switch **Auto chain** on to keep the length; see [Make a long video in parts](#auto-chain).
 - **Use fewer references.** On MiniMax H3 each one adds memory and time.
 - **Keep Low memory on.** It is on by default for LTX and frees each part of the model once it has run; MiniMax H3 always streams its blocks. On Macs with 24 GB or less it also streams the transformer from disk, which is slower. Turn it off to keep every part loaded.
 - **Switch to the smaller model.** On Windows and Linux, a model that needs more system memory than the machine has stops with an error before it loads. See [Switch to the smaller model](../concepts/memory.md#switch-to-the-smaller-model).

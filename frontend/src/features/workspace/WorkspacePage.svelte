@@ -56,6 +56,7 @@
   import { extendGuard, finalizeSceneFields, type ExtendGuard } from '$lib/state/extend';
   import { extendInspection } from '$lib/state/extendInspection.svelte';
   import { memoryCheck } from '$lib/state/memoryCheck.svelte';
+  import { chainPlanFor, chainTag } from '$lib/state/videoParts';
   import { INPUT_DEBOUNCE_MS } from '$lib/state/debounce';
   import { currentRow, lowMemoryLevelKey, quantLevelKey } from '$lib/state/memoryEstimate';
   import { clipMemoryRequest, extensionMemoryRequest, imageMemoryRequest } from '$lib/state/memoryRequest';
@@ -442,8 +443,17 @@
   // What the memory tag judges: the job as set up, as the server answered it; nothing while there is no answer (an incomplete size, a failed or
   // empty reply). After a change of model or of kind of job the previous answer stays, dimmed, until the reply for the new one arrives
   // (`tagPending`). An audio model's verdict does not depend on the form, so the model's own is the job's and is never pending.
-  const tagMemory = $derived(isAudio ? (selectedModel?.memory ?? null) : memoryCheck.answer);
   const tagPending = $derived(!isAudio && memoryCheck.pending);
+  // Auto chain: the tag shows how the job will run. While it is made in parts the tag judges one part (`Fits · 5 parts`) and the
+  // phone's All warning follows that; while the switch is off and the job could be split, the popover points at the switch.
+  const chainTagView = $derived.by(() => {
+    const answer = memoryCheck.answer;
+    if (isAudio || !answer || !pageCaps.showAutoChain) return null;
+    const plan = chainPlanFor(answer, draft.state, pageCaps);
+    return chainTag(answer, plan);
+  });
+  const tagMemory = $derived(isAudio ? (selectedModel?.memory ?? null) : (chainTagView?.memory ?? memoryCheck.answer));
+  const tagSuffix = $derived(chainTagView?.suffix ?? null);
   // Both kinds of answer carry a row for every level of Quant (or Low memory), so the tag reads the level the form holds right away, and the
   // answer's own current level is the fallback for a model stored at one level.
   const tagLevel = $derived(supportsQuantize ? quantLevelKey(draft.state.quantize) : visibleControls.has('low_memory') ? lowMemoryLevelKey(draft.state.lowMemory) : null);
@@ -540,6 +550,8 @@
       presetSlug: activePreset?.slug ?? null,
       presetChanged,
       openKey: activeChip,
+      // The Length chip names the parts only while Auto chain makes the job in parts.
+      chainParts: chainPlanFor(memoryCheck.pending ? null : memoryCheck.answer, s, caps).parts,
     });
   });
   // The same count as the Reset badge: the rows of the Settings pane that differ from their defaults. The preset counts none of them.
@@ -1286,7 +1298,7 @@
       return;
     }
     const { frameRule } = videoTimingFor(context, state.model);
-    memoryCheck.watch(clipMemoryRequest(state, { frameRule, lowMemory: caps.showLowMemory, upscale: caps.showVideoUpscale, steps, review: caps.showVideoUpscaleReview, references }));
+    memoryCheck.watch(clipMemoryRequest(state, { frameRule, lowMemory: caps.showLowMemory, upscale: caps.showVideoUpscale, steps, review: caps.showVideoUpscaleReview, references, endImage: (images?.sent.end ?? null) !== null }));
   });
 
   // A LoRA added, removed or listed after a download changes what the server says about the job (a missing file is not counted in
@@ -1549,6 +1561,8 @@
     }
     // Outside an extension a blank scene is no scene: today's form data, without the field. An extension always sends it.
     finalizeSceneFields(formData, draft.state);
+    // Auto chain: the switch alone, sent only while it is on (an absent field is off); the server judges the job and makes the plan.
+    if (!isImageMode && pageCaps.showAutoChain && draft.state.autoChain) formData.set('auto_chain', 'true');
     return withProject(formData);
   }
 
@@ -1910,7 +1924,7 @@
                the previous verdict, dimmed and not choosable, until the server has answered. On the phone it sits on this row of All settings, and a
                tap opens its popover. -->
           {#if tagMemory}
-            <MemoryTag memory={tagMemory} level={tagLevel} size="control" align={stacked ? 'end' : 'start'} onselect={selectMemoryLevel} selectable={tagSelectable} pending={tagPending} testId="memory-tag" />
+            <MemoryTag memory={tagMemory} level={tagLevel} size="control" align={stacked ? 'end' : 'start'} onselect={selectMemoryLevel} selectable={tagSelectable} pending={tagPending} suffix={tagSuffix} testId="memory-tag" />
           {/if}
         {/if}
       </div>

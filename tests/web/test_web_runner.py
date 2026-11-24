@@ -2814,3 +2814,189 @@ class TestMemoryReadout:
 
         assert held == []
         assert stopped == [True]
+
+
+class TestVideoInParts:
+    """A video made in parts keeps one handle, and its one output follows the file each finished part rewrites."""
+
+    def _run(self, monkeypatch, *, args, batch=None, config=None, image_path=None):
+        """Run a video job whose batch is *batch* (a fake that gets the keyword arguments of ``run_video_batch``); return the backend, the workflow builder's calls and the runner's last batch call."""
+        calls: dict[str, object] = {}
+        built: list[dict[str, object]] = []
+
+        def _fake_batch(**kwargs):
+            calls.update(kwargs)
+            kwargs["progress_callback"]({"type": "batch_completed", "mode": "video", "completed_iterations": 1, "total_iterations": 1})
+
+        monkeypatch.setattr(web_runner_module, "run_video_batch", batch or _fake_batch)
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            backend = stub_request_job(monkeypatch)
+            monkeypatch.setattr(web_runner_module, "build_video_workflow", lambda _args, **kw: built.append(kw) or MagicMock(name="workflow"))
+            request = VideoGenerationRequest(backend=None, model=None, prompt="prompt", model_family="ltx", image_path=image_path)
+            job_id = runner.submit_video_request_job(request=request, prompts_data={"default": [("prompt", None)]}, config=config or {}, args=args, model_ref="model")
+            wait_for_status(runner, job_id, "completed")
+        finally:
+            runner.shutdown()
+        return backend, built, calls
+
+    @staticmethod
+    def _parts(*frames: int):
+        from zvisiongenerator.utils.video_parts import ExtendPart
+
+        return tuple(ExtendPart(frames=count, window=count) for count in frames)
+
+    def test_a_new_clip_in_parts_loads_one_handle_that_extends(self, monkeypatch):
+        backend, built, calls = self._run(monkeypatch, args=_make_video_args(video_parts=self._parts(161, 80, 80), extend_source=None))
+
+        assert backend.load_model.call_args.kwargs["mode"] == "t2v"
+        assert backend.load_model.call_args.kwargs["also_extend"] is True
+        assert built == [{"enhance": False}]
+        assert "extend_workflow" not in calls
+
+    def test_an_image_to_video_chain_loads_its_own_mode(self, monkeypatch):
+        backend, _built, _calls = self._run(monkeypatch, args=_make_video_args(video_parts=self._parts(161, 80), image_path="/images/first.png"), image_path="/images/first.png")
+
+        assert backend.load_model.call_args.kwargs["mode"] == "i2v"
+        assert backend.load_model.call_args.kwargs["also_extend"] is True
+
+    def test_an_extension_in_parts_loads_as_today(self, monkeypatch):
+        source = make_extend_source(path=Path("/clips/clip.mp4"), frame_count=97)
+        args = _make_video_args(extend_source=source, extend_frames=48, num_frames=41, video_parts=self._parts(16, 16, 16))
+
+        backend, built, calls = self._run(monkeypatch, args=args)
+
+        assert backend.load_model.call_args.kwargs["mode"] == "extend"
+        assert backend.load_model.call_args.kwargs["also_extend"] is False
+        assert built == [{"enhance": False}]
+
+    @pytest.mark.parametrize("parts", [None, ()])
+    def test_a_plain_job_loads_and_runs_as_today(self, monkeypatch, parts):
+        args = _make_video_args() if parts is None else _make_video_args(video_parts=parts)
+
+        backend, built, calls = self._run(monkeypatch, args=args)
+
+        assert backend.load_model.call_args.kwargs["also_extend"] is False
+        assert built == [{"enhance": False}]
+
+
+class TestPartFinished:
+    """``part_finished`` keeps the newest part private for the live preview; an output is registered by any ``generation_finished`` that carries ``output_path``."""
+
+    @pytest.fixture(autouse=True)
+    def _setup(self, monkeypatch, tmp_path):
+        from tests.web._helpers import ffprobe_cannot_read_files
+
+        ffprobe_cannot_read_files(monkeypatch)
+        monkeypatch.setattr(
+            web_runner_module,
+            "load_web_config",
+            lambda: SimpleNamespace(
+                default_models=SimpleNamespace(image="zit", video="ltx-8"), image_model_options=("zit",), video_model_options=("ltx-8",), image_inventory=(), app_config={}, seedvr2=None
+            ),
+        )
+        self.tmp_path = tmp_path
+
+    def _write(self, name: str) -> Path:
+        path = self.tmp_path / name
+        path.write_bytes(b"\x00" * 8)
+        return path
+
+    @staticmethod
+    def _part_finished(emit, path: Path, part: int, count: int) -> None:
+        emit({"type": "part_finished", "mode": "video", "part": part, "n_parts": count, "part_path": str(path)})
+
+    def _run(self, monkeypatch, batch, *, status: str = "completed"):
+        """Run a job whose batch is *batch(progress_callback)*; return the final snapshot and every event the stream replays."""
+        monkeypatch.setattr(web_runner_module, "run_video_batch", lambda *, progress_callback, **_kw: batch(progress_callback))
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = _submit_video(monkeypatch, runner, prompts_data={"default": [("prompt", None)]}, config={}, args=_make_video_args(output=str(self.tmp_path)))
+            snapshot = wait_for_status(runner, job_id, status)
+
+            async def _read() -> list[dict[str, object]]:
+                return [sse_payload(frame) async for frame in runner.stream_job_events(job_id)]
+
+            return snapshot, asyncio.run(_read())
+        finally:
+            runner.shutdown()
+
+    def test_part_path_is_never_published_and_the_part_version_counts_the_parts(self, monkeypatch):
+        one, two = self._write("part-1.mp4"), self._write("part-2.mp4")
+        seen: list[dict] = []
+        holder: dict[str, object] = {}
+
+        def batch(emit):
+            for part, path in enumerate((one, two), start=1):
+                self._part_finished(emit, path, part, 3)
+                seen.append(holder["runner"].get_job_snapshot(holder["job_id"]))
+                seen.append({"path": holder["runner"].get_job_part_path(holder["job_id"], part), "first": holder["runner"].get_job_part_path(holder["job_id"], 1)})
+            emit({"type": "batch_completed", "mode": "video", "completed_iterations": 1, "total_iterations": 1})
+
+        monkeypatch.setattr(web_runner_module, "run_video_batch", lambda *, progress_callback, **_kw: batch(progress_callback))
+        runner = holder["runner"] = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = holder["job_id"] = _submit_video(monkeypatch, runner, prompts_data={"default": [("prompt", None)]}, config={}, args=_make_video_args(output=str(self.tmp_path)))
+            wait_for_status(runner, job_id, "completed")
+
+            async def _read() -> list[dict[str, object]]:
+                return [sse_payload(frame) async for frame in runner.stream_job_events(job_id)]
+
+            events = asyncio.run(_read())
+        finally:
+            runner.shutdown()
+
+        parts = [event for event in events if event["type"] == "part_finished"]
+        assert [(event["part"], event["n_parts"], event["part_version"]) for event in parts] == [(1, 3, 1), (2, 3, 2)]
+        assert not any("part_path" in event or "output_path" in event or "asset" in event for event in parts)
+        assert [snapshot["part_version"] for snapshot in seen[::2]] == [1, 2]
+        assert [snapshot["path"] for snapshot in seen[1::2]] == [str(one), str(two)]
+        assert [snapshot["first"] for snapshot in seen[1::2]] == [str(one), str(one)]  # an older part stays served after a newer one lands
+        assert str(one) not in json.dumps(seen[::2]) and str(two) not in json.dumps(seen[::2])
+        assert all(snapshot["outputs"] == [] for snapshot in seen[::2])
+
+    def test_the_part_is_cleared_when_the_generation_finishes(self, monkeypatch):
+        part = self._write("part-1.mp4")
+        video = self._write("video.mp4")
+
+        def batch(emit):
+            self._part_finished(emit, part, 1, 2)
+            emit({"type": "generation_finished", "mode": "video", "status": "success", "filename": video.name, "output_path": str(video)})
+            emit({"type": "batch_completed", "mode": "video", "completed_iterations": 1, "total_iterations": 1})
+
+        snapshot, _events = self._run(monkeypatch, batch)
+
+        assert snapshot["part_version"] == 0
+        assert [output["id"] for output in snapshot["outputs"]] == ["video.mp4"]
+
+    @pytest.mark.parametrize(("status", "terminal", "job_status"), [("skipped", "batch_completed", "completed"), ("failed", "batch_failed", "failed")])
+    def test_a_skipped_or_failed_generation_with_a_file_registers_it_as_an_output(self, monkeypatch, status, terminal, job_status):
+        video = self._write("video.mp4")
+
+        def batch(emit):
+            emit({"type": "generation_finished", "mode": "video", "status": status, "output_path": str(video)})
+            emit({"type": terminal, "mode": "video", "completed_iterations": 1, "total_iterations": 1})
+
+        snapshot, events = self._run(monkeypatch, batch, status=job_status)
+
+        assert [output["id"] for output in snapshot["outputs"]] == ["video.mp4"]
+        assert next(event for event in events if event["type"] == "generation_finished")["asset"]["id"] == "video.mp4"
+
+    def test_a_generation_with_a_path_that_is_no_asset_adds_no_output(self, monkeypatch):
+        def batch(emit):
+            emit({"type": "generation_finished", "mode": "video", "status": "skipped", "output_path": str(self.tmp_path / "gone.mp4")})
+            emit({"type": "batch_completed", "mode": "video", "completed_iterations": 1, "total_iterations": 1})
+
+        snapshot, _events = self._run(monkeypatch, batch)
+
+        assert snapshot["outputs"] == []
+
+    def test_the_events_of_a_part_reach_the_browser_with_their_part(self, monkeypatch):
+        def batch(emit):
+            emit({"type": "workflow_started", "mode": "video", "part": 2, "n_parts": 3, "total_stages": 4, "stage_name": "extend_video_stage"})
+            emit({"type": "step", "mode": "video", "part": 2, "n_parts": 3, "step": 3, "total_steps": 8})
+            emit({"type": "batch_completed", "mode": "video", "completed_iterations": 1, "total_iterations": 1})
+
+        _snapshot, events = self._run(monkeypatch, batch)
+
+        assert [(event["part"], event["n_parts"]) for event in events if event["type"] in {"workflow_started", "step"}] == [(2, 3), (2, 3)]

@@ -7,6 +7,7 @@
   import { extendCutView } from '$lib/state/extendCut';
   import { memoryCheck } from '$lib/state/memoryCheck.svelte';
   import { clipTime as clipTimeText } from '$lib/state/clipTime';
+  import { chainPlanFor } from '$lib/state/videoParts';
   import { extendInspection } from '$lib/state/extendInspection.svelte';
   import { generateBlock } from '$lib/state/generateBlock.svelte';
   import { textWriting } from '$lib/state/textWriting.svelte';
@@ -105,7 +106,12 @@
   const extendLength = $derived(info && s.extendFrames !== null ? (extendCutView(info, s.extendFrom, s.extendFrames)?.total ?? null) : null);
   // The estimated time of the clip or the extension, from the memory answer for the job as set up (MiniMax H3 only).
   // The previous model's estimate is not shown while the new answer is on its way.
-  const jobTime = $derived(clipTimeText(memoryCheck.pending ? null : memoryCheck.answer));
+  // Auto chain: how the job as set will run (the memory answer judges the job as set; the switch never changes it). While the answer is
+  // still the previous model's or kind's, the value is dimmed as the tag is. A job made in parts shows no time note.
+  const chainDim = $derived(memoryCheck.pending);
+  const chain = $derived(chainPlanFor(memoryCheck.answer, s, caps));
+  // A job made in parts has no time estimate.
+  const jobTime = $derived(chain.chaining ? null : clipTimeText(memoryCheck.pending ? null : memoryCheck.answer));
 
   function setExtendSeconds(seconds: number | null): void {
     if (seconds !== null && sourceFps) draft.update('extendFrames', extendFramesFromSeconds(seconds, sourceFps, extendStep));
@@ -144,6 +150,7 @@
     [
       caps.showRuns ? `${s.runs}×` : null,
       caps.showSteps ? `${s.steps} steps` : null,
+      chain.chaining ? `${chain.parts} parts` : null,
       caps.showGuidance ? `cfg ${s.guidance}` : null,
       caps.showSeed ? (s.seed !== null ? `seed ${s.seed}` : 'random seed') : null,
     ].filter(Boolean).join(' · ')
@@ -197,6 +204,19 @@
     return { ...spec, value, onchange, disabled: disabled || busy };
   }
 </script>
+
+{#snippet chainRow(id: string, rowId: RowId)}
+  {#if caps.showAutoChain}
+    <InspectorRow label="Auto chain" forId={id} changed={isChanged(rowId)} onreset={() => resetRow(rowId)}>
+      <Toggle {id} ariaLabel="Auto chain" ariaDescribedby={chain.hint ? `${id}-hint` : undefined} title="When a video is too large to make in one go, make it in parts, each continuing the last." checked={s.autoChain} onchange={(e) => draft.update('autoChain', (e.currentTarget as HTMLInputElement).checked)} />
+      {#if chain.value}<span class="frame-count chain-value" class:accent={chain.chaining} class:dim={chainDim} aria-busy={chainDim || undefined} data-testid="chain-value">{chain.value}</span>{/if}
+    </InspectorRow>
+  {/if}
+{/snippet}
+
+{#snippet chainHint(id: string)}
+  {#if caps.showAutoChain && chain.hint}<p id="{id}-hint" class="row-hint" data-testid="chain-hint">{chain.hint}</p>{/if}
+{/snippet}
 
 {#snippet timeNoteLine(text: string, testid: string)}
   <p class="row-hint" data-testid={testid}>{text}</p>
@@ -294,6 +314,10 @@
         <div aria-live="polite">
           {#if jobTime}{@render timeNoteLine(jobTime, 'clip-time-note')}{/if}
         </div>
+        {@render chainRow('ws-chain', 'chain')}
+        <div aria-live="polite">
+          {@render chainHint('ws-chain')}
+        </div>
       {/if}
       {#if caps.showExtendLength}
         <InspectorRow
@@ -312,6 +336,10 @@
         </InspectorRow>
         <div aria-live="polite">
           {#if jobTime}{@render timeNoteLine(jobTime, 'extend-time-note')}{/if}
+        </div>
+        {@render chainRow('ws-extend-chain', 'extendChain')}
+        <div aria-live="polite">
+          {@render chainHint('ws-extend-chain')}
         </div>
       {/if}
       {#if caps.showSteps}
@@ -646,6 +674,9 @@
   @media (pointer: coarse) {
     .settings-pane :global(.inspector-select) { height: 32px; padding: 0 8px; background: var(--color-bg-surface-hover); font-size: 14px; }
   }
+  .chain-value { margin-left: 4px; }
+  .chain-value.accent { color: var(--color-primary-main); }
+  .dim { opacity: 0.5; }
   .extend-total { font-family: var(--font-mono); font-size: var(--text-ui); color: var(--color-text-secondary); }
 
   .settings-footer { flex: none; padding: 10px 12px; }

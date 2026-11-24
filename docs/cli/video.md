@@ -62,6 +62,18 @@ You get a new file: the clip, followed by what happens next, with sound. The sou
 
 See [Extend a clip](../guides/video.md#extend-a-clip) for what can be extended and how the scene and action carry over.
 
+## Make a long video in parts (--auto-chain) { #parts }
+
+```bash
+ziv-video -m ltx-4 --frames 481 --auto-chain --prompt "A rider crosses a salt flat at sunset"
+ziv-video --extend clip.mp4 --extend-seconds 20 --auto-chain --prompt "She walks on along the shore."
+```
+
+`--auto-chain` is the command-line [Auto chain](../guides/video.md#auto-chain), with the same plan; the guide says when a video is made in parts and how.
+
+- Before the model loads, a **Too large** job prints the plan, for example `Auto chain: 5 parts, each continuing the last.`, or the reason it is made as one clip.
+- A video you stop with `q` or `n`, or that fails after its first part, is still saved.
+
 ## Use MiniMax H3 { #minimax-h3 }
 
 ```bash
@@ -148,6 +160,7 @@ Every flag, with its default and limits, is in the [command reference](reference
 | `--extend` | Continue this video | **Extend**, **Extend from** |
 | `--extend-from` | Continue from a point inside it | **Extend from** |
 | `--extend-seconds`, `--extend-frames` | How much to add | **Extend by (s)** |
+| `--auto-chain` | Make a video that is too large in parts, each continuing the last | **Auto chain** |
 | `--lora` | LoRAs and their weights | **LoRAs** |
 | `--upscale 2`, `--review` | Upscale while generating, and approve each small render | **Upscale**, **Review** |
 | `--low-memory`, `--no-low-memory` | Free each part of the model once it has run | **Low memory** |

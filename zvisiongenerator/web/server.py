@@ -111,6 +111,7 @@ from zvisiongenerator.utils.voice_library import delete_voice, list_voices, rena
 from zvisiongenerator.utils.seedvr2 import SeedVR2Setup, seedvr2_row_name, seedvr2_tier_label
 from zvisiongenerator.upscale_runner import read_upscale_source
 from zvisiongenerator.video_file_upscale_runner import read_video_file_source, read_video_upscale_source
+from zvisiongenerator.utils.auto_chain import auto_chain
 from zvisiongenerator.utils.video_extend import apply_extend_args, extend_step, require_extend_family
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
 from zvisiongenerator.utils.video_support import unsupported_video_request
@@ -1331,7 +1332,12 @@ def _upscale_from_body(body: Any) -> JSONResponse:
             job_id = web_runner.submit_video_file_upscale_job(request=parsed.request, planned_targets=targets, admission_check=_reject_while_busy, context=parsed.context)
         elif isinstance(parsed.request, LtxVideoUpscaleRequest):
             job_id = web_runner.submit_ltx_video_upscale_job(
-                request=parsed.request, config=parsed.config, planned_targets=targets, model_part=model_part, admission_check=_reject_while_busy, context=parsed.context
+                request=parsed.request,
+                config=parsed.config,
+                planned_targets=targets,
+                model_part=model_part,
+                admission_check=_reject_while_busy,
+                context=parsed.context,
             )
         else:
             job_id = web_runner.submit_upscale_job(
@@ -1532,6 +1538,22 @@ async def get_job_review(job_id: str) -> Response:
         file_stat = None
     if file_stat is None or not stat.S_ISREG(file_stat.st_mode):
         raise HTTPException(status_code=404, detail="No render is waiting for review.")
+    return FileResponse(path, stat_result=file_stat, media_type="video/mp4", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/jobs/{job_id}/part")
+async def get_job_part(job_id: str, v: int) -> Response:
+    """Serve the finished part of a video made in parts that came with ``part_version`` ``v`` as an mp4, so a player still on an older part keeps its own file."""
+    try:
+        path = web_runner.get_job_part_path(job_id, v)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}") from exc
+    try:
+        file_stat = os.stat(path) if path is not None else None
+    except FileNotFoundError, NotADirectoryError:  # the job ended and removed its parts
+        file_stat = None
+    if file_stat is None or not stat.S_ISREG(file_stat.st_mode):
+        raise HTTPException(status_code=404, detail="No part is available.")
     return FileResponse(path, stat_result=file_stat, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
 
@@ -2110,6 +2132,8 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
         args.steps, args.width, args.height, args.num_frames = clip.steps, clip.width, clip.height, clip.num_frames
         args.fps = model_info.default_fps
     _normalize_video_steps(args, app_config, model_info)
+    if _checkbox(form, "auto_chain"):
+        auto_chain(args, app_config, model_info.family, model_name, resolved_model, memory_budget())
 
     request = VideoGenerationRequest(
         backend=None,
@@ -2139,10 +2163,15 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
     except RuntimeError as exc:
         raise ValueError(str(exc)) from exc
 
+    chained = bool(getattr(args, "video_parts", None))
     if source is not None:
         job_type, meta = "Extend video", f"{args.width}x{args.height} · +{args.extend_frames} frames · {args.steps} steps"
     else:
-        job_type, meta = "Image to Video" if image_path else "Text to Video", f"{args.width}x{args.height} · {args.num_frames} frames · {args.steps} steps"
+        # A chain's whole length is the job's; num_frames is only part 1's.
+        total_frames = sum(part.frames for part in args.video_parts) if chained else args.num_frames
+        job_type, meta = "Image to Video" if image_path else "Text to Video", f"{args.width}x{args.height} · {total_frames} frames · {args.steps} steps"
+    if chained:
+        meta = f"{meta} · {len(args.video_parts)} parts"
     context = _public_job_context(
         form,
         job_type=job_type,

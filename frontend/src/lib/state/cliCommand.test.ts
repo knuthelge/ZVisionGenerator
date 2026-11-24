@@ -301,6 +301,28 @@ describe('cliCommand', () => {
     expect(command).toBe('ziv video --model ltx --prompt waves --ratio 16:9 --size m --frames 97 --steps 8 --image /refs/sea.png --no-audio --upscale 2');
   });
 
+  describe('Auto chain', () => {
+    const clip = { mode: 'video', workflow: 'txt2vid', model: 'h3', prompt: 'waves', frames: '481', steps: '8' };
+    const extend = { mode: 'video', workflow: 'extend', source_video: '/clips/walk.mp4', extend_frames: '160', model: 'ltx', steps: '8', prompt: 'She waves.' };
+
+    it('writes --auto-chain for a new clip when the switch is on', () => {
+      expect(cliCommand({ ...clip, auto_chain: ['false', 'true'] }).command).toBe('ziv video --model h3 --prompt waves --frames 481 --steps 8 --auto-chain');
+    });
+
+    it('writes --auto-chain for an extension when the switch is on', () => {
+      expect(cliCommand({ ...extend, auto_chain: 'true' }).command).toBe('ziv video --extend /clips/walk.mp4 --extend-frames 160 --model ltx --prompt \'She waves.\' --steps 8 --auto-chain');
+    });
+
+    it('writes nothing while the switch is off or absent', () => {
+      expect(cliCommand({ ...clip, auto_chain: 'false' }).command).not.toContain('--auto-chain');
+      expect(cliCommand({ ...clip }).command).not.toContain('--auto-chain');
+    });
+
+    it('writes none for an image job', () => {
+      expect(cliCommand({ mode: 'image', model: 'zit', prompt: 'a lake', auto_chain: 'true' }).command).not.toContain('--auto-chain');
+    });
+  });
+
   it('adds --review for an upscale that pauses for review', () => {
     const base = { mode: 'image', model: 'zit', prompt: 'a lake', upscale: '2' };
     expect(cliCommand({ ...base, review: 'true' }).command).toContain('--upscale 2 --review');

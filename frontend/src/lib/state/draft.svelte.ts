@@ -76,6 +76,7 @@ const DEFAULT_DRAFT: DraftState = {
   fps: 24,
   audio: false,
   lowMemory: false,
+  autoChain: false,
   upscaleEnabled: false,
   upscaleFactor: 2,
   quantize: null,
@@ -394,7 +395,7 @@ export const SETTING_KEYS = [
   'postprocessSharpenEnabled', 'postprocessSharpenAmount', 'postprocessContrastEnabled', 'postprocessContrastAmount',
   'postprocessSaturationEnabled', 'postprocessSaturationAmount', 'postprocessTransparent',
   'upscaleEnabled', 'upscaleFactor', 'upscaleDenoise', 'upscaleSteps', 'upscaleGuidance', 'upscaleSharpen', 'upscaleReview',
-  'audio', 'lowMemory', 'videoUpscaleEnabled', 'videoUpscaleFactor', 'videoUpscaleReview', 'audioSeconds',
+  'audio', 'lowMemory', 'autoChain', 'videoUpscaleEnabled', 'videoUpscaleFactor', 'videoUpscaleReview', 'audioSeconds',
 ] as const satisfies readonly (keyof DraftState)[];
 
 export type SettingKey = (typeof SETTING_KEYS)[number];
@@ -880,6 +881,8 @@ export const draft = {
       const rule = ctx ? videoTimingFor(ctx, prefill.model ?? _draft.model).frameRule : { alignment: 1, offset: 1, round: 'nearest' as const };
       prefill.frameCount = alignFrames(Number(params.frames), rule);
     }
+    // A file made in parts reuses with Auto chain on; one made in one go names no such param, so the kind keeps its own (off by default).
+    if (params.auto_chain !== undefined && workflowMode(workflow) === 'video') prefill.autoChain = params.auto_chain === '1';
     // A named but blank list clears the LoRAs: a reused job runs with exactly its source's.
     if (params.lora !== undefined && canApply('lora') && !declined) prefill.loraString = params.lora;
     // A named but blank level clears the quantization, like the LoRAs: a reused image has exactly its source's level.
