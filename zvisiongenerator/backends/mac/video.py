@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import functools
+import importlib
 import os
 import tempfile
 import weakref
@@ -22,7 +24,7 @@ from zvisiongenerator.utils.input_images import upright_image_copies
 from zvisiongenerator.utils.video_extend import CARRY_FRAMES, EXTEND_FRAME_STEP, audio_lead_samples, carry_latent_frames, cut_window_audio, window_audio_cut, window_frames
 from zvisiongenerator.utils.lora_files import readable_lora_files
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo, detect_video_model
-from zvisiongenerator.utils.video_splice import build_segment_command, write_pcm16_wav
+from zvisiongenerator.utils.video_splice import build_segment_command, color_filter, write_pcm16_wav
 from zvisiongenerator.utils.upscale import VIDEO_UPSCALE_FACTOR
 from zvisiongenerator.utils.video_tail import read_source_tail, stream_frames
 from zvisiongenerator.utils.video_upscale import ltx_upscale_problem, upscale_progress_units
@@ -850,6 +852,34 @@ def _generation_scope(model: _LtxModel) -> Iterator[None]:
             raise
 
 
+def _bt709_ffmpeg_command(argv: list[str]) -> list[str]:
+    """Return the vendored writer's *argv* with the BT.709 conversion and tags added before its output path.
+
+    The vendored argv has no ``-vf`` and ends with the output path; the filter converts with the BT.709 matrix and stamps the
+    primaries, transfer and matrix tags (see ``color_filter``).
+    """
+    return [*argv[:-1], "-vf", color_filter("bt709", "bt709", "bt709"), argv[-1]]
+
+
+@functools.cache
+def _install_bt709_writer() -> None:
+    """Make the vendored final write convert to BT.709 and tag the file so, once per process.
+
+    The vendored ffmpeg command converts with ffmpeg's default (BT.601) and tags nothing. Both modules that build it look the
+    name up in their own namespace at call time, so each gets a wrapper around the original that passes its argv through
+    ``_bt709_ffmpeg_command``. ``tests/contracts/test_ltx_mlx_writer_contract.py`` pins what the wrapper relies on.
+    """
+    video_vae = importlib.import_module("ltx_core_mlx.model.video_vae.video_vae")
+    blocks = importlib.import_module("ltx_pipelines_mlx.utils.blocks")
+    original = video_vae.build_ffmpeg_command
+
+    def build_ffmpeg_command(*args: Any, **kwargs: Any) -> list[str]:
+        return _bt709_ffmpeg_command(original(*args, **kwargs))
+
+    video_vae.build_ffmpeg_command = build_ffmpeg_command
+    blocks.build_ffmpeg_command = build_ffmpeg_command
+
+
 def _generate(
     model: _LtxModel,
     prompt: str,
@@ -872,6 +902,7 @@ def _generate(
         ValueError: If ``stage1_steps`` is set but the handle was not loaded for upscale, or the reverse,
             if ``review`` is set without ``stage1_steps``, or ``end_image_path`` without ``image_path``.
     """
+    _install_bt709_writer()
     if end_image_path is not None and image_path is None:
         raise ValueError("end_image_path needs image_path: the clip runs from the first-frame image to the last-frame image")
     if review is not None and stage1_steps is None:

@@ -136,6 +136,13 @@ On macOS an audio track is held as a frozen audio state, the way the vendored `A
 
 `tests/contracts/test_diffusers_ltx2_contract.py` and `tests/contracts/test_ltx_mlx_contract.py` pin the names and layouts this relies on. Re-run them on every diffusers or LTX bump.
 
+## Video colour
+
+ffmpeg and PyAV convert RGB to YUV with BT.601 unless told otherwise, and a player shows a clip that names no matrix as BT.709, so an untagged clip made with the default shows shifted colours. Two rules keep colours as generated.
+
+- **New clips are BT.709 and tagged.** Every writer that turns the model's RGB frames into a clip converts with the BT.709 matrix at limited range and tags primaries, transfer and matrix `bt709` and the range `tv`. On Windows and Linux `cuda/video/encode.py` reformats each frame and sets the stream's tags; on macOS the H3 writer passes the three tags to `build_segment_command`, whose `color_filter` converts and stamps them. The macOS LTX final write is vendored, so `mac/video._install_bt709_writer` adds the filter to the vendored command at run time (see [Vendored packages](vendored.md#ltx-mlx)).
+- **Pixels are read by the clip's own tags.** Pixels turned into something new (stills, frame grabs) are converted by the clip's matrix tag, and an untagged clip is read as BT.709, as a player shows it (`utils/video_frame.frame_color_filter`). Frames written back with the source's tags (Extend, a file upscale, a splice) keep ffmpeg's default in both directions, so they round-trip and stay seamless with clips made before the tags existed.
+
 ## Video families
 
 LTX and MiniMax H3 share one seam, so code asks a family what it can do instead of branching on its name.

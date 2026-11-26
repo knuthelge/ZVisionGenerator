@@ -622,13 +622,13 @@ def _fit_length(audio: np.ndarray, samples: int) -> np.ndarray:
 
 
 def _write_clip(clip: _Clip, output_path: Path) -> Path:
-    """Encode a clip's frames and mux its audio, writing *output_path* atomically."""
+    """Encode a clip's frames as BT.709, tagged so, and mux its audio, writing *output_path* atomically."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(dir=output_path.parent, prefix=".h3-"))
     try:
         _, height, width, _ = clip.video.shape
         video = work / "video.mp4"
-        write_segment_frames(clip.video, build_segment_command(width, height, _FPS_TEXT, video))
+        write_segment_frames(clip.video, build_segment_command(width, height, _FPS_TEXT, video, color_space="bt709", color_primaries="bt709", color_trc="bt709"))
         wav = work / "audio.wav"
         # The audio never outlasts the picture: the container's length is the longer track's.
         write_pcm16_wav(clip.audio[:, : round(len(clip.video) / H3_FPS * clip.sample_rate)], wav, clip.sample_rate)

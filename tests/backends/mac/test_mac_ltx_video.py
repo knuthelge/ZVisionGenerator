@@ -20,7 +20,9 @@ from tests._factories import make_extend_source
 from zvisiongenerator.backends.mac.video import (
     LtxVideoBackend,
     _drop_leading_frames,
+    _bt709_ffmpeg_command,
     _generation_scope,
+    _install_bt709_writer,
     _LOW_RAM_THRESHOLD_BYTES,
     _LtxModel,
     _resolve_model_dir,
@@ -133,6 +135,7 @@ def ltx(monkeypatch):
     h.media_io = MagicMock()
     h.media_io.video_preprocess.return_value = "video_tensor"
     h.video_vae = MagicMock()
+    h.blocks = MagicMock()
     h.video_vae._compute_decode_tiling.return_value = None
     h.streamed = []
     h.video_vae.stream_chunks_to_ffmpeg.side_effect = lambda chunks, proc: h.streamed.extend(chunks)
@@ -178,6 +181,7 @@ def ltx(monkeypatch):
         "ltx_pipelines_mlx.utils": MagicMock(),
         "ltx_pipelines_mlx.utils._orchestration": h.orchestration,
         "ltx_pipelines_mlx.utils.args": args,
+        "ltx_pipelines_mlx.utils.blocks": h.blocks,
         "ltx_pipelines_mlx.utils.generation": h.generation,
         "ltx_pipelines_mlx.utils.helpers": helpers,
         "ltx_pipelines_mlx.utils.media_io": h.media_io,
@@ -264,6 +268,46 @@ class TestComputeDtypeScope:
             raise RuntimeError("boom")
 
         assert "LTX2_COMPUTE_DTYPE" not in os.environ
+
+
+class TestBt709Writer:
+    """The vendored final write is made to convert to BT.709 and tag the file, once per process, without editing the package."""
+
+    _FILTER = "scale=out_color_matrix=bt709,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+    _BASE = ["ffmpeg", "-y", "-f", "rawvideo", "-vcodec", "rawvideo", "-s", "704x480", "-pix_fmt", "rgb24", "-r", "24.0", "-i", "-"]
+    _VIDEO = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"]
+
+    @pytest.fixture(autouse=True)
+    def _fresh_install(self):
+        _install_bt709_writer.cache_clear()
+        yield
+        _install_bt709_writer.cache_clear()
+
+    @pytest.mark.parametrize("audio", [False, True], ids=["silent", "with-audio"])
+    def test_the_filter_sits_right_before_the_output_path(self, audio):
+        argv = [*self._BASE, *(["-i", "voice.wav", "-c:a", "aac"] if audio else []), *self._VIDEO, "out.mp4"]
+
+        assert _bt709_ffmpeg_command(argv) == [*argv[:-1], "-vf", self._FILTER, "out.mp4"]
+
+    def test_installing_twice_wraps_the_vendored_builder_once(self, ltx):
+        calls = []
+        ltx.video_vae.build_ffmpeg_command = lambda *args: calls.append(args) or [*self._BASE, *self._VIDEO, args[-1]]
+
+        _install_bt709_writer()
+        _install_bt709_writer()
+
+        for module in (ltx.video_vae, ltx.blocks):
+            argv = module.build_ffmpeg_command("ffmpeg", 704, 480, 24.0, None, "out.mp4")
+            assert argv[-3:] == ["-vf", self._FILTER, "out.mp4"] and argv.count("-vf") == 1
+        assert len(calls) == 2  # one original call for each argv built, so the wrapper was not wrapped again
+
+    def test_every_generation_installs_it(self, ltx):
+        ltx.video_vae.build_ffmpeg_command = lambda *args: [*self._BASE, *self._VIDEO, args[-1]]
+
+        _run_one_stage(_pipeline(ltx))
+
+        assert ltx.blocks.build_ffmpeg_command is ltx.video_vae.build_ffmpeg_command
+        assert ltx.blocks.build_ffmpeg_command("ffmpeg", 704, 480, 24.0, None, "out.mp4")[-3:] == ["-vf", self._FILTER, "out.mp4"]
 
 
 class TestAbortedGenerationScope:

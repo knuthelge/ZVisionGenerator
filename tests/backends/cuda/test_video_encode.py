@@ -60,3 +60,29 @@ def test_numpy_frames_encode_like_images(tmp_path):
 
     with av.open(str(tmp_path / "clip.mp4")) as container:
         assert sum(1 for _ in container.decode(video=0)) == 3
+
+
+def test_stream_is_tagged_bt709_at_limited_range(tmp_path):
+    path = tmp_path / "clip.mp4"
+
+    encode_video(_frames(), 24, str(path))
+
+    with av.open(str(path)) as container:
+        context = container.streams.video[0].codec_context
+        assert (context.color_primaries, context.color_trc, context.colorspace) == (1, 1, 1)
+        assert context.color_range == 1  # tv
+
+
+def test_colours_decode_as_bt709(tmp_path):
+    """A colour-bar frame decoded with the BT.709 matrix lands within 2 codes, on average, of what went in."""
+    bars = [(255, 255, 255), (255, 255, 0), (0, 255, 255), (0, 255, 0), (255, 0, 255), (255, 0, 0), (0, 0, 255), (0, 0, 0)]
+    frame = np.zeros((48, 128, 3), dtype=np.uint8)
+    for index, colour in enumerate(bars):
+        frame[:, index * 16 : (index + 1) * 16] = colour
+    path = tmp_path / "bars.mp4"
+
+    encode_video([frame] * 3, 24, str(path))
+
+    with av.open(str(path)) as container:
+        decoded = next(container.decode(video=0)).reformat(format="rgb24", src_colorspace="ITU709", dst_colorspace="ITU709").to_ndarray()
+    assert np.abs(decoded.astype(int) - frame.astype(int)).mean() < 2

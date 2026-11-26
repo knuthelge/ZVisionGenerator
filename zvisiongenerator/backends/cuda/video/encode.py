@@ -2,6 +2,8 @@
 
 The settings match the macOS LTX pipeline's ffmpeg command: H.264 at CRF 18 in yuv420p, and AAC audio at the
 encoder's default rate. diffusers' own ``encode_video`` leaves x264 at its default CRF 23, which smears fine detail.
+The picture is converted to YUV with the BT.709 matrix at limited range and the stream is tagged BT.709 (primaries,
+transfer, matrix) and limited range, so a player shows the colours as generated.
 """
 
 from __future__ import annotations
@@ -16,10 +18,15 @@ if TYPE_CHECKING:
 __all__ = ["VIDEO_CRF", "encode_video"]
 
 VIDEO_CRF = 18
+# FFmpeg's enum value for BT.709 in the colour primaries, transfer and matrix tags, and for limited ("MPEG") range.
+_BT709 = 1
+_LIMITED_RANGE = 1
 
 
 def encode_video(frames: Sequence[Any], fps: int, output_path: str, audio: torch.Tensor | None = None, audio_sample_rate: int | None = None) -> None:
     """Encode *frames* (RGB PIL images or ``HxWx3`` uint8 arrays) at *fps* to *output_path*, muxing *audio* when given.
+
+    The frames are converted to yuv420p with the BT.709 matrix at limited range, and the stream is tagged bt709 and tv range.
 
     Args:
         frames: The video frames, all the same size.
@@ -44,12 +51,19 @@ def encode_video(frames: Sequence[Any], fps: int, output_path: str, audio: torch
         stream.width = first.shape[1]
         stream.height = first.shape[0]
         stream.pix_fmt = "yuv420p"
+        stream.codec_context.color_primaries = stream.codec_context.color_trc = stream.codec_context.colorspace = _BT709
+        stream.codec_context.color_range = _LIMITED_RANGE
         audio_stream = _audio_stream(container, audio_sample_rate) if audio is not None else None
         for frame in frames:
-            container.mux(stream.encode(av.VideoFrame.from_ndarray(np.asarray(frame, dtype=np.uint8), format="rgb24")))
+            container.mux(stream.encode(_bt709_frame(av.VideoFrame.from_ndarray(np.asarray(frame, dtype=np.uint8), format="rgb24"))))
         container.mux(stream.encode())
         if audio_stream is not None:
             _write_audio(container, audio_stream, audio, audio_sample_rate)
+
+
+def _bt709_frame(frame: Any) -> Any:
+    """Return the RGB *frame* as yuv420p, converted with the BT.709 matrix at limited range."""
+    return frame.reformat(format="yuv420p", dst_colorspace="ITU709", dst_color_range="MPEG", dst_color_trc=_BT709, dst_color_primaries=_BT709)
 
 
 def _audio_stream(container: Any, sample_rate: int) -> Any:

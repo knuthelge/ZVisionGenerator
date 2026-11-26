@@ -95,6 +95,9 @@ def ltx_memory(monkeypatch):
     # The backend calls ``DistilledPipeline.generate_and_save`` itself, whatever pipeline class the handle holds.
     monkeypatch.setitem(sys.modules, "ltx_pipelines_mlx.distilled", SimpleNamespace(DistilledPipeline=_FakeDistilledPipeline))
     monkeypatch.setitem(sys.modules, "ltx_pipelines_mlx.utils", MagicMock())
+    # Every generation installs the BT.709 writer into the two modules that build the vendored ffmpeg command.
+    monkeypatch.setitem(sys.modules, "ltx_core_mlx.model.video_vae.video_vae", MagicMock())
+    monkeypatch.setitem(sys.modules, "ltx_pipelines_mlx.utils.blocks", MagicMock())
     monkeypatch.setitem(
         sys.modules,
         "ltx_pipelines_mlx.utils.args",

@@ -616,6 +616,12 @@ class TestTextToVideo:
         assert written.wav == (2, 32000, round(22 / 24 * 32000))
         assert [p.name for p in output.parent.iterdir()] == ["out.mp4"]
 
+    def test_the_clip_is_converted_and_tagged_bt709(self, env, written, tmp_path):
+        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
+
+        command = written.commands[0]
+        assert command[command.index("-vf") + 1] == "scale=out_color_matrix=bt709,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+
     def test_progress_fires_at_the_start_and_the_end(self, env, written, tmp_path):
         events = []
         H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"), step_callback=events.append)

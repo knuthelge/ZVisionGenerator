@@ -39,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **`ziv-video` exits with `2` when every clip fails.** It ended with `0`.
 - **Loading an image model at `q8` on Windows and Linux takes less system memory.** The text encoder is converted to 8 bits as it is read.
 - **A model larger than system memory reads Too large at every quant.**
+- **Video colours match what the model made.** New clips are converted and labelled BT.709 on every model and platform, so a player shows their colours as generated; clips made before stay as they are.
 
 ## [0.15.0] - 2026-11-15
 
