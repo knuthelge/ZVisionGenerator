@@ -1486,5 +1486,5 @@
   .asset-viewer[data-full='true'] .viewer-foot { position: absolute; left: 0; right: 0; bottom: 0; }
   .asset-viewer[data-full='true'] .viewer-stage { padding: 0; }
   .asset-viewer[data-full='true'] .viewer-media { border-radius: 0; }
-  .asset-viewer[data-full='true'] .viewer-panel { background: #000; }
+  .asset-viewer[data-full='true'] .viewer-panel { background: var(--color-viewer-void); }
 </style>
