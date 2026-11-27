@@ -8,6 +8,7 @@ import { heldUploads } from '$lib/state/heldUploads.svelte';
 import { jobStore } from '$lib/state/job.svelte';
 import { workspaceMemory } from '$lib/state/pageMemory';
 import { memoryUploadStore } from '$lib/state/uploadStore';
+import { textWriting } from '$lib/state/textWriting.svelte';
 import type { JobSnapshot, RecentPrompt, WorkflowMode, WorkspaceContext } from '$lib/types';
 import { FLUX_LICENCE, makeContext, makeIdeogramDefaults, makeImageDefaults, makeVideoDefaults } from '../../test-utils/workspace';
 
@@ -175,7 +176,7 @@ describe('WorkspacePage on a phone', () => {
       (target.querySelector('[aria-label="All settings"]') as HTMLButtonElement).click();
       await settle();
 
-      const sheet = document.querySelector('[data-testid="sheet"]')!;
+      const sheet = document.querySelector('[role="dialog"][aria-label="All settings"]')!;
       expect(sheet.querySelector('#ws-pp-transparent')).not.toBeNull();
       expect(sheet.querySelector('.ui-badge[data-testid="transparent-terms"]')).not.toBeNull();
     });
@@ -233,7 +234,7 @@ describe('WorkspacePage on a phone', () => {
       (target.querySelector('[aria-label="All settings"]') as HTMLButtonElement).click();
       await settle();
 
-      const sheet = document.querySelector('[data-testid="sheet"]')!;
+      const sheet = document.querySelector('[role="dialog"][aria-label="All settings"]')!;
       const mark = sheet.querySelector('[data-testid="model-licence"]') as HTMLButtonElement;
       expect(mark.getAttribute('aria-label')).toBe(`Licence: ${FLUX_LICENCE.name}`);
     });
@@ -519,6 +520,110 @@ describe('WorkspacePage on a phone', () => {
       draft.setStartImage('image', null, kleinContext());
       await settle();
       expect(count()).toBe(atDefault);
+    });
+  });
+
+  describe('the Compose sheet', () => {
+    const summary = () => target.querySelector<HTMLButtonElement>('.composer-summary')!;
+    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Compose"]')!;
+    const isOpen = () => !dialog().closest<HTMLElement>('[data-testid="sheet"]')!.inert;
+    const reasons = () => Array.from(target.querySelectorAll<HTMLElement>('[data-testid="generate-reason"]'));
+
+    async function mountPhone(): Promise<void> {
+      workspaceApiMocks.getWorkspaceCoreContext.mockResolvedValue(makeContext());
+      app = flushSync(() => mount(WorkspacePage, { target }));
+      await settle();
+    }
+
+    it('is closed until the summary is tapped, then holds the source switch, Close and Generate, with no Done', async () => {
+      await mountPhone();
+      expect(isOpen()).toBe(false);
+
+      summary().click();
+      await settle();
+
+      expect(isOpen()).toBe(true);
+      expect(dialog().querySelector('[role="group"][aria-label="Prompt source"]')).not.toBeNull();
+      expect(dialog().querySelector('button[aria-label="Close"]')).not.toBeNull();
+      expect(dialog().querySelector('.sheet-foot')).toBeNull();
+      expect(dialog().querySelector('button[type="submit"]')).not.toBeNull();
+      expect(dialog().querySelector('button[aria-label="More ways to generate"]')).not.toBeNull();
+      expect(dialog().querySelector('#ws-prompt')).not.toBeNull();
+      expect(Array.from(dialog().querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Done')).toBe(false);
+    });
+
+    it('opens without focusing a text field, so the keyboard stays down', async () => {
+      await mountPhone();
+
+      summary().click();
+      await settle();
+
+      expect(isOpen()).toBe(true);
+      const active = document.activeElement as HTMLElement | null;
+      expect(active?.matches('input, textarea, select, [contenteditable]')).toBe(false);
+    });
+
+    it('closes with its Close button', async () => {
+      await mountPhone();
+      summary().click();
+      await settle();
+
+      dialog().querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
+      await settle();
+
+      expect(isOpen()).toBe(false);
+    });
+
+    it('switches the prompt source from its head', async () => {
+      await mountPhone();
+      summary().click();
+      await settle();
+
+      dialog().querySelector<HTMLButtonElement>('[role="group"][aria-label="Prompt source"] [data-value="file"]')!.click();
+      await settle();
+
+      expect(draft.state.promptSource).toBe('file');
+    });
+
+    it('shows the one reason above the folded row while closed and at the foot of the sheet while open, never twice', async () => {
+      await mountPhone();
+      const end = textWriting.begin('Enhancing');
+      await settle();
+
+      expect(reasons()).toHaveLength(1);
+      expect(dialog().contains(reasons()[0])).toBe(false);
+      expect(target.querySelectorAll('#ws-generate-reason-compact')).toHaveLength(1);
+
+      summary().click();
+      await settle();
+
+      expect(reasons()).toHaveLength(1);
+      expect(dialog().contains(reasons()[0])).toBe(true);
+      expect(dialog().querySelector('.sheet-foot')).toBeNull();
+      const submit = dialog().querySelector('button[type="submit"]')!;
+      expect(reasons()[0].compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(target.querySelectorAll('#ws-generate-reason-compact')).toHaveLength(1);
+      end();
+    });
+
+    it('submits every Compose field while closed, with the prompt source once', async () => {
+      draft.update('prompt', 'a fox');
+      await mountPhone();
+
+      const form = new FormData(target.querySelector('form')!);
+
+      expect(form.get('prompt')).toBe('a fox');
+      expect(form.getAll('prompt_source')).toEqual(['inline']);
+    });
+
+    it('opens for an invalid field it holds', async () => {
+      await mountPhone();
+      expect(isOpen()).toBe(false);
+
+      target.querySelector('form')!.requestSubmit();
+      await settle();
+
+      expect(isOpen()).toBe(true);
     });
   });
 });

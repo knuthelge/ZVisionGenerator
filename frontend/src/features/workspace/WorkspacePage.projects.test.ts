@@ -315,8 +315,9 @@ describe('WorkspacePage in a project', () => {
       await mountWorkspace();
 
       expect(generateLines('#ws-submit-compact')).toEqual(['Generate', 'Night Bus']);
-      expect(target.querySelectorAll('.composer-foot .generate-project')).toHaveLength(1);
-      expect(target.querySelector('.composer-foot .generate-project')?.textContent).toBe('Night Bus');
+      const sheetGenerate = target.querySelectorAll('[role="dialog"][aria-label="Compose"] button[type="submit"] .generate-project');
+      expect(sheetGenerate).toHaveLength(1);
+      expect(sheetGenerate[0].textContent).toBe('Night Bus');
     });
 
     it('is one line with All files', async () => {

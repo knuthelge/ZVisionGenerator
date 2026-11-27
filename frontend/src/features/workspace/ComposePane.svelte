@@ -23,7 +23,7 @@
   import RecentPromptsMenu from './RecentPromptsMenu.svelte';
   import SavePromptMenu from './SavePromptMenu.svelte';
   import { promptToSave } from './savePrompt';
-  import { workspaceCapabilities } from './capabilities';
+  import { PROMPT_SOURCE_LABELS, workspaceCapabilities } from './capabilities';
   import type { ImagesView } from './imagesView';
   import AudioCompose from './AudioCompose.svelte';
   import type { AudioView } from './audioView';
@@ -41,9 +41,11 @@
     jobsActive?: boolean;
     /** Fold the sidebar into its strip; no button is shown when absent. */
     oncollapse?: () => void;
+    /** Draw the title row (title, fold button, prompt-source switch). Off where a sheet names the pane and holds the switch in its own head. */
+    head?: boolean;
   }
 
-  let { context, busy, images, audio, jobsActive = false, oncollapse }: Props = $props();
+  let { context, busy, images, audio, jobsActive = false, oncollapse, head = true }: Props = $props();
 
   /** Remember the loaded prompts file; an unchanged file is not written again. */
   function setPromptFileLoaded(loaded: DraftState['promptFileLoaded']): void {
@@ -204,8 +206,6 @@
   $effect(() => {
     promptEl?.setCustomValidity(pairMode && textMissing ? 'Write an action or a scene.' : '');
   });
-
-  const SOURCE_LABELS: Record<PromptSource, string> = { inline: 'Inline', file: 'Prompt file' };
 
   function onPromptInput(value: string): void {
     clearMessages();
@@ -474,27 +474,30 @@
   </PromptTools>
 {/snippet}
 
-<section class="compose-pane" class:audio-compose={caps.isAudio} aria-labelledby="ws-compose-title">
-  <div class="compose-head">
-    <div class="compose-title">
-      {#if oncollapse}
-        <button type="button" class="collapse-toggle" aria-label="Collapse sidebar" title="Collapse sidebar" aria-controls="ws-controls-sidebar" aria-expanded="true" onclick={oncollapse}>
-          <Icon name="collapse" size={14} />
-        </button>
+<section class="compose-pane" class:audio-compose={caps.isAudio} aria-labelledby={head ? 'ws-compose-title' : undefined}>
+  {#if head}
+    <div class="compose-head">
+      <div class="compose-title">
+        {#if oncollapse}
+          <button type="button" class="collapse-toggle" aria-label="Collapse sidebar" title="Collapse sidebar" aria-controls="ws-controls-sidebar" aria-expanded="true" onclick={oncollapse}>
+            <Icon name="collapse" size={14} />
+          </button>
+        {/if}
+        <h2 id="ws-compose-title" class="ui-area-label">Compose</h2>
+      </div>
+      {#if caps.showPromptSource}
+        <Segmented
+          size="sm"
+          label="Prompt source"
+          value={s.promptSource}
+          options={context.prompt_sources.map((source) => ({ value: source, label: PROMPT_SOURCE_LABELS[source] }))}
+          onchange={(source: PromptSource) => draft.update('promptSource', source)}
+        />
       {/if}
-      <h2 id="ws-compose-title" class="ui-area-label">Compose</h2>
     </div>
-    {#if caps.showPromptSource}
-      <Segmented
-        size="sm"
-        label="Prompt source"
-        value={s.promptSource}
-        options={context.prompt_sources.map((source) => ({ value: source, label: SOURCE_LABELS[source] }))}
-        onchange={(source: PromptSource) => draft.update('promptSource', source)}
-      />
-      <input type="hidden" name="prompt_source" value={s.promptSource}>
-    {/if}
-  </div>
+  {/if}
+  <!-- The source the form submits: once, with or without the head that holds the switch. -->
+  {#if caps.showPromptSource}<input type="hidden" name="prompt_source" value={s.promptSource}>{/if}
 
   {#if caps.isAudio}
     <AudioCompose view={audio} enhancer={context.prompt_enhancer ?? null} vocabulary={context.audio_settings} {busy} {jobsActive} />

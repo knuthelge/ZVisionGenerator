@@ -45,9 +45,12 @@ describe('watchViewport', () => {
 
   function watch(viewport: ReturnType<typeof fakeViewport>, scrollY = 0) {
     const scrollTo = vi.fn();
-    const win = { visualViewport: viewport, scrollY, scrollX: 0, scrollTo, document, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const frames: FrameRequestCallback[] = [];
+    const requestAnimationFrame = vi.fn((callback: FrameRequestCallback) => frames.push(callback));
+    const win = { visualViewport: viewport, scrollY, scrollX: 0, scrollTo, requestAnimationFrame, document, addEventListener: vi.fn(), removeEventListener: vi.fn() };
     stop = watchViewport(win as unknown as Window);
-    return { scrollTo };
+    const runFrames = () => frames.splice(0).forEach((callback) => callback(0));
+    return { scrollTo, runFrames };
   }
 
   it('sizes the app to the visible area and resizes with it', () => {
@@ -70,5 +73,34 @@ describe('watchViewport', () => {
     field.focus();
     const { scrollTo } = watch(fakeViewport(400), 120);
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('scrolls the focused field into view on the next frame, and again when the viewport changes', () => {
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    field.focus();
+    const scrollIntoView = vi.fn();
+    field.scrollIntoView = scrollIntoView;
+    const viewport = fakeViewport(400);
+    const { runFrames } = watch(viewport);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    runFrames();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    viewport.height = 300;
+    viewport.fire('resize');
+    runFrames();
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
+  it('scrolls nothing into view when no field is being edited', () => {
+    const button = document.createElement('button');
+    document.body.append(button);
+    button.focus();
+    const scrollIntoView = vi.fn();
+    button.scrollIntoView = scrollIntoView;
+    const { runFrames } = watch(fakeViewport(800));
+    runFrames();
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });

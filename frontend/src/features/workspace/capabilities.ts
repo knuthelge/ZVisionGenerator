@@ -2,7 +2,10 @@ import { trackOf, trackSet } from '$lib/state/audioTrack';
 import { audioModelById } from '$lib/state/audioDraft';
 import { imageSupport } from '$lib/state/imageSlots';
 import { isAudioWorkflow, workspaceTab } from '$lib/state/workspaceTab';
-import type { AudioWorkflow, DraftState, ImageModelDefaults, PromptEnhancerContract, VideoModelDefaults, WorkspaceContext } from '$lib/types';
+import type { AudioWorkflow, DraftState, ImageModelDefaults, PromptEnhancerContract, PromptSource, VideoModelDefaults, WorkspaceContext } from '$lib/types';
+
+/** How the prompt-source switch names each source, on the Compose pane and in the phone's Compose sheet. */
+export const PROMPT_SOURCE_LABELS: Record<PromptSource, string> = { inline: 'Inline', file: 'Prompt file' };
 
 /** Which workspace controls apply to the current workflow and model. */
 export interface WorkspaceCapabilities {

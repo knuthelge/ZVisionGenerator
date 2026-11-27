@@ -61,7 +61,7 @@ The preview is the screen:
 
 Under the preview, a strip shows one chip per setting with its value; tap one to change that setting, or **All** for every setting. The preset is a chip too, and a dot shows a setting that differs from its default. The controls themselves are described in [Workspace](workspace.md).
 
-The prompt sits at the bottom beside **Generate**, with the same tabs, enhancer and prompt-file controls as on a computer.
+The prompt sits at the bottom beside **Generate**. Tap it to open **Compose** as a sheet over the page, on every tab; the box you type in stays above the keyboard.
 
 While a job runs, a bar over the preview shows its progress ring, the time left, the step and the prompt, with **Pause** (**Resume** while paused). **⋯** on the bar opens the job's details, with **Skip**, **Repeat**, **Cancel** and the queue, whose length shows on **⋯**.
 

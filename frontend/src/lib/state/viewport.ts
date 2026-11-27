@@ -40,8 +40,9 @@ function editing(doc: Document): boolean {
  * Sets `--app-height` and `--app-top` on the root element from `window.visualViewport`, which `.ui-viewport` layers use.
  * The app is then always exactly what is visible: above an on-screen keyboard (iOS Safari ignores
  * `interactive-widget=resizes-content`), and in step with a browser toolbar that comes and goes, instead of settling
- * only on the next scroll. When no field is being edited, a page that the browser scrolled (to show a field above the
- * keyboard, say) is put back at the top, so no gap is left under the app.
+ * only on the next scroll. While a field is being edited, it is scrolled into view on the next frame, so it stays visible
+ * above the keyboard. Otherwise a page that the browser scrolled (to show a field above the keyboard, say) is put back at
+ * the top, so no gap is left under the app.
  */
 export function watchViewport(win: Window): () => void {
   const viewport = win.visualViewport;
@@ -54,7 +55,12 @@ export function watchViewport(win: Window): () => void {
       rootStyle.setProperty('--app-height', `${box.height}px`);
       rootStyle.setProperty('--app-top', `${box.top}px`);
     }
-    if (!editing(win.document) && (win.scrollY !== 0 || win.scrollX !== 0)) win.scrollTo(0, 0);
+    if (editing(win.document)) {
+      // Once the layout has settled around the keyboard, keep the field being typed in on screen.
+      win.requestAnimationFrame(() => (win.document.activeElement as HTMLElement | null)?.scrollIntoView?.({ block: 'nearest' }));
+    } else if (win.scrollY !== 0 || win.scrollX !== 0) {
+      win.scrollTo(0, 0);
+    }
   }
 
   // The keyboard closes a moment after focus leaves the field; settle once it has.

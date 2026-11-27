@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { autogrow } from './autogrow';
+
+describe('autogrow', () => {
+  const observers: { callback: () => void; disconnect: ReturnType<typeof vi.fn> }[] = [];
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    observers.length = 0;
+  });
+
+  const frame = (): void => { vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { cb(); return 0; }); };
+
+  function setup(): { node: HTMLTextAreaElement; setWidth: (w: number) => void; setScroll: (h: number) => void } {
+    frame();
+    vi.stubGlobal('ResizeObserver', class {
+      callback: () => void;
+      disconnect = vi.fn();
+      constructor(callback: () => void) { this.callback = callback; observers.push(this); }
+      observe(): void {}
+    });
+    const node = document.createElement('textarea');
+    let width = 0;
+    let scroll = 0;
+    Object.defineProperty(node, 'clientWidth', { get: () => width });
+    Object.defineProperty(node, 'scrollHeight', { get: () => scroll });
+    return { node, setWidth: (w) => { width = w; }, setScroll: (h) => { scroll = h; } };
+  }
+
+  it('grows to its content on input', () => {
+    const { node, setScroll } = setup();
+    autogrow(node);
+    setScroll(96);
+    node.dispatchEvent(new Event('input'));
+    expect(node.style.height).toBe('96px');
+  });
+
+  it('measures again when a box that was hidden while it was measured appears', async () => {
+    const { node, setWidth, setScroll } = setup();
+    autogrow(node);
+    await Promise.resolve();
+    expect(node.style.height).toBe('0px');
+
+    setWidth(300);
+    setScroll(138);
+    observers[0].callback();
+    expect(node.style.height).toBe('138px');
+  });
+
+  it('does not measure while it stays hidden, nor when only its height changed', () => {
+    const { node, setWidth, setScroll } = setup();
+    setWidth(300);
+    autogrow(node);
+    node.style.height = '40px';
+    setScroll(80);
+    observers[0].callback();
+    expect(node.style.height).toBe('40px');
+
+    setWidth(0);
+    observers[0].callback();
+    expect(node.style.height).toBe('40px');
+  });
+
+  it('stops watching when the element goes away', () => {
+    const { node } = setup();
+    autogrow(node).destroy();
+    expect(observers[0].disconnect).toHaveBeenCalled();
+  });
+});

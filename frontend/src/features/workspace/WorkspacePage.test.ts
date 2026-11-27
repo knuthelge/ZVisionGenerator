@@ -1934,7 +1934,7 @@ describe('WorkspacePage', () => {
       draft.update('enhanceModel', 'smart');
       await mountWorkspace(ideoEnhancerContext({ downloaded: false, download_size_label: '19 GB', unavailable: null }));
       await openEnhanceRun();
-      const foot = document.querySelector('.sheet-foot');
+      const foot = document.querySelector('#ws-enhance-panel')?.closest('.sheet')?.querySelector('.sheet-foot');
       expect(foot?.querySelector('[data-choice="smart"]')).not.toBeNull();
       expect(foot?.textContent).toContain('First use downloads ≈19 GB.');
       expect(document.querySelector('#ws-enhance-panel [data-choice="smart"]')).toBeNull();

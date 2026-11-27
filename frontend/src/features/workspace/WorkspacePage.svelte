@@ -115,7 +115,7 @@
   import { framesToSeconds, roundSeconds } from '$lib/state/videoDuration';
   import { fitOutputGrid } from './outputGrid';
   import { randomSeed } from './seed';
-  import { workspaceCapabilities } from './capabilities';
+  import { PROMPT_SOURCE_LABELS, workspaceCapabilities } from './capabilities';
   import { referenceEditor } from './referenceEditor';
   import { acceptsPageShortcut, hasOpenModal, isCommandKey } from '$lib/keyboard';
   import { layout } from '$lib/state/layoutMode.svelte';
@@ -126,7 +126,7 @@
   import { heldUploads } from '$lib/state/heldUploads.svelte';
   import { IMAGE_KINDS, isAudioWorkflow, videoKinds, workspaceTab } from '$lib/state/workspaceTab';
   import { applyPromptRun, takePromptRun, type PendingPromptRun } from '$lib/state/pendingPromptRun';
-  import type { DraftState, GalleryAsset, HdrLook, JobControlAction, JobSettings, JobSnapshot, ModelOption, PrefillParams, UpscaleFactor, UpscaleMethod, WorkspaceContext, WorkspaceTab, Workflow, WorkspaceWorkflow, AudioWorkflow, ImageKind, VideoKind } from '$lib/types';
+  import type { DraftState, GalleryAsset, HdrLook, JobControlAction, JobSettings, JobSnapshot, ModelOption, PrefillParams, PromptSource, UpscaleFactor, UpscaleMethod, WorkspaceContext, WorkspaceTab, Workflow, WorkspaceWorkflow, AudioWorkflow, ImageKind, VideoKind } from '$lib/types';
 
   interface Props {
     /** The workflows the server offers, once its context has loaded; the top bar shows a tab for each. */
@@ -580,12 +580,10 @@
   // The phone's strip and composer are drawn before the context loads (the frame first); they wake once it has.
   const controlsPending = $derived(!context || !authorityReady);
 
-  /** Open the composer and put the caret in the prompt (the Scene box comes first for a video). */
-  async function openComposer(): Promise<void> {
+  /** Open the composer. No field takes focus, so the keyboard stays down until a field is tapped. Generate waits at the end of the sheet's content. */
+  function openComposer(): void {
     activeChip = null;
     composerOpen = true;
-    await tick();
-    document.querySelector<HTMLElement>('.composer-pane #ws-prompt:not([hidden]), .composer-pane textarea:not([hidden]):not([disabled])')?.focus();
   }
 
   // Press and hold Generate on a phone, or tap the chevron beside it, for the run ⌘⇧↵ gives a keyboard: a new seed first.
@@ -2291,9 +2289,69 @@
     </section>
   {/snippet}
 
+  <!-- What stops or fails a run, on the phone: the LoRA failure, the error of the last Generate, the one reason Generate is off. It sits above the
+       folded row while the composer is closed and at the end of its sheet's content, above Generate, while it is open, never in both (the ids are unique). -->
+  {#snippet composerAlerts()}
+    {#if block.failures.length > 0}
+      {@const failedItem = chipDownload(block.failures[0].name, loraOptions, downloadStore.items, downloadStore.unlisted)}
+      <p class="ui-alert ui-alert-error composer-error" role="alert" data-testid="lora-failure">
+        <Icon name="alert" size={14} /><span class="min-w-0 flex-1 break-words">{failureText(block.failures[0])}</span>
+        {#if failedItem.state === 'failed'}<button type="button" class="ui-btn ui-btn-sm" onclick={() => void downloadStore.retryLora(failedItem.item)}>Retry</button>{/if}
+      </p>
+    {/if}
+    {#if generateError}<p class="ui-alert ui-alert-error composer-error" role="alert"><Icon name="alert" size={14} /><span class="min-w-0 break-words">{generateError}</span></p>{/if}
+    <!-- The one reason (the Audio tab's, or a run writing the text), so a disabled Generate says why. -->
+    {#if composerReason}
+      <p id="ws-generate-reason-compact" class="ui-alert ui-alert-warning composer-error" data-testid={audio?.active ? 'audio-reason' : 'generate-reason'}>
+        <span class="min-w-0 flex-1 break-words">{composerReason}</span>
+        {#if audio?.reasonFromVoice}<button type="button" class="ui-btn ui-btn-sm" data-testid="audio-reason-voice" onclick={() => { activeChip = 'voice'; }}>Voice</button>{/if}
+      </p>
+    {/if}
+  {/snippet}
+
+  <!-- The split Generate: the folded row's copy carries the id and anchors the menu; the Compose sheet repeats it at the end of its content (the sheet hides and
+       inerts that copy while closed). -->
+  {#snippet generateSplit(id?: string)}
+    <span class="composer-split">
+      <button
+        {id}
+        type="submit"
+        class="composer-generate ui-btn ui-btn-primary ui-holdable"
+        class:ui-btn-wait={block.waiting !== null}
+        style:--p={block.waiting ? `${block.waiting.percent ?? 0}%` : undefined}
+        disabled={compactSubmitDisabled}
+        aria-describedby={composerReason ? 'ws-generate-reason-compact' : undefined}
+        title={block.waiting ? waitFull : 'Hold for more'}
+        aria-label={block.waiting ? waitFull : undefined}
+        use:hold={{ onhold: () => { generateMenuOpen = true; } }}
+      >
+        {#if block.waiting}
+          <WaitingLabel waiting={block.waiting} compact />
+        {:else}
+          <Icon name="bolt" size={16} />{@render generateText(busy ? 'Submitting…' : jobStore.jobsActive ? 'Queue' : 'Generate')}
+          {#if jobStore.jobsActive && jobStore.queuedJobs.length > 0}<span class="composer-q">+{jobStore.queuedJobs.length}</span>{/if}
+        {/if}
+      </button>
+      <button
+        {@attach (node) => {
+          if (!id) return;
+          generateButton = node;
+          return () => { if (generateButton === node) generateButton = null; };
+        }}
+        type="button"
+        class="composer-more ui-btn ui-btn-primary"
+        aria-label="More ways to generate"
+        aria-haspopup="menu"
+        aria-expanded={generateMenuOpen}
+        disabled={compactSubmitDisabled}
+        onclick={() => { generateMenuOpen = true; }}
+      ><Icon name="chevdown" size={14} /></button>
+    </span>
+  {/snippet}
+
   {#if compact}
-    <!-- The phone: the stage is the screen; under it the settings strip, then the composer with Generate. Compose and
-         Settings stay inside the form (the composer and the All sheet host them) so every field still submits. -->
+    <!-- The phone: the stage is the screen; under it the settings strip, then the composer with Generate. Compose opens as a sheet and
+         Settings in another; both stay inside the form so every field still submits. -->
     <div class="compact-workspace" data-testid="compact-workspace">
       {@render stage()}
       <!-- Always in the frame, even before the context answers: a loading state never changes the stage's height. -->
@@ -2318,78 +2376,38 @@
         {#if context}<PresetMenu {context} applied={activePreset} changed={presetChanged} button={false} bind:open={presetMenuOpen} />{/if}
         {#if isEdit}<ImageToEditCard />{/if}
         <SettingsStrip {chips} tab={workspaceTab(draft.state.workflow)} activeKey={activeChip} {changedCount} pending={controlsPending} {memoryWarn} onopen={toggleChip} onall={() => { activeChip = null; sheetOpen = true; }} />
-        <div class="composer" class:expanded={composerOpen} data-testid="composer">
-          {#if block.failures.length > 0}
-            {@const failedItem = chipDownload(block.failures[0].name, loraOptions, downloadStore.items, downloadStore.unlisted)}
-            <p class="ui-alert ui-alert-error composer-error" role="alert" data-testid="lora-failure">
-              <Icon name="alert" size={14} /><span class="min-w-0 flex-1 break-words">{failureText(block.failures[0])}</span>
-              {#if failedItem.state === 'failed'}<button type="button" class="ui-btn ui-btn-sm" onclick={() => void downloadStore.retryLora(failedItem.item)}>Retry</button>{/if}
-            </p>
-          {/if}
-          {#if generateError}<p class="ui-alert ui-alert-error composer-error" role="alert"><Icon name="alert" size={14} /><span class="min-w-0 break-words">{generateError}</span></p>{/if}
-          <!-- The one reason (the Audio tab's, or a run writing the text), above the row, so a disabled Generate says why. -->
-          {#if composerReason}
-            <p id="ws-generate-reason-compact" class="ui-alert ui-alert-warning composer-error" data-testid={audio?.active ? 'audio-reason' : 'generate-reason'}>
-              <span class="min-w-0 flex-1 break-words">{composerReason}</span>
-              {#if audio?.reasonFromVoice}<button type="button" class="ui-btn ui-btn-sm" data-testid="audio-reason-voice" onclick={() => { activeChip = 'voice'; }}>Voice</button>{/if}
-            </p>
-          {/if}
-          <div class="composer-row" hidden={composerOpen}>
-            <button type="button" class="composer-summary" aria-label="Edit the prompt" disabled={controlsPending} onclick={() => void openComposer()}>
+        <div class="composer" data-testid="composer">
+          {#if !composerOpen}{@render composerAlerts()}{/if}
+          <div class="composer-row">
+            <button type="button" class="composer-summary" aria-label="Edit the prompt" disabled={controlsPending} onclick={openComposer}>
               <span class="ui-area-label composer-label">{composerSummary.label}</span>
               <span class="composer-line" class:placeholder={composerSummary.empty}>{composerSummary.text}</span>
             </button>
-            <span class="composer-split">
-              <button
-                id="ws-submit-compact"
-                type="submit"
-                class="composer-generate ui-btn ui-btn-primary ui-holdable"
-                class:ui-btn-wait={block.waiting !== null}
-                style:--p={block.waiting ? `${block.waiting.percent ?? 0}%` : undefined}
-                disabled={compactSubmitDisabled}
-                aria-describedby={composerReason ? 'ws-generate-reason-compact' : undefined}
-                title={block.waiting ? waitFull : 'Hold for more'}
-                aria-label={block.waiting ? waitFull : undefined}
-                use:hold={{ onhold: () => { generateMenuOpen = true; } }}
-              >
-                {#if block.waiting}
-                  <WaitingLabel waiting={block.waiting} compact />
-                {:else}
-                  <Icon name="bolt" size={16} />{@render generateText(busy ? 'Submitting…' : jobStore.jobsActive ? 'Queue' : 'Generate')}
-                  {#if jobStore.jobsActive && jobStore.queuedJobs.length > 0}<span class="composer-q">+{jobStore.queuedJobs.length}</span>{/if}
-                {/if}
-              </button>
-              <button
-                bind:this={generateButton}
-                type="button"
-                class="composer-more ui-btn ui-btn-primary"
-                aria-label="More ways to generate"
-                aria-haspopup="menu"
-                aria-expanded={generateMenuOpen}
-                disabled={compactSubmitDisabled}
-                onclick={() => { generateMenuOpen = true; }}
-              ><Icon name="chevdown" size={14} /></button>
-            </span>
+            {@render generateSplit('ws-submit-compact')}
             <ActionMenu open={generateMenuOpen} anchor={generateButton} label="Generate" items={generateMenuItems} onclose={() => { generateMenuOpen = false; }} />
-          </div>
-          <div class="composer-pane" hidden={!composerOpen}>
-            {#if context && images && audio}<ComposePane {context} {busy} {images} {audio} jobsActive={jobStore.jobsActive} />{/if}
-            <div class="composer-foot">
-              <button type="button" class="ui-btn" onclick={() => { composerOpen = false; }}>Done</button>
-              <button
-                type="submit"
-                class="ui-btn ui-btn-primary ui-btn-main"
-                class:ui-btn-wait={block.waiting !== null}
-                style:--p={block.waiting ? `${block.waiting.percent ?? 0}%` : undefined}
-                disabled={compactSubmitDisabled}
-                aria-describedby={composerReason ? 'ws-generate-reason-compact' : undefined}
-                aria-label={block.waiting ? waitFull : undefined}
-                title={block.waiting ? waitFull : undefined}
-              >{#if block.waiting}<WaitingLabel waiting={block.waiting} compact />{:else}<Icon name="bolt" size={16} />{@render generateText(jobStore.jobsActive ? 'Queue' : 'Generate')}{/if}</button>
-            </div>
           </div>
         </div>
       </div>
+      <Sheet bind:open={composerOpen} title="Compose" keepMounted>
+        {#snippet headActions()}
+          {#if context && pageCaps.showPromptSource}
+            <Segmented
+              size="sm"
+              label="Prompt source"
+              value={draft.state.promptSource}
+              options={context.prompt_sources.map((source) => ({ value: source, label: PROMPT_SOURCE_LABELS[source] }))}
+              onchange={(source: PromptSource) => draft.update('promptSource', source)}
+            />
+          {/if}
+        {/snippet}
+        <div class="composer-pane">
+          {#if context && images && audio}<ComposePane head={false} {context} {busy} {images} {audio} jobsActive={jobStore.jobsActive} />{/if}
+          <div class="composer-end">
+            {#if composerOpen}{@render composerAlerts()}{/if}
+            <div class="composer-end-row">{@render generateSplit()}</div>
+          </div>
+        </div>
+      </Sheet>
       <Sheet bind:open={jobSheetOpen} title="Job">
         <JobColumn
           variant="sheet"
@@ -2571,7 +2589,6 @@
   .composer { display: flex; flex-direction: column; gap: 8px; padding: 8px max(12px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); border-top: 1px solid var(--color-border-subtle); background: var(--color-bg-overlay); }
   .composer-error { margin: 0; }
   .composer-row { display: flex; align-items: center; gap: 8px; }
-  .composer-row[hidden] { display: none; }
   .composer-summary { display: flex; flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 1px; height: 44px; padding: 0 12px; border-radius: var(--radius-md); background: var(--color-bg-fill); text-align: left; color: var(--color-text-primary); }
   .composer-label { font-size: 10px; line-height: 12px; }
   .composer-line { overflow: hidden; font-size: 15px; line-height: 20px; white-space: nowrap; text-overflow: ellipsis; }
@@ -2582,11 +2599,14 @@
   .generate-stack { display: flex; flex-direction: column; min-width: 64px; max-width: 96px; line-height: 16px; text-align: left; }
   .generate-project { overflow: hidden; font-family: var(--font-sans); font-size: var(--text-meta); font-weight: 700; line-height: 13px; text-overflow: ellipsis; white-space: nowrap; }
   .composer-q { font-family: var(--font-mono); font-size: var(--text-ui); font-weight: 500; opacity: 0.85; }
-  .composer-pane[hidden] { display: none; }
-  .composer-pane :global(.compose-pane) { max-height: 56dvh; padding: 4px 0 0; border-bottom: 0; }
-  .composer-foot { display: flex; gap: 8px; padding-top: 4px; }
-  .composer-foot .ui-btn { height: 44px; font-size: 14px; }
-  .composer-foot .ui-btn-main { flex: 1; }
+  /* The sheet's body scrolls, so Compose has no height of its own there. */
+  .composer-pane { padding: 12px max(12px, env(safe-area-inset-right, 0px)) 12px max(12px, env(safe-area-inset-left, 0px)); }
+  .composer-pane :global(.compose-pane) { max-height: none; overflow: visible; padding: 0; border: 0; }
+  /* The end of the sheet's content: the alerts take a row each, then the split Generate fills the width (the chevron stays at its right edge). */
+  .composer-end { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .composer-end-row { display: flex; }
+  .composer-end-row .composer-split { flex: 1; }
+  .composer-end-row .composer-generate { flex: 1; }
   .sheet-model { flex: none; }
   .sheet-model :global(.toolbar-stacked) { background: transparent; }
   .sheet-model :global(.toolbar-stacked .ui-select-shell) { height: 40px; font-size: 14px; }
