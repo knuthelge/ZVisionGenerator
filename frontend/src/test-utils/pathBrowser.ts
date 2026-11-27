@@ -9,6 +9,7 @@ const PURPOSES: Record<BrowsePurposeName, Omit<BrowsePurpose, 'name'>> = {
   lora_file: { kind: 'existing_file', label: 'LoRA file', accepted_extensions: ['.safetensors'], preview: null },
   source_video: { kind: 'existing_file', label: 'Source video', accepted_extensions: ['.mp4'], preview: 'video' },
   reference_image: { kind: 'existing_file', label: 'Reference image', accepted_extensions: ['.png', '.jpg', '.jpeg', '.webp'], preview: 'image' },
+  track_media: { kind: 'existing_file', label: 'Audio track', accepted_extensions: ['.wav', '.mp3', '.m4a', '.flac', '.ogg', '.mp4', '.mov', '.m4v', '.mkv', '.webm'], preview: 'audio' },
   audio_track: { kind: 'existing_file', label: 'Audio track', accepted_extensions: ['.wav', '.mp3', '.m4a', '.flac', '.ogg'], preview: 'audio' },
 };
 

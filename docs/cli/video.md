@@ -43,7 +43,7 @@ ziv-video -m ltx25-4 --image face.png --audio-file voice.wav --prompt "She talks
 ziv-video -m ltx-4 --audio-file song.mp3 --audio-start 90 --prompt "A band plays on a dark stage"
 ```
 
-The picture is made to match the sound, and the clip's sound is exactly that track, so `--no-audio` has no effect. `--audio-start` is the second of the track where the clip starts. The clip keeps its length, and the sound is silence after the track ends. After each clip, the part of the track it used is printed, for example `Audio track: song.mp3 1:30.0–1:34.0`. A clear voice syncs best. See [Follow an audio track](../guides/video.md#audio-track).
+The picture is made to match the sound, and the clip's sound is exactly that track, so `--no-audio` has no effect. `--audio-start` is the second of the track where the clip starts. The clip keeps its length, and the sound is silence after the track ends. After each clip, the part of the track it used is printed, for example `Audio track: song.mp3 1:30.0–1:34.0`. The file can also be a video (MP4, MOV, M4V, MKV or WebM), and its first audio stream is the track. A clear voice syncs best. See [Follow an audio track](../guides/video.md#audio-track).
 
 ## Continue a clip (--extend) { #extend }
 

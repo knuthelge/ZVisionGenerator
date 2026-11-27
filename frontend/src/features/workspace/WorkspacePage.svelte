@@ -865,7 +865,7 @@
     if ((tab === 'video' || tab === 'extend') && params.use_as === undefined) heldUploads.setReferencesOf(referenceListOf(draft.state.workflow), []);
     // The Extend kind holds only an audio track, which a prefill replaces; it leaves the other tabs' uploads alone.
     if (tab === 'extend') {
-      if (params.use_as === undefined) heldUploads.setTrack('extend', null);
+      if (params.use_as === undefined || params.use_as === 'audio_track') heldUploads.setTrack('extend', null);
       return;
     }
     // The Edit kind holds only the image to edit and its paint; every prefill that opens it (a Reuse, a Retry, the Edit action)
@@ -1042,7 +1042,7 @@
   let voiceTake = $state<GalleryAsset | null>(null);
 
   /**
-   * Make an audio take the Video tab's audio track (from 0 s) or the Speech tab's voice. Both go through the same prefill as
+   * Make an audio take the audio track (from 0 s) of the Video tab or of the Extend kind, whichever is open, or the Speech tab's voice. Both go through the same prefill as
    * a Reuse, marked by `use_as` (`audio_track`, `voice`) so only that one slot changes; see `audioTrackParams` and `voiceParams`.
    */
   function useAudio(asset: GalleryAsset, target: AudioUseTarget): void {
@@ -1053,9 +1053,10 @@
       return;
     }
     const params = target === 'audio_track' ? audioTrackParams(asset) : voiceParams(asset);
-    // The track sits on the Video tab: within it the take just goes in place, and the opened tab shows it without a toast.
-    if (target === 'audio_track' && workspaceTab(draft.state.workflow) === 'video') {
-      draft.loadFromUrl(params, context);
+    const tab = workspaceTab(draft.state.workflow);
+    // The track sits on the Video tab or the Extend kind: within either the take just goes in place, and the opened tab shows it without a toast.
+    if (target === 'audio_track' && (tab === 'video' || tab === 'extend')) {
+      draft.loadFromUrl(tab === 'extend' ? { ...params, workflow: 'extend' } : params, context);
       dropHeldUploads(params);
       draft.saveDraft();
     } else applyPrefill(params, { keepSettings: true });

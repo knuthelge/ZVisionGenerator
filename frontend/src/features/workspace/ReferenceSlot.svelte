@@ -3,7 +3,7 @@
   import type { IconName } from '$lib/components/atoms/Icon.svelte';
   import { InspectorRow, PathBrowser } from '$lib/components/molecules';
   import ReferenceThumbContent from './ReferenceThumbContent.svelte';
-  import { AUDIO_ACCEPT, takeAudioFiles } from '$lib/state/audioTrack';
+  import { AUDIO_ACCEPT, TRACK_ACCEPT, takeAudioFiles } from '$lib/state/audioTrack';
   import { IMAGE_ACCEPT, splitImageFiles, unsupportedMessage } from '$lib/state/references';
   import { addToast } from '$lib/state/toasts.svelte';
 
@@ -49,8 +49,8 @@
     detail?: string;
     /** The image is kept but not used: the thumbnail fades to grey and the label and name turn muted. */
     unused?: boolean;
-    /** What the slot holds: an image (a picture of it) or an audio track (the waveform icon in the thumbnail's place). */
-    kind?: 'image' | 'audio';
+    /** What the slot holds: an image (a picture of it), an audio file (the waveform icon in the thumbnail's place), or a clip's audio track, which also takes a video's sound. */
+    kind?: 'image' | 'audio' | 'track';
     /** Show the thumbnail before the name; off for a row that is just a name and its facts (a voice recording). */
     thumb?: boolean;
     /** Browse and upload stay beside a file that is chosen; off for a row whose clear button is the way to another file (a voice recording). A slot with no usable file offers them either way. */
@@ -62,8 +62,9 @@
     emptyIcon = 'image', clearable = true, onfileschange, dropText, missing = false, error, name = '', detail = '', unused = false, kind = 'image', thumb = true, swappable = true,
   }: Props = $props();
 
-  const audio = $derived(kind === 'audio');
-  const noun = $derived(audio ? 'an audio file' : 'an image');
+  const track = $derived(kind === 'track');
+  const audio = $derived(kind !== 'image');
+  const noun = $derived(track ? 'an audio or video file' : audio ? 'an audio file' : 'an image');
 
   let dragOver = $state(false);
   let fileInput = $state<HTMLInputElement | null>(null);
@@ -95,7 +96,7 @@
       return;
     }
     if (audio) {
-      takeAudioFiles(dropped, onfilechange);
+      takeAudioFiles(dropped, onfilechange, track);
       return;
     }
     const { supported, unsupported } = splitImageFiles(dropped);
@@ -119,7 +120,7 @@
   class="reference-drop"
   class:unused
   data-unused={unused}
-  data-kind={kind}
+  data-kind={audio ? 'audio' : 'image'}
   role="group"
   aria-label={name ? `${label}: ${name}` : label}
   aria-describedby={error ? `${idBase}-error` : undefined}
@@ -149,7 +150,7 @@
     {#if swappable || !name || missing}
       <button id="{idBase}-browse" type="button" class="ui-btn ui-btn-row" title="Browse for {noun}" aria-label={names.browse} onclick={() => { browsing = true; }}><Icon name="folder" size={14} /></button>
       <!-- No name: the chosen file is attached on submit only while it is the slot's image (see WorkspacePage). -->
-      <input id="{idBase}-file" bind:this={fileInput} type="file" accept={audio ? AUDIO_ACCEPT : IMAGE_ACCEPT} multiple={onfileschange !== undefined} class="hidden" onchange={(e) => handleFiles(e.currentTarget)}>
+      <input id="{idBase}-file" bind:this={fileInput} type="file" accept={track ? TRACK_ACCEPT : audio ? AUDIO_ACCEPT : IMAGE_ACCEPT} multiple={onfileschange !== undefined} class="hidden" onchange={(e) => handleFiles(e.currentTarget)}>
       <label for="{idBase}-file" class="ui-btn ui-btn-row" title="Upload {noun} from this device" aria-label={names.upload}><Icon name="upload" size={14} /></label>
     {/if}
     {#if clearable}
@@ -158,7 +159,7 @@
   </InspectorRow>
   {#if error}<p id="{idBase}-error" class="row-hint ui-help-error">{error}</p>{/if}
 </div>
-<PathBrowser bind:open={browsing} purpose={audio ? 'audio_track' : 'reference_image'} initialPath={path} onchoose={choosePath} />
+<PathBrowser bind:open={browsing} purpose={track ? 'track_media' : audio ? 'audio_track' : 'reference_image'} initialPath={path} onchoose={choosePath} />
 
 <style>
   .reference-drop { border-radius: var(--radius-sm); }

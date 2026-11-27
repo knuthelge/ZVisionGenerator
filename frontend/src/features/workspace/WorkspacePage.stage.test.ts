@@ -1826,11 +1826,11 @@ describe('WorkspacePage extend', () => {
       flushSync();
     }
 
-    it('lists View, Reuse, Extend, then the file row, in a history tile\'s panel', async () => {
+    it('lists View, Reuse, Extend, Audio track, then the file row, in a history tile\'s panel', async () => {
       const asset = clip();
       await mountWithClip(asset);
       openMenu(asset);
-      expect(Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"]')).map((item) => item.getAttribute('data-action'))).toEqual(['view', 'reuse', 'extend', 'download', 'move', 'copy-prompt', 'delete']);
+      expect(Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"]')).map((item) => item.getAttribute('data-action'))).toEqual(['view', 'reuse', 'extend', 'use-audio-track', 'download', 'move', 'copy-prompt', 'delete']);
     });
 
     it('turns the Workspace to Extend with the clip as source, its scene in the boxes, and checks it', async () => {

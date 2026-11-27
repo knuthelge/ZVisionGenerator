@@ -71,7 +71,7 @@ One **Images** chip in the strip stands for every image the run uses, and opens 
 
 ### The audio track on a phone
 
-A **Track** chip after **Images** (after **Source** in the **Extend** kind) opens the audio track in a popover. A voice memo from your phone works as a file. See [Follow an audio track](../guides/video.md#audio-track).
+A **Track** chip after **Images** (after **Source** in the **Extend** kind) opens the audio track in a popover. A voice memo or a video from your phone works as a file. See [Follow an audio track](../guides/video.md#audio-track).
 
 ### Video on a phone { #video-on-a-phone }
 

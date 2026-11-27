@@ -150,7 +150,7 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         type=str,
         default=None,
         metavar="PATH",
-        help="An audio file the clip follows; its sound is exactly this track. Overrides --no-audio. The clip keeps its length; the sound after the track ends is silence. Works with --image and --extend.",
+        help="An audio file (or a video file, whose first audio stream is used) the clip follows; its sound is exactly this track. Overrides --no-audio. The clip keeps its length; the sound after the track ends is silence. Works with --image and --extend.",
     )
     parser.add_argument(
         "--audio-start",

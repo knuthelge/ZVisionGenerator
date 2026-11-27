@@ -45,9 +45,17 @@ def test_an_upload_wins_over_a_typed_path(monkeypatch, tmp_path):
     assert Path(submitted[0]["args"].audio_track.path).name == "memo.wav"
 
 
-@pytest.mark.parametrize("filename", ["notes.txt", "clip.mp4"])
-def test_a_text_or_video_file_is_refused_as_a_track(monkeypatch, tmp_path, filename):
+@pytest.mark.parametrize("filename", ["clip.mp4", "clip.mov", "clip.m4v", "clip.mkv", "clip.webm"])
+def test_a_video_upload_becomes_the_clips_track(monkeypatch, tmp_path, filename):
     response, submitted = _generate(monkeypatch, tmp_path, filename=filename)
+
+    assert response.status_code == 200
+    saved = submitted[0]["args"].audio_track.path
+    assert Path(saved).name == filename and (tmp_path / ".web_uploads") in Path(saved).parents
+
+
+def test_a_text_file_is_refused_as_a_track(monkeypatch, tmp_path):
+    response, submitted = _generate(monkeypatch, tmp_path, filename="notes.txt")
 
     assert response.status_code == 422
     assert submitted == []

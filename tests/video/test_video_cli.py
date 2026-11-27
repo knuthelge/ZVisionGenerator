@@ -1430,6 +1430,17 @@ class TestVideoCliAudioTrack:
 
         assert (captured["args"].audio_track.path, captured["args"].audio_track.start) == (track, 1.0)
 
+    def test_a_video_file_passes_as_the_track(self, monkeypatch, tmp_path):
+        import zvisiongenerator.utils.audio_track as audio_track_module
+
+        clip = tmp_path / "clip.mp4"
+        clip.write_bytes(b"x")
+        monkeypatch.setattr(audio_track_module, "probe_track_seconds", lambda _path: 3.6)
+
+        captured = self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "--prompt", "a lake", "--audio-file", str(clip)])
+
+        assert captured["args"].audio_track.path == str(clip)
+
     def test_the_start_defaults_to_the_beginning(self, monkeypatch, tmp_path):
         track = self._track(tmp_path, monkeypatch=monkeypatch)
 

@@ -91,12 +91,17 @@ export function assetPanel(asset: GalleryAsset, handlers: AssetActionHandlers, o
     const track = audioTrackItem(asset, onuseaudio, useAs);
     if (track) make.push(track);
   }
+  // A video's sound is a Use as choice: its own action is Extend.
+  const videoTrack = onuseaudio && asset.media_type === 'video' ? audioTrackItem(asset, onuseaudio, useAs) : null;
 
   const sections: PanelSection[] = [];
   const useAsItems = [
     ...(onreference && canUseAsReference(asset) ? referenceItems(asset, onreference, useAs) : []),
     ...(onuseaudio && asset.media_type === 'audio' ? voiceItems(asset, onuseaudio, useAs) : []),
+    ...(videoTrack ? [videoTrack] : []),
   ];
+  // A video's lone Audio track fills its row, as a single Upscale does.
+  if (videoTrack && useAsItems.length === 1) useAsItems[0] = { ...useAsItems[0], span: true };
   if (useAsItems.length > 0) sections.push({ id: 'use-as', label: 'Use as', items: useAsItems });
   if (onuseframe && point && canUseFrame(asset, point)) {
     sections.push({ id: 'frames', label: `Use frame at ${pointLabel(point)} as`, items: frameEntries(asset, point, onuseframe, useAs) });
@@ -165,8 +170,8 @@ export function referenceItems(asset: GalleryAsset, onreference: NonNullable<Ass
 }
 
 /**
- * Build the Audio track choice of an audio take: the Video tab's audio track, the take's way to make something new. It is
- * greyed, with its reason, where the Video model can't follow a track; null for a take that is not a file on the host.
+ * Build the Audio track choice of an audio take or a video: the Video tab's audio track, the file's way to make something new. It
+ * is greyed, with its reason, where the Video model can't follow a track; null for a file that is not on the host.
  */
 function audioTrackItem(asset: GalleryAsset, onuseaudio: NonNullable<AssetActionHandlers['onuseaudio']>, useAs: UseAsState = {}): PanelItem | null {
   if (!canUseAsAudioTrack(asset)) return null;

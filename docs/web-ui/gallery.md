@@ -15,7 +15,7 @@ Each tile's **⋯** opens the [file panel](#the-file-panel), with the same actio
 A file's **⋯**, a right-click or a press and hold opens one panel with all its actions, the same on Gallery tiles, in the Workspace preview and strip, and in the viewer.
 
 - **Reuse settings** comes first, then the file's own action: **Edit** and **Adjust** for an image, **Extend** for a video, **Audio track** for an audio take. **Adjust** opens the viewer straight into its editor.
-- **Use as** and **Upscale** list their choices, each saying what it makes. An upscale that may run out of memory reads **· high memory**, and one whose upscaler isn't downloaded yet names the download. A speech take's **Use as** holds **Voice** and **Saved voice**.
+- **Use as** and **Upscale** list their choices, each saying what it makes. A video's **Use as** holds **Audio track**, which makes its sound the audio track of a new clip. An upscale that may run out of memory reads **· high memory**, and one whose upscaler isn't downloaded yet names the download. A speech take's **Use as** holds **Voice** and **Saved voice**.
 - **Download**, **Move**, **Copy prompt** and **Delete** end the panel. **Delete** asks first.
 - **View** is in the panel's head where a click on the picture doesn't open the viewer: in Select mode, in the Workspace preview and in the strip.
 
@@ -122,7 +122,7 @@ A target the model it opens on can't use is greyed, with the reason under its na
 
 ### Audio track, and use as a voice { #use-as-an-audio-track-or-a-voice }
 
-**Audio track** (++e++) opens **Video** with the file as the clip's audio track (see [Follow an audio track](../guides/video.md#audio-track)). A speech take also has **Use as** with **Voice**, a one-off recording in **Audio** on Speech, and **Saved voice**, which saves the take in **Your voices**. A take that followed a recording or a saved voice also asks for the consent tick. **Voice** and **Saved voice** are greyed for a take longer than 30 seconds. See [Use a take as a voice](../guides/speech-and-sound.md#use-a-take-as-a-voice).
+**Audio track** (++e++ on an audio take) opens **Video** with the file as the clip's audio track (see [Follow an audio track](../guides/video.md#audio-track)). A speech take also has **Use as** with **Voice**, a one-off recording in **Audio** on Speech, and **Saved voice**, which saves the take in **Your voices**. A take that followed a recording or a saved voice also asks for the consent tick. **Voice** and **Saved voice** are greyed for a take longer than 30 seconds. See [Use a take as a voice](../guides/speech-and-sound.md#use-a-take-as-a-voice).
 
 ## Upscale
 

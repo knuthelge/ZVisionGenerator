@@ -15,24 +15,33 @@ export interface TrackFields {
 /** The audio types the server takes, by extension. The server's list is `AUDIO_TRACK_EXTENSIONS` in `zvisiongenerator/web/path_browser.py`. */
 const AUDIO_TYPES: Record<string, string> = { '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.flac': 'audio/flac', '.ogg': 'audio/ogg' };
 
-/** The `accept` value of the track's file input: the extensions the server takes, which also cover a device that names no type. */
+/** The video types a clip's track also takes (its sound is used), by extension: `SOURCE_VIDEO_EXTENSIONS` in `zvisiongenerator/web/path_browser.py`. A voice takes none. */
+const VIDEO_TYPES: Record<string, string> = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v', '.mkv': 'video/x-matroska', '.webm': 'video/webm' };
+
+/** The `accept` value of an audio file input: the extensions the server takes, which also cover a device that names no type. */
 export const AUDIO_ACCEPT = [...Object.keys(AUDIO_TYPES), ...new Set(Object.values(AUDIO_TYPES))].join(',');
 
-/** Whether the file looks like an audio track the server takes, by its extension; the job checks that it can be read. */
-export function isSupportedAudio(file: File): boolean {
+/** The `accept` value of the track's file input: the audio types, and the video types whose sound can be the track. */
+export const TRACK_ACCEPT = [AUDIO_ACCEPT, ...Object.keys(VIDEO_TYPES), ...Object.values(VIDEO_TYPES)].join(',');
+
+/** Whether the file looks like an audio file the server takes, by its extension (with *withVideo*, a video file too); the job checks that it can be read. */
+export function isSupportedAudio(file: File, withVideo: boolean = false): boolean {
   const name = file.name.toLowerCase();
-  return Object.keys(AUDIO_TYPES).some((extension) => name.endsWith(extension));
+  return Object.keys(withVideo ? { ...AUDIO_TYPES, ...VIDEO_TYPES } : AUDIO_TYPES).some((extension) => name.endsWith(extension));
 }
 
-/** The toast for a single dropped file that is not an audio track. */
+/** The toast for a single dropped file that is not an audio file. */
 export const UNSUPPORTED_AUDIO_MESSAGE = "That file isn't a WAV, MP3, M4A, FLAC or OGG.";
 
-/** Hand the first audio file of *files* to *onfile*; files that are not audio only raise the toast. */
-export function takeAudioFiles(files: Iterable<File>, onfile: (file: File) => void): void {
+/** The toast for a single dropped file that is neither an audio nor a video file. */
+export const UNSUPPORTED_TRACK_MESSAGE = "That file isn't a WAV, MP3, M4A, FLAC or OGG audio file, or an MP4, MOV, M4V, MKV or WebM video.";
+
+/** Hand the first audio file of *files* (with *withVideo*, a video file too) to *onfile*; other files only raise the toast. */
+export function takeAudioFiles(files: Iterable<File>, onfile: (file: File) => void, withVideo: boolean = false): void {
   const all = [...files];
-  const supported = all.find(isSupportedAudio);
+  const supported = all.find((file) => isSupportedAudio(file, withVideo));
   if (supported) onfile(supported);
-  else if (all.length > 0) addToast(UNSUPPORTED_AUDIO_MESSAGE, 'info');
+  else if (all.length > 0) addToast(withVideo ? UNSUPPORTED_TRACK_MESSAGE : UNSUPPORTED_AUDIO_MESSAGE, 'info');
 }
 
 /** The draft fields that hold the tracks. */

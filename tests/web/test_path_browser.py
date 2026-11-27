@@ -217,6 +217,7 @@ def test_places_route_lists_places(client):
     [
         ("reference_image", "image"),
         ("audio_track", "audio"),
+        ("track_media", "audio"),
         ("source_video", "video"),
         ("output_directory", None),
         ("prompt_file", None),
@@ -228,6 +229,17 @@ def test_places_route_lists_places(client):
 def test_each_purpose_names_its_preview_kind_and_the_places_route_returns_it(client, purpose, preview):
     assert resolve_purpose(purpose).preview == preview
     assert client.get("/api/browse/places", params={"purpose": purpose}).json()["purpose"]["preview"] == preview
+
+
+def test_track_media_lists_videos_beside_audio_and_audio_track_does_not(tmp_path):
+    for name in ("song.mp3", "clip.mp4", "clip.webm", "photo.png"):
+        (tmp_path / name).write_bytes(b"1")
+
+    track_media = _names(list_directory(resolve_purpose("track_media"), str(tmp_path), default_dir=tmp_path))
+    audio_only = _names(list_directory(resolve_purpose("audio_track"), str(tmp_path), default_dir=tmp_path))
+
+    assert track_media == ["clip.mp4", "clip.webm", "song.mp3"]
+    assert audio_only == ["song.mp3"]
 
 
 def test_folder_route_creates_and_reports_conflicts(client, tree):

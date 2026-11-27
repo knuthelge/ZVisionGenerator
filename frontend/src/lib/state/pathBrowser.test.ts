@@ -362,7 +362,7 @@ describe('previewFacts', () => {
 
 describe('pickerStart', () => {
   it('opens the media pickers in the project folder', () => {
-    for (const purpose of ['reference_image', 'audio_track', 'source_video'] as const) {
+    for (const purpose of ['reference_image', 'audio_track', 'track_media', 'source_video'] as const) {
       expect(pickerStart(purpose, '/out/Night Bus')).toBe('/out/Night Bus');
     }
   });

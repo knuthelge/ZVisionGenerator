@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AUDIO_ACCEPT, formatTimestamp, isSupportedAudio, startNote, takeAudioFiles, trackOf, trackSet } from './audioTrack';
+import { AUDIO_ACCEPT, TRACK_ACCEPT, formatTimestamp, isSupportedAudio, startNote, takeAudioFiles, trackOf, trackSet } from './audioTrack';
 import { addToast } from './toasts.svelte';
 import type { DraftState } from '$lib/types';
 
@@ -33,6 +33,16 @@ describe('audio files', () => {
     for (const name of ['a.wav', 'a.MP3', 'a.m4a', 'a.flac', 'a.ogg']) expect(isSupportedAudio(new File(['x'], name))).toBe(true);
     for (const name of ['notes.txt', 'clip.mp4', 'photo.png']) expect(isSupportedAudio(new File(['x'], name))).toBe(false);
     expect(AUDIO_ACCEPT).toContain('.m4a');
+    expect(AUDIO_ACCEPT).not.toContain('.mp4');
+  });
+
+  it('takes a video too for the track only', () => {
+    for (const name of ['a.mp4', 'a.MOV', 'a.m4v', 'a.mkv', 'a.webm', 'a.wav']) expect(isSupportedAudio(new File(['x'], name), true)).toBe(true);
+    for (const name of ['notes.txt', 'photo.png']) expect(isSupportedAudio(new File(['x'], name), true)).toBe(false);
+    for (const name of ['a.mp4', 'a.MOV', 'a.m4v', 'a.mkv', 'a.webm']) expect(isSupportedAudio(new File(['x'], name))).toBe(false);
+    expect(TRACK_ACCEPT).toContain('.m4a');
+    expect(TRACK_ACCEPT).toContain('.mp4');
+    expect(TRACK_ACCEPT).toContain('video/webm');
   });
 });
 
@@ -73,6 +83,19 @@ describe('takeAudioFiles', () => {
     takeAudioFiles([], onfile);
 
     expect(onfile).not.toHaveBeenCalled();
+    expect(addToast).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands a video over for the track, and refuses it for a voice', () => {
+    const onfile = vi.fn();
+    const clip = new File(['x'], 'clip.mp4');
+
+    takeAudioFiles([clip], onfile);
+    expect(onfile).not.toHaveBeenCalled();
+    expect(addToast).toHaveBeenCalledTimes(1);
+
+    takeAudioFiles([new File(['x'], 'notes.txt'), clip], onfile, true);
+    expect(onfile).toHaveBeenCalledExactlyOnceWith(clip);
     expect(addToast).toHaveBeenCalledTimes(1);
   });
 });

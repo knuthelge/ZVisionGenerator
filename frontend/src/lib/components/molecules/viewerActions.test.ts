@@ -35,12 +35,15 @@ describe('viewerActs', () => {
     expect(acts.make.filter((act) => act.menu).map((act) => act.menu)).toEqual(['useas', 'upscale']);
   });
 
-  it('gives a video Extend, no Use as, and one direct Upscale with no menu and its key in the tooltip', () => {
+  it('gives a video Extend, Use as for its audio track without the E key, and one direct Upscale with no menu and its key in the tooltip', () => {
     const acts = actsFor(video);
 
-    expect(ids(acts.make)).toEqual(['reuse', 'extend', 'upscale']);
-    expect(acts.make[2].title).toContain('X then 2');
-    expect(acts.make[2].menu).toBeUndefined();
+    expect(ids(acts.make)).toEqual(['reuse', 'extend', 'use-as', 'upscale']);
+    expect(acts.make[1].title).toContain('(E)');
+    expect(acts.make[2].menu).toBe('useas');
+    expect(acts.make[2].title).not.toContain('(E)');
+    expect(acts.make[3].title).toContain('X then 2');
+    expect(acts.make[3].menu).toBeUndefined();
   });
 
   it('carries a warned direct upscale\'s warning and tooltip, and none for an unwarned one', () => {
@@ -48,12 +51,12 @@ describe('viewerActs', () => {
       ...video,
       upscale: { factors: [], seedvr2: { options: [{ ...option(2), warning: 'May need more memory.', warning_code: 'memory' as const }], model: 'SeedVR2', downloaded: false, download_size_label: '17 GB' } },
     };
-    const [, , upscale] = actsFor(warned).make;
+    const [, , , upscale] = actsFor(warned).make;
     expect(upscale.item.warn).toBeTruthy();
     expect(upscale.title).toContain('May need more memory.');
     expect(upscale.title).toContain('17 GB');
     expect(upscale.item.id).toBe('upscale-seedvr2-2');
-    expect(actsFor(video).make[2].item.warn).toBeUndefined();
+    expect(actsFor(video).make[3].item.warn).toBeUndefined();
   });
 
   it('gives every audio take Audio track beside Reuse, and Use as only to a speech take', () => {

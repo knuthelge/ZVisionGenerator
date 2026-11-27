@@ -245,9 +245,9 @@ function audioUseState(ctx: WorkspaceContext, videoModel: string, videoName: str
   return state;
 }
 
-/** Return whether an audio take can be used as the Video tab's audio track: it is a file on the host. */
+/** Return whether an audio take or a video can be used as the Video tab's audio track (a video's first audio stream): it is a file on the host. */
 export function canUseAsAudioTrack(asset: GalleryAsset): boolean {
-  return asset.media_type === 'audio' && Boolean(asset.file_path);
+  return (asset.media_type === 'audio' || asset.media_type === 'video') && Boolean(asset.file_path);
 }
 
 /** Return whether an audio take can be used as a voice: a speech take that is a file on the host. */

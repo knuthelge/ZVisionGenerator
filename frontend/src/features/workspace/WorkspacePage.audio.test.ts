@@ -4354,6 +4354,22 @@ describe('Use as from an audio take on the stage', () => {
     expect(draft.state.workflow).toBe('img2vid');
   });
 
+  it('makes it the Extend kind\'s audio track in place, leaving the Video track and the kind alone', async () => {
+    const context = audioContext([song]);
+    context.workflow_contract.values = [...context.workflow_contract.values, 'extend'];
+    galleryApiMocks.getGallery.mockResolvedValue(makeGalleryPage([song]));
+    draft.patch({ workflow: 'extend', model: 'ltx-8', audioTrackPath: '/in/video.wav', extendAudioTrackPath: '/in/old.wav', extendAudioTrackStart: 12 });
+    app = await mountWorkspacePage(context, target);
+    await settle();
+    expect(draft.state.workflow).toBe('extend');
+
+    openMenu();
+    item('use-audio-track')!.click();
+    await settle();
+
+    expect(draft.state).toMatchObject({ workflow: 'extend', extendAudioTrackPath: '/outputs/out/song.flac', extendAudioTrackStart: 0, extendAudioTrackUpload: null, audioTrackPath: '/in/video.wav' });
+  });
+
   it('disables the audio track with the reason when the video model cannot follow one', async () => {
     const context = audioContext([song], { video_model_defaults: { 'ltx-8': makeVideoDefaults({ hidden_controls: ['audio_track'] }) } });
     galleryApiMocks.getGallery.mockResolvedValue(makeGalleryPage([song]));

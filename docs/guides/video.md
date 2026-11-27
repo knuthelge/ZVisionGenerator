@@ -109,7 +109,7 @@ With the [prompt enhancer](../concepts/prompt-enhancer.md#sound), its **Sound** 
 
 ### Follow an audio track { #audio-track }
 
-Give a video an audio file and the clip follows it: the picture is made to match the sound, and the clip's sound is exactly that track. In **Audio track**, which comes after **Images**, choose a file by path, **Browse**, upload or drop (WAV, MP3, M4A, FLAC or OGG), and set **Start at**. It works for text to video, image to video and [Extend](#extend-a-clip), on LTX-2.3 (`ltx-4`, `ltx-8`), LTX-2.5 (`ltx25-4`) and MiniMax H3 (`h3`). MiniMax H3 can't upscale a clip made from a track. **On a phone,** the **Track** chip opens it.
+Give a video an audio file and the clip follows it: the picture is made to match the sound, and the clip's sound is exactly that track. In **Audio track**, which comes after **Images**, choose a file by path, **Browse**, upload or drop: an audio file (WAV, MP3, M4A, FLAC or OGG) or a video, whose sound is used (MP4, MOV, M4V, MKV or WebM); a video with no sound can't be used. Set **Start at**. It works for text to video, image to video and [Extend](#extend-a-clip), on LTX-2.3 (`ltx-4`, `ltx-8`), LTX-2.5 (`ltx25-4`) and MiniMax H3 (`h3`). MiniMax H3 can't upscale a clip made from a track. **On a phone,** the **Track** chip opens it.
 
 - **Start at** is where in the track the clip's sound starts, in seconds.
 - **The clip keeps its length.** Where the track runs out, the sound is silence.

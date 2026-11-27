@@ -2,7 +2,7 @@
   import { Icon } from '$lib/components/atoms';
   import { PathBrowser } from '$lib/components/molecules';
   import { galleryStore } from '$lib/state/gallery.svelte';
-  import { AUDIO_ACCEPT } from '$lib/state/audioTrack';
+  import { AUDIO_ACCEPT, TRACK_ACCEPT } from '$lib/state/audioTrack';
   import { IMAGE_ACCEPT } from '$lib/state/references';
   import type { GalleryAsset } from '$lib/types';
 
@@ -17,8 +17,8 @@
     onpath: (path: string) => void;
     /** The id of the first button, for a caller that moves focus to it. */
     deviceId?: string;
-    /** What the sources hold: images, or an audio track (no latest output, the server's audio files to browse). */
-    kind?: 'image' | 'audio';
+    /** What the sources hold: images, audio files (no latest output, the server's audio files to browse), or a clip's audio track, which also takes a video's sound. */
+    kind?: 'image' | 'audio' | 'track';
     /** `list` is the menu of rows; `buttons` is one compact row of buttons that always shows the latest output, disabled while there is none. */
     layout?: 'list' | 'buttons';
     /** `buttons` layout: the latest output as the asset, for a caller that needs more than its path. Without it the path goes to `onpath`. */
@@ -27,7 +27,8 @@
 
   let { multiple = false, browseFrom = null, onfiles, onpath, deviceId, kind = 'image', layout = 'list', onlatest }: Props = $props();
 
-  const audio = $derived(kind === 'audio');
+  const track = $derived(kind === 'track');
+  const audio = $derived(kind !== 'image');
   const buttons = $derived(layout === 'buttons');
 
   let fileInput = $state<HTMLInputElement | null>(null);
@@ -61,16 +62,16 @@
     <button type="button" class="ui-btn" onclick={() => fileInput?.click()}><Icon name="upload" size={14} />Upload</button>
     <button type="button" class="ui-btn" disabled={latest === null} title={latest ? undefined : 'No image has been made yet'} onclick={useLatest}><Icon name="clock" size={14} />Latest output</button>
   {:else}
-    <button id={deviceId} type="button" class="src-item" onclick={() => fileInput?.click()}><Icon name="upload" size={16} />Choose from this device<small>{audio ? 'audio files' : multiple ? 'one or more' : 'photos or files'}</small></button>
-    <button type="button" class="src-item" onclick={() => { browseOpen = true; }}><Icon name="folder" size={16} />Browse the server<small>{audio ? 'audio files' : 'output and reference folders'}</small></button>
+    <button id={deviceId} type="button" class="src-item" onclick={() => fileInput?.click()}><Icon name="upload" size={16} />Choose from this device<small>{track ? 'audio or video files' : audio ? 'audio files' : multiple ? 'one or more' : 'photos or files'}</small></button>
+    <button type="button" class="src-item" onclick={() => { browseOpen = true; }}><Icon name="folder" size={16} />Browse the server<small>{track ? 'audio or video files' : audio ? 'audio files' : 'output and reference folders'}</small></button>
     {#if latest}
       <button type="button" class="src-item" onclick={useLatest}><Icon name="film" size={16} />Use the latest output</button>
     {/if}
   {/if}
   <!-- No name: the chosen file is attached on submit only while it is the slot's image (see WorkspacePage). -->
-  <input bind:this={fileInput} type="file" accept={audio ? AUDIO_ACCEPT : IMAGE_ACCEPT} {multiple} class="hidden" tabindex="-1" aria-hidden="true" onchange={(e) => picked(e.currentTarget)}>
+  <input bind:this={fileInput} type="file" accept={track ? TRACK_ACCEPT : audio ? AUDIO_ACCEPT : IMAGE_ACCEPT} {multiple} class="hidden" tabindex="-1" aria-hidden="true" onchange={(e) => picked(e.currentTarget)}>
 </div>
-<PathBrowser bind:open={browseOpen} purpose={audio ? 'audio_track' : 'reference_image'} initialPath={browseFrom} onchoose={onpath} />
+<PathBrowser bind:open={browseOpen} purpose={track ? 'track_media' : audio ? 'audio_track' : 'reference_image'} initialPath={browseFrom} onchoose={onpath} />
 
 <style>
   .src-row { display: flex; flex-wrap: wrap; justify-content: var(--src-row-justify, center); gap: 6px; }

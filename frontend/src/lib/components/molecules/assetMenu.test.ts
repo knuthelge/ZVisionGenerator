@@ -194,13 +194,22 @@ describe('assetPanel', () => {
     expect(panel.make[0].hint).toBeTruthy();
   });
 
-  it('gives a video Reuse with Extend and one Upscale 2× that spans its row, and no Use as', () => {
+  it('gives a video Reuse with Extend, Use as Audio track and one Upscale 2× that spans its row', () => {
     const panel = assetPanel(video(), everything());
 
     expect(ids(panel.make)).toEqual(['reuse', 'extend']);
     expect(panel.make[1].description).toBeTruthy();
-    expect(sectionIds(panel)).toEqual(['upscale']);
+    expect(sectionIds(panel)).toEqual(['use-as', 'upscale']);
+    expect(ids(panel.sections[0].items)).toEqual(['use-audio-track']);
     expect(panel.sections[0].items[0]).toMatchObject({ span: true });
+    expect(panel.sections[1].items[0]).toMatchObject({ span: true });
+  });
+
+  it('greys a video\'s Audio track where the Video model can not follow one, and leaves it out without a file', () => {
+    const useAs = { audio_track: { disabled: true, hint: 'LTX 2.3 can\'t follow an audio track' } };
+
+    expect(itemIn(assetPanel(video(), everything(), { useAs }), 'use-audio-track')).toMatchObject({ disabled: true, hint: 'LTX 2.3 can\'t follow an audio track' });
+    expect(itemIn(assetPanel(video({ file_path: undefined }), everything()), 'use-audio-track')).toBeUndefined();
   });
 
   it('offers Audio track for every take, and Use as only for a speech take', () => {
@@ -301,13 +310,13 @@ describe('assetPanel', () => {
       expect(panel.make[1].description).toBeTruthy();
       expect(panel.make[1].description).not.toBe(whole);
       expect(atEnd).toBe(whole);
-      expect(sectionIds(panel)).toEqual(['frames', 'upscale']);
-      expect(panel.sections[0].label).toContain('3.0');
-      expect(ids(panel.sections[0].items)).toEqual(['frame-first', 'frame-last']);
+      expect(sectionIds(panel)).toEqual(['use-as', 'frames', 'upscale']);
+      expect(panel.sections[1].label).toContain('3.0');
+      expect(ids(panel.sections[1].items)).toEqual(['frame-first', 'frame-last']);
     });
 
     it('has no frame section without a frame or a handler, and plain Extend', () => {
-      expect(sectionIds(assetPanel(video(), everything()))).toEqual(['upscale']);
+      expect(sectionIds(assetPanel(video(), everything()))).toEqual(['use-as', 'upscale']);
       expect(sectionIds(assetPanel(video(), { onextend: vi.fn() }, { point: point() }))).toEqual([]);
       expect(itemIn(assetPanel(video(), { onextend: vi.fn() }, { point: point() }), 'extend')).toMatchObject({ label: 'Extend from 3.0 s' });
     });

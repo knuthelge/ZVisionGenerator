@@ -153,8 +153,9 @@ class TestSave:
         assert list_voices() == []
         assert _leftovers() == []
 
-    def test_a_file_that_is_not_audio_is_refused_and_nothing_is_kept(self, env):
-        response = env.post(**_upload("notes.txt"))
+    @pytest.mark.parametrize("name", ["notes.txt", "clip.mp4"])
+    def test_a_file_that_is_not_audio_is_refused_and_nothing_is_kept(self, env, name):
+        response = env.post(**_upload(name))
 
         assert response.status_code == 422
         assert _leftovers() == []

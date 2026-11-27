@@ -1026,7 +1026,7 @@ export interface PromptFileInspection {
 }
 
 /** What a Browse button chooses; the server owns the list (`web/path_browser.py`). */
-export type BrowsePurposeName = 'output_directory' | 'prompt_file' | 'prompt_file_folder' | 'checkpoint_file' | 'lora_file' | 'source_video' | 'reference_image' | 'audio_track';
+export type BrowsePurposeName = 'output_directory' | 'prompt_file' | 'prompt_file_folder' | 'checkpoint_file' | 'lora_file' | 'source_video' | 'reference_image' | 'audio_track' | 'track_media';
 
 export interface BrowsePurpose {
   name: BrowsePurposeName;

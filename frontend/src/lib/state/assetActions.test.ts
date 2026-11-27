@@ -338,7 +338,9 @@ describe('Use as for audio takes', () => {
   it('offers a take as the audio track and a speech take as a voice, only with a file on the host', () => {
     expect(canUseAsAudioTrack(makeAudioAsset())).toBe(true);
     expect(canUseAsAudioTrack(makeAudioAsset({ file_path: undefined }))).toBe(false);
-    expect(canUseAsAudioTrack(makeAudioAsset({ media_type: 'video' }))).toBe(false);
+    expect(canUseAsAudioTrack(makeAudioAsset({ media_type: 'video' }))).toBe(true);
+    expect(canUseAsAudioTrack(makeAudioAsset({ media_type: 'video', file_path: undefined }))).toBe(false);
+    expect(canUseAsAudioTrack(makeAudioAsset({ media_type: 'image' }))).toBe(false);
     expect(canUseAsVoice(makeSpeechAsset())).toBe(true);
     expect(canUseAsVoice(makeAudioAsset())).toBe(false);
   });

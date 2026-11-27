@@ -700,12 +700,12 @@
   }
 
   // What the Use as items and the Save as voice dialog show comes from the Workspace context: the one the Workspace last
-  // loaded, or, on a cold load of this page, one read here as soon as an audio take is listed. Until it is known the voice
+  // loaded, or, on a cold load of this page, one read here as soon as an audio take or a video is listed. Until it is known the voice
   // items are unavailable, and stay so if the read fails.
   let context = $state<WorkspaceContext | null>(workspaceMemory.get());
   let contextRequested = false;
   $effect(() => {
-    if (context !== null || contextRequested || !assets.some((asset) => asset.media_type === 'audio')) return;
+    if (context !== null || contextRequested || !assets.some((asset) => asset.media_type === 'audio' || asset.media_type === 'video')) return;
     contextRequested = true;
     getWorkspaceCoreContext()
       .then((loaded) => {

@@ -395,6 +395,22 @@ def test_audio_info_is_one_probe_and_one_decode(client, media_dir, tools):
     tools.assert_not_called()
 
 
+def test_a_video_is_the_waveform_and_sound_of_a_track_media_pick_and_not_of_a_voice_pick(client, media_dir, tools):
+    browse_media.ffprobe_json.return_value = AUDIO_PROBE
+    path = _file(media_dir, "clip.mp4")
+
+    assert _get(client, "info", "track_media", path).json()["peaks"] == PEAKS
+    assert _get(client, "media", "track_media", path).status_code == 200
+    assert _get(client, "info", "audio_track", path).status_code == 404
+    assert _get(client, "media", "audio_track", path).status_code == 404
+
+
+def test_a_video_without_sound_has_no_waveform_for_a_track_media_pick(client, media_dir, tools):
+    browse_media.ffprobe_json.return_value = VIDEO_PROBE
+
+    assert _get(client, "info", "track_media", _file(media_dir, "silent.mp4")).status_code == 404
+
+
 def test_audio_without_a_waveform_is_not_found(client, media_dir, tools):
     browse_media.ffprobe_json.return_value = AUDIO_PROBE
     browse_media.read_waveform.side_effect = RuntimeError("ffmpeg took longer than 10 s to decode")

@@ -22,7 +22,7 @@
   });
 
   function takeFiles(files: File[]): void {
-    takeAudioFiles(files, (file) => draft.setAudioTrack(tab, { file }));
+    takeAudioFiles(files, (file) => draft.setAudioTrack(tab, { file }), true);
   }
 
   function commitPath(): void {
@@ -50,8 +50,8 @@
       {#if track.set}<button type="button" class="ui-btn ui-btn-icon" aria-label="Clear audio track" onclick={() => draft.setAudioTrack(tab, null)}><Icon name="close" size={16} /></button>{/if}
     </div>
     {#if track.block}<p class="ui-help ui-help-error">{track.block}</p>{/if}
-    <ImageSources kind="audio" browseFrom={track.path} onfiles={takeFiles} onpath={(path) => draft.setAudioTrack(tab, { path })} />
-    <PathInput id="ws-pop-track-path" purpose="audio_track" class="ui-field pop-path" placeholder="/path/to/song.mp3" value={pathText} oninput={(text) => { pathText = text; }} onchange={commitPath} onkeydown={onPathKeydown} onpick={(path) => draft.setAudioTrack(tab, { path })} />
+    <ImageSources kind="track" browseFrom={track.path} onfiles={takeFiles} onpath={(path) => draft.setAudioTrack(tab, { path })} />
+    <PathInput id="ws-pop-track-path" purpose="track_media" class="ui-field pop-path" placeholder="/path/to/song.mp3" value={pathText} oninput={(text) => { pathText = text; }} onchange={commitPath} onkeydown={onPathKeydown} onpick={(path) => draft.setAudioTrack(tab, { path })} />
   </div>
 
   {#if track.set}

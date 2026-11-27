@@ -176,6 +176,7 @@ from zvisiongenerator.web.job_downloads import JobDownloadPart, audio_design_par
 from zvisiongenerator.web.model_download_plan import parts_summary, row_plan
 from zvisiongenerator.web.path_browser import (
     AUDIO_TRACK_EXTENSIONS,
+    TRACK_MEDIA_EXTENSIONS,
     BrowsePlace,
     BrowsePurpose,
     DirectoryListing,
@@ -2401,11 +2402,11 @@ def _resolve_audio_track_file(form: Any, output_dir: str) -> str | None:
     """Return the audio file a video form carries: an upload (saved under the output folder) wins over a typed path, ``None`` for neither.
 
     Raises:
-        ValueError: When an upload is not a WAV, MP3, M4A, FLAC or OGG file.
+        ValueError: When an upload is not an audio file (WAV, MP3, M4A, FLAC or OGG) or a video file (MP4, MOV, M4V, MKV or WebM).
     """
     uploaded_file = form.get(_upload_field("audio_track_path"))
     if _is_uploaded_file(uploaded_file):
-        return _save_upload(uploaded_file, output_dir, audio=True)
+        return _save_upload(uploaded_file, output_dir, audio=True, audio_extensions=TRACK_MEDIA_EXTENSIONS)
     return optional_text(form, "audio_track_path")
 
 
@@ -2563,20 +2564,29 @@ def _is_uploaded_file(value: Any) -> bool:
     return bool(getattr(value, "filename", None))
 
 
-def _save_upload(uploaded_file: Any, output_dir: str, *, audio: bool = False, label: str = "Audio track", keep_name: bool = False) -> str:
+def _save_upload(
+    uploaded_file: Any,
+    output_dir: str,
+    *,
+    audio: bool = False,
+    label: str = "Audio track",
+    keep_name: bool = False,
+    audio_extensions: tuple[str, ...] = AUDIO_TRACK_EXTENSIONS,
+) -> str:
     """Save an uploaded image (or, with *audio*, an audio file) under ``.web_uploads``, keyed by the hash of its content so the same file is saved once.
 
     An image is saved as ``<hash>.<ext>``. An audio track, and an image with *keep_name* (the picture to edit, whose result is
     named after it), keeps its own name: ``<hash>/<name>``, with the name cleaned of anything but letters, digits, spaces and ``._-()``.
 
-    An image is opened with PIL to check it; an audio file is only checked by its extension, since a track that cannot be
-    read fails the job that uses it.
+    An image is opened with PIL to check it; an audio file (or a video whose sound is the track) is only checked by its
+    extension, since a track that cannot be read fails the job that uses it.
 
     Args:
         uploaded_file: The uploaded file.
         output_dir: The output folder uploads are saved under.
         audio: Whether the file is an audio file (a video's track or a speech voice) rather than an image.
         label: What an audio file is called in the error message.
+        audio_extensions: The extensions an audio file may have; a video's track also takes a video file.
         keep_name: Whether an image keeps its own name; an audio file always does.
 
     Returns:
@@ -2587,8 +2597,9 @@ def _save_upload(uploaded_file: Any, output_dir: str, *, audio: bool = False, la
     """
     suffix = Path(Path(str(uploaded_file.filename)).name).suffix.lower() or ("" if audio else ".png")
     if audio:
-        if suffix not in AUDIO_TRACK_EXTENSIONS:
-            raise ValueError(f"{label} must be a WAV, MP3, M4A, FLAC, or OGG file.")
+        if suffix not in audio_extensions:
+            kinds = "a WAV, MP3, M4A, FLAC, or OGG file" if audio_extensions == AUDIO_TRACK_EXTENSIONS else "an audio file (WAV, MP3, M4A, FLAC, or OGG) or a video file (MP4, MOV, M4V, MKV, or WebM)"
+            raise ValueError(f"{label} must be {kinds}.")
     elif suffix not in IMAGE_EXTENSIONS:
         raise ValueError("Image must be a PNG, JPEG, or WebP file.")
     if isinstance(uploaded_file, PlannedUpload):  # a plan reads nothing; the submit checks the content

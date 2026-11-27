@@ -21,7 +21,7 @@
   <InspectorSection id="audio-track" title="Audio track" summary={track.summary.text} active={track.summary.tone === 'active'} error={track.summary.tone === 'error'}>
     <ReferenceSlot
       idBase="ws-audio-track"
-      kind="audio"
+      kind="track"
       label="Track"
       names={{ browse: 'Browse for an audio track', upload: 'Upload an audio track from this device', clear: 'Clear audio track', preview: 'Audio track' }}
       emptyText="Browse or drop"
@@ -30,7 +30,7 @@
       file={track.file}
       name={track.name}
       detail={track.length === null ? '' : formatTimestamp(track.length)}
-      dropText={track.set ? 'Drop to replace' : 'Drop an audio file'}
+      dropText={track.set ? 'Drop to replace' : 'Drop an audio or video file'}
       missing={track.gone}
       error={track.block ?? undefined}
       onfilechange={(file) => { if (file !== null) draft.setAudioTrack(tab, { file }); }}

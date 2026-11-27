@@ -80,11 +80,14 @@ class BrowsePlace:
         return {"id": self.id, "label": self.label, "path": self.path, "default": self.default}
 
 
-# Containers a video can be extended from (the browser, the inspect route and job submission share this list).
+# Containers a video can be extended from (the browser, the inspect route and job submission share this list). A clip's audio track takes them too, for the sound of a video.
 SOURCE_VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".mkv", ".webm")
 
-# Audio files a clip can follow as its track (the browser, uploads and job submission share this list).
+# Audio files a clip can follow as its track, and a voice is recorded from (the browser, uploads and job submission share this list).
 AUDIO_TRACK_EXTENSIONS = (".wav", ".mp3", ".m4a", ".flac", ".ogg")
+
+# Files a clip's audio track takes: an audio file, or a video whose sound is used. A voice takes AUDIO_TRACK_EXTENSIONS only.
+TRACK_MEDIA_EXTENSIONS = AUDIO_TRACK_EXTENSIONS + SOURCE_VIDEO_EXTENSIONS
 
 _PURPOSES: dict[str, BrowsePurpose] = {
     "output_directory": BrowsePurpose(name="output_directory", kind="directory", label="Output folder", default_place="output"),
@@ -94,6 +97,7 @@ _PURPOSES: dict[str, BrowsePurpose] = {
     "lora_file": BrowsePurpose(name="lora_file", kind="existing_file", label="LoRA file", accepted_extensions=(".safetensors",), default_place="loras"),
     "reference_image": BrowsePurpose(name="reference_image", kind="existing_file", label="Image", accepted_extensions=IMAGE_EXTENSIONS, default_place="output", preview="image"),
     "audio_track": BrowsePurpose(name="audio_track", kind="existing_file", label="Audio track", accepted_extensions=AUDIO_TRACK_EXTENSIONS, default_place="output", preview="audio"),
+    "track_media": BrowsePurpose(name="track_media", kind="existing_file", label="Audio track", accepted_extensions=TRACK_MEDIA_EXTENSIONS, default_place="output", preview="audio"),
     "source_video": BrowsePurpose(name="source_video", kind="existing_file", label="Source video", accepted_extensions=SOURCE_VIDEO_EXTENSIONS, default_place="output", preview="video"),
 }
 

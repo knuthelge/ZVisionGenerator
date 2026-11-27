@@ -96,7 +96,7 @@ Recents are kept in the app database on the server, not in the browser, so they 
 | **Images** | The start image, [references](#references), or a video's first and last frame. See [Images](#images) | [Start from an image](../guides/images.md#start-from-an-image) |
 | **Image to edit** | In the Edit kind of Image, the picture to change and its paint. See [Edit an image](#edit-an-image) | [Edit a picture](../guides/images.md#edit) |
 | **Source video** | In the Extend kind of Video, the clip to continue. See [Source video](#source-video) | [Extend a clip](../guides/video.md#extend-a-clip) |
-| **Audio track** | In Video, an audio file the clip follows. See [Audio track](#audio-track) | [Follow an audio track](../guides/video.md#audio-track) |
+| **Audio track** | In Video, an audio or video file the clip follows. See [Audio track](#audio-track) | [Follow an audio track](../guides/video.md#audio-track) |
 | **Upscale** | Images only: the factor, **Denoise**, and **Review** before upscaling | [Get a larger image](../guides/images.md#upscale-while-generating) |
 | **Post-processing** | **Sharpen**, **Contrast**, **Saturation** and **Transparent** (images) | [Sharpen and adjust contrast and saturation](../guides/images.md#sharpen-and-adjust-contrast-and-saturation) |
 | **Video** | **Audio**, **Low memory**, and the clip's own **Upscale** with its factor and **Review** | [Add sound or an audio track](../guides/video.md#sound), [Video as it's made](../concepts/upscaling.md#video-upscale) |
@@ -140,7 +140,7 @@ The point belongs to the source: choosing another source puts the handle back at
 
 ### Audio track
 
-In **Video**, either kind, the **Audio track** section takes an audio file the clip follows, with **Start at** in seconds. See [Follow an audio track](../guides/video.md#audio-track). In the **Extend** kind, choosing a source made from a track fills in that track from where its sound ended; a track you chose yourself stays when you change the source.
+In **Video**, either kind, the **Audio track** section takes an audio or video file the clip follows, with **Start at** in seconds. See [Follow an audio track](../guides/video.md#audio-track). In the **Extend** kind, choosing a source made from a track fills in that track from where its sound ended; a track you chose yourself stays when you change the source.
 
 ### Image to edit { #edit-an-image }
 

@@ -50,8 +50,8 @@ function titleOf(item: PanelItem): string {
  * Build the toolbar's and the dock's actions from the file panel, in its order: Make, then Use as and Upscale, then the file row.
  * Every surface lists the same actions, and each runs the panel item it wraps.
  *
- * A kind's own action is Edit (image), Extend (video) or Audio track (a take). Use as is for images and speech takes; a file that
- * offers exactly one upscale gets a direct `Upscale 2×` button, and several sizes one `Upscale` that opens them.
+ * A kind's own action is Edit (image), Extend (video) or Audio track (a take). Use as is for images, speech takes and videos (a video's
+ * Audio track); a file that offers exactly one upscale gets a direct `Upscale 2×` button, and several sizes one `Upscale` that opens them.
  */
 export function viewerActs({ asset, panel, upscaleKeys }: ActContext): ViewerActs {
   const make: ViewerAct[] = panel.make.map((item) => ({
@@ -66,7 +66,7 @@ export function viewerActs({ asset, panel, upscaleKeys }: ActContext): ViewerAct
   if (panel.sections.some((section) => section.id === 'use-as')) {
     make.push({
       id: 'use-as', item: { kind: 'item', id: 'use-as', label: 'Use as', icon: 'use-as' }, menu: 'useas', group: 'make',
-      title: asset.media_type === 'audio' ? 'Use as a voice' : 'Use as start image, reference or frame (E)',
+      title: asset.media_type === 'audio' ? 'Use as a voice' : asset.media_type === 'video' ? 'Use as audio track' : 'Use as start image, reference or frame (E)',
     });
   }
   const upscale = panel.sections.find((section) => section.id === 'upscale');
