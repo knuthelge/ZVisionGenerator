@@ -10,7 +10,7 @@ import pytest
 
 from zvisiongenerator.utils.config import load_config, video_family
 from zvisiongenerator.utils.video_extend import window_frames
-from zvisiongenerator.utils.video_parts import ExtendPart, fewest_parts, is_new_chain, part_seed, plan_new, split_extension
+from zvisiongenerator.utils.video_parts import ExtendPart, clean_part_lines, fewest_parts, is_new_chain, part_seed, part_texts, plan_new, split_extension
 from zvisiongenerator.utils.video_parts import _first_clip_frames as first_clip_frames
 
 LTX = video_family(load_config(), "ltx")
@@ -256,6 +256,32 @@ class TestPlanNew:
                     continue
                 assert plan[0].frames == first
                 assert len(plan) == 1 + math.ceil(((481 - first) // 8) / best)
+
+
+class TestCleanPartLines:
+    def test_lines_are_stripped_and_trailing_blanks_dropped(self):
+        assert clean_part_lines([" one ", "", "  two", "  ", ""]) == ("one", "", "two")
+
+    def test_no_lines_or_only_blank_ones_give_nothing(self):
+        assert clean_part_lines([]) == clean_part_lines(["", " "]) == ()
+
+
+class TestPartTexts:
+    def test_each_part_takes_the_line_of_its_position(self):
+        assert part_texts(("a", "b", "c"), 3) == ("a", "b", "c")
+
+    def test_missing_lines_are_blank(self):
+        assert part_texts(("a",), 3) == ("a", "", "")
+        assert part_texts((), 2) == ("", "")
+
+    def test_blank_lines_inside_keep_their_position(self):
+        assert part_texts(("a", "", "c"), 3) == ("a", "", "c")
+
+    def test_lines_beyond_the_parts_join_the_last_one_in_order_without_the_blank_ones(self):
+        assert part_texts(("a", "b", "c", "", "e"), 2) == ("a", "b c e")
+
+    def test_one_part_takes_every_line(self):
+        assert part_texts(("a", "b"), 1) == ("a b",)
 
 
 class TestPartSeed:

@@ -104,6 +104,20 @@ class TestResolvePromptStage:
         assert arts.resolved_prompt == "A castle. a knight rides in"
         assert arts.metadata["scene"] == "A castle."
 
+    def test_the_part_line_follows_the_action_and_is_not_recorded(self):
+        req = make_video_request(prompt="a knight rides in", resolved_prompt="a knight rides in", scene="A castle.", resolved_scene="A castle.", part_line="He bows.")
+        arts = VideoWorkingArtifacts()
+        resolve_prompt_stage(req, arts)
+        assert arts.resolved_prompt == "A castle. a knight rides in He bows."
+        assert arts.metadata == {"scene": "A castle."}
+
+    def test_the_part_line_is_sent_on_an_extend_without_changing_prompt_sent(self):
+        req = _extend_req(prompt="She walks.", resolved_prompt="She walks.", scene="A street.", resolved_scene="A street.", part_line="She stops.")
+        arts = VideoWorkingArtifacts()
+        resolve_prompt_stage(req, arts)
+        assert arts.resolved_prompt == "A street. She walks. She stops."
+        assert arts.metadata["prompt_sent"] == "She walks."
+
     def test_scene_only_run_sends_the_scene(self):
         req = make_video_request(prompt="", resolved_prompt="", scene="A castle at dusk.", resolved_scene="A castle at dusk.")
         arts = VideoWorkingArtifacts()
@@ -200,6 +214,13 @@ class TestEnhancePromptStage:
         assert arts.metadata["enhanced_prompt"] == "A knight rides in."
         assert arts.metadata["enhanced_scene"] == "A castle at dusk."
         assert seen == ["A castle at dusk. A knight rides in."]
+
+    def test_the_part_line_is_sent_after_the_rewrite_and_not_recorded(self):
+        req = make_video_request(enhanced_prompt="A knight rides in.", part_line="He bows.")
+        arts = VideoWorkingArtifacts(metadata={"scene": "A castle."})
+        enhance_prompt_stage(req, arts)
+        assert arts.resolved_prompt == "A castle. A knight rides in. He bows."
+        assert arts.metadata["enhanced_prompt"] == "A knight rides in."
 
     @pytest.mark.parametrize(("metadata", "composed"), [({"scene": "A castle at dusk."}, "A castle at dusk. A knight rides in."), ({}, "A knight rides in.")], ids=["with a scene", "without a scene"])
     def test_an_action_only_rewrite_composes_the_resolved_scene_and_records_no_enhanced_scene(self, metadata, composed):

@@ -689,3 +689,207 @@ describe('Auto chain: Load settings', () => {
     expect(chainSwitch()!.checked).toBe(false);
   });
 });
+
+describe('Auto chain: the part boxes', () => {
+  const group = () => target.querySelector('[data-testid="parts-group"]');
+  const rows = () => Array.from(target.querySelectorAll('[data-testid="part-row"]'));
+  const box = (part: number) => target.querySelector<HTMLTextAreaElement>(`#ws-part-${part}`);
+  const warning = () => target.querySelector('[data-testid="part-quote-warning"]');
+  const moveButton = () => target.querySelector<HTMLButtonElement>('[data-testid="move-to-part-1"]');
+
+  async function type(textarea: HTMLTextAreaElement, text: string): Promise<void> {
+    textarea.value = text;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+  }
+
+  async function generate(): Promise<FormData> {
+    draft.update('scene', 'A harbour.');
+    await settle();
+    return submitForm(target);
+  }
+
+  it('shows one box per part while Auto chain makes the job in parts, in New and in Extend', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
+    await mountKind('new');
+    expect(group()).toBeNull();
+
+    await setSwitch(true);
+
+    expect(group()).not.toBeNull();
+    expect(rows()).toHaveLength(4);
+    expect([1, 2, 3, 4].every((part) => box(part) !== null)).toBe(true);
+    expect(box(1)!.hasAttribute('name')).toBe(false);
+    await setSwitch(false);
+    expect(group()).toBeNull();
+  });
+
+  it('shows the boxes for an extension', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({ title: 'Memory for this extension' }, 'too_large', memoryChain(3, 40)));
+    await mountKind('extend');
+
+    await setSwitch(true);
+
+    expect(rows()).toHaveLength(3);
+  });
+
+  it.each([
+    ['one clip', async () => { memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'fits')); }],
+    ['the memory answer still pending', async () => { memoryApiMocks.checkMemory.mockImplementation(() => new Promise<JobMemory | null>(() => undefined)); }],
+  ] as const)('shows no group, and sends no part_line, with %s', async (_name, arrange) => {
+    await arrange();
+    workspaceApiMocks.submitGenerate.mockResolvedValue({ job_id: 'job-1' } as JobContext);
+    draft.update('partLines', ['one', 'two']);
+    await mountKind('new');
+    await setSwitch(true);
+
+    expect(group()).toBeNull();
+    const form = await generate();
+
+    expect(form.has('part_line')).toBe(false);
+  });
+
+  it('shows no group for a prompt file', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer());
+    await mountKind('new');
+    await setSwitch(true);
+    expect(group()).not.toBeNull();
+
+    draft.update('promptSource', 'file');
+    await settle();
+
+    expect(group()).toBeNull();
+  });
+
+  it('writes what is typed into the part, padded, and never into the enhancer text', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
+    await mountKind('new');
+    await setSwitch(true);
+
+    await type(box(3)!, 'She leaves.');
+
+    expect(draft.state.partLines).toEqual(['', '', 'She leaves.']);
+    expect(draft.state.prompt).toBe('');
+  });
+
+  it('sends one part_line per box up to the last filled one, trimmed, a blank between kept', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(5, 97)));
+    workspaceApiMocks.submitGenerate.mockResolvedValue({ job_id: 'job-1' } as JobContext);
+    await mountKind('new');
+    await setSwitch(true);
+    draft.update('partLines', [' She waves. ', '', 'She says "Bye."', '  ', '']);
+    await settle();
+
+    const form = await generate();
+
+    expect(form.getAll('part_line')).toEqual(['She waves.', '', 'She says "Bye."']);
+    expect(form.getAll('auto_chain')).toEqual(['true']);
+  });
+
+  it('sends the boxes of an extension too', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({ title: 'Memory for this extension' }, 'too_large', memoryChain(3, 56)));
+    workspaceApiMocks.submitGenerate.mockResolvedValue({ job_id: 'job-1' } as JobContext);
+    await mountKind('extend');
+    await setSwitch(true);
+    draft.update('partLines', ['Go on.']);
+    await settle();
+
+    const form = await generate();
+
+    expect(form.getAll('part_line')).toEqual(['Go on.']);
+  });
+
+  it('keeps the text of boxes beyond the last part, names it on the last row and brings it back with more parts', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
+    await mountKind('new', 'h3', extendContext());
+    await setSwitch(true);
+    draft.update('partLines', ['', '', '', 'He says "Hi."']);
+    await settle();
+
+    expect(rows()).toHaveLength(3);
+    expect(target.querySelectorAll('[data-testid="part-carried"]')).toHaveLength(1);
+    expect(rows()[2].querySelector('[data-testid="part-carried"]')).not.toBeNull();
+    expect(draft.state.partLines[3]).toBe('He says "Hi."');
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
+    draft.update('frameCount', draft.state.frameCount + 24);
+    await settle();
+    await waitDebounce();
+
+    expect(rows()).toHaveLength(4);
+    expect(box(4)!.value).toBe('He says "Hi."');
+    expect(target.querySelector('[data-testid="part-carried"]')).toBeNull();
+  });
+
+  it('is left alone by the Action\'s Clear', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
+    draft.patch({ prompt: 'A man walks.', partLines: ['one'] });
+    await mountKind('new');
+    await setSwitch(true);
+
+    target.querySelector<HTMLButtonElement>('button[aria-label^="Clear"]')!.click();
+    await settle();
+
+    expect(draft.state.prompt).toBe('');
+    expect(draft.state.partLines).toEqual(['one']);
+  });
+
+  describe('the quote warning', () => {
+    it('shows while the group does and the Action holds a quote, and moves the quoted sentences into Part 1 on click', async () => {
+      memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
+      draft.patch({ prompt: 'They walk. She says "We made it." Then they stop.', partLines: ['She smiles.'] });
+      await mountKind('new');
+      expect(warning()).toBeNull();
+
+      await setSwitch(true);
+      expect(warning()).not.toBeNull();
+      moveButton()!.click();
+      await settle();
+
+      expect(draft.state.prompt).toBe('They walk. Then they stop.');
+      expect(draft.state.partLines).toEqual(['She smiles. She says "We made it."']);
+      expect(warning()).toBeNull();
+    });
+
+    it('does nothing until it is clicked', async () => {
+      memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
+      draft.patch({ prompt: 'She says "Hi."' });
+      await mountKind('new');
+
+      await setSwitch(true);
+
+      expect(draft.state.prompt).toBe('She says "Hi."');
+      expect(draft.state.partLines).toEqual([]);
+    });
+
+    it('is not shown for a quote in the Scene, with no quote, or while the job is one clip', async () => {
+      memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
+      draft.patch({ scene: 'A woman who says "Hi."', prompt: 'She waves.' });
+      await mountKind('new');
+      await setSwitch(true);
+      expect(warning()).toBeNull();
+
+      await setSwitch(false);
+      draft.update('prompt', 'She says "Hi."');
+      await settle();
+      expect(warning()).toBeNull();
+    });
+
+    it('follows the Enhanced tab: its action is the one checked and the one edited', async () => {
+      memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
+      draft.patch({ prompt: 'A plain action.', enhancedPrompt: 'He walks. He says "Hi." Then he stops.', enhancedFrom: { prompt: 'A plain action.', scene: '', mode: 'video' } });
+      await mountKind('new', 'h3', withVideoEnhancer(extendContext()));
+      await setSwitch(true);
+      expect(warning()).toBeNull();
+
+      target.querySelector<HTMLElement>('#ws-tab-enhanced')!.click();
+      await settle();
+      expect(warning()).not.toBeNull();
+      moveButton()!.click();
+      await settle();
+
+      expect(draft.state.enhancedPrompt).toBe('He walks. Then he stops.');
+      expect(draft.state.prompt).toBe('A plain action.');
+      expect(draft.state.partLines).toEqual(['He says "Hi."']);
+    });
+  });
+});

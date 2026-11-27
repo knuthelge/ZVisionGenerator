@@ -125,6 +125,8 @@ class GalleryAsset:
     extend_from: float | None = None
     # How many parts a video made with Auto chain has so far (2 or more); None for a video made in one go.
     parts: int | None = None
+    # The text typed for each part of a video made with Auto chain, by position.
+    part_lines: tuple[str, ...] = ()
     upscaled: bool = False
     # The image a first-and-last-frame clip ends on.
     end_image_path: str | None = None
@@ -379,6 +381,8 @@ def gallery_asset_to_json(asset: GalleryAsset, web_config: WebUiConfig) -> dict[
         if video_extend and asset.kind == "video" and asset.parts is not None:
             # A video made in parts comes back as one job with Auto chain on; the plan is made again for this machine.
             reuse_params["auto_chain"] = "1"
+        if asset.kind == "video" and asset.part_lines:
+            reuse_params["part_line"] = list(asset.part_lines)
         if extending:
             # An extension takes its size, frame rate and length from the source; only the source and the new frames carry over.
             reuse_params.update(_extend_reuse_params(asset, source_missing="missing_source_video" in fallback_reasons))
@@ -916,6 +920,7 @@ def _build_gallery_asset(root: Path, file: ScannedFile, facts: dict[str, Any], s
         extend_frames=metadata["extend_frames"],
         extend_from=metadata["extend_from"],
         parts=metadata["parts"],
+        part_lines=metadata["part_lines"],
         upscaled=metadata["upscaled"],
         audio={**metadata["audio"], "bytes": file.size} if metadata["audio"] else metadata["audio"],
         starred=asset_id in starred,
@@ -998,6 +1003,7 @@ def _asset_metadata(asset_path: Path, kind: str, facts: dict[str, Any]) -> dict[
         "extend_frames": recorded.extend_frames,
         "extend_from": recorded.extend_from,
         "parts": recorded.parts,
+        "part_lines": recorded.part_lines,
         "upscaled": bool(recorded.generation.get("upscale")),
         "audio": audio_asset_facts(config, facts.get("audio")) if kind == "audio" else {},
     }

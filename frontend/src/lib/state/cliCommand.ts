@@ -227,6 +227,8 @@ export function cliCommand(settings: JobSettings, options: CliCommandOptions = {
     if (settings.low_memory !== undefined && !checked(settings, 'low_memory')) args.push('--no-low-memory');
     // The Auto chain switch as set, whether or not this job needed parts: the command makes the same plan itself when the job is too large.
     if (checked(settings, 'auto_chain')) args.push('--auto-chain');
+    // One flag per part box, positions kept: a blank box stays as an empty flag.
+    for (const line of values(settings, 'part_line')) args.push('--part-line', line);
     if (!isExtend) {
       const upscale = text(settings, 'video_upscale_factor') ?? text(settings, 'upscale');
       flag('--upscale', upscale);

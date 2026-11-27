@@ -750,7 +750,7 @@ def test_an_h3_clip_with_an_upscale_that_is_reviewed_is_judged_as_the_run_is(vid
 
 # --- chains: each Too large row made in parts ------------------------------------------------------------------------------------
 
-_CHAIN_KEYS = {"parts", "part_frames", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}
+_CHAIN_KEYS = {"parts", "part_frames", "part_seconds", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}
 
 
 @pytest.fixture
@@ -782,6 +782,16 @@ def test_a_too_large_new_clip_row_carries_the_chain_of_its_own_level(chain_model
     assert (rows["on"]["chain"]["parts"], rows["on"]["chain"]["part_frames"]) == (6, 161)
     assert (rows["off"]["chain"]["parts"], rows["off"]["chain"]["part_frames"]) == (18, 81)
     assert "parts_reason" not in answer
+
+
+def test_a_chain_lists_each_parts_seconds_at_the_models_frame_rate(chain_model, monkeypatch):
+    MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+    chain = _rows(_video({"model": "ltx-8"}))["on"]["chain"]
+
+    assert len(chain["part_seconds"]) == chain["parts"]
+    assert chain["part_seconds"][0] == pytest.approx(chain["part_frames"] / 24, abs=0.01)
+    assert all(seconds > 0 for seconds in chain["part_seconds"])
 
 
 def test_a_chain_is_the_verdict_of_one_part_in_the_rows_own_words_with_its_details(chain_model, monkeypatch):

@@ -500,6 +500,27 @@ class TestBuildVideoConfigPayload:
         assert (settings.prompt, settings.scene) == ("A knight rides in at a gallop.", "A grey castle at dusk.")
         assert (settings.prompt_input, settings.scene_input) == ("a knight rides in", "A castle.")
 
+    def test_part_lines_are_recorded_only_when_there_are_some(self):
+        with_lines = build_video_config_payload(_make_video_request(part_lines=("one", "", "three")), VideoWorkingArtifacts())
+        without = build_video_config_payload(_make_video_request(), VideoWorkingArtifacts())
+        assert with_lines["part_lines"] == ["one", "", "three"]
+        assert "part_lines" not in without
+
+    def test_part_text_sent_to_a_part_is_not_recorded(self):
+        payload = build_video_config_payload(_make_video_request(part_lines=("one",), part_line="one"), VideoWorkingArtifacts(resolved_prompt="A castle. one"))
+        assert "part_line" not in payload and payload["prompt"] == "A sweeping landscape"
+
+    def test_a_chain_payload_keeps_the_part_lines(self):
+        first = build_video_config_payload(_make_video_request(part_lines=("one", "two")), VideoWorkingArtifacts())
+        payload = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=2)
+        assert payload["part_lines"] == ["one", "two"]
+
+    def test_recorded_part_lines_are_read_back_and_anything_else_gives_none(self):
+        assert recorded_settings({"part_lines": ["one", "", "three"]}).part_lines == ("one", "", "three")
+        assert recorded_settings({}).part_lines == ()
+        for value in ("one", ["one", 2], {"a": "b"}, None, 3):
+            assert recorded_settings({"part_lines": value}).part_lines == ()
+
     def test_recorded_settings_without_scene_keys_are_none(self):
         settings = recorded_settings({"schema": VIDEO_CONFIG_SCHEMA, "prompt": "a sunset"})
         assert settings.scene is None and settings.scene_input is None and settings.prompt_input is None

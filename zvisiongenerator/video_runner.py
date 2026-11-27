@@ -31,12 +31,12 @@ from zvisiongenerator.review import REVIEW_PROMPT, await_review_decision, review
 from zvisiongenerator.utils.enhance_record import planned_enhance_record
 from zvisiongenerator.utils.filename import generate_filename, unique_output_path
 from zvisiongenerator.utils.interactive import SkipSignal
-from zvisiongenerator.utils.prompt_compose import strip_quoted_lines
 from zvisiongenerator.utils.provenance import build_video_config_payload, chain_config_payload
 from zvisiongenerator.utils.video_cut import sweep_stale_folders
 from zvisiongenerator.utils.video_extend import load_extend_source
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
-from zvisiongenerator.utils.video_parts import ExtendPart, is_new_chain, part_seed
+from zvisiongenerator.utils.prompt_compose import expand_random_choices
+from zvisiongenerator.utils.video_parts import ExtendPart, is_new_chain, part_seed, part_texts
 from zvisiongenerator.workflows import build_video_workflow
 
 logger = logging.getLogger(__name__)
@@ -343,6 +343,7 @@ def run_video_batch(
                         prompt_input=getattr(args, "prompt_input", None),
                         enhance_record=planned_enhance_record(planned, plan.enhancer, mode="video") or getattr(args, "enhance_record", None),
                         extend=extend,
+                        part_lines=tuple(getattr(args, "part_lines", None) or ()) if chained else (),
                         on_prompt_enhanced=_make_prompt_enhanced_callback(
                             progress_callback,
                             mode="video",
@@ -563,6 +564,7 @@ def _run_parts(
         The outcome and the last request that ran (the end of the audio track range).
     """
     count = len(parts)
+    texts = part_texts(request.part_lines, count)
     extends = request.extend is not None
     save_dir = Path(request.output_dir)
     suffix = f".{request.output_format}"
@@ -571,7 +573,7 @@ def _run_parts(
     folder = Path(tempfile.mkdtemp(dir=save_dir, prefix=f"{_CHAIN_FOLDER_PREFIX}{os.getpid()}-"))
     newest: Path | None = None
     try:
-        first_request = replace(request, output_dir=str(folder), filename=f"part-1{suffix}")
+        first_request = replace(request, output_dir=str(folder), filename=f"part-1{suffix}", part_line=expand_random_choices(texts[0]) or None)
         print(_part_line(1, count, parts[0], request.seed, extends=extends))
         with _part_errors(1, count):
             outcome = _run_workflow_with_progress(workflow, first_request, artifacts, progress_callback=progress_callback, event_context={**event_context, "part": 1, "n_parts": count})
@@ -590,7 +592,17 @@ def _run_parts(
             with _part_errors(index, count):
                 source = replace(load_extend_source(newest), prompt=None)
                 step_callback = _interruptible_step_callback(_make_step_progress_callback(progress_callback, **step_context, part=index, n_parts=count), skip)
-                last = _part_request(request, part, source=source, folder=folder, name=f"part-{index}{suffix}", done=done, seed=part_seed(request.seed, index, *seeds), step_callback=step_callback)
+                last = _part_request(
+                    request,
+                    part,
+                    source=source,
+                    folder=folder,
+                    name=f"part-{index}{suffix}",
+                    done=done,
+                    seed=part_seed(request.seed, index, *seeds),
+                    part_line=expand_random_choices(texts[index - 1]) or None,
+                    step_callback=step_callback,
+                )
                 record = _chain_record(
                     first,
                     frame_count=source.frame_count + part.frames,
@@ -673,14 +685,16 @@ def _between_parts(skip: SkipSignal, *, progress_callback: ProgressCallback | No
         skip.queue_action("repeat")
 
 
-def _part_request(request: VideoGenerationRequest, part: ExtendPart, *, source: Any, folder: Path, name: str, done: int, seed: int, step_callback: ProgressCallback) -> VideoGenerationRequest:
+def _part_request(
+    request: VideoGenerationRequest, part: ExtendPart, *, source: Any, folder: Path, name: str, done: int, seed: int, part_line: str | None, step_callback: ProgressCallback
+) -> VideoGenerationRequest:
     """Return the request of an Extend part after part 1: it continues *source* and writes *name* in *folder*.
 
-    The job's prompt, scene, references and LoRAs stay; the start and last images and the spoken (quoted) lines belong to
-    part 1, and the audio track starts where the *done* frames so far end. Nothing is enhanced again.
+    The job's prompt, scene (as resolved or enhanced for part 1), references and LoRAs stay; *part_line* is this part's own text;
+    the start and last images belong to part 1, and the audio track starts where the *done* frames so far end. Nothing is
+    enhanced again.
     """
     track = request.audio_track
-    enhanced = request.enhanced_prompt
     return replace(
         request,
         seed=seed,
@@ -689,8 +703,7 @@ def _part_request(request: VideoGenerationRequest, part: ExtendPart, *, source: 
         image_path=None,
         end_image_path=None,
         audio_track=AudioTrack(track.path, round(track.start + done / source.fps, 6)) if track is not None else None,
-        resolved_prompt=strip_quoted_lines(request.resolved_prompt) if request.resolved_prompt is not None else None,
-        enhanced_prompt=strip_quoted_lines(enhanced) if enhanced else None,
+        part_line=part_line,
         on_prompt_enhanced=None,
         output_dir=str(folder),
         filename=name,

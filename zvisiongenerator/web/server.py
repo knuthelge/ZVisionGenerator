@@ -112,6 +112,7 @@ from zvisiongenerator.utils.seedvr2 import SeedVR2Setup, seedvr2_row_name, seedv
 from zvisiongenerator.upscale_runner import read_upscale_source
 from zvisiongenerator.video_file_upscale_runner import read_video_file_source, read_video_upscale_source
 from zvisiongenerator.utils.auto_chain import auto_chain
+from zvisiongenerator.utils.video_parts import clean_part_lines
 from zvisiongenerator.utils.video_extend import apply_extend_args, extend_step, require_extend_family
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
 from zvisiongenerator.utils.video_support import unsupported_video_request
@@ -2086,6 +2087,7 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
         no_audio=not audio_enabled,
         audio=audio_enabled,
         review=bool(upscale) and _checkbox(form, "review"),
+        part_lines=clean_part_lines(str(value) for value in _form_values(form, "part_line")),
     )
     if review_enabled(args) and not supports_video_upscale_review():
         raise HTTPException(status_code=400, detail="Review before upscaling is not available for video on this platform.")

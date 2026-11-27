@@ -233,6 +233,11 @@ class VideoGenerationRequest:
     # Extend: the clip to continue and the new frames to add; ``None`` for a plain generation
     extend: ExtendSpec | None = None
 
+    # Text the user typed for each part of a video made in parts (set on a chained job only; recorded), and this part's own text with
+    # ``{a|b}`` choices made (sent with the scene and action, never recorded).
+    part_lines: tuple[str, ...] = ()
+    part_line: str | None = None
+
     @property
     def audio_track_end(self) -> float | None:
         """Where in the track the clip's sound ends, or ``None`` without a track or a frame rate.

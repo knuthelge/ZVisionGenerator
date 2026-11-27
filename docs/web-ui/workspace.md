@@ -111,6 +111,7 @@ Groups and rows only show when the model and tab use them.
 In **Video**, in the **New** and **Extend** kinds, models that can extend have an **Auto chain** switch in **Sampling**, under **Duration (s)** in **New** and under **Total** in **Extend**. On a phone it is in the **Length** sheet. It makes a job that is too large for memory in parts that each continue the last; what it does and when is in [Make a long video in parts](../guides/video.md#auto-chain).
 
 - **Like Low memory,** it belongs to the job: each kind keeps its own, a dot marks it changed, **Reset** turns it off, a [preset](#presets) saves it, and **Load settings** and **Reuse settings** restore it.
+- **Parts** boxes sit under **Action** in the **Prompt** and **Enhanced** tabs while the job is made in parts; see [Give each part its own text](../guides/video.md#part-text). A kind keeps its own boxes, **Reset** keeps them, a [preset](#presets) does not hold them, and **Copy CLI command** writes them as `--part-line`.
 - **The memory tag** judges one part while the job is made in parts; see [A video made in parts](../concepts/memory.md#the-tag-in-parts).
 
 ### Seed

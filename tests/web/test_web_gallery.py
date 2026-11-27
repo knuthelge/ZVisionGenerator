@@ -276,6 +276,38 @@ def test_reuse_of_an_extend_made_in_parts_names_the_original_source_and_the_whol
     assert (params["auto_chain"], params["source_video"], params["extend_frames"], params["extend_from"]) == ("1", "/clips/walk.mp4", "476", "2.5")
 
 
+def _reuse_param_lists(payload: dict) -> dict[str, list[str]]:
+    query = urlsplit(payload["reuse_workspace_url"].removeprefix("#")).query
+    return parse_qs(query, keep_blank_values=True)
+
+
+def test_reuse_of_a_chained_clip_brings_back_the_part_lines_by_position(tmp_path, monkeypatch):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+
+    payload, params = _video_reuse(tmp_path, {"frame_count": 481, "parts": 3, "part_lines": ["one", "", "three"]})
+
+    assert params["auto_chain"] == "1"
+    assert _reuse_param_lists(payload)["part_line"] == ["one", "", "three"]
+
+
+def test_reuse_of_a_chained_extend_brings_back_the_part_lines(tmp_path, monkeypatch):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+
+    payload, params = _video_reuse(tmp_path, _extend_config(Path("/clips/walk.mp4"), parts=3, extend_frames=476, frame_count=600, part_lines=["one", "two"]))
+
+    assert params["workflow"] == "extend"
+    assert _reuse_param_lists(payload)["part_line"] == ["one", "two"]
+
+
+@pytest.mark.parametrize("overrides", [{}, {"parts": 3}, {"parts": 3, "part_lines": []}, {"parts": 3, "part_lines": "one"}])
+def test_reuse_without_recorded_part_lines_adds_no_part_line(tmp_path, monkeypatch, overrides):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+
+    payload, _ = _video_reuse(tmp_path, {"frame_count": 481, **overrides})
+
+    assert "part_line" not in _reuse_param_lists(payload)
+
+
 def test_reuse_of_a_video_made_in_parts_leaves_auto_chain_off_without_the_extend_capability(tmp_path, monkeypatch):
     monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: False)
 

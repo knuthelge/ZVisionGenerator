@@ -105,7 +105,8 @@ def build_video_config_payload(request: VideoGenerationRequest, artifacts: Video
     An extension that continued from a point records the original clip as ``source_video`` and the snapped time of the
     last frame it kept as ``extend_from``; the temporary cut it was made from is not recorded.
 
-    A chain's file carries part 1's payload updated by ``chain_config_payload`` (``parts`` from 2 on).
+    A chain's file carries part 1's payload updated by ``chain_config_payload`` (``parts`` from 2 on). A job made in parts records the
+    texts typed for its parts as ``part_lines`` (omitted when there are none); the text sent to one part is never recorded elsewhere.
 
     A clip that followed an audio track records its ``audio_track_path``, ``audio_track_start`` and ``audio_track_end``
     (where in the track the clip's sound ends), and ``generation.audio`` is true.
@@ -143,6 +144,8 @@ def build_video_config_payload(request: VideoGenerationRequest, artifacts: Video
     if request.reference_paths:
         payload["reference_images"] = [_portable_path(path) for path in request.reference_paths]
     payload.update(_audio_track_fields(request))
+    if request.part_lines:
+        payload["part_lines"] = list(request.part_lines)
     if extend is not None:
         payload["source_video"] = _portable_path(str(extend.original_path))
         payload["extend_frames"] = extend.frames
@@ -511,6 +514,8 @@ class RecordedSettings:
     extend_from: float | None = None
     # The parts a video was made in (an Auto chain, saved as a new file as each part landed, replacing the previous one); None for a single clip.
     parts: int | None = None
+    # The text typed for each part of a video made in parts, by position.
+    part_lines: tuple[str, ...] = ()
     # The audio file a video followed, where in it the clip's sound started and where it ended.
     audio_track_path: str | None = None
     audio_track_start: float | None = None
@@ -557,6 +562,7 @@ def recorded_settings(config: dict[str, Any]) -> RecordedSettings:
         extend_frames=optional_int(config.get("extend_frames")),
         extend_from=optional_float(config.get("extend_from")),
         parts=optional_int(config.get("parts")),
+        part_lines=_text_list(config.get("part_lines")),
         audio_track_path=_local_path(optional_text(config.get("audio_track_path"))),
         audio_track_start=optional_float(config.get("audio_track_start")),
         audio_track_end=optional_float(config.get("audio_track_end")),
@@ -738,6 +744,13 @@ def _portable_path(path: Any) -> Any:
 def _local_path(path: str | None) -> str | None:
     """Read a recorded path back with ``~`` expanded to this user's home directory."""
     return expand_home(path) if path is not None else None
+
+
+def _text_list(value: Any) -> tuple[str, ...]:
+    """Read a recorded list of texts back (blank ones kept, they hold a position); anything but a list of strings gives none."""
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        return ()
+    return tuple(value)
 
 
 def _local_paths(value: Any) -> tuple[str, ...]:

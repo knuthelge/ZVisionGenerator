@@ -313,6 +313,12 @@ describe('cliCommand', () => {
       expect(cliCommand({ ...extend, auto_chain: 'true' }).command).toBe('ziv video --extend /clips/walk.mp4 --extend-frames 160 --model ltx --prompt \'She waves.\' --steps 8 --auto-chain');
     });
 
+    it('writes one --part-line per part box after --auto-chain, a blank box as an empty flag', () => {
+      const { command } = cliCommand({ ...clip, auto_chain: 'true', part_line: ['She waves.', '', 'She says "Bye."'] });
+
+      expect(command).toBe('ziv video --model h3 --prompt waves --frames 481 --steps 8 --auto-chain --part-line \'She waves.\' --part-line \'\' --part-line \'She says "Bye."\'');
+    });
+
     it('writes nothing while the switch is off or absent', () => {
       expect(cliCommand({ ...clip, auto_chain: 'false' }).command).not.toContain('--auto-chain');
       expect(cliCommand({ ...clip }).command).not.toContain('--auto-chain');

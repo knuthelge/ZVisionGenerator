@@ -41,7 +41,7 @@ const SETTINGS: EnhanceSettings = { style: 'cinematic', mood: 'keep', theme: 'ke
 
 /** A distinctive value for every field of the draft; the compiler fails when a field is missing. */
 const MARKED: DraftState = {
-  workflow: 'img2img', promptSource: 'file', prompt: 'a prompt', scene: 'a scene', jsonPromptEnabled: true, jsonPrompt: '{"a":1}', firstSigma: 0.4, negativePrompt: 'blurry',
+  workflow: 'img2img', promptSource: 'file', prompt: 'a prompt', scene: 'a scene', partLines: ['one', '', 'three'], jsonPromptEnabled: true, jsonPrompt: '{"a":1}', firstSigma: 0.4, negativePrompt: 'blurry',
   promptFilePath: '/prompts/set.yaml', promptFileOptionIds: ['one', 'two'], promptFileLoaded: { path: '/prompts/set.yaml', count: 2 },
   model: 'zit', ratio: '16:9', dimensionMode: 'custom', size: 'l', steps: 17, guidance: 2.5, width: 1000, height: 600, runs: 4, seed: 42,
   loraString: 'detail:0.8', lorasByFamily: { 'model:ltx-8': 'detail:0.5' }, 
@@ -59,7 +59,7 @@ const MARKED: DraftState = {
   enhancedPrompt: 'enhanced prompt', enhancedScene: 'enhanced scene', enhancedFrom: { prompt: 'a prompt', scene: 'a scene', mode: 'image' },
   enhancedHistory: [{ prompt: 'plain rewrite', scene: '', from: { prompt: 'a prompt', scene: 'a scene', mode: 'image' } }],
   enhancedScratched: null,
-  savedText: { video: { prompt: 'an action', scene: 'a video scene', negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null } },
+  savedText: { video: { prompt: 'an action', scene: 'a video scene', partLines: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null } },
   savedSettings: { video: { steps: 31, model: 'ltx-8' } },
   enhanceSettings: SETTINGS, enhanceSettingsVideo: { ...SETTINGS, style: 'dreamy', partsByWorkflow: {} }, enhanceAuto: true, enhanceModel: 'smart', describeTier: 'smart', enhanceFormat: 'json',
   extendSourcePath: '/clips/source.mp4', extendFrames: 16, extendFrom: 3.208333, missingSourceVideo: true, extendPrefill: { path: '/clips/source.mp4', scene: 's', prompt: 'p' },
@@ -212,7 +212,7 @@ describe('Reset on each tab', () => {
 
     draft.resetSelections(ctx);
 
-    for (const key of ['model', 'loraString', 'quantize', 'prompt', 'scene', 'enhancedPrompt', 'promptFilePath', 'promptSource', 'sidebarCollapsed', 'historyCollapsed'] as const) {
+    for (const key of ['model', 'loraString', 'quantize', 'prompt', 'scene', 'partLines', 'enhancedPrompt', 'promptFilePath', 'promptSource', 'sidebarCollapsed', 'historyCollapsed'] as const) {
       expect(draft.state[key], key).toStrictEqual(before[key]);
     }
   });

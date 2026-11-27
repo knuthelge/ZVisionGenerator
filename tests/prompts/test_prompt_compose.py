@@ -105,6 +105,18 @@ class TestComposeVideoPrompt:
     def test_parts_are_stripped_and_joined_by_one_space(self):
         assert compose_video_prompt("  A castle.\n", "\n A knight rides in.  ") == "A castle. A knight rides in."
 
+    def test_the_part_text_comes_last(self):
+        assert compose_video_prompt("A castle.", "A knight rides in.", " He bows. ") == "A castle. A knight rides in. He bows."
+
+    def test_a_part_text_without_a_scene_follows_the_prompt(self):
+        assert compose_video_prompt(None, "A knight rides in.", "He bows.") == "A knight rides in. He bows."
+
+    @pytest.mark.parametrize("part", [None, "", "  "])
+    def test_a_blank_part_text_changes_nothing(self, part):
+        prompt = "  A dog runs.\n  "
+        assert compose_video_prompt("", prompt, part) is prompt
+        assert compose_video_prompt("Night.", prompt, part) == compose_video_prompt("Night.", prompt)
+
 
 # ── Extend helpers ──────────────────────────────────────────────────────────
 

@@ -1730,6 +1730,37 @@ class TestVideoCliAutoChain:
         assert parser.parse_args(["-m", "m"]).auto_chain is False
         assert parser.parse_args(["-m", "m", "--auto-chain"]).auto_chain is True
 
+    def test_part_line_repeats_and_keeps_empty_places(self):
+        parser = _build_video_parser()
+
+        assert parser.parse_args(["-m", "m"]).part_lines is None
+        assert parser.parse_args(["-m", "m", "--part-line", "a", "--part-line", "", "--part-line", "b"]).part_lines == ["a", "", "b"]
+
+    def test_part_lines_of_a_job_made_in_parts_are_cleaned_and_not_noted(self, monkeypatch, tmp_path, capsys):
+        options = self._too_large_beyond(clip=161, extend=121)
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain", "--part-line", " a ", "--part-line", "", "--part-line", "b", "--part-line", " "], **options)
+
+        assert captured["args"].video_parts
+        assert captured["args"].part_lines == ("a", "", "b")
+        assert "--part-line" not in capsys.readouterr().out
+
+    def test_part_lines_of_a_job_made_in_one_clip_are_noted_once(self, monkeypatch, tmp_path, capsys):
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain", "--part-line", "a", "--part-line", "b"], default_frames=481, chain_judge=lambda *_: _verdict("fits"))
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert capsys.readouterr().out.count("--part-line") == 1
+
+    def test_part_lines_without_auto_chain_are_noted(self, monkeypatch, tmp_path, capsys):
+        self._main(monkeypatch, tmp_path, [*self._CLIP, "--part-line", "a"])
+
+        assert capsys.readouterr().out.count("--part-line") == 1
+
+    def test_no_part_lines_print_no_note(self, monkeypatch, tmp_path, capsys):
+        captured = self._main(monkeypatch, tmp_path, self._CLIP)
+
+        assert captured["args"].part_lines == ()
+        assert "--part-line" not in capsys.readouterr().out
+
     def test_without_the_flag_a_too_large_job_runs_as_it_is(self, monkeypatch, tmp_path):
         captured = self._main(monkeypatch, tmp_path, self._CLIP, **self._too_large_beyond(clip=161, extend=121))
 

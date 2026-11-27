@@ -10,6 +10,7 @@
   import { layout } from '$lib/state/layoutMode.svelte';
   import { memoryCheck } from '$lib/state/memoryCheck.svelte';
   import { chainPlanFor } from '$lib/state/videoParts';
+  import { addToLine, hasQuote, partsShown, splitQuoted } from '$lib/state/partLines';
   import { Icon } from '$lib/components/atoms';
   import { HelpLine, PromptFileField, PromptTools, Segmented, TextBoxHeader } from '$lib/components/molecules';
   import { clearRewritesPatch, editEnhancedPatch, rewriteStepper, scratchRewritePatch, stepRewritePatch } from '$lib/state/rewriteHistory';
@@ -17,6 +18,7 @@
   import { parseLoraString } from '$lib/state/loras';
   import { pendingTriggers } from '$lib/state/loraTriggers.svelte';
   import type { DraftState, PromptSource, RecentPrompt, WorkspaceContext } from '$lib/types';
+  import PartsGroup from './PartsGroup.svelte';
   import PromptEnhancer from './PromptEnhancer.svelte';
   import RecentPromptsMenu from './RecentPromptsMenu.svelte';
   import SavePromptMenu from './SavePromptMenu.svelte';
@@ -52,8 +54,11 @@
 
   const s = $derived(draft.state);
   const caps = $derived(workspaceCapabilities(context, s));
+  const plan = $derived(chainPlanFor(memoryCheck.answer, s, caps));
   // The on-demand Enhance writes for part 1 while Auto chain makes the job in parts (the job's own Enhance does the same).
-  const partFrames = $derived(chainPlanFor(memoryCheck.answer, s, caps).partFrames);
+  const partFrames = $derived(plan.partFrames);
+  // The Parts group: one box per part, under Action, while the job is made in parts. The form sends the boxes under the same test.
+  const showParts = $derived(partsShown(caps, plan));
   // Edit has no prompt file: its prompt is typed.
   const promptFileMode = $derived(caps.promptFileMode);
   const jsonMode = $derived(caps.showPromptInline && caps.supportsJsonPrompt && s.jsonPromptEnabled);
@@ -107,6 +112,8 @@
   const LEGACY_SCENE_PLACEHOLDER = 'Move the scene description here from the prompt (who, where, look). Then change the prompt to what happens next.';
   const extending = $derived(s.workflow === 'extend');
   const fromImage = $derived(s.workflow === 'img2vid');
+  /** Where the first part starts in the finished video: an extension continues from its cut point, or the end of its source. */
+  const partsOffset = $derived(extending ? (s.extendFrom ?? draft.extendSource?.duration_seconds ?? 0) : 0);
   // A track is the clip's sound, so the box asks for who speaks or sings instead of what is heard.
   const heard = $derived(caps.audioTrackInEffect ? 'who speaks or sings' : 'sound, dialogue');
   const promptPlaceholder = $derived(
@@ -268,6 +275,19 @@
     event.preventDefault();
     recentsReturn = event.currentTarget as HTMLElement;
     recentsOpen = true;
+  }
+
+  /** The Action the open tab shows: a quote in it is spoken in every part. */
+  const shownAction = $derived(showingEnhanced ? s.enhancedPrompt : s.prompt);
+
+  /** Take the quoted sentences out of the shown Action and add them to Part 1's box. */
+  function moveQuotesToPartOne(): void {
+    const { rest, quoted } = splitQuoted(shownAction);
+    draft.patch({
+      partLines: addToLine(s.partLines, 0, quoted),
+      ...(showingEnhanced ? editEnhancedPatch(s, { prompt: rest, scene: s.enhancedScene }) : { prompt: rest }),
+    });
+    clearMessages();
   }
 
   /** Bring a field forward on the tab that shows it, then focus it. */
@@ -525,6 +545,12 @@
             {@render promptFields()}
             {@render toolsRow()}
           </div>
+          {#if showParts && hasQuote(shownAction)}
+            <p class="ui-help ui-help-warning quote-warning" data-testid="part-quote-warning">
+              <Icon name="alert" size={12} /><span>A line in quotes here is spoken in every part.</span>
+              <button type="button" class="ui-btn ui-btn-sm" data-testid="move-to-part-1" onclick={moveQuotesToPartOne}>Move to Part 1</button>
+            </p>
+          {/if}
         </div>
       </div>
     {:else}
@@ -544,6 +570,9 @@
       {/if}
     </div>
     <HelpLine error={errorText} note={noteText} undo={cleared.offered ? { what: clearWhat, id: UNDO_ID, onundo: undoClear } : null} />
+    {#if showParts}
+      <PartsGroup {plan} offset={partsOffset} />
+    {/if}
   {/if}
 
   {#if promptFileMode && caps.showScene && caps.showPromptFileControls}
@@ -634,6 +663,7 @@
   /* The long legacy placeholder takes three lines while the box is empty, so it is never cut off. */
   .scene-text.scene-legacy { min-height: 78px; }
   .original-warning { display: flex; align-items: flex-start; gap: 4px; }
+  .quote-warning { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0 0; padding: 0 4px; }
   .original-warning :global(svg) { margin-top: 2px; }
   .prompt-link { font-size: var(--text-meta); font-weight: 600; color: var(--color-text-muted); }
   @media (hover: hover) { .prompt-link:hover { color: var(--color-text-primary); } }

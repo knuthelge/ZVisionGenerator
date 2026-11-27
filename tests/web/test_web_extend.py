@@ -789,6 +789,33 @@ def test_a_too_large_new_clip_is_made_in_the_servers_plan(new_clip, monkeypatch)
     assert not {"parts", "first_frames"} & set(job["context"]["settings"])
 
 
+def test_the_part_lines_of_the_form_are_cleaned_and_keep_their_positions(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new=161, extend=121)
+
+    assert _post_new({"auto_chain": "true", "part_line": [" She waves. ", "", "He nods.", "  ", ""]}).status_code == 200
+
+    (job,) = new_clip
+    assert job["args"].part_lines == ("She waves.", "", "He nods.")
+
+
+def test_a_form_without_part_lines_has_none(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new=161, extend=121)
+
+    assert _post_new({"auto_chain": "true"}).status_code == 200
+
+    (job,) = new_clip
+    assert job["args"].part_lines == ()
+
+
+def test_part_lines_on_a_clip_made_in_one_go_are_accepted_and_unused(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new=1000, extend=1000)
+
+    assert _post_new({"auto_chain": "true", "part_line": ["She waves."]}).status_code == 200
+
+    (job,) = new_clip
+    assert not getattr(job["args"], "video_parts", None)
+
+
 def test_the_plan_is_the_servers_whatever_parts_the_form_carries(new_clip, monkeypatch):
     _limit_memory(monkeypatch, new=161, extend=121)
 

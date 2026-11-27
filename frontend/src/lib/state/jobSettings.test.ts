@@ -191,6 +191,16 @@ describe('jobSettingsPrefill', () => {
     expect(none.patch.autoChain).toBe(false);
   });
 
+  it('restores the part boxes from the job form, positions kept, and none for a job that sent none', () => {
+    const lines = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'waves', auto_chain: 'true', part_line: ['She waves.', '', 'She leaves.'] });
+    const one = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'waves', part_line: 'Only one' });
+    const none = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'waves' });
+
+    expect(lines.patch.partLines).toEqual(['She waves.', '', 'She leaves.']);
+    expect(one.patch.partLines).toEqual(['Only one']);
+    expect(none.patch.partLines).toEqual([]);
+  });
+
   it('restores a video scene and prompt into the boxes', () => {
     const { patch } = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', scene: 'A castle.', prompt: 'a knight' });
 

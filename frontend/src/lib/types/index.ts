@@ -384,6 +384,8 @@ export interface MemoryChain {
   parts: number;
   /** Part 1's frames (New: the longest first clip that fits; Extend: part 1's new frames). */
   part_frames: number;
+  /** Each part's length in seconds (`part_frames` over the frame rate, two decimals); one per part. */
+  part_seconds: number[];
   status: MemoryFitStatus;
   word: string;
   sentence: string;
@@ -1276,6 +1278,8 @@ export interface WritableConfigSchema {
 export interface TabText {
   prompt: string;
   scene: string;
+  /** The text of each part of a video made in parts (Auto chain), as typed: one box per part, sent only while the Parts group shows. */
+  partLines: string[];
   negativePrompt: string;
   jsonPromptEnabled: boolean;
   jsonPrompt: string;
@@ -1293,6 +1297,8 @@ export interface DraftState {
   prompt: string;
   /** Video scene (who and where, look, camera); the default scene in prompt-file mode. Image workflows ignore it. */
   scene: string;
+  /** The text of each part of a video made in parts (Auto chain); one box per part under Action. Each tab and kind keeps its own (`savedText`). */
+  partLines: string[];
   jsonPromptEnabled: boolean;
   jsonPrompt: string;
   firstSigma: number | null;

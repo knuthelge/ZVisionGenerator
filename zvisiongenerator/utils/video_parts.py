@@ -14,11 +14,11 @@ from zvisiongenerator.utils.video_extend import CARRY_FRAMES, extend_step, windo
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from zvisiongenerator.core.video_family import VideoFamily
 
-__all__ = ["ExtendPart", "fewest_parts", "is_new_chain", "part_seed", "plan_new", "split_extension"]
+__all__ = ["ExtendPart", "clean_part_lines", "fewest_parts", "is_new_chain", "part_seed", "part_texts", "plan_new", "split_extension"]
 
 
 @dataclass(frozen=True)
@@ -32,6 +32,24 @@ class ExtendPart:
 
     frames: int
     window: int
+
+
+def clean_part_lines(lines: Iterable[str]) -> tuple[str, ...]:
+    """Return the part texts stripped, without the blank ones at the end (blank ones between stay, they keep a part's position)."""
+    cleaned = [line.strip() for line in lines]
+    while cleaned and not cleaned[-1]:
+        cleaned.pop()
+    return tuple(cleaned)
+
+
+def part_texts(lines: tuple[str, ...], count: int) -> tuple[str, ...]:
+    """Return the text of each of *count* parts: *lines* by position, blank where missing.
+
+    The non-blank lines beyond the last part are added to it, space-joined in order.
+    """
+    texts = [lines[index] if index < len(lines) else "" for index in range(count - 1)]
+    texts.append(" ".join(line for line in lines[count - 1 :] if line.strip()))
+    return tuple(texts)
 
 
 def _step_count(new_frames: int, family: VideoFamily) -> tuple[int, int]:

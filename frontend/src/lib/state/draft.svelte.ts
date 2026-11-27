@@ -36,6 +36,7 @@ const DEFAULT_DRAFT: DraftState = {
   promptSource: 'inline',
   prompt: '',
   scene: '',
+  partLines: [],
   jsonPromptEnabled: false,
   jsonPrompt: '',
   firstSigma: null,
@@ -220,11 +221,11 @@ function _withDerivedWorkflow(ctx: WorkspaceContext | null, state: DraftState): 
 
 /** The draft fields that hold a tab's own text: what is typed and the Enhanced text made from it. */
 const TEXT_KEYS = [
-  'prompt', 'scene', 'negativePrompt', 'jsonPromptEnabled', 'jsonPrompt', 'enhancedPrompt', 'enhancedScene', 'enhancedFrom', 'enhancedHistory', 'enhancedScratched',
+  'prompt', 'scene', 'partLines', 'negativePrompt', 'jsonPromptEnabled', 'jsonPrompt', 'enhancedPrompt', 'enhancedScene', 'enhancedFrom', 'enhancedHistory', 'enhancedScratched',
 ] as const satisfies readonly (keyof TabText)[];
 
 const EMPTY_TEXT: TabText = {
-  prompt: '', scene: '', negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null,
+  prompt: '', scene: '', partLines: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null,
 };
 
 function _textOf(state: DraftState): TabText {
@@ -840,6 +841,8 @@ export const draft = {
       const video = workflowMode(workflow) === 'video';
       // An image never carries a scene; a stale Enhanced scene would silently win once the workflow turns to video.
       if (video && canApply('scene')) prefill.scene = params.scene ?? '';
+      // The part boxes ride with the reused text; a file made in one go names none.
+      if (video) prefill.partLines = lists.part_line ?? [];
       prefill.enhancedScene = video && canApply('enhanced_scene') ? params.enhanced_scene ?? '' : '';
       // The reused Enhanced pair came from the reused inputs, so it is not out of date; with none, a stale Enhanced box would silently win.
       const enhanced = `${prefill.enhancedPrompt}${prefill.enhancedScene}`.trim() !== '';

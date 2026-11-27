@@ -57,6 +57,7 @@
   import { extendInspection } from '$lib/state/extendInspection.svelte';
   import { memoryCheck } from '$lib/state/memoryCheck.svelte';
   import { chainPlanFor, chainTag } from '$lib/state/videoParts';
+  import { partsShown, sentPartLines } from '$lib/state/partLines';
   import { INPUT_DEBOUNCE_MS } from '$lib/state/debounce';
   import { currentRow, lowMemoryLevelKey, quantLevelKey } from '$lib/state/memoryEstimate';
   import { clipMemoryRequest, extensionMemoryRequest, imageMemoryRequest } from '$lib/state/memoryRequest';
@@ -1563,6 +1564,10 @@
     finalizeSceneFields(formData, draft.state);
     // Auto chain: the switch alone, sent only while it is on (an absent field is off); the server judges the job and makes the plan.
     if (!isImageMode && pageCaps.showAutoChain && draft.state.autoChain) formData.set('auto_chain', 'true');
+    // The part boxes go with it, only while the Parts group shows (the form never sends a box the person cannot see).
+    if (partsShown(pageCaps, chainPlanFor(memoryCheck.answer, draft.state, pageCaps))) {
+      for (const line of sentPartLines(draft.state.partLines)) formData.append('part_line', line);
+    }
     return withProject(formData);
   }
 

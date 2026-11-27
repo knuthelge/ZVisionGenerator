@@ -188,7 +188,23 @@ Auto chain acts only on a job the [memory tag](../concepts/memory.md#the-memory-
 - **New:** the first part is the longest clip that fits, then the fewest Extends that fit, split evenly.
 - **Extend:** the fewest Extends that fit, split evenly. The result is your clip followed by the new length, in one file; your clip itself is never changed or removed.
 - **The seed** of part *k* is your seed plus *k* − 1, so a locked seed makes the same video again.
-- **Scene and Action are the same for every part.** Write an action that can go on, as a camera move or a walk can. A line in quotes is spoken in part 1 only. With the [enhancer](../concepts/prompt-enhancer.md) on, the prompt is rewritten once, for part 1's length.
+- **Scene and Action go into every part as written.** Write an action that can go on, as a camera move or a walk can. With the [enhancer](../concepts/prompt-enhancer.md) on, the prompt is rewritten once, for part 1's length. For text that belongs to one part, see [Give each part its own text](#part-text).
+
+### Give each part its own text { #part-text }
+
+While Auto chain makes parts, a **Parts** group under **Action** has one box for each part. Part *k* is sent the Scene, the Action and box *k*, so a box holds what belongs to that part only: what happens, the mood, what is said.
+
+- **In an Extend,** the parts' times start after your clip.
+- **A box works like the Action:** `{a|b}` choices are picked again for each part. The enhancer never sees the boxes.
+- **Boxes past the last part join the last part.** A note under it says so, and each text goes back to its own box when the parts come back.
+- **With one clip there is nothing to fill in.** The group is hidden, and what is in the boxes is not used, when Auto chain is off, when the job fits as one clip, and with a **Prompt file**.
+- **A line in quotes in the Action, or in the Enhanced text, is spoken in every part.** A warning says so and **Move to Part 1** moves the quoted sentences into Part 1's box.
+
+!!! tip "Speech across parts"
+
+    - Describe each voice in the Scene, so it sounds the same in every part.
+    - Keep a part's speech short and let it end before the part does.
+    - A Mac running MiniMax H3 carries no sound across seams, so a voice can change at one.
 
 ??? note "Seams"
 
@@ -205,7 +221,7 @@ Auto chain acts only on a job the [memory tag](../concepts/memory.md#the-memory-
 
 ### What the file records
 
-A **New** video made in parts records the New job at its full length, with its parts. An **Extend** records one Extend of the original clip by the full length. **Reuse settings** brings either back with **Auto chain** on; see [Reuse settings](../web-ui/gallery.md#reuse-settings).
+The file records the whole video and the text of each part's box, so **Reuse settings** brings it back with **Auto chain** on and the boxes filled; see [Reuse settings](../web-ui/gallery.md#reuse-settings).
 
 ## Make an HDR copy { #hdr }
 

@@ -1009,14 +1009,52 @@ class TestVideoChains:
         assert original.read_text() == "the user's clip"
         assert sorted(p.name for p in tmp_path.iterdir()) == ["chain.mp4", "original.mp4"]
 
-    def test_quoted_lines_are_spoken_in_part_one_only(self, tmp_path):
+    def test_scene_and_action_are_the_same_in_every_part(self, tmp_path):
         runs, *_ = self._run(tmp_path)
 
-        one, two, three = (request for _, request in runs)
-        assert one.resolved_prompt == 'She says "hello" loudly. She walks away.'
-        assert two.resolved_prompt == three.resolved_prompt == "She walks away."
+        assert {request.resolved_prompt for _, request in runs} == {'She says "hello" loudly. She walks away.'}
 
-    def test_the_enhanced_rewrite_is_stripped_and_not_made_again(self, tmp_path):
+    def test_each_part_gets_its_own_line_and_the_lines_are_recorded(self, tmp_path):
+        runs, _, _, (_, later) = self._run(tmp_path, part_lines=("one", "", "three"))
+
+        assert [request.part_line for _, request in runs] == ["one", None, "three"]
+        assert {request.part_lines for _, request in runs} == {("one", "", "three")}
+        assert all(payload["part_lines"] == ["one", "", "three"] for payload in later.records)
+
+    def test_lines_beyond_the_parts_join_the_last_part_and_missing_ones_are_blank(self, tmp_path):
+        runs, *_ = self._run(tmp_path, part_lines=("one", "two", "three", "", "five"))
+        short, *_ = self._run(tmp_path, part_lines=("one",))
+
+        assert [request.part_line for _, request in runs] == ["one", "two", "three five"]
+        assert [request.part_line for _, request in short] == ["one", None, None]
+
+    def test_a_job_that_is_not_chained_ignores_the_lines(self, tmp_path):
+        args = _make_video_args(num_frames=65, output=str(tmp_path), steps=8, part_lines=("one", "two"))
+        prompts = {"default": [("A prompt.", None)]}
+        config: dict = {}
+        workflow = MagicMock()
+        workflow.run.return_value = StageOutcome.success
+
+        run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), workflow, prompts, config, args, plan=_make_plan(prompts, args, config=config))
+
+        request = workflow.run.call_args.args[0]
+        assert (request.part_lines, request.part_line) == ((), None)
+
+    def test_choices_in_a_line_are_made_for_each_part(self, tmp_path):
+        made: list[str] = []
+
+        def _make(text):
+            made.append(text)
+            return text.replace("{a|b}", "a")
+
+        with patch("zvisiongenerator.video_runner.expand_random_choices", side_effect=_make):
+            runs, *_ = self._run(tmp_path, part_lines=("go {a|b}", "stay {a|b}", ""))
+
+        assert made == ["go {a|b}", "stay {a|b}", ""]
+        assert [request.part_line for _, request in runs] == ["go a", "stay a", None]
+        assert {request.part_lines for _, request in runs} == {("go {a|b}", "stay {a|b}", "")}
+
+    def test_the_enhanced_rewrite_is_kept_in_every_part_and_not_made_again(self, tmp_path):
         prompts = {"default": [("A prompt.", None)]}
         args = _make_video_args(video_parts=self.PARTS, num_frames=65, output=str(tmp_path), steps=8)
         config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
@@ -1042,7 +1080,7 @@ class TestVideoChains:
 
         one, two, three = (request for _, request in runs)
         assert one.enhanced_prompt == 'He says "hi". The camera follows.' and one.on_prompt_enhanced is not None
-        assert two.enhanced_prompt == three.enhanced_prompt == "The camera follows."
+        assert two.enhanced_prompt == three.enhanced_prompt == 'He says "hi". The camera follows.'
         assert two.on_prompt_enhanced is None and three.on_prompt_enhanced is None
 
     def test_seeds_wrap_past_the_top_of_the_range(self, tmp_path):

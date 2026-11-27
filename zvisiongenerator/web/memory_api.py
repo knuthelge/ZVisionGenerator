@@ -524,11 +524,12 @@ def _add_chains(answer: dict[str, Any], jobs: Mapping[str, MemoryJob], spec: _Ch
 
 
 def _chain_json(plan: ChainPlan, judged: dict[str, Any], control: str | None, key: str, fps: float) -> dict[str, Any]:
-    """Return a row's ``chain``: the count, part 1's frames, and the verdict of one part with what it judged (its own seconds), in the row's words."""
+    """Return a row's ``chain``: the count, part 1's frames, each part's seconds, and the verdict of one part with what it judged (its own seconds), in the row's words."""
     verdict = plan.verdict
     return {
         "parts": len(plan.parts),
         "part_frames": plan.parts[0].frames,
+        "part_seconds": [round(part.frames / fps, 2) for part in plan.parts],
         "status": verdict.status,
         "word": status_word(verdict.status),
         "sentence": memory_sentence(verdict.status, verdict.resource),

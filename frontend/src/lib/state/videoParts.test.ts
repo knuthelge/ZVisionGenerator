@@ -23,13 +23,13 @@ const FACTS = { on: true, level: null };
 
 describe('chainPlan', () => {
   it('shows nothing while Auto chain is off, however large the job is', () => {
-    expect(chainPlan(h3Clip(memoryChain(5, 97)), { ...FACTS, on: false })).toEqual({ on: false, level: null, chaining: false, parts: null, partFrames: null, value: null, hint: null });
+    expect(chainPlan(h3Clip(memoryChain(5, 97)), { ...FACTS, on: false })).toEqual({ on: false, level: null, chaining: false, parts: null, partFrames: null, partSeconds: null, value: null, hint: null });
     expect(chainPlan(null, { ...FACTS, on: false }).value).toBeNull();
   });
 
   it('reads One clip, muted and with no hint, for a job that fits or is tight', () => {
     for (const status of ['fits', 'tight'] as const) {
-      expect(chainPlan(singleMemory(status), FACTS)).toEqual({ on: true, level: null, chaining: false, parts: null, partFrames: null, value: 'One clip', hint: null });
+      expect(chainPlan(singleMemory(status), FACTS)).toEqual({ on: true, level: null, chaining: false, parts: null, partFrames: null, partSeconds: null, value: 'One clip', hint: null });
     }
   });
 
@@ -40,7 +40,13 @@ describe('chainPlan', () => {
   it('reads N parts in the accent, and carries part 1 for the form', () => {
     const plan = chainPlan(h3Clip(memoryChain(5, 97)), FACTS);
 
-    expect(plan).toEqual({ on: true, level: null, chaining: true, parts: 5, partFrames: 97, value: '5 parts', hint: 'Made in 5 parts, each continuing the last. Seams can show.' });
+    expect(plan).toEqual({ on: true, level: null, chaining: true, parts: 5, partFrames: 97, partSeconds: [4.04, 4.04, 4.04, 4.04, 4.04], value: '5 parts', hint: 'Made in 5 parts, each continuing the last. Seams can show.' });
+  });
+
+  it('carries each part\'s seconds while chaining, and none otherwise', () => {
+    expect(chainPlan(h3Clip(memoryChain(3, 97, 'fits', { part_seconds: [5, 5, 4.5] })), FACTS).partSeconds).toEqual([5, 5, 4.5]);
+    expect(chainPlan(h3Clip(null), FACTS).partSeconds).toBeNull();
+    expect(chainPlan(h3Clip(memoryChain(3, 97)), { ...FACTS, on: false }).partSeconds).toBeNull();
   });
 
   it('says nothing of time', () => {
@@ -67,7 +73,7 @@ describe('chainPlan', () => {
     ['low_memory', 'Turn on Low memory to make it fit.'],
     ['too_large', 'No part fits comfortably on this computer, so this runs as one clip.'],
   ] as const)('says why a Too large job that cannot be split runs as one clip (%s)', (reason, sentence) => {
-    expect(chainPlan(h3Clip(null, { parts_reason: reason }), FACTS)).toEqual({ on: true, level: null, chaining: false, parts: null, partFrames: null, value: 'One clip', hint: sentence });
+    expect(chainPlan(h3Clip(null, { parts_reason: reason }), FACTS)).toEqual({ on: true, level: null, chaining: false, parts: null, partFrames: null, partSeconds: null, value: 'One clip', hint: sentence });
   });
 
   it('gives the no-part-fits reason for a Too large row with no chain and no reason', () => {

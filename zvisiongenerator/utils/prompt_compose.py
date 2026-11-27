@@ -105,20 +105,21 @@ def expand_random_choices(text: str) -> str:
     return text.strip()
 
 
-def compose_video_prompt(scene: str | None, prompt: str) -> str:
-    """Return the text a video model receives: the scene, then the prompt.
+def compose_video_prompt(scene: str | None, prompt: str, part: str | None = None) -> str:
+    """Return the text a video model receives: the scene, then the prompt, then the part's own text.
 
-    A blank *scene* returns *prompt* untouched (byte-identical), so runs that do not use a scene send exactly
-    what they always did. Otherwise both parts are stripped and joined by one space; a blank part is dropped,
+    A blank *scene* and a blank *part* return *prompt* untouched (byte-identical), so runs that use neither send exactly
+    what they always did. Otherwise the parts are stripped and joined by one space; a blank one is dropped,
     so a scene-only run sends the scene alone.
 
     Args:
         scene: Who and where, look, style and camera; may be ``None`` or blank.
         prompt: What happens; may be blank when *scene* is not.
+        part: Text for this part of a video made in parts only; may be ``None`` or blank.
     """
-    if not scene or not scene.strip():
+    if not (scene and scene.strip()) and not (part and part.strip()):
         return prompt
-    return " ".join(part.strip() for part in (scene, prompt) if part and part.strip())
+    return " ".join(text.strip() for text in (scene, prompt, part) if text and text.strip())
 
 
 _SENTENCE_END = frozenset(".!?…")

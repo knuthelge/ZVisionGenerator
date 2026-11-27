@@ -209,6 +209,7 @@ export function jobSettingsPrefill(settings: JobSettings, rememberedParts?: Enha
     if (settings.audio !== undefined || settings.audio_track_path === undefined) patch.audio = checked(settings, 'audio');
     patch.lowMemory = checked(settings, 'low_memory');
     patch.autoChain = checked(settings, 'auto_chain');
+    patch.partLines = values(settings, 'part_line');
     patch.videoUpscaleEnabled = settings.video_upscale_factor !== undefined;
     const factor = numberOrNull(first(settings, 'video_upscale_factor'));
     if (factor !== null) patch.videoUpscaleFactor = factor;

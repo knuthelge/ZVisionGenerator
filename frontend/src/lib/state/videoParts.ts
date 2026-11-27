@@ -16,6 +16,8 @@ export interface ChainPlan {
   parts: number | null;
   /** Part 1's frames while chaining (New: the first clip; Extend: its new frames), else null. */
   partFrames: number | null;
+  /** Each part's length in seconds while chaining (one per part), else null. */
+  partSeconds: number[] | null;
   /** Beside the switch: `One clip` or `3 parts`; null while off (today's row, nothing new). */
   value: string | null;
   /** The line under the row; null when there is nothing to explain. */
@@ -31,15 +33,15 @@ const REASONS: Record<NonNullable<JobMemory['parts_reason']>, string> = {
 
 /** How the job as set will run with Auto chain: one clip, or in parts (the row's own `chain`, at the level the form holds). */
 export function chainPlan(answer: JobMemory | null, { on, level }: Pick<ChainPlan, 'on' | 'level'>): ChainPlan {
-  const off: ChainPlan = { on, level, chaining: false, parts: null, partFrames: null, value: null, hint: null };
+  const off: ChainPlan = { on, level, chaining: false, parts: null, partFrames: null, partSeconds: null, value: null, hint: null };
   if (!on) return off;
   const one: ChainPlan = { ...off, value: 'One clip' };
   if (!answer) return one;
   const row = currentRow(answer, level);
   if (row.status !== 'too_large') return one;
   if (!row.chain) return { ...one, hint: REASONS[answer.parts_reason ?? 'too_large'] };
-  const { parts, part_frames: partFrames } = row.chain;
-  return { ...off, chaining: true, parts, partFrames, value: `${parts} parts`, hint: `Made in ${parts} parts, each continuing the last. Seams can show.` };
+  const { parts, part_frames: partFrames, part_seconds: partSeconds } = row.chain;
+  return { ...off, chaining: true, parts, partFrames, partSeconds, value: `${parts} parts`, hint: `Made in ${parts} parts, each continuing the last. Seams can show.` };
 }
 
 /**

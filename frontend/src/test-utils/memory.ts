@@ -49,10 +49,10 @@ export function singleMemory(status: MemoryFitStatus, overrides: Partial<JobMemo
 
 /**
  * The same job made in parts at one row's level, as the server sends it on a Too large row: the count, part 1's frames and the
- * verdict of one part (the largest window), in stand-in words of its own so a test can tell it from the row's.
+ * verdict of one part (the largest window), each part lasting `partFrames` at 24 fps, in stand-in words of its own so a test can tell it from the row's.
  */
 export function memoryChain(parts: number, partFrames: number, status: MemoryFitStatus = 'fits', overrides: Partial<MemoryChain> = {}): MemoryChain {
-  return { parts, part_frames: partFrames, status, word: WORDS[status], sentence: `One part: the sentence of ${status}.`, gpu_gb: 7.5, ram_gb: 20, details: `One part of ${parts}`, ...overrides };
+  return { parts, part_frames: partFrames, part_seconds: Array.from({ length: parts }, () => Math.round((partFrames / 24) * 100) / 100), status, word: WORDS[status], sentence: `One part: the sentence of ${status}.`, gpu_gb: 7.5, ram_gb: 20, details: `One part of ${parts}`, ...overrides };
 }
 
 /** A row that carries its chain (or `null`, a Too large row that cannot be split). */
