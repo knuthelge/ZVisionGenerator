@@ -75,8 +75,11 @@ export interface AudioSettingsVocabulary {
 /** What the Workspace form can run: an image or video workflow, or the kind of the Audio tab. */
 export type WorkspaceWorkflow = Workflow | AudioWorkflow;
 
-/** Workflow of a job: a Workspace workflow, an upscale of an existing image, or the kind of an audio job. */
-export type JobWorkflow = Workflow | 'upscale' | AudioWorkflow | 'voice_design';
+/** Workflow of a job: a Workspace workflow, an upscale of an existing image, an HDR copy of a video, or the kind of an audio job. */
+export type JobWorkflow = Workflow | 'upscale' | 'hdr' | AudioWorkflow | 'voice_design';
+
+/** How an HDR copy of a video looks: the same colours, brighter (Natural), or richer colours too (Vivid). */
+export type HdrLook = 'natural' | 'vivid';
 
 export type UpscaleFactor = 2 | 4;
 
@@ -290,6 +293,8 @@ export interface AssetGeneration {
     guidance?: number;
     pre_sharpen?: number;
   };
+  /** Set on an HDR copy: the look it was made with. Its presence is what makes a file an HDR copy. */
+  hdr?: { look: HdrLook };
   sharpen?: number;
   contrast?: number;
   saturation?: number;

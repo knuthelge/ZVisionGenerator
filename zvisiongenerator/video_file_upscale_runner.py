@@ -1,4 +1,7 @@
-"""Upscale one existing video file: check it, then upscale it (SeedVR2, or LTX on macOS) into a new file with progress events."""
+"""Make a new video file from an existing one (an upscale with SeedVR2, or LTX on macOS, or an HDR copy): check the clip, run the job, emit progress events.
+
+The shell that every such job shares is ``FileJob`` and ``run_file_job``; the upscale jobs are built here.
+"""
 
 from __future__ import annotations
 
@@ -28,63 +31,81 @@ from zvisiongenerator.utils.video_upscale import ltx_upscale_eta, upscale_progre
 if TYPE_CHECKING:
     import numpy as np
 
-# The problems that stop an upscale; every other one that Extend reports (a short, off-grid, small, 10-bit or already
-# upscaled clip) is fine here.
+# The problems that stop a job on a clip file; every other one that Extend reports (a short, off-grid, small, 10-bit or
+# already upscaled clip) is fine here.
 _REFUSED_CODES = frozenset({"no_video_stream", "unreadable", "unreadable_audio", "hdr", "variable_frame_rate", "interlaced", "non_square_pixels"})
 # The progress phase the job card shows as batches.
 _PHASE = "video_file_upscale"
 # The progress phase of an LTX upscale, whose units are its encode, refine steps and decode.
 _LTX_PHASE = "video_file_refine"
 _STAGE = "upscale"
-# Tells the client which workflow stage each batch belongs to, as the stage wrapper does for denoising steps.
-_STAGE_FIELDS = {"workflow_stage_index": 1, "workflow_total_stages": 1, "workflow_stage_name": _STAGE}
 _OUTPUT_SUFFIX = f"_{VIDEO_UPSCALE_FACTOR}x"
 _FAILURE_MESSAGE = "Video upscale failed."
+_UPSCALE_REFUSAL = "can't be upscaled: "
+_FINISHED_VIDEO = "the upscaled video"
 
 
 class _Cancelled(Exception):
     """A quit was requested while the upscale was running."""
 
 
-def read_video_upscale_source(path: str | Path) -> tuple[ExtendSource, dict[str, Any] | None]:
-    """Check a video file and return it as an upscale source with the raw settings recorded in it.
+def read_video_file_source(path: str | Path, *, refusal: str) -> tuple[ExtendSource, dict[str, Any] | None]:
+    """Check a video file and return it as a source for a job that makes a new file from it, with the raw settings recorded in it.
 
-    The clip is checked as for Extend, but only the problems that make the upscale itself wrong stop it: no video
+    The clip is checked as for Extend, but only the problems that make such a job itself wrong stop it: no video
     stream, an unreadable file or sound, HDR, a variable frame rate, interlacing and non-square pixels.
+
+    Args:
+        path: The video file.
+        refusal: What follows the file's name in the message of a refused clip, for example ``"can't be upscaled: "``.
 
     Returns:
         The checked clip (displayed size, frame rate, colour tags, sound) and its embedded config payload, ``None`` when it has none.
 
     Raises:
         FileNotFoundError: If *path* is not a file.
-        ValueError: If the clip cannot be upscaled; the message names every refused problem.
+        ValueError: If the clip is refused; the message names every refused problem.
     """
     inspection = inspect_extend_source(path)
     refused = [problem for problem in inspection.problems if problem.code in _REFUSED_CODES]
     if refused or inspection.probe is None:
-        raise ValueError(f"{Path(path).name} can't be upscaled: " + " ".join(problem.message for problem in refused))
+        raise ValueError(f"{Path(path).name} {refusal}" + " ".join(problem.message for problem in refused))
     return build_extend_source(path, inspection.probe, inspection.recorded), inspection.config
 
 
+def read_video_upscale_source(path: str | Path) -> tuple[ExtendSource, dict[str, Any] | None]:
+    """Check a video file and return it as an upscale source with the raw settings recorded in it (see ``read_video_file_source``).
+
+    Raises:
+        FileNotFoundError: If *path* is not a file.
+        ValueError: If the clip cannot be upscaled; the message names every refused problem.
+    """
+    return read_video_file_source(path, refusal=_UPSCALE_REFUSAL)
+
+
 @dataclass(frozen=True)
-class _UpscaleJob:
-    """What one video file upscale job runs, whatever makes the upscaled frames.
+class FileJob:
+    """What one job that makes a new video file from an existing one runs, whatever makes the new frames.
 
     *write* fills the video-only file it is given and returns the frames written, reporting ``progress(done, total)`` in
-    *units* and calling ``interrupt()`` between them. *upscale* is the recorded ``generation.upscale`` block, *phase* the
-    progress phase the job card reads, and *eta* the seconds left from when each finished unit ended (seconds from the
-    first report), ``None`` while it can't tell.
+    *units* and calling ``interrupt()`` between them. *payload* builds the config embedded in the result from the frames
+    written and the seconds the job took. The result is ``<source name><suffix>.mp4`` beside the source. *stage* is the
+    workflow stage the job card shows, *phase* the progress phase it reads, *failure* the message of a failure that has
+    no better one, *finished* what ffmpeg could not finish when the last step fails ("the upscaled video"), and *eta* the seconds left from when each finished unit ended (seconds from the first report),
+    ``None`` while it can't tell.
     """
 
     source: ExtendSource
     recorded_config: Mapping[str, Any] | None
     output_dir: str
-    width: int
-    height: int
     units: int
     phase: str
     seed: int
-    upscale: Mapping[str, Any]
+    suffix: str
+    stage: str
+    failure: str
+    finished: str
+    payload: Callable[[int, float], dict[str, Any]]
     write: Callable[[Path, Callable[[int, int], None], Callable[[], None]], int]
     eta: Callable[[Sequence[float], int], float | None]
 
@@ -116,27 +137,30 @@ def run_video_file_upscale(
     Returns:
         ``success``, ``skipped`` when the job was stopped, or ``failed``.
     """
-    job = _UpscaleJob(
+    upscale = {
+        "method": UPSCALE_METHOD_SEEDVR2,
+        "factor": VIDEO_UPSCALE_FACTOR,
+        "model": request.upscale_model,
+        "quantize": SEEDVR2_BITS,
+        "softness": request.softness,
+        "seed": VIDEO_UPSCALE_SEED,
+    }
+    job = FileJob(
         source=request.source,
         recorded_config=request.recorded_config,
         output_dir=request.output_dir,
-        width=request.width,
-        height=request.height,
         units=math.ceil(request.source.frame_count / request.batch_size),
         phase=_PHASE,
         seed=VIDEO_UPSCALE_SEED,
-        upscale={
-            "method": UPSCALE_METHOD_SEEDVR2,
-            "factor": VIDEO_UPSCALE_FACTOR,
-            "model": request.upscale_model,
-            "quantize": SEEDVR2_BITS,
-            "softness": request.softness,
-            "seed": VIDEO_UPSCALE_SEED,
-        },
+        suffix=_OUTPUT_SUFFIX,
+        stage=_STAGE,
+        failure=_FAILURE_MESSAGE,
+        finished=_FINISHED_VIDEO,
+        payload=lambda written, elapsed: _upscale_payload(request, written, upscale, elapsed),
         write=lambda video, progress, interrupt: _write_upscaled_video(upscaler, model, request, video, progress=progress, interrupt=interrupt),
         eta=_even_units_eta,
     )
-    return _run_job(job, progress_callback=progress_callback, skip_signal=skip_signal, clock=clock)
+    return run_file_job(job, progress_callback=progress_callback, skip_signal=skip_signal, clock=clock)
 
 
 def run_ltx_video_upscale(
@@ -165,26 +189,35 @@ def run_ltx_video_upscale(
     Returns:
         ``success``, ``skipped`` when the job was stopped, or ``failed``.
     """
-    job = _UpscaleJob(
+    upscale = {"method": UPSCALE_METHOD_LTX, "factor": VIDEO_UPSCALE_FACTOR, "model": request.model_name, "steps": request.steps, "seed": request.seed}
+    job = FileJob(
         source=request.source,
         recorded_config=request.recorded_config,
         output_dir=request.output_dir,
-        width=request.width,
-        height=request.height,
         units=upscale_progress_units(request.steps),
         phase=_LTX_PHASE,
         seed=request.seed,
-        upscale={"method": UPSCALE_METHOD_LTX, "factor": VIDEO_UPSCALE_FACTOR, "model": request.model_name, "steps": request.steps, "seed": request.seed},
+        suffix=_OUTPUT_SUFFIX,
+        stage=_STAGE,
+        failure=_FAILURE_MESSAGE,
+        finished=_FINISHED_VIDEO,
+        payload=lambda written, elapsed: _upscale_payload(request, written, upscale, elapsed),
         write=lambda video, progress, interrupt: backend.upscale_video(
             model, request.source, prompt=request.prompt, seed=request.seed, steps=request.steps, video_path=video, progress=progress, interrupt=interrupt
         ),
         eta=ltx_upscale_eta,
     )
-    return _run_job(job, progress_callback=progress_callback, skip_signal=skip_signal, clock=clock)
+    return run_file_job(job, progress_callback=progress_callback, skip_signal=skip_signal, clock=clock)
 
 
-def _run_job(job: _UpscaleJob, *, progress_callback: ProgressCallback | None, skip_signal: SkipSignal | None, clock: Callable[[], float]) -> StageOutcome:
-    """Run *job* as a one-video batch: the batch, prompt, workflow and generation events around ``_upscale_to_output``."""
+def run_file_job(job: FileJob, *, progress_callback: ProgressCallback | None, skip_signal: SkipSignal | None, clock: Callable[[], float]) -> StageOutcome:
+    """Run *job* as a one-video batch: the batch, prompt, workflow and generation events around ``_job_to_output``.
+
+    Everything is built in a hidden work folder and moved into place at the end, so a quit or a failure leaves no file.
+
+    Returns:
+        ``success``, ``skipped`` when the job was stopped, or ``failed``.
+    """
     skip = skip_signal or SkipSignal()
     stem = job.source.path.stem
     context = {"mode": "video", "run_index": 0, "total_runs": 1, "ran_iterations": 1, "total_iterations": 1, "set_name": stem, "prompt_index": 0, "total_prompts": 1}
@@ -195,15 +228,16 @@ def _run_job(job: _UpscaleJob, *, progress_callback: ProgressCallback | None, sk
         emit_progress(progress_callback, "batch_cancelled", mode="video", completed_iterations=0, total_iterations=1)
         return StageOutcome.skipped
 
+    stage_fields = {"workflow_stage_index": 1, "workflow_total_stages": 1, "workflow_stage_name": job.stage}
     event_context = {**context, "prompt": prompt, "seed": job.seed, "filename": stem}
     emit_progress(progress_callback, "generation_started", **event_context, retry=0)
-    emit_progress(progress_callback, "workflow_started", total_stages=1, stage_name=_STAGE, stage_names=[_STAGE], **event_context)
-    emit_progress(progress_callback, "workflow_stage_started", stage_index=1, total_stages=1, stage_name=_STAGE, **event_context)
+    emit_progress(progress_callback, "workflow_started", total_stages=1, stage_name=job.stage, stage_names=[job.stage], **event_context)
+    emit_progress(progress_callback, "workflow_stage_started", stage_index=1, total_stages=1, stage_name=job.stage, **event_context)
     started = clock()
     output: Path | None = None
     message: str | None = None
     try:
-        output = _upscale_to_output(job, skip=skip, clock=clock, progress=lambda payload: emit_progress(progress_callback, "step_progress", **context, **_STAGE_FIELDS, **payload))
+        output = _job_to_output(job, skip=skip, clock=clock, progress=lambda payload: emit_progress(progress_callback, "step_progress", **context, **stage_fields, **payload))
         outcome = StageOutcome.success
     except _Cancelled:
         outcome = StageOutcome.skipped
@@ -211,8 +245,8 @@ def _run_job(job: _UpscaleJob, *, progress_callback: ProgressCallback | None, sk
         outcome = StageOutcome.failed
         message = exception_message(str(exc) or type(exc).__name__)
     status = {StageOutcome.success: "success", StageOutcome.skipped: "skipped"}.get(outcome, "failed")
-    emit_progress(progress_callback, "workflow_stage_completed", stage_index=1, total_stages=1, stage_name=_STAGE, outcome=status, **event_context)
-    emit_progress(progress_callback, "workflow_finished", total_stages=1, completed_stages=1, stage_name=_STAGE, status=status, **event_context)
+    emit_progress(progress_callback, "workflow_stage_completed", stage_index=1, total_stages=1, stage_name=job.stage, outcome=status, **event_context)
+    emit_progress(progress_callback, "workflow_finished", total_stages=1, completed_stages=1, stage_name=job.stage, status=status, **event_context)
     emit_generation_finished(
         progress_callback,
         event_context=event_context,
@@ -220,19 +254,19 @@ def _run_job(job: _UpscaleJob, *, progress_callback: ProgressCallback | None, sk
         filename=output.name if output else None,
         generation_time=clock() - started,
         output_path=str(output) if output else None,
-        message=(message or _FAILURE_MESSAGE) if status == "failed" else None,
+        message=(message or job.failure) if status == "failed" else None,
     )
     if status == "success":
         emit_progress(progress_callback, "batch_completed", mode="video", completed_iterations=1, total_iterations=1)
     elif status == "skipped":
         emit_progress(progress_callback, "batch_cancelled", mode="video", completed_iterations=0, total_iterations=1)
     else:
-        emit_progress(progress_callback, "batch_failed", mode="video", completed_iterations=1, total_iterations=1, message=message or _FAILURE_MESSAGE)
+        emit_progress(progress_callback, "batch_failed", mode="video", completed_iterations=1, total_iterations=1, message=message or job.failure)
     return outcome
 
 
-def _upscale_to_output(job: _UpscaleJob, *, skip: SkipSignal, clock: Callable[[], float], progress: Callable[[dict[str, Any]], None]) -> Path:
-    """Build the upscaled file in a work folder, move it beside the source and return its path.
+def _job_to_output(job: FileJob, *, skip: SkipSignal, clock: Callable[[], float], progress: Callable[[dict[str, Any]], None]) -> Path:
+    """Build the job's file in a work folder, move it beside the source and return its path.
 
     Raises:
         _Cancelled: If a quit was requested; nothing is left behind.
@@ -258,26 +292,32 @@ def _upscale_to_output(job: _UpscaleJob, *, skip: SkipSignal, clock: Callable[[]
 
         video = work / "video.mp4"
         written = job.write(video, report, interrupt)
-        payload = build_video_upscale_payload(
-            job.recorded_config,
-            source_path=str(source.path),
-            source_width=source.width,
-            source_height=source.height,
-            width=job.width,
-            height=job.height,
-            frame_count=written,
-            audio=audio is not None,
-            upscale=job.upscale,
-            generation_time=clock() - started,
-        )
+        payload = job.payload(written, clock() - started)
         finished = work / "finished.mp4"
-        run_ffmpeg(build_final_mux_command(video, audio, finished, video_offset=source.video_start, metadata=mp4_config_args(payload)), "ffmpeg could not finish the upscaled video")
+        run_ffmpeg(build_final_mux_command(video, audio, finished, video_offset=source.video_start, metadata=mp4_config_args(payload)), f"ffmpeg could not finish {job.finished}")
         interrupt()
-        target = unique_output_path(job.output_dir, f"{source.path.stem}{_OUTPUT_SUFFIX}", ".mp4")
+        target = unique_output_path(job.output_dir, f"{source.path.stem}{job.suffix}", ".mp4")
         os.replace(finished, target)
         return target
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _upscale_payload(request: VideoFileUpscaleRequest | LtxVideoUpscaleRequest, written: int, upscale: Mapping[str, Any], elapsed: float) -> dict[str, Any]:
+    """Return the config embedded in an upscaled clip of *written* frames made in *elapsed* seconds."""
+    source = request.source
+    return build_video_upscale_payload(
+        request.recorded_config,
+        source_path=str(source.path),
+        source_width=source.width,
+        source_height=source.height,
+        width=request.width,
+        height=request.height,
+        frame_count=written,
+        audio=source.has_audio,
+        upscale=upscale,
+        generation_time=elapsed,
+    )
 
 
 def _even_units_eta(finished: Sequence[float], total: int) -> float | None:

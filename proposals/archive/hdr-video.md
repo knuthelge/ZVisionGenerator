@@ -1,6 +1,6 @@
 # HDR copies of videos
 
-**Status:** Accepted (2026-11-26). The colour-label fix lands first, as its own commit.
+**Status:** Done (2026-11-26; built on `feat/hdr`). The colour-label fix landed first, as its own commit.
 
 ## Problem
 
@@ -71,7 +71,7 @@ From a prototype that is not in the repository, with contact sheets and checks o
 ### 4. Recorded settings and the gallery
 - The copy keeps the source's settings unchanged, plus `copied_from` (so **Made from** and Reuse work as for an Adjust copy) and `generation.hdr = {look}`.
 - The gallery needs no new field: `generation.hdr` marks an HDR copy. On it the gallery offers no upscale and greys Extend with its reason, and the Web UI hides the HDR menu and shows the screen note and the look in Details.
-- `frame_color_filter` tone-maps HLG stills with ffmpeg's `zscale` and `tonemap` (mobius; hable came out clearly darker than the source), so one function covers the thumbnail, poster, sprite and frame grabs. The pinned launcher builds are checked once by hand; there is no runtime check.
+- `frame_color_filter` maps HLG stills to SDR with a 3D LUT built from the copy's own curve (ffmpeg's `lut3d`, applied after `scale` has read the BT.2020 matrix into RGB), so one function covers the thumbnail, poster, sprite and frame grabs. ffmpeg's own HLG chain (`zscale` and `tonemap`) was tried first: it over-saturates and clips saturated colours. The pinned launcher builds are checked once by hand; there is no runtime check.
 
 ### 5. Web UI, docs, changelog
 - The HDR menu on every layout, the jump to the Workspace, the job card (one "file job" rule shared with the gallery upscale, no model-load step, a caption with the look), the Details row and the screen note; then `make frontend-build`.
@@ -94,7 +94,7 @@ From a prototype that is not in the repository, with contact sheets and checks o
 2. **Joins.** Extend a clip made before the fix and one made after; neither join shows a colour jump.
 3. **HDR on MPS.** Natural and Vivid on a 10 s clip: record the time and peak memory, and probe the output.
 4. **Safari, iPhone and iPad.** The copy plays as HDR; the stills aren't grey; HDR is reachable from the toolbar, the dock and the More sheet; Made from and the look show in Details; Extend is greyed on the copy.
-5. **ffmpeg filters.** The launcher's pinned macOS build and Homebrew's ffmpeg (`brew install ffmpeg`, for Macs without the launcher) both list `libx265`, `zscale` and `tonemap` in `ffmpeg -hide_banner -encoders` and `-filters`.
+5. **ffmpeg filters.** The launcher's pinned macOS build and Homebrew's ffmpeg (`brew install ffmpeg`, for Macs without the launcher) both list `libx265` in `ffmpeg -hide_banner -encoders` and `lut3d` in `-filters`. Nothing in HDR needs `zscale`.
 
 ## Alternatives considered
 
@@ -110,7 +110,7 @@ From a prototype that is not in the repository, with contact sheets and checks o
 ## Not doing
 
 - Images, a CLI command, config keys, other strengths or a "recommended" marker.
-- A CPU path, or checks for libx265 or zscale (the launcher's pinned ffmpeg builds include them).
+- A CPU path, or checks for libx265 or lut3d (the launcher's pinned ffmpeg builds include them).
 - A Download button or any other button in the screen note; a playback fallback for browsers that can't decode HEVC.
 - Retagging or migrating old clips; a gallery index or cache bump.
 - A keyboard shortcut, a change to the tiles' screen-reader label, a film-strip badge, a link from the original to its copies.

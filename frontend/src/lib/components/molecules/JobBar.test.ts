@@ -144,4 +144,28 @@ describe('JobBar', () => {
       expect(button(target, 'Job details')).not.toBeNull();
     });
   });
+
+  describe('an HDR copy', () => {
+    const hdr = (overrides: Partial<ActiveJobState> = {}) => makeJob({
+      workflow: 'hdr', media_type: 'video', prompt: '', meta: 'Vivid', stageName: 'hdr', stageNames: ['hdr'], currentStep: 62, totalSteps: 146, remaining: 0,
+      supported_controls: ['quit'], inputs: [{ role: 'source', name: 'fire.mp4', kind: 'video' }], ...overrides,
+    });
+
+    it('reads Making HDR video over its look, leads with its source file and has no time left', () => {
+      const { target } = mountComponent(JobBar, { job: hdr(), ondetails: vi.fn() });
+
+      expect(bar(target).querySelector('[data-testid="job-bar-headline"]')?.textContent).toBe('Making HDR video');
+      expect(bar(target).querySelector('[data-testid="job-bar-sub"]')?.textContent).toBe('Vivid');
+      expect(bar(target).querySelector('[data-testid="job-bar-sub"] b')).toBeNull();
+      expect(bar(target).textContent).toContain('fire.mp4');
+      expect(target.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('42');
+    });
+
+    it('has no Pause, only the details button that holds Cancel', () => {
+      const { target } = mountComponent(JobBar, { job: hdr(), ondetails: vi.fn() });
+
+      expect(button(target, 'Pause')).toBeNull();
+      expect(button(target, 'Job details')).not.toBeNull();
+    });
+  });
 });

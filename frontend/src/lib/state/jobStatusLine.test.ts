@@ -53,3 +53,16 @@ describe('jobStatusLine', () => {
     expect(jobStatusLine(design(), 0).text).toBe('Making voices');
   });
 });
+
+describe('jobStatusLine for an HDR copy', () => {
+  const hdr = (overrides: Partial<ActiveJobState> = {}) => job({ workflow: 'hdr', media_type: 'video', stageName: 'hdr', currentStep: 62, totalSteps: 146, ...overrides });
+
+  it('reads the share done, never the frame count', () => {
+    expect(jobStatusLine(hdr(), 0)).toEqual({ text: 'HDR · 42%', tone: 'running' });
+    expect(jobStatusLine(hdr({ currentStep: 146 }), 0).text).toBe('HDR · 99%');
+  });
+
+  it('reads HDR… before the first progress', () => {
+    expect(jobStatusLine(hdr({ currentStep: 0, totalSteps: 0 }), 0).text).toBe('HDR…');
+  });
+});

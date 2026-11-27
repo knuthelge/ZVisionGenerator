@@ -110,6 +110,10 @@ class TestHelpers:
     def test_is_loggable(self, job_type, started_at, expected):
         assert is_loggable(job_type, started_at) is expected
 
+    def test_an_hdr_job_is_logged(self):
+        assert is_loggable("hdr", 1.0) is True
+        assert is_loggable("hdr", None) is False
+
     def test_status_filters_constant_lists_the_route_values(self):
         assert JOB_LOG_STATUS_FILTERS == ("all", "failed", "completed", "cancelled")
 

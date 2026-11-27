@@ -11,6 +11,7 @@ from pathlib import Path
 
 from zvisiongenerator.utils.atomic_write import write_bytes_atomic
 from zvisiongenerator.utils.ffmpeg import capture_ffmpeg
+from zvisiongenerator.utils.hdr_still_lut import hlg_sdr_lut_filter_path
 from zvisiongenerator.utils.video_point import frame_at, frame_seek_seconds, frame_total
 from zvisiongenerator.utils.video_probe import VideoProbe, ffprobe_json, parse_probe
 
@@ -35,6 +36,7 @@ FRAME_TIMEOUT = 60.0
 # What a player does with a clip that names no colour matrix: it treats it as BT.709, while ffmpeg converts it as BT.601.
 _UNTAGGED = frozenset({None, "", "unknown", "unspecified"})
 _PLAYER_MATRIX_FILTER = "scale=in_color_matrix=bt709,format=rgb24"
+_HLG_TRANSFER = "arib-std-b67"
 _UNSAFE_NAME_CHARACTERS = re.compile(r"[^\w ()\-.]")
 _NAME_LIMIT = 100
 
@@ -90,9 +92,18 @@ def frame_color_filter(probe: VideoProbe) -> str | None:
     """Return the filter that makes the frame's colours match the player's, or ``None`` when ffmpeg already does.
 
     A clip that names no colour matrix (the clips of the CUDA backends) is shown as BT.709 by a player, while ffmpeg converts
-    it as BT.601; the filter converts it as BT.709 and leaves RGB behind. A tagged clip is converted by its own tag.
+    it as BT.601; the filter converts it as BT.709 and leaves RGB behind. A tagged clip is converted by its own tag. An
+    HLG clip (an HDR copy) goes to SDR through a 3D LUT (``processing.hdr_still``), so its stills are not flat and washed
+    out and keep the colours of the SDR picture the copy was made from; the LUT file is written on first use.
     """
+    if probe.color_trc == _HLG_TRANSFER:
+        return _hlg_to_sdr_filter()
     return _PLAYER_MATRIX_FILTER if probe.color_space in _UNTAGGED else None
+
+
+def _hlg_to_sdr_filter() -> str:
+    """Return the filter that reads the HLG signal as RGB (the BT.2020 matrix and limited range only, the transfer stays) and maps it to SDR 8-bit RGB through the LUT."""
+    return f"scale=in_color_matrix=bt2020:in_range=tv:out_range=pc,format=gbrp16le,lut3d=file={hlg_sdr_lut_filter_path()}:interp=tetrahedral,format=rgb24"
 
 
 def frame_png_command(path: Path, seek: float, color: str | None, *, edge: int | None = None) -> list[str]:

@@ -94,6 +94,45 @@ def test_a_clip_with_a_colour_matrix_is_left_to_its_tag(space):
     assert frame_color_filter(make_probe(color_space=space)) is None
 
 
+_HLG_TO_SDR = "scale=in_color_matrix=bt2020:in_range=tv:out_range=pc,format=gbrp16le,lut3d=file=/luts/hlg.cube:interp=tetrahedral,format=rgb24"
+
+
+@pytest.fixture
+def hlg_lut(monkeypatch):
+    """Give the HLG stills a fixed LUT path instead of writing the LUT file."""
+    monkeypatch.setattr(video_frame, "hlg_sdr_lut_filter_path", lambda: "/luts/hlg.cube")
+
+
+def test_an_hlg_clip_goes_to_sdr_through_the_lut_after_a_matrix_only_read(hlg_lut):
+    probe = make_probe(color_space="bt2020nc", color_primaries="bt2020", color_trc="arib-std-b67")
+
+    assert frame_color_filter(probe) == _HLG_TO_SDR
+
+
+def test_an_hlg_clip_goes_to_sdr_whatever_else_it_names(hlg_lut):
+    assert frame_color_filter(make_probe(color_space=None, color_trc="arib-std-b67")) == _HLG_TO_SDR
+
+
+@pytest.mark.parametrize(
+    ("space", "trc", "expected"),
+    [
+        (None, None, "scale=in_color_matrix=bt709,format=rgb24"),
+        ("bt709", "bt709", None),
+        ("bt2020nc", "smpte2084", None),
+        ("smpte170m", "smpte170m", None),
+    ],
+    ids=["untagged", "sdr", "pq", "bt601"],
+)
+def test_every_other_clip_keeps_its_filter(space, trc, expected):
+    assert frame_color_filter(make_probe(color_space=space, color_trc=trc)) == expected
+
+
+def test_the_hlg_filter_goes_into_the_frame_command_before_the_shrink():
+    command = frame_png_command(Path("/clips/fox.mp4"), 0.0, _HLG_TO_SDR, edge=320)
+
+    assert command[command.index("-vf") + 1] == f"{_HLG_TO_SDR},scale=320:320:force_original_aspect_ratio=decrease"
+
+
 # ── The command ──────────────────────────────────────────────────────────────
 
 

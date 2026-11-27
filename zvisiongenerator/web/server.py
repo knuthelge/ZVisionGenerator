@@ -110,7 +110,7 @@ from zvisiongenerator.utils.voice_candidates import candidate_file, candidates_d
 from zvisiongenerator.utils.voice_library import delete_voice, list_voices, rename_voice, voice_by_slug
 from zvisiongenerator.utils.seedvr2 import SeedVR2Setup, seedvr2_row_name, seedvr2_tier_label
 from zvisiongenerator.upscale_runner import read_upscale_source
-from zvisiongenerator.video_file_upscale_runner import read_video_upscale_source
+from zvisiongenerator.video_file_upscale_runner import read_video_file_source, read_video_upscale_source
 from zvisiongenerator.utils.video_extend import apply_extend_args, extend_step, require_extend_family
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
 from zvisiongenerator.utils.video_support import unsupported_video_request
@@ -136,6 +136,7 @@ from zvisiongenerator.web.discover_api import build_curated, check_json, hf_sour
 from zvisiongenerator.web.discover_hub import RepoDetail, check_family, list_adapters, read_repo
 from zvisiongenerator.web.listing_filter import ListingFilter, content_filter_level, listing_filter_for, packaged_listing_filter
 from zvisiongenerator.web.download_lane import DownloadLane
+from zvisiongenerator.web.hdr_api import hdr_json_request, plan_video_hdr
 from zvisiongenerator.web.extend_api import EXTEND_UNAVAILABLE_MESSAGE, extend_context_from_body, extend_source_response, load_source_video, requested_extend_frames
 from zvisiongenerator.web.gallery import (
     audio_peaks,
@@ -211,7 +212,7 @@ from zvisiongenerator.web.model_delete import (
     seedvr2_delete_target,
 )
 from zvisiongenerator.review import review_enabled
-from zvisiongenerator.web.job_contract import UPSCALE_SUPPORTED_CONTROLS, generation_supported_controls
+from zvisiongenerator.web.job_contract import HDR_SUPPORTED_CONTROLS, UPSCALE_SUPPORTED_CONTROLS, generation_supported_controls
 from zvisiongenerator.web.web_runner import JobConflictError, UnsupportedJobControlError, WebRunner, worker_runtime_context
 from zvisiongenerator.web.workspace_api import build_models_response, build_workspace_bootstrap_view, build_workspace_response, find_other_downloads
 from zvisiongenerator.utils.hf_cache import free_stranded_shared_files
@@ -1214,6 +1215,42 @@ async def upscale(request: Request) -> JSONResponse:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Request body must be JSON.") from exc
     return await run_in_threadpool(_upscale_from_body, body)
+
+
+@app.post("/api/hdr")
+async def hdr(request: Request) -> JSONResponse:
+    """Queue a job that makes an HDR copy of an existing gallery video in the look the body names, saved beside it."""
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Request body must be JSON.") from exc
+    return await run_in_threadpool(_hdr_from_body, body)
+
+
+def _hdr_from_body(body: Any) -> JSONResponse:
+    """Validate an HDR copy request, check the video and submit the job; runs off the event loop."""
+    try:
+        asset_id, look = hdr_json_request(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    source_path = resolve_output_asset_path(_media_output_root(), asset_id)
+    if source_path is None:
+        raise HTTPException(status_code=422, detail="The file must be inside the output folder.")
+    if source_path.suffix.lower() not in VIDEO_EXTENSIONS:
+        raise HTTPException(status_code=422, detail=f"{source_path.name} isn't a video; HDR copies are made from videos.")
+    try:
+        require_ffmpeg()
+        source, recorded_config = read_video_file_source(source_path, refusal="can't be made HDR: ")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    hdr_request, context = plan_video_hdr(source, recorded_config, load_web_config(), look)
+    try:
+        job_id = web_runner.submit_video_hdr_job(request=hdr_request, admission_check=_reject_while_busy, context=context)
+    except JobConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _job_response(job_id, context, HDR_SUPPORTED_CONTROLS)
 
 
 @app.post("/api/adjust")

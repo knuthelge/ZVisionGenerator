@@ -66,6 +66,7 @@ _STAGING_DIR_NAMES = frozenset({UPLOADS_FOLDER})
 _STAGING_PREFIXES = (SPLICE_DIR_PREFIX, STAGING_FILE_PREFIX)
 EXTEND_UPSCALED_REASON = "Upscaled videos can't be extended yet."
 EXTEND_MISSING_FILE_REASON = "The file is missing."
+EXTEND_HDR_COPY_REASON = "HDR copies can't be extended. Extend the original."
 _GALLERY_INDEX = GalleryIndex(app_db.app_db_path)
 _ASSET_RECORDS = AssetRecords(app_db.app_db_path)
 
@@ -484,11 +485,18 @@ def _asset_enhance_json(asset: GalleryAsset) -> dict[str, Any] | None:
 
 def _asset_extend_json(asset: GalleryAsset) -> dict[str, Any]:
     """Return whether a video can be extended as ``{"available", "reason"}``; the reason is ``None`` when it can."""
+    if _is_hdr_copy(asset):
+        return {"available": False, "reason": EXTEND_HDR_COPY_REASON}
     if asset.upscaled:
         return {"available": False, "reason": EXTEND_UPSCALED_REASON}
     if not Path(asset.filesystem_path).is_file():
         return {"available": False, "reason": EXTEND_MISSING_FILE_REASON}
     return {"available": True, "reason": None}
+
+
+def _is_hdr_copy(asset: GalleryAsset) -> bool:
+    """Return whether *asset* is an HDR copy of a video: its recorded ``generation`` names a look."""
+    return "hdr" in asset.generation
 
 
 def _extend_reuse_params(asset: GalleryAsset, *, source_missing: bool) -> dict[str, str]:
@@ -926,10 +934,10 @@ def _asset_metadata(asset_path: Path, kind: str, facts: dict[str, Any]) -> dict[
     image_metadata = facts.get("image") or {}
 
     prompt = recorded.prompt or image_metadata.get("prompt")
-    if not prompt and (recorded.scene or (config and (kind == "video" or recorded.workflow == UPSCALE_WORKFLOW))):
+    if not prompt and (recorded.scene or (config and (kind == "video" or recorded.workflow == UPSCALE_WORKFLOW))) and not _is_orphan_hdr_copy(recorded):
         # A video that recorded its settings but no prompt (scene-only, or a blank-text extension) and an upscale whose
         # source recorded none stay empty; the file name stands in only for assets with no recorded settings, where it is
-        # display text and never reusable text.
+        # display text and never reusable text. An HDR copy of a clip with none is such an asset: all it recorded is its look.
         prompt = ""
     else:
         prompt = _coerce_text(prompt or asset_path.stem.replace("_", " "))
@@ -968,7 +976,7 @@ def _asset_metadata(asset_path: Path, kind: str, facts: dict[str, Any]) -> dict[
         "audio_track_end": recorded.audio_track_end,
         "reference_images": recorded.reference_images,
         "lora": recorded.lora,
-        "has_reusable_config": is_reusable_audio_config(config) if kind == "audio" else bool(config) and not (kind == "video" and _is_orphan_upscale(recorded)),
+        "has_reusable_config": is_reusable_audio_config(config) if kind == "audio" else bool(config) and not (kind == "video" and (_is_orphan_upscale(recorded) or _is_orphan_hdr_copy(recorded))),
         "negative_prompt": recorded.negative_prompt,
         "scene": recorded.scene,
         "scene_input": recorded.scene_input,
@@ -991,6 +999,11 @@ def _asset_metadata(asset_path: Path, kind: str, facts: dict[str, Any]) -> dict[
 def _is_orphan_upscale(recorded: RecordedSettings) -> bool:
     """Return whether *recorded* is an upscale of a video that recorded no settings, so there is nothing to reuse."""
     return recorded.workflow == UPSCALE_WORKFLOW and recorded.source is not None and recorded.source.get("workflow") is None
+
+
+def _is_orphan_hdr_copy(recorded: RecordedSettings) -> bool:
+    """Return whether *recorded* is an HDR copy of a video that recorded no settings: the copy's own look and time are all there is, and nothing to reuse."""
+    return "hdr" in recorded.generation and recorded.workflow is None
 
 
 def _asset_details_json(asset: GalleryAsset) -> dict[str, Any]:
@@ -1046,10 +1059,10 @@ def _video_upscale_json(asset: GalleryAsset, web_config: WebUiConfig, recorded_m
 
     Windows and Linux offer SeedVR2; macOS offers LTX (``ltx``), for clips on the LTX grid while an LTX-2.3 model is
     configured. The size is the recorded one, else the displayed size ffprobe reported. The option is never disabled,
-    only warned. ``None`` where the platform has no video upscale or the size is unknown.
+    only warned. ``None`` where the platform has no video upscale, the size is unknown or the video is an HDR copy.
     """
     method = video_file_upscale_method()
-    if asset.width is None or asset.height is None:
+    if asset.width is None or asset.height is None or _is_hdr_copy(asset):
         return None
     if method == UPSCALE_METHOD_SEEDVR2 and web_config.seedvr2 is not None:
         option = seedvr2_video_option(asset.width, asset.height, web_config.seedvr2.tier, budget_bytes=web_config.seedvr2.budget_bytes)

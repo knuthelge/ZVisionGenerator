@@ -63,6 +63,16 @@ describe('assetDetailSections', () => {
     expect(facts(clip()).map((fact) => fact.label)).not.toContain('Transparent background');
   });
 
+  it('lists the look of an HDR copy first in the post-processing facts, and nothing for another clip', () => {
+    const facts = (asset: GalleryAsset) => assetDetailSections(asset).postProcessing;
+    const copy = (look: string) => clip({ details: { generation: { hdr: { look }, audio: true } } } as Partial<GalleryAsset>);
+
+    expect(facts(copy('natural'))[0]).toEqual({ label: 'HDR', value: 'Natural' });
+    expect(facts(copy('vivid'))[0]).toEqual({ label: 'HDR', value: 'Vivid' });
+    expect(facts(copy('vivid')).map((fact) => fact.label)).toEqual(['HDR', 'Audio']);
+    expect(facts(clip()).map((fact) => fact.label)).not.toContain('HDR');
+  });
+
   it('leaves the last frame out of a clip without one', () => {
     expect(labels(clip({ image_path: '/in/start.png', end_image_path: null }))).not.toContain('Last frame');
   });

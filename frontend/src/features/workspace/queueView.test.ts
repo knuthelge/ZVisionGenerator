@@ -43,3 +43,9 @@ describe('queueMetaParts', () => {
     expect(queueMetaParts(queued({ workflow: 'voice_design', runs: 3, model_label: 'Qwen3-TTS 1.7B VoiceDesign', meta: '3 voices' }))).toEqual(['New voice', 'Qwen3-TTS 1.7B VoiceDesign', '3 voices']);
   });
 });
+
+describe('queueMetaParts for an HDR copy', () => {
+  it('gives its kind and its look, with no run count and no model', () => {
+    expect(queueMetaParts(queued({ workflow: 'hdr', runs: 1, model: '', model_label: '', meta: 'Natural' }))).toEqual(['HDR', 'Natural']);
+  });
+});

@@ -3,7 +3,7 @@
   import type { IconName } from '$lib/components/atoms/Icon.svelte';
   import { formatClock } from '$lib/state/clock';
   import { promptText } from '$lib/state/jobCaption';
-  import { activeDownload, downloadRowKey, downloadView, isActive, isVideo, jobPhase, phaseRows, positionLabel, readySummary, type PhaseRow, type PhaseRowStatus } from '$lib/state/jobView';
+  import { activeDownload, downloadRowKey, downloadView, isActive, isFileJob, isVideo, jobPhase, phaseRows, positionLabel, readySummary, type PhaseRow, type PhaseRowStatus } from '$lib/state/jobView';
   import type { ActiveJobState } from '$lib/types';
   import JobInputs from './JobInputs.svelte';
 
@@ -28,8 +28,8 @@
   const setupRows = $derived(rows.slice(0, -1));
   const ready = $derived(readySummary(job));
   const download = $derived(activeDownload(job));
-  // An upscale leads with its source file; its recorded prompt, when it has one, is labelled as the source's.
-  const upscale = $derived(job.workflow === 'upscale');
+  // An upscale or an HDR copy leads with its source file; its recorded prompt, when it has one, is labelled as the source's.
+  const upscale = $derived(isFileJob(job));
   const shownPrompt = $derived(upscale ? (job.enhancedPrompt || job.prompt) : promptText(job));
   let promptOpen = $state(false);
 

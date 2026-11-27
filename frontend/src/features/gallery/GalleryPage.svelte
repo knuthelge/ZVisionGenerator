@@ -22,8 +22,9 @@
   import { heldUploads } from '$lib/state/heldUploads.svelte';
   import { withAdjustedCopy, type PinnedCopy } from '$lib/state/adjustState';
   import { requestReference } from '$lib/state/pendingReference.svelte';
+  import { startHdr } from '$lib/state/hdr';
   import { startUpscale } from '$lib/state/upscale';
-  import type { GalleryAsset, MoveResult, RemovedAsset, UpscaleFactor, UpscaleMethod, WorkspaceContext } from '$lib/types';
+  import type { GalleryAsset, HdrLook, MoveResult, RemovedAsset, UpscaleFactor, UpscaleMethod, WorkspaceContext } from '$lib/types';
   import { Button, Icon, PullHint, Spinner } from '$lib/components/atoms';
   import { Alert, AssetTile, AssetViewer, EmptyState, MoveMenu, PageHeader, SaveVoiceDialog, Select, requestConfirm } from '$lib/components/molecules';
   import { confirmDeleteAsset } from '$lib/state/assetActions';
@@ -765,6 +766,11 @@
     if (await startUpscale(asset, factor, method)) router.navigate('workspace');
   }
 
+  /** Make an HDR copy of a video; the job runs in the Workspace, which opens, as for an upscale. */
+  async function hdrAsset(asset: GalleryAsset, look: HdrLook): Promise<void> {
+    if (await startHdr(asset, look)) router.navigate('workspace');
+  }
+
   // --- Keyboard -------------------------------------------------------------
   let gridEl = $state<HTMLDivElement | null>(null);
   let scrollRegion = $state<HTMLElement | null>(null);
@@ -988,6 +994,7 @@
               onedit={editAsset}
               onadjust={adjustAsset}
               onupscale={upscaleAsset}
+              onhdr={hdrAsset}
               ondelete={deleteSingle}
               onmove={moveSingle}
             />
@@ -1076,6 +1083,7 @@
   onuseframe={useFrame}
   onedit={editAsset}
   onupscale={upscaleAsset}
+  onhdr={hdrAsset}
   ondelete={deleteSingle}
   onmove={moveSingle}
   onstar={starAsset}

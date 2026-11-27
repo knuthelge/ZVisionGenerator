@@ -1,6 +1,7 @@
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '$lib/api/client';
 import { galleryStore } from '$lib/state/gallery.svelte';
 import { draft } from '$lib/state/draft.svelte';
 import { jobStore } from '$lib/state/job.svelte';
@@ -9,7 +10,7 @@ import { projectPick } from '$lib/state/projectPick.svelte';
 import { projectsStore } from '$lib/state/projects.svelte';
 import { hasPendingReference, takeReference } from '$lib/state/pendingReference.svelte';
 import { modeLine } from './selection';
-import type { DeleteResult, GalleryAsset, GalleryPage as GalleryPageResponse, MoveResult, RemovedAsset, SavedVoice, WorkspaceContext } from '$lib/types';
+import type { DeleteResult, GalleryAsset, JobContext, GalleryPage as GalleryPageResponse, MoveResult, RemovedAsset, SavedVoice, WorkspaceContext } from '$lib/types';
 
 const galleryApiMocks = vi.hoisted(() => ({
   getGallery: vi.fn<() => Promise<GalleryPageResponse>>(),
@@ -18,6 +19,7 @@ const galleryApiMocks = vi.hoisted(() => ({
   downloadAssets: vi.fn<(ids: readonly string[]) => void>(),
   setStarred: vi.fn<(id: string, starred: boolean) => Promise<{ id: string; starred: boolean }>>(),
   moveAssets: vi.fn<(ids: string[], project: string | null) => Promise<MoveResult>>(),
+  submitHdr: vi.fn<(assetId: string, look: string) => Promise<JobContext>>(),
 }));
 
 const adjustApiMocks = vi.hoisted(() => ({ saveAdjusted: vi.fn<(body: unknown) => Promise<GalleryAsset>>() }));
@@ -80,6 +82,7 @@ vi.mock('$lib/api/gallery', async (importOriginal) => {
     getGalleryIds: galleryApiMocks.getGalleryIds,
     setStarred: galleryApiMocks.setStarred,
     moveAssets: galleryApiMocks.moveAssets,
+    submitHdr: galleryApiMocks.submitHdr,
   };
 });
 
@@ -220,6 +223,7 @@ beforeEach(() => {
   galleryApiMocks.getGalleryIds.mockReset();
   galleryApiMocks.setStarred.mockReset().mockImplementation(async (id, starred) => ({ id, starred }));
   galleryApiMocks.moveAssets.mockReset();
+  galleryApiMocks.submitHdr.mockReset();
   projectApiMocks.listProjects.mockReset().mockResolvedValue([{ name: 'Night Bus', path: '/out/Night Bus' }, { name: 'Zoo', path: '/out/Zoo' }]);
   workspaceApiMocks.getWorkspaceCoreContext.mockReset();
   workspaceApiMocks.getWorkspaceCoreContext.mockRejectedValue(new Error('offline'));
@@ -818,6 +822,54 @@ describe('GalleryPage regressions', () => {
       workflow: 'extend', source_video: '/outputs/walk.mp4', model: 'ltx-8', lora: 'style:0.8',
     });
     expect(toastMocks.addToast).toHaveBeenCalledWith(expect.any(String), 'success');
+  });
+
+  describe('making an HDR copy', () => {
+    const video = makeAsset({ id: 'out/sea.mp4', filename: 'sea.mp4', media_type: 'video', workflow: 'txt2vid', file_path: '/outputs/sea.mp4', extend: { available: true, reason: null } });
+    const copy = makeAsset({ ...video, id: 'out/sea_hdr.mp4', filename: 'sea_hdr.mp4', details: { generation: { hdr: { look: 'natural' } } } });
+
+    async function openMenu(asset: GalleryAsset, assets: GalleryAsset[] = [asset]): Promise<void> {
+      galleryApiMocks.getGallery.mockResolvedValue({ assets, page: 1, total_pages: 1, total_count: assets.length });
+      mountPage();
+      await settle();
+      (target.querySelector(`button[aria-label="More actions for ${asset.filename}"]`) as HTMLButtonElement).click();
+      flushSync();
+    }
+    const pick = (action: string) => (document.querySelector(`[role="menu"] [data-action="${action}"]`) as HTMLButtonElement).click();
+
+    it('posts the look picked from a tile\'s menu and opens the Workspace once the job is accepted', async () => {
+      galleryApiMocks.submitHdr.mockResolvedValue({ job_id: 'j', queue_position: null } as JobContext);
+      await openMenu(video);
+
+      pick('hdr-vivid');
+      await settle();
+
+      expect(galleryApiMocks.submitHdr).toHaveBeenCalledExactlyOnceWith('out/sea.mp4', 'vivid');
+      expect(toastMocks.addToast).toHaveBeenCalledWith('Making an HDR copy of sea.mp4 (Vivid)', 'success');
+      expect(routerMocks.navigate).toHaveBeenCalledExactlyOnceWith('workspace');
+    });
+
+    it('shows the server\'s reason and stays in the Gallery when the file is refused', async () => {
+      galleryApiMocks.submitHdr.mockRejectedValue(new ApiError('Unprocessable', 422, 'sea.mp4 can’t be made HDR: it has a variable frame rate.'));
+      await openMenu(video);
+
+      pick('hdr-natural');
+      await settle();
+
+      expect(toastMocks.addToast).toHaveBeenCalledWith('HDR copy failed: sea.mp4 can’t be made HDR: it has a variable frame rate.', 'error');
+      expect(routerMocks.navigate).not.toHaveBeenCalled();
+    });
+
+    it('offers HDR on a video, and not on an HDR copy', async () => {
+      await openMenu(copy, [copy, video]);
+      expect(document.querySelector('[role="menu"] [data-action^="hdr-"]')).toBeNull();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      flushSync();
+
+      (target.querySelector(`button[aria-label="More actions for ${video.filename}"]`) as HTMLButtonElement).click();
+      flushSync();
+      expect(Array.from(document.querySelectorAll('[role="menu"] [data-action^="hdr-"]')).map((item) => item.getAttribute('data-action'))).toEqual(['hdr-natural', 'hdr-vivid']);
+    });
   });
 
   it('extends a video from the viewer, and offers no Extend for an image', async () => {

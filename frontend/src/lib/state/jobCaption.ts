@@ -1,7 +1,7 @@
 import type { ActiveJobState, JobControlAction, JobInput } from '$lib/types';
 import { jobStatusLine } from './jobStatusLine';
 import {
-  activeDownload, audioRows, downloadView, enhanceProgress, finishingLabel, headline, isActive, isAudioJob, isPaused, isVoiceDesignJob, itemActivity, itemNoun, iterations,
+  activeDownload, audioRows, downloadView, enhanceProgress, finishingLabel, headline, isActive, isAudioJob, isFileJob, isHdrJob, isPaused, isVoiceDesignJob, itemActivity, itemNoun, iterations,
   jobPhase, jobTone, loadBody, outcome, stageBars, stepUnit, voiceDesignProgress,
 } from './jobView';
 
@@ -30,7 +30,7 @@ export function caption(job: ActiveJobState): Caption | null {
   if (!isActive(job)) {
     const ended = outcome(job);
     if (!ended || tone === 'completed') return null;
-    if (tone === 'failed') return phase === 'generate' && job.totalSteps > 0 ? parts([`Stopped at ${stepUnit(job).toLowerCase()} ${job.currentStep} of ${job.totalSteps}`]) : null;
+    if (tone === 'failed') return phase === 'generate' && job.totalSteps > 0 && !isHdrJob(job) ? parts([`Stopped at ${stepUnit(job).toLowerCase()} ${job.currentStep} of ${job.totalSteps}`]) : null;
     return sentence(ended.text);
   }
   if (job.review) return sentence('Approve or discard the small render');
@@ -59,6 +59,8 @@ export function caption(job: ActiveJobState): Caption | null {
   }
   const activity = itemActivity(job);
   if (activity === 'finishing') return parts([finishingLabel(job)]);
+  // An HDR copy counts no frames or steps on the card: its look is what it says while the ring fills.
+  if (isHdrJob(job)) return parts([job.meta || 'HDR']);
   const passes = stageBars(job);
   if (passes.length > 1) {
     const current = passes.find((pass) => pass.state === 'current');
@@ -74,10 +76,10 @@ export function caption(job: ActiveJobState): Caption | null {
 
 /**
  * The line a job leads with in a bar or a queue row: the enhanced prompt when there is one, or what stands in for an empty
- * one (a prompt file for a job that runs one). An upscale has no prompt of its own to lead with, so it leads with the name of its source file.
+ * one (a prompt file for a job that runs one). A job on a file (an upscale or an HDR copy) has no prompt of its own to lead with, so it leads with the name of its source file.
  */
 export function promptText(job: Pick<ActiveJobState, 'prompt' | 'enhancedPrompt' | 'workflow' | 'settings'> & { inputs?: readonly JobInput[] }): string {
-  if (job.workflow === 'upscale' && job.inputs?.length) return job.inputs[0].name;
+  if (isFileJob(job) && job.inputs?.length) return job.inputs[0].name;
   const shown = job.enhancedPrompt || job.prompt;
   if (shown) return shown;
   // An empty prompt is a prompt file only when the job really runs one.

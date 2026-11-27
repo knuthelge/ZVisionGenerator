@@ -4,7 +4,7 @@ import { auroraNote, auroraProgress, MUSIC_PHASES } from '$lib/components/molecu
 import type { ActiveJobState, AudioWorkflow } from '$lib/types';
 import { downloadFromEvent, trackJobEvent } from './jobPhases';
 import {
-  activeDownload, AUDIO_FIELD_LABELS, audioFraction, audioRows, documentTitle, downloadFraction, downloadRowKey, downloadView, etaLabel, failureToastText, finishingLabel, GENERIC_FAILURE_MESSAGE, headline, isReviewing, isAudioJob, isSteppedStage, isVideo, isVideoUpscale, isVoiceDesignJob, itemActivity, itemFraction, iterations, itemNoun,
+  activeDownload, AUDIO_FIELD_LABELS, audioFraction, audioRows, documentTitle, downloadFraction, downloadRowKey, downloadView, etaLabel, failureToastText, finishingLabel, GENERIC_FAILURE_MESSAGE, headline, isFileJob, isHdrJob, isReviewing, isAudioJob, isSteppedStage, isVideo, isVideoUpscale, isVoiceDesignJob, itemActivity, itemFraction, iterations, itemNoun,
   jobControls, jobTone, livePreviewNote, loadBody, outcome, phaseRows, positionLabel, readySummary, reviewDecisions, reviewFactor, reviewHasSound, reviewLine,
   reviewVideoUrl, stageBars, stepUnit, timeLeft, voiceDesignLine, voiceDesignProgress
 } from './jobView';
@@ -698,5 +698,46 @@ describe('a voice design job', () => {
     expect(outcome(design({ audio: progress(3), status: 'completed' }))?.saved).toBe('3 of 3 voices made');
     expect(outcome(design({ audio: progress(2), status: 'cancelled' }))?.saved).toBe('2 of 3 voices made');
     expect(outcome(design({ status: 'failed', message: 'No sound.' }))).toMatchObject({ error: true, saved: 'No voices made' });
+  });
+});
+
+describe('an HDR copy of a video', () => {
+  const hdr = (overrides: Partial<ActiveJobState> = {}) => job({
+    workflow: 'hdr', media_type: 'video', meta: 'Vivid', stageName: 'hdr', stageNames: ['hdr'], currentStep: 0, totalSteps: 146, supported_controls: ['quit'],
+    inputs: [{ role: 'source', name: 'sea.mp4', kind: 'video' }], ...overrides,
+  });
+
+  it('is a job on a file, like an upscale, and nothing else is', () => {
+    expect(isFileJob(job({ workflow: 'upscale' }))).toBe(true);
+    expect(isFileJob(hdr())).toBe(true);
+    expect(isHdrJob(hdr())).toBe(true);
+    expect(isHdrJob(job({ workflow: 'upscale' }))).toBe(false);
+    for (const workflow of ['txt2img', 'txt2vid', 'extend', 'speech', 'voice_design'] as const) expect(isFileJob(job({ workflow }))).toBe(false);
+  });
+
+  it('says it is making HDR video, and counts its video as one item', () => {
+    expect(headline(hdr())).toBe('Making HDR video');
+    expect(headline(hdr({ status: 'queued', phase: 'queue' }))).not.toBe('Making HDR video');
+    expect(itemNoun(hdr())).toBe('video');
+    expect(isSteppedStage('hdr')).toBe(true);
+    expect(itemActivity(hdr({ currentStep: 40 }))).toBe('stepping');
+  });
+
+  it('logs Queued then Convert to HDR, with no prompt enhancement and no model to load', () => {
+    const rows = phaseRows(hdr());
+    expect(rows.map((row) => row.key)).toEqual(['queue', 'generate']);
+    expect(rows[1].label).toBe('Convert to HDR');
+    expect(phaseRows(hdr({ phase: 'queue', status: 'queued' })).map((row) => row.label)).not.toContain('Load model');
+  });
+
+  it('summarises the setup as queued only, never as a model loaded', () => {
+    const summary = readySummary(hdr({ phaseMarks: { queue: { start: 10, end: 10 }, generate: { start: 10 } } }));
+    expect(summary.parts).toEqual(['queued 0:00']);
+    expect(summary.parts.join(' ')).not.toContain('model');
+  });
+
+  it('labels the recorded prompt as its source\'s and gives no time left', () => {
+    expect(positionLabel(hdr())).toBe('Source prompt');
+    expect(etaLabel(hdr({ currentStep: 40, remaining: 12 }))).toBe('');
   });
 });

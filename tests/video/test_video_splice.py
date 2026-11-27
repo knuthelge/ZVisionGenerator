@@ -32,6 +32,7 @@ from zvisiongenerator.utils.video_splice import (
     silent_end_length,
     splice_clips,
     write_pcm16_wav,
+    write_raw_frames,
     write_segment_frames,
 )
 
@@ -499,6 +500,44 @@ class TestWriteSegmentFrames:
 
         with pytest.raises(RuntimeError, match="extension segment.*colour tag"):
             write_segment_frames(np.zeros((8, 4, 4, 3), dtype=np.uint8), ["ffmpeg"])
+
+
+class TestWriteRawFrames:
+    def _popen(self, monkeypatch, **process) -> list[FakeProcess]:
+        made: list[FakeProcess] = []
+
+        def popen(command, **kwargs):
+            made.append(FakeProcess(stderr_file=kwargs.get("stderr"), **process))
+            return made[0]
+
+        monkeypatch.setattr(video_splice.subprocess, "Popen", popen)
+        return made
+
+    def test_pipes_every_chunk_as_it_is_in_order(self, monkeypatch):
+        made = self._popen(monkeypatch)
+
+        write_raw_frames(iter([b"ab", b"cd", b"e"]), ["ffmpeg"], description="the clip")
+
+        assert made[0].stdin.written == b"abcde"
+        assert made[0].stdin.closed
+
+    def test_a_failing_ffmpeg_raises_with_its_message_and_the_description(self, monkeypatch):
+        self._popen(monkeypatch, returncode=1, stderr=b"Unknown encoder 'libx265'\n")
+
+        with pytest.raises(RuntimeError, match="could not encode the HDR video.*libx265"):
+            write_raw_frames([b"\x00"], ["ffmpeg"], description="the HDR video")
+
+    def test_a_chunk_source_that_stops_midway_ends_the_writer_and_closes_the_pipe(self, monkeypatch):
+        made = self._popen(monkeypatch)
+
+        def chunks():
+            yield b"ab"
+            raise RuntimeError("stop")
+
+        with pytest.raises(RuntimeError, match="stop"):
+            write_raw_frames(chunks(), ["ffmpeg"], description="the clip")
+
+        assert made[0].stdin.written == b"ab"
 
 
 class TestRunFfmpeg:

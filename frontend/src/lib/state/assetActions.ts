@@ -7,7 +7,7 @@ import { workflowMode } from '$lib/state/promptEnhance';
 import { referenceListOf, referencePathsKey } from '$lib/state/references';
 import { stripMarks } from '$lib/state/speechDelivery';
 import { workspaceTab } from '$lib/state/workspaceTab';
-import type { AssetUpscaleFactor, DraftState, GalleryAsset, JobWorkflow, PrefillParams, SpeechAudioModel, UpscaleFactor, UpscaleMethod, Workflow, WorkspaceContext } from '$lib/types';
+import type { AssetUpscaleFactor, DraftState, GalleryAsset, HdrLook, JobWorkflow, PrefillParams, SpeechAudioModel, UpscaleFactor, UpscaleMethod, Workflow, WorkspaceContext } from '$lib/types';
 
 /** Where an image goes: an image's start image, one more reference, a video's first frame, or a video's last frame. */
 export type ReferenceTarget = 'image' | 'reference' | 'video' | 'last';
@@ -48,6 +48,8 @@ export interface AssetActionHandlers {
   /** An audio take becomes the Video tab's audio track or the Speech tab's voice. */
   onuseaudio?: (asset: GalleryAsset, target: AudioUseTarget) => void;
   onupscale?: (asset: GalleryAsset, factor: UpscaleFactor, method: UpscaleMethod) => void;
+  /** Make an HDR copy of a video with a look. */
+  onhdr?: (asset: GalleryAsset, look: HdrLook) => void;
   ondelete?: (asset: GalleryAsset, options?: DeleteOptions) => void;
   /** Move the asset to a project, or out of every project with null. */
   onmove?: (asset: GalleryAsset, project: string | null) => void;
@@ -69,6 +71,7 @@ const WORKFLOW_LABELS: Record<JobWorkflow, string> = {
   img2vid: 'Image to video',
   extend: 'Extend video',
   upscale: 'Upscale',
+  hdr: 'HDR',
   music: 'Music',
   speech: 'Speech',
   sound: 'Sound',

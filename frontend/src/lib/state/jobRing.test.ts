@@ -303,3 +303,13 @@ describe('ringView: every phase shows the same for paused and for review', () =>
     expect(ringView({ ...state, status: 'paused', paused: true }, 1500)).toMatchObject({ mark: 'paused', live: false, head: null, ghost: null, stamp: null, pool: null });
   });
 });
+
+describe('the ring of an HDR copy', () => {
+  it('reads out the share done, with no step count', () => {
+    const view = ringView(job({ workflow: 'hdr', media_type: 'video', stageName: 'hdr', stageNames: ['hdr'], currentStep: 73, totalSteps: 146 }));
+
+    expect(view.kind).toBe('arc');
+    expect(view.valuetext).not.toContain('step');
+    expect(view.valuetext).toContain('50 percent of the job');
+  });
+});

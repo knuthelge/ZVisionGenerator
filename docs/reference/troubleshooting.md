@@ -11,7 +11,7 @@ A message that names a file, a setting or a model, or that says "use X instead",
 - [Stuck or slow](#stuck-or-slow): the first job seems stuck, Generate is greyed out, a job failed.
 - [Memory and slowdowns](#memory-and-slowdowns): the computer is slow, crawls, freezes or beachballs, out of memory, the terminal closes while a model loads, a model is refused for lack of memory.
 - [Images](#images): the size is refused, a grey frame, a flat cut-out, a negative prompt is ignored.
-- [Video](#video): a clip can't be extended or upscaled, a first frame is needed, ffmpeg failed on a clip.
+- [Video](#video): a clip can't be extended, upscaled or made HDR, a first frame is needed, ffmpeg failed on a clip.
 - [Audio](#audio): a bracketed word is refused, the model made no sound, the peak was scaled.
 - [Prompts and prompt files](#prompts-and-prompt-files): the prompt file isn't found, can't be read or names an undefined snippet, a set is skipped.
 - [Prompt enhancer](#prompt-enhancer): the rewrite failed or the original prompt was used, Smart changed to Fast, the enhancer is slow or won't load.
@@ -356,6 +356,10 @@ Resize or crop the clip to the multiple the message names, or extend it with an 
 ### "… can't be upscaled: …"
 
 The plain video upscale refuses HDR video, a variable frame rate, interlaced video and non-square pixels. The message names the file and lists each problem. See [Upscaling an existing video](../concepts/upscaling.md#upscaling-an-existing-video).
+
+### "… can't be made HDR: …" { #cant-be-made-hdr }
+
+An HDR copy refuses a clip that is already HDR (such as one from a phone), a variable frame rate, interlaced video, non-square pixels and a file it can't read. The message names the file and lists each problem, and nothing is queued. Make the copy from a clip that isn't HDR, such as the original the app made. See [Make an HDR copy](../guides/video.md#hdr).
 
 ### "Not enough GPU memory to upscale to …"
 

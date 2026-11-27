@@ -120,3 +120,32 @@ describe('chromeFor', () => {
     expect(chromeFor(layout)).toBe(expected);
   });
 });
+
+describe('the HDR action', () => {
+  const withHdr = (asset: GalleryAsset) => {
+    const panel = assetPanel(asset, { ...handlers(), onhdr: vi.fn() }, { openMove: vi.fn() });
+    return viewerActs({ asset, panel, upscaleKeys: '2' });
+  };
+  const copy: GalleryAsset = { ...video, id: 'out/c_hdr.mp4', filename: 'c_hdr.mp4', upscale: null, details: { generation: { hdr: { look: 'vivid' } } } };
+
+  it('follows Upscale in Make as a button that opens its menu', () => {
+    const acts = withHdr(video);
+
+    expect(ids(acts.make)).toEqual(['reuse', 'extend', 'use-as', 'upscale', 'hdr']);
+    expect(acts.make[4]).toMatchObject({ menu: 'hdr', group: 'make', title: 'Make an HDR copy', item: { label: 'HDR' } });
+  });
+
+  it('follows an Upscale that opens its sizes too', () => {
+    const two: GalleryAsset = { ...video, upscale: { factors: [], seedvr2: { options: [option(2), option(4)], model: 'SeedVR2', downloaded: true, download_size_label: null } } };
+    expect(ids(withHdr(two).make)).toEqual(['reuse', 'extend', 'use-as', 'upscale', 'hdr']);
+  });
+
+  it('is not on an image or on an HDR copy', () => {
+    expect(ids(withHdr(image).make)).not.toContain('hdr');
+    expect(ids(withHdr(copy).make)).not.toContain('hdr');
+  });
+
+  it('stays out of the phone\'s four slots, which More holds', () => {
+    expect(ids(phoneActs(withHdr(video)))).toEqual(['reuse', 'extend', 'download', 'more']);
+  });
+});

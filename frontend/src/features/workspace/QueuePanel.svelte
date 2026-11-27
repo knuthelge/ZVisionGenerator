@@ -4,6 +4,7 @@
   import { promptText } from '$lib/state/jobCaption';
   import { hasJobSettings } from '$lib/state/jobSettings';
   import { inputSummary } from '$lib/state/jobInputs';
+  import { isFileJob } from '$lib/state/jobView';
   import { layout } from '$lib/state/layoutMode.svelte';
   import type { JobSnapshot } from '$lib/types';
   import { queueMetaParts } from './queueView';
@@ -55,7 +56,7 @@
     {#if !folded}
       <ol class="list" id="{uid}-list">
         {#each jobs as job, index (job.job_id ?? job.id)}
-          {@const upscale = job.workflow === 'upscale' && (job.inputs?.length ?? 0) > 0}
+          {@const upscale = isFileJob(job) && (job.inputs?.length ?? 0) > 0}
           {@const files = upscale ? null : inputSummary(job.inputs ?? [])}
           <li class="row queue-item" data-job-id={job.job_id ?? job.id}>
             {@render position(job.queue_position ?? index + 1, index === 0)}

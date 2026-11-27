@@ -22,6 +22,7 @@ from zvisiongenerator.utils.provenance import (
     VIDEO_CONFIG_SCHEMA,
     build_image_config_payload,
     build_video_config_payload,
+    build_video_hdr_payload,
     build_video_upscale_payload,
     config_from_probe,
     embed_mp4_config,
@@ -1043,3 +1044,56 @@ class TestBuildExtendConfigPayload:
         assert second_payload["scene"] == first_payload["scene"] == "A street at night."
         assert second_source.prompt == "She walks away."
         assert second_payload["frame_count"] == 97 + 48 and second_payload["source_video"] == "/videos/clip-extended.mp4"
+
+
+class TestBuildVideoHdrPayload:
+    def _source(self, **overrides):
+        request = _make_video_request(prompt="a knight rides in", scene="A castle.", seed=11, steps=8, **overrides)
+        return json.loads(json.dumps(build_video_config_payload(request, VideoWorkingArtifacts(generation_time=30.0, metadata={"scene": "A castle."}))))
+
+    def _hdr(self, source, look="natural", **overrides):
+        kwargs = dict(source_path="/media/clips/a.mp4", look=look, generation_time=4.26)
+        return build_video_hdr_payload(source, **{**kwargs, **overrides})
+
+    def test_a_copy_keeps_the_settings_of_its_source_and_adds_the_look_and_where_it_came_from(self):
+        source = self._source()
+
+        payload = self._hdr(source, "vivid")
+
+        assert {key: value for key, value in payload.items() if key not in ("generation", "copied_from")} == {key: value for key, value in source.items() if key != "generation"}
+        assert payload["generation"] == {**source["generation"], "time": 4.3, "hdr": {"look": "vivid"}}
+        assert payload["copied_from"] == "/media/clips/a.mp4"
+
+    def test_the_source_is_not_changed(self):
+        source = self._source()
+        before = json.dumps(source, sort_keys=True)
+
+        self._hdr(source)
+
+        assert json.dumps(source, sort_keys=True) == before
+
+    def test_a_copy_of_an_upscale_keeps_the_upscale_block_and_the_originals_workflow(self):
+        upscaled = _upscale_payload(self._source())
+
+        payload = self._hdr(upscaled)
+
+        assert (payload["workflow"], payload["source"]) == ("upscale", upscaled["source"])
+        assert payload["generation"]["upscale"] == _VIDEO_UPSCALE
+        assert payload["generation"]["hdr"] == {"look": "natural"}
+
+    @pytest.mark.parametrize("source", [None, {}])
+    def test_a_clip_without_settings_gets_a_copy_with_only_the_generation_and_the_origin(self, source):
+        payload = self._hdr(source)
+
+        assert payload == {"generation": {"time": 4.3, "hdr": {"look": "natural"}}, "copied_from": "/media/clips/a.mp4"}
+
+    @pytest.mark.parametrize("look", ["natural", "vivid"])
+    def test_the_look_survives_the_round_trip_through_the_file(self, look):
+        settings = recorded_settings(self._hdr(self._source(), look))
+
+        assert settings.generation["hdr"] == {"look": look}
+        assert settings.copied_from is not None
+
+    @pytest.mark.parametrize("hdr", [{"look": "strong"}, {"look": None}, {}, "vivid", 3, None])
+    def test_an_unknown_look_is_not_read_back(self, hdr):
+        assert "hdr" not in recorded_settings({"workflow": "txt2vid", "frame_count": 9, "generation": {"hdr": hdr}}).generation

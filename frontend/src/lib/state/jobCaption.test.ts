@@ -178,3 +178,26 @@ describe('pendingNotice', () => {
     expect(pendingNotice(job(), null)).toBeNull();
   });
 });
+
+describe('an HDR copy', () => {
+  const hdr = (overrides: Partial<ActiveJobState> = {}) => job({
+    workflow: 'hdr', media_type: 'video', meta: 'Vivid', stageName: 'hdr', stageNames: ['hdr'], currentStep: 31, totalSteps: 146, supported_controls: ['quit'],
+    inputs: [{ role: 'source', name: 'sea.mp4', kind: 'video' }], ...overrides,
+  });
+
+  it('names its look, with no step or frame count, while it runs and before the first progress', () => {
+    expect(caption(hdr())).toEqual({ lead: ['Vivid'], line: [] });
+    expect(caption(hdr({ currentStep: 0, totalSteps: 0 }))).toEqual({ lead: ['Vivid'], line: [] });
+  });
+
+  it('leads a bar or a queue row with its source file, and says nothing of steps when it fails', () => {
+    expect(promptText(hdr())).toBe('sea.mp4');
+    expect(caption(hdr({ status: 'failed' }))).toBeNull();
+    expect(cardHeadline(hdr())).toBe('Making HDR video');
+  });
+
+  it('has no time left, and reads the share done on the phone bar', () => {
+    expect(timeParts({ active: true, offline: false, eta: '', elapsed: '0:04', sinceUpdate: 0 }).map((part) => part.text)).toEqual(['0:04 elapsed']);
+    expect(barSubline(hdr(), '', '0:04')).toEqual({ eta: null, text: 'Vivid' });
+  });
+});

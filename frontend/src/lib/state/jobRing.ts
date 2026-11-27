@@ -1,6 +1,6 @@
 import type { ActiveJobState } from '$lib/types';
 import {
-  activeDownload, downloadFraction, downloadView, enhanceProgress, headline, isActive, isAudioJob, isPaused, isVoiceDesignJob, itemActivity, itemFraction,
+  activeDownload, downloadFraction, downloadView, enhanceProgress, headline, isActive, isAudioJob, isHdrJob, isPaused, isVoiceDesignJob, itemActivity, itemFraction,
   itemNoun, iterations, jobPhase, jobTone, stageBars, stepFraction, stepUnit,
 } from './jobView';
 import { headAngles, RING_SPECS, type RingSize } from './ringGeom';
@@ -185,7 +185,7 @@ function phaseShape(job: ActiveJobState, stepMs: number | null): Shape {
     const noun = itemNoun(job);
     parts.push(`${noun.charAt(0).toUpperCase()}${noun.slice(1)} ${index + 1} of ${total}`);
   }
-  if (job.totalSteps > 0 && active) parts.push(`${stepUnit(job).toLowerCase()} ${job.currentStep} of ${job.totalSteps}`);
+  if (job.totalSteps > 0 && active && !isHdrJob(job)) parts.push(`${stepUnit(job).toLowerCase()} ${job.currentStep} of ${job.totalSteps}`);
   // The stamp says the same number, so it is read out here while work moves.
   const working = active && !paused && job.connection !== 'reconnecting' && !job.review;
   if (working && !estimated) parts.push(`${percent} percent of the job`);

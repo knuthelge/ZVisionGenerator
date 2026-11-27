@@ -29,7 +29,7 @@ from tests.web._helpers import sse_payload, stub_request_job, wait_for_status
 
 from zvisiongenerator.core.image_types import ImageGenerationRequest
 from zvisiongenerator.utils.memory_verdict import MemoryJob
-from zvisiongenerator.core.video_types import ExtendCut, LtxVideoUpscaleRequest, VideoFileUpscaleRequest, VideoGenerationRequest
+from zvisiongenerator.core.video_types import ExtendCut, LtxVideoUpscaleRequest, VideoFileUpscaleRequest, VideoGenerationRequest, VideoHdrRequest
 from zvisiongenerator.downloads.target import DownloadTarget
 from zvisiongenerator.core.memory_sampler import MemorySampler, MemoryUsage
 from zvisiongenerator.upscale_runner import upscale_prompts
@@ -804,6 +804,60 @@ class TestWebRunner:
             runner._run_video_file_upscale_request(request=self._video_file_request(tmp_path), progress_callback=lambda _event: None, control_signal=SkipSignal())
         finally:
             runner.shutdown()
+
+    def _hdr_request(self, tmp_path):
+        return VideoHdrRequest(source=make_extend_source(path=tmp_path / "clip.mp4"), recorded_config=None, output_dir=str(tmp_path), look="vivid")
+
+    def test_an_hdr_job_runs_the_runner_on_the_platforms_device_and_accepts_only_quit(self, tmp_path, monkeypatch):
+        runs: list = []
+
+        def _fake_run(request, *, device, progress_callback, skip_signal):
+            runs.append((request, device, skip_signal))
+            progress_callback({"type": "batch_completed", "mode": "video", "completed_iterations": 1, "total_iterations": 1})
+
+        monkeypatch.setattr(web_runner_module, "run_video_hdr", _fake_run)
+        monkeypatch.setattr(web_runner_module, "hdr_device", lambda: "mps")
+        monkeypatch.setattr(web_runner_module.prompt_enhancer_session, "release_resident_enhancer", lambda: None)
+        request = self._hdr_request(tmp_path)
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+
+        try:
+            job_id = runner.submit_video_hdr_job(request=request, context={"output_dir": str(tmp_path), "media_type": "video", "workflow": "hdr"})
+            snapshot = wait_for_status(runner, job_id, "completed")
+        finally:
+            runner.shutdown()
+
+        assert (snapshot["job_type"], snapshot["supported_controls"], snapshot["media_type"]) == ("hdr", ["quit"], "video")
+        assert [(run[0], run[1]) for run in runs] == [(request, "mps")]
+        assert isinstance(runs[0][2], SkipSignal)
+
+    def test_an_hdr_job_frees_a_resident_enhancer_before_it_starts(self, tmp_path, monkeypatch):
+        order: list[str] = []
+        monkeypatch.setattr(web_runner_module, "run_video_hdr", lambda *_a, **_kw: order.append("run"))
+        monkeypatch.setattr(web_runner_module, "hdr_device", lambda: "cuda")
+        monkeypatch.setattr(web_runner_module.prompt_enhancer_session, "release_resident_enhancer", lambda: order.append("release"))
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+
+        try:
+            runner._run_video_hdr_request(request=self._hdr_request(tmp_path), progress_callback=lambda _event: None, control_signal=SkipSignal())
+        finally:
+            runner.shutdown()
+
+        assert order == ["release", "run"]
+
+    def test_a_quit_before_an_hdr_job_starts_cancels_in_video_mode(self, tmp_path, monkeypatch):
+        control = SkipSignal()
+        control.queue_action("quit")
+        events: list = []
+        monkeypatch.setattr(web_runner_module, "run_video_hdr", MagicMock(side_effect=AssertionError("must not run")))
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+
+        try:
+            runner._run_video_hdr_request(request=self._hdr_request(tmp_path), progress_callback=events.append, control_signal=control)
+        finally:
+            runner.shutdown()
+
+        assert events == [{"type": "batch_cancelled", "mode": "video", "completed_iterations": 0, "total_iterations": 1}]
 
     def _ltx_request(self, tmp_path):
         return LtxVideoUpscaleRequest(

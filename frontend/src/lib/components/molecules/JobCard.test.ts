@@ -205,6 +205,47 @@ describe('JobCard', () => {
     });
   });
 
+  describe('an HDR copy', () => {
+    const hdr = (overrides: Partial<ActiveJobState> = {}): Partial<ActiveJobState> => ({
+      workflow: 'hdr', media_type: 'video', prompt: '', meta: 'Vivid', supported_controls: ['quit'], stageName: 'hdr', stageNames: ['hdr'], currentStep: 31, totalSteps: 146,
+      remaining: 0, inputs: [{ role: 'source', name: 'sea.mp4', kind: 'video' }], ...overrides,
+    });
+
+    it('reads HDR over Making HDR video, with its look as the caption and no step or time left', () => {
+      render(hdr({ elapsed: 4 }));
+
+      expect(card().querySelector('[data-testid="job-kicker"]')?.textContent).toContain('HDR');
+      expect(headline()).toBe('Making HDR video');
+      expect(caption()?.textContent?.trim()).toBe('Vivid');
+      expect(caption()?.textContent).not.toMatch(/step|frame/i);
+      expect(time().textContent?.trim()).toBe('0:04 elapsed');
+      expect(ring().getAttribute('aria-valuenow')).toBe('21');
+    });
+
+    it('logs Queued, then Convert to HDR, with no Load model row and no model loaded in the summary', () => {
+      render(hdr({ phaseMarks: { queue: { start: 10, end: 10 }, generate: { start: 10 } } }));
+
+      expect(phases().map((row) => row.getAttribute('data-phase'))).toEqual(['ready', 'generate']);
+      expect(log().textContent).toContain('Convert to HDR');
+      expect(log().textContent).not.toContain('Load model');
+      expect(log().textContent).not.toContain('model loaded');
+      expect(log().querySelector('[data-testid="job-input"]')?.textContent).toContain('sea.mp4');
+    });
+
+    it('offers Cancel and no Pause', () => {
+      render(hdr());
+
+      expect(control('quit')).not.toBeNull();
+      expect(control('pause-resume')).toBeNull();
+    });
+
+    it('ends as Saved to the Gallery', () => {
+      render(hdr({ status: 'completed', outputs: [{ id: 'out/sea_hdr.mp4' } as never], currentStep: 146 }));
+
+      expect(target.querySelector('[data-testid="job-saved"]')?.textContent).toContain('Saved to the Gallery');
+    });
+  });
+
   describe('controls by scope and phase', () => {
     it('puts Pause, Skip and Repeat and then Cancel in one row beside the ring, in two groups', () => {
       render({ runs: 4, supported_controls: IMAGE_CONTROLS });

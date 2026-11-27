@@ -59,6 +59,7 @@ export const galleryApiMocks = {
   deleteAssets: vi.fn<(assetIds: string[]) => Promise<DeleteResult>>(),
   moveAssets: vi.fn<(assetIds: string[], project: string | null) => Promise<MoveResult>>(),
   setStarred: vi.fn<(assetId: string, starred: boolean) => Promise<{ id: string; starred: boolean }>>(),
+  submitHdr: vi.fn<(assetId: string, look: string) => Promise<JobContext>>(),
 };
 
 export const enhanceApiMocks = {

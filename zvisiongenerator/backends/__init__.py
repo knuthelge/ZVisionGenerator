@@ -48,6 +48,7 @@ __all__ = [
     "get_video_backend",
     "h3_download_plan",
     "h3_load_options",
+    "hdr_device",
     "image_download_plan",
     "memory_usage",
     "release_accelerator_memory",
@@ -397,6 +398,19 @@ def audio_platform_key() -> str:
     if sys.platform == "darwin":
         return "mps"
     raise RuntimeError(f"Audio generation needs CUDA or Apple MPS; platform '{sys.platform}' has neither.")
+
+
+def hdr_device() -> str:
+    """Return the torch device the HDR conversion runs on: ``cuda`` on Windows and Linux, ``mps`` on macOS.
+
+    Raises:
+        RuntimeError: On a platform with neither.
+    """
+    if sys.platform in ("win32", "linux"):
+        return "cuda"
+    if sys.platform == "darwin":
+        return "mps"
+    raise RuntimeError(f"HDR copies need CUDA or Apple MPS; platform '{sys.platform}' has neither.")
 
 
 def get_audio_backend(family: str) -> "AudioBackend":

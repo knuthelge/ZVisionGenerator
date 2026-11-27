@@ -400,3 +400,54 @@ describe('assetPanel adjust', () => {
     expect(ids(assetPanel(picture({ file_path: undefined }), handlers).make)).not.toContain('adjust');
   });
 });
+
+describe('assetPanel HDR', () => {
+  const handlers = () => ({ onreuse: vi.fn(), onextend: vi.fn(), onupscale: vi.fn(), onhdr: vi.fn() });
+  const video = (overrides: Partial<GalleryAsset> = {}): GalleryAsset => ({
+    ...makeAsset({ factors: [], seedvr2: seedvr2([option(2)]) }), id: 'out/sea.mp4', url: '/media/out/sea.mp4', filename: 'sea.mp4', media_type: 'video',
+    extend: { available: true, reason: null }, ...overrides,
+  });
+  const copy = (overrides: Partial<GalleryAsset> = {}): GalleryAsset =>
+    video({ id: 'out/sea_hdr.mp4', filename: 'sea_hdr.mp4', upscale: null, details: { generation: { hdr: { look: 'natural' } } }, ...overrides });
+
+  it('offers a video Natural then Vivid, right after Upscale', () => {
+    const panel = assetPanel(video(), handlers());
+
+    expect(sectionIds(panel)).toEqual(['upscale', 'hdr']);
+    const section = panel.sections[1];
+    expect(section.label).toBe('HDR');
+    expect(ids(section.items)).toEqual(['hdr-natural', 'hdr-vivid']);
+    expect(section.items.map((item) => item.label)).toEqual(['Natural', 'Vivid']);
+    expect(section.items.every((item) => item.hint && !item.disabled && !item.warn && !item.span)).toBe(true);
+  });
+
+  it('is offered where a video has no upscale too', () => {
+    expect(sectionIds(assetPanel(video({ upscale: null }), handlers()))).toEqual(['hdr']);
+  });
+
+  it('runs a pick with the file and the look', () => {
+    const onhdr = vi.fn();
+    const asset = video();
+    const panel = assetPanel(asset, { ...handlers(), onhdr });
+
+    itemIn(panel, 'hdr-vivid')!.onselect?.();
+    itemIn(panel, 'hdr-natural')!.onselect?.();
+
+    expect(onhdr.mock.calls).toEqual([[asset, 'vivid'], [asset, 'natural']]);
+  });
+
+  it('is left out for an image, for audio and without a handler', () => {
+    expect(sectionIds(assetPanel(makeAsset({ factors: [option(2)], seedvr2: null }), handlers()))).not.toContain('hdr');
+    expect(sectionIds(assetPanel(makeAudioAsset(), handlers()))).not.toContain('hdr');
+    expect(sectionIds(assetPanel(video(), { onreuse: vi.fn(), onupscale: vi.fn() }))).not.toContain('hdr');
+  });
+
+  it('is left out for an HDR copy, which is made from its original', () => {
+    expect(sectionIds(assetPanel(copy(), handlers()))).not.toContain('hdr');
+  });
+
+  it('has no Upscale section on a copy, as the server sends it with no upscale', () => {
+    expect(copy().upscale).toBeNull();
+    expect(sectionIds(assetPanel(copy(), handlers()))).toEqual([]);
+  });
+});

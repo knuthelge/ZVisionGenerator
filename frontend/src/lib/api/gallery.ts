@@ -1,5 +1,5 @@
 import { api } from './client';
-import type { DeleteResult, GalleryPage, JobContext, JobDownloadPlan, MoveResult, UpscaleFactor, UpscaleMethod } from '$lib/types';
+import type { DeleteResult, GalleryPage, HdrLook, JobContext, JobDownloadPlan, MoveResult, UpscaleFactor, UpscaleMethod } from '$lib/types';
 
 /** One page of the Gallery; `project` narrows it to that project's files (null or absent lists everything) and `starred` to the starred ones. */
 export function getGallery(
@@ -68,6 +68,11 @@ export function moveAssets(assetIds: string[], project: string | null): Promise<
 /** Queue a job that upscales an existing image; resolves to the job, like a generate. */
 export function submitUpscale(assetId: string, factor: UpscaleFactor, method: UpscaleMethod): Promise<JobContext> {
   return api.post<JobContext>('/api/upscale', { asset_id: assetId, factor, method });
+}
+
+/** Queue a job that makes an HDR copy of a video; resolves to the job, like a generate. */
+export function submitHdr(assetId: string, look: HdrLook): Promise<JobContext> {
+  return api.post<JobContext>('/api/hdr', { asset_id: assetId, look });
 }
 
 /** What `submitUpscale` of the same file would download: the missing models, their sizes and the free space. */

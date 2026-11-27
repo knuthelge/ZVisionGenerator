@@ -112,14 +112,28 @@ def write_segment_frames(frames: Iterable[np.ndarray], command: list[str], *, de
     """
     import numpy as np
 
+    write_raw_frames((np.ascontiguousarray(frame, dtype=np.uint8).tobytes() for frame in frames), command, description=description)
+
+
+def write_raw_frames(chunks: Iterable[bytes], command: list[str], *, description: str) -> None:
+    """Pipe raw video bytes into an ffmpeg command that reads them from stdin.
+
+    Args:
+        chunks: The bytes to write, in order; each may hold any number of whole frames.
+        command: The ffmpeg command, reading raw video from stdin.
+        description: What is being written, for the error text ("ffmpeg could not encode <description>").
+
+    Raises:
+        RuntimeError: If ffmpeg exits with an error.
+    """
     with tempfile.TemporaryFile() as errors:
         with subprocess.Popen(command, stdin=subprocess.PIPE, stderr=errors) as process:
             assert process.stdin is not None
             # A BrokenPipeError means ffmpeg stopped early; its exit code and message say why. Closing stdin can raise it
             # again while flushing what is buffered, so the close is guarded too.
             with contextlib.suppress(BrokenPipeError):
-                for frame in frames:
-                    process.stdin.write(np.ascontiguousarray(frame, dtype=np.uint8).tobytes())
+                for chunk in chunks:
+                    process.stdin.write(chunk)
             with contextlib.suppress(BrokenPipeError):
                 process.stdin.close()
         if process.returncode != 0:

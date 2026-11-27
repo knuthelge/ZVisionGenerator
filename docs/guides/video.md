@@ -170,6 +170,12 @@ If the source's model isn't downloaded, the default video model runs instead, an
 
 If an extension is refused, see [A video can't be extended](../reference/troubleshooting.md#a-video-cant-be-extended).
 
+## Make an HDR copy { #hdr }
+
+**HDR** on a video makes `<name>_hdr.mp4`, a copy with a wider range of brightness, in a **Natural** or a **Vivid** look. The original is never changed.
+
+The copy plays as HDR only on a screen that can show it: Safari on a Mac, iPhone and iPad, and Chrome or Edge with HEVC on an HDR display. Elsewhere it plays without the extra brightness, and a browser that can't play HEVC can't play it at all; use **Download** and open the file in another player.
+
 ## Fit a clip in memory { #fit-a-clip-in-memory }
 
 The [memory tag](../concepts/memory.md#the-memory-tag) beside **Model** says when a clip may not fit; it never blocks **Generate**. If the clip is slow or fails:

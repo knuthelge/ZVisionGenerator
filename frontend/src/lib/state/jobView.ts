@@ -67,7 +67,7 @@ export interface JobControls {
 
 /** Workflow stages that run denoising steps, with the label their bar gets. */
 const STEPPED_STAGES: Record<string, string> = {
-  text_to_image: 'Generate', edit: 'Generate', upscale: 'Upscale', text_to_video: 'Generate', image_to_video: 'Generate', extend_video: 'Generate',
+  text_to_image: 'Generate', edit: 'Generate', upscale: 'Upscale', hdr: 'HDR', text_to_video: 'Generate', image_to_video: 'Generate', extend_video: 'Generate',
 };
 
 /** What an item shows after its last step, for stages that name their work; others read "Finishing up…". */
@@ -127,6 +127,16 @@ export function isVideo(job: ActiveJobState): boolean {
 /** Whether the job upscales an existing video file, whose one item runs in batches of frames. */
 export function isVideoUpscale(job: ActiveJobState): boolean {
   return job.workflow === 'upscale' && job.media_type === 'video';
+}
+
+/** Whether the job makes an HDR copy of a video file. */
+export function isHdrJob(job: { workflow?: string }): boolean {
+  return job.workflow === 'hdr';
+}
+
+/** Whether the job works on one existing file (an upscale or an HDR copy): it leads with its source file and loads no prompt enhancer. */
+export function isFileJob(job: { workflow?: string }): boolean {
+  return job.workflow === 'upscale' || isHdrJob(job);
 }
 
 /** Whether the job is a video upscale whose progress counts batches of frames (SeedVR2); the LTX upscale counts steps. */
@@ -410,6 +420,7 @@ export function headline(job: ActiveJobState): string {
     return job.loadQuant ? 'Preparing the model' : 'Loading the model';
   }
   if (job.workflow === 'upscale') return isVideo(job) ? 'Upscaling video' : 'Upscaling';
+  if (isHdrJob(job)) return 'Making HDR video';
   if (isAudioJob(job)) return total > 1 ? `Take ${index + 1} of ${total}` : 'Making the take';
   const verb = job.stageName === 'upscale' && !job.itemFinished ? 'Upscaling' : 'Generating';
   return total > 1 ? `${verb} ${noun} ${index + 1} of ${total}` : `${verb} ${noun}`;
@@ -512,6 +523,7 @@ export function documentTitle(base: string, reviewing: boolean): string {
 
 function generateLabel(job: ActiveJobState): string {
   if (job.workflow === 'upscale') return 'Upscale';
+  if (isHdrJob(job)) return 'Convert to HDR';
   if (isVoiceDesignJob(job)) return 'Make voices';
   return isVideo(job) ? 'Generate video' : 'Generate';
 }
@@ -527,8 +539,10 @@ export function phaseRows(job: ActiveJobState): PhaseRow[] {
   const endedStatus: PhaseRowStatus = job.status === 'failed' ? 'failed' : job.status === 'unknown' ? 'unknown' : job.status === 'completed' ? 'done' : 'stopped';
   const rows: PhaseRow[] = [];
   for (const [position, key] of order.entries()) {
-    // Only a job that rewrites prompts has an enhancement step; gallery upscales never do.
-    if (key === 'enhance' && (job.workflow === 'upscale' || (!enhances && phase !== 'enhance'))) continue;
+    // Only a job that rewrites prompts has an enhancement step; a job on a file never does.
+    if (key === 'enhance' && (isFileJob(job) || (!enhances && phase !== 'enhance'))) continue;
+    // An HDR copy loads no model.
+    if (key === 'load' && isHdrJob(job)) continue;
     let status: PhaseRowStatus;
     if (key === 'enhance' && !enhances && position !== at) status = 'skipped';
     else if (position < at) status = 'done';
@@ -593,7 +607,7 @@ export function readySummary(job: ActiveJobState): { parts: string[]; secs: numb
   // The enhancer failing for this image takes the enhancement's place in the line.
   const warn = job.enhanceStatus === 'failed';
   if ((job.enhanceTotal ?? 0) > 0 && !warn) add('enhance', `${job.enhanceTotal} prompt${job.enhanceTotal === 1 ? '' : 's'} enhanced`);
-  add('load', job.loadQuant ? 'model prepared' : 'model loaded');
+  if (!isHdrJob(job)) add('load', job.loadQuant ? 'model prepared' : 'model loaded');
   return { parts, secs, warn };
 }
 
@@ -606,7 +620,7 @@ function audioPositionLabel(job: ActiveJobState): string {
 
 /** Where the current item sits in the batch, or what runs next when paused between items. */
 export function positionLabel(job: ActiveJobState): string {
-  if (job.workflow === 'upscale') return 'Source prompt';
+  if (isFileJob(job)) return 'Source prompt';
   if (isVoiceDesignJob(job)) return 'Description';
   if (isAudioJob(job)) return audioPositionLabel(job);
   const perRun = promptsPerRun(job);

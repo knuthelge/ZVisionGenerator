@@ -6,6 +6,7 @@ import { canAdjust } from '$lib/state/adjustState';
 import { kindFact } from '$lib/state/audioAsset';
 import { formatClock } from '$lib/state/clock';
 import { copyPrompt, copyableText } from '$lib/state/copyPrompt';
+import { HDR_LOOKS, isHdrCopy } from '$lib/state/hdr';
 import { pointLabel, type FramePoint } from '$lib/state/framePoint';
 import type { AssetUpscaleFactor, GalleryAsset } from '$lib/types';
 import type { ActionMenuItem } from './ActionMenu.svelte';
@@ -24,9 +25,9 @@ export interface PanelItem extends ActionMenuItem {
   name?: string;
 }
 
-/** A titled group of choices: Use as, Use frame at 3.2 s as, Upscale. */
+/** A titled group of choices: Use as, Use frame at 3.2 s as, Upscale, HDR. */
 export interface PanelSection {
-  id: 'use-as' | 'frames' | 'upscale';
+  id: 'use-as' | 'frames' | 'upscale' | 'hdr';
   label: string;
   items: PanelItem[];
 }
@@ -65,13 +66,13 @@ const NO_PROMPT = 'No prompt recorded';
 
 /**
  * Build the file panel of an asset: the head's controls, Make (Reuse settings and the kind's own action), the choices
- * (Use as, the paused frame, Upscale) and the file row (Download, Move, Copy prompt, Delete).
+ * (Use as, the paused frame, Upscale, HDR) and the file row (Download, Move, Copy prompt, Delete).
  *
  * An action whose handler is absent is left out. A choice the model it opens on can't take stays, greyed, with its reason as
  * its hint; the reason is also its tooltip, which a touch shows as a toast. Move is offered when `openMove` is given.
  */
 export function assetPanel(asset: GalleryAsset, handlers: AssetActionHandlers, options: PanelOptions = {}): AssetPanel {
-  const { onreuse, onreference, onextend, onedit, onadjust, onuseframe, onupscale, onuseaudio, ondelete, onstar } = handlers;
+  const { onreuse, onreference, onextend, onedit, onadjust, onuseframe, onupscale, onhdr, onuseaudio, ondelete, onstar } = handlers;
   const { deleting = false, useAs = {}, openMove, point = null, onview } = options;
 
   const make: PanelItem[] = [];
@@ -108,6 +109,8 @@ export function assetPanel(asset: GalleryAsset, handlers: AssetActionHandlers, o
   }
   const upscale = onupscale ? upscaleItems(asset, onupscale) : [];
   if (upscale.length > 0) sections.push({ id: 'upscale', label: 'Upscale', items: upscale });
+  // An HDR copy is made from its original, which offers HDR; a copy offers none.
+  if (onhdr && asset.media_type === 'video' && !isHdrCopy(asset)) sections.push({ id: 'hdr', label: 'HDR', items: hdrItems(asset, onhdr) });
 
   const starred = asset.starred === true;
   const text = copyableText(asset);
@@ -248,4 +251,16 @@ export function upscaleItems(asset: GalleryAsset, onupscale: NonNullable<AssetAc
   }));
   const items = [...plain, ...creative];
   return items.length === 1 ? [{ ...items[0], label: `Upscale ${items[0].label}`, span: true }] : items;
+}
+
+/** Build the HDR choices of a video: Natural, then Vivid, each a two-line choice with what it does as its hint. */
+export function hdrItems(asset: GalleryAsset, onhdr: NonNullable<AssetActionHandlers['onhdr']>): PanelItem[] {
+  return HDR_LOOKS.map(({ value, label, hint }) => ({
+    kind: 'item' as const,
+    id: `hdr-${value}`,
+    label,
+    icon: 'highlights' as const,
+    hint,
+    onselect: () => onhdr(asset, value),
+  }));
 }

@@ -117,13 +117,14 @@
   import { referenceEditor } from './referenceEditor';
   import { acceptsPageShortcut, hasOpenModal, isCommandKey } from '$lib/keyboard';
   import { layout } from '$lib/state/layoutMode.svelte';
+  import { startHdr } from '$lib/state/hdr';
   import { startUpscale } from '$lib/state/upscale';
   import { hasPendingJobSettings, takeJobSettings } from '$lib/state/pendingJobSettings.svelte';
   import { hasPendingReference, takeReference } from '$lib/state/pendingReference.svelte';
   import { heldUploads } from '$lib/state/heldUploads.svelte';
   import { IMAGE_KINDS, isAudioWorkflow, videoKinds, workspaceTab } from '$lib/state/workspaceTab';
   import { applyPromptRun, takePromptRun, type PendingPromptRun } from '$lib/state/pendingPromptRun';
-  import type { DraftState, GalleryAsset, JobControlAction, JobSettings, JobSnapshot, ModelOption, PrefillParams, UpscaleFactor, UpscaleMethod, WorkspaceContext, WorkspaceTab, Workflow, WorkspaceWorkflow, AudioWorkflow, ImageKind, VideoKind } from '$lib/types';
+  import type { DraftState, GalleryAsset, HdrLook, JobControlAction, JobSettings, JobSnapshot, ModelOption, PrefillParams, UpscaleFactor, UpscaleMethod, WorkspaceContext, WorkspaceTab, Workflow, WorkspaceWorkflow, AudioWorkflow, ImageKind, VideoKind } from '$lib/types';
 
   interface Props {
     /** The workflows the server offers, once its context has loaded; the top bar shows a tab for each. */
@@ -958,6 +959,13 @@
   async function upscaleAsset(asset: GalleryAsset, factor: UpscaleFactor, method: UpscaleMethod): Promise<void> {
     // Like Generate, an upscale joins the queue while another job runs.
     const job = await startUpscale(asset, factor, method);
+    if (job?.queue_position) react('nodding');
+    if (job) closeLightbox();
+  }
+
+  /** Make an HDR copy of a video: like an upscale, it joins the queue and its job card is on this page. */
+  async function hdrAsset(asset: GalleryAsset, look: HdrLook): Promise<void> {
+    const job = await startHdr(asset, look);
     if (job?.queue_position) react('nodding');
     if (job) closeLightbox();
   }
@@ -2064,6 +2072,7 @@
                   onedit={editAsset}
                   onadjust={adjustOutputAsset}
                   onupscale={upscaleAsset}
+                  onhdr={hdrAsset}
                   {useAs}
                   ondelete={deleteWorkspaceAsset}
                   onmove={moveWorkspaceAsset}
@@ -2121,6 +2130,7 @@
                       onedit={editAsset}
                       onadjust={adjustOutputAsset}
                       onupscale={upscaleAsset}
+                      onhdr={hdrAsset}
                       {useAs}
                       ondelete={deleteWorkspaceAsset}
                       onmove={moveWorkspaceAsset}
@@ -2192,6 +2202,7 @@
               onedit={editAsset}
               onadjust={adjustHistoryAsset}
               onupscale={upscaleAsset}
+              onhdr={hdrAsset}
               {useAs}
               ondelete={deleteWorkspaceAsset}
               onmove={moveWorkspaceAsset}
@@ -2251,6 +2262,7 @@
           onedit={editAsset}
           onadjust={adjustHistoryAsset}
           onupscale={upscaleAsset}
+          onhdr={hdrAsset}
           {useAs}
           ondelete={deleteWorkspaceAsset}
           onmove={moveWorkspaceAsset}
@@ -2473,6 +2485,7 @@
   audioModels={context?.audio_models}
   audioVocabulary={context?.audio_settings}
   onupscale={upscaleAsset}
+  onhdr={hdrAsset}
   ondelete={deleteWorkspaceAsset}
   onmove={moveWorkspaceAsset}
   onstar={starAndReconcile}

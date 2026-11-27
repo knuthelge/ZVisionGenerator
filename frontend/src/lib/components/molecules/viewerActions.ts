@@ -9,8 +9,8 @@ export interface ViewerAct {
   item: PanelItem;
   /** The tooltip, with the action's key. */
   title: string;
-  /** Opens a choice (Use as, Upscale with several sizes, Move): it takes the chevron and the open tint. */
-  menu?: 'useas' | 'upscale' | 'move';
+  /** Opens a choice (Use as, Upscale with several sizes, HDR, Move): it takes the chevron and the open tint. */
+  menu?: 'useas' | 'upscale' | 'hdr' | 'move';
   /** The toolbar's label steps drop whole groups after Reuse: the rest of Make, then File. */
   group?: 'make' | 'file';
   /** The end of the label that gives way first, when the bar is short of room: `Reuse settings` reads `Reuse`. */
@@ -22,7 +22,7 @@ export interface ViewerAct {
 }
 
 export interface ViewerActs {
-  /** Reuse settings, then the kind's own action, Use as, and Upscale. Closes up: a kind without an action has no hole. */
+  /** Reuse settings, then the kind's own action, Use as, Upscale and HDR. Closes up: a kind without an action has no hole. */
   make: ViewerAct[];
   /** Download, Move and Copy prompt. */
   file: ViewerAct[];
@@ -47,7 +47,7 @@ function titleOf(item: PanelItem): string {
 }
 
 /**
- * Build the toolbar's and the dock's actions from the file panel, in its order: Make, then Use as and Upscale, then the file row.
+ * Build the toolbar's and the dock's actions from the file panel, in its order: Make, then Use as, Upscale and HDR, then the file row.
  * Every surface lists the same actions, and each runs the panel item it wraps.
  *
  * A kind's own action is Edit (image), Extend (video) or Audio track (a take). Use as is for images, speech takes and videos (a video's
@@ -81,6 +81,11 @@ export function viewerActs({ asset, panel, upscaleKeys }: ActContext): ViewerAct
       : { id: 'upscale', item: { kind: 'item', id: 'upscale', label: 'Upscale', icon: 'upscale' }, menu: 'upscale', group: 'make', title: `Upscale (X then ${upscaleKeys})` });
   }
 
+  // HDR always has two looks, so it always opens its menu, right after Upscale.
+  if (panel.sections.some((section) => section.id === 'hdr')) {
+    make.push({ id: 'hdr', item: { kind: 'item', id: 'hdr', label: 'HDR', icon: 'highlights' }, menu: 'hdr', group: 'make', title: 'Make an HDR copy' });
+  }
+
   const file: ViewerAct[] = panel.file.filter((item) => item.id !== 'delete').map((item) => ({
     id: item.id,
     item,
@@ -94,7 +99,7 @@ export function viewerActs({ asset, panel, upscaleKeys }: ActContext): ViewerAct
   return { make, file, del: remove ? { id: 'delete', item: remove, title: 'Delete (Del)', disabled: remove.disabled } : null };
 }
 
-/** The phone's four slots: Reuse, the kind's own action, Download and More. Use as and Upscale would still cost two taps there, so More holds them. */
+/** The phone's four slots: Reuse, the kind's own action, Download and More. Use as, Upscale and HDR would still cost two taps there, so More holds them. */
 export function phoneActs(acts: ViewerActs): ViewerAct[] {
   const own = acts.make.find((act) => ['edit', 'extend', 'use-audio-track'].includes(act.id));
   const slots = [acts.make.find((act) => act.item.primary), own, acts.file.find((act) => act.id === 'download')];

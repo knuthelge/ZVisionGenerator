@@ -35,6 +35,8 @@ UPSCALE_METHOD_SEEDVR2 = "seedvr2"
 # A video file upscaled on macOS: LTX's spatial upsampler and a short refine of the clip's own latent.
 UPSCALE_METHOD_LTX = "ltx"
 UPSCALE_WORKFLOW = "upscale"
+# The looks of an HDR copy of a video: the recorded ``generation.hdr.look`` values.
+HDR_LOOKS = ("natural", "vivid")
 # What an edit can do, as recorded in the ``edit`` block.
 _EDIT_MODES = ("paint", "extend", "whole")
 
@@ -256,6 +258,19 @@ def build_video_upscale_payload(
         },
     }
     return _drop_unserializable(payload)
+
+
+def build_video_hdr_payload(source_config: Mapping[str, Any] | None, *, source_path: str, look: str, generation_time: float) -> dict[str, Any]:
+    """Build the config payload embedded in an HDR copy of a video.
+
+    The source's recorded settings (*source_config*, the raw payload; ``None`` for a clip with none) are carried on
+    unchanged, so Reuse and the viewer show how the original was made. ``generation`` keeps the source's block and
+    adds the job's time and ``hdr`` (the *look*); ``copied_from`` names the file the copy was made from.
+    """
+    source = source_config or {}
+    recorded = source.get("generation")
+    generation = _drop_empty({**(recorded if isinstance(recorded, Mapping) else {}), "time": _round_seconds(generation_time), "hdr": {"look": look}})
+    return _drop_unserializable(with_copied_from({**source, "generation": generation}, source_path))
 
 
 def _upscale_origin(source_config: Mapping[str, Any] | None) -> Mapping[str, Any]:
@@ -572,6 +587,9 @@ def _generation_block(value: Any, *, is_video: bool = False) -> dict[str, Any]:
     output_format = optional_text(value.get("output_format"))
     if output_format is not None:
         generation["output_format"] = output_format
+    hdr = value.get("hdr")
+    if isinstance(hdr, dict) and hdr.get("look") in HDR_LOOKS:
+        generation["hdr"] = {"look": hdr["look"]}
     upscale = value.get("upscale")
     if isinstance(upscale, dict):
         coerced = {

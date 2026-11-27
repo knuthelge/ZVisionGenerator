@@ -113,6 +113,20 @@ class VideoFileUpscaleRequest:
 
 
 @dataclass(frozen=True)
+class VideoHdrRequest:
+    """Everything one HDR copy of an existing video file needs: the checked clip, its raw recorded settings and the look.
+
+    *recorded_config* is the payload embedded in the clip (``None`` when it has none), so the copy can carry it on.
+    *look* is ``natural`` or ``vivid``.
+    """
+
+    source: ExtendSource
+    recorded_config: Mapping[str, Any] | None
+    output_dir: str
+    look: str
+
+
+@dataclass(frozen=True)
 class LtxVideoUpscaleRequest:
     """Everything one LTX upscale of an existing video file needs (macOS): the checked clip, its recorded settings and the refine.
 

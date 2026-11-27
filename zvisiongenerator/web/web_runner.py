@@ -25,14 +25,14 @@ from typing import Any
 
 from PIL import Image
 
-from zvisiongenerator.backends import get_backend, get_seedvr2_upscaler, get_video_backend, prompt_enhancer_session, release_accelerator_memory
+from zvisiongenerator.backends import get_backend, get_seedvr2_upscaler, get_video_backend, hdr_device, prompt_enhancer_session, release_accelerator_memory
 from zvisiongenerator.audio_runner import run_audio_batch, run_voice_design
 from zvisiongenerator.built_models import ensure_built_model
 from zvisiongenerator.core.audio_types import AudioGenerationRequest, VoiceDesignRequest
 from zvisiongenerator.core.image_types import ImageGenerationRequest
 from zvisiongenerator.core.memory_sampler import MemorySampler, MemoryUsage
 from zvisiongenerator.core.progress_events import exception_message
-from zvisiongenerator.core.video_types import LtxVideoUpscaleRequest, VideoFileUpscaleRequest, VideoGenerationRequest
+from zvisiongenerator.core.video_types import LtxVideoUpscaleRequest, VideoFileUpscaleRequest, VideoGenerationRequest, VideoHdrRequest
 from zvisiongenerator.core.workflow import GenerationWorkflow
 from zvisiongenerator.downloads import (
     DETACHED,
@@ -51,6 +51,7 @@ from zvisiongenerator.review import review_enabled
 from zvisiongenerator.seedvr2_loader import load_seedvr2
 from zvisiongenerator.upscale_runner import run_upscale, upscale_prompts
 from zvisiongenerator.video_file_upscale_runner import run_ltx_video_upscale, run_video_file_upscale
+from zvisiongenerator.video_hdr_runner import run_video_hdr
 from zvisiongenerator.utils.audio_preset import AudioPreset
 from zvisiongenerator.utils.config import video_load_options
 from zvisiongenerator.utils.ffmpeg import require_ffmpeg
@@ -84,6 +85,7 @@ from zvisiongenerator.web.job_contract import (
     CANCELLED_TERMINAL_EVENT,
     DOWNLOADING_EVENT,
     FAILED_TERMINAL_EVENT,
+    HDR_SUPPORTED_CONTROLS,
     MEMORY_EVENT,
     QUEUED_STATUS,
     REMOVED_REASON,
@@ -563,6 +565,19 @@ class WebRunner:
             target_factory=lambda progress_callback: self._run_ltx_video_upscale_request(
                 request=request, config=config, model_part=model_part, progress_callback=progress_callback, control_signal=control_signal
             ),
+        )
+
+    def submit_video_hdr_job(self, *, request: VideoHdrRequest, admission_check: Callable[[], None] | None = None, context: dict[str, Any] | None = None) -> str:
+        """Queue the job that makes an HDR copy of an existing video file; nothing downloads or loads, the worker streams the clip through the look on the device."""
+        control_signal = SkipSignal()
+        return self._submit_job(
+            job_type="hdr",
+            exclusive=True,
+            control_signal=control_signal,
+            supported_controls=HDR_SUPPORTED_CONTROLS,
+            context=dict(context or {}),
+            admission_check=admission_check,
+            target_factory=lambda progress_callback: self._run_video_hdr_request(request=request, progress_callback=progress_callback, control_signal=control_signal),
         )
 
     def submit_dummy_job(self, *, total_steps: int = 5, delay_seconds: float = 0.25) -> str:
@@ -1058,6 +1073,15 @@ class WebRunner:
             return
         upscaler, model = _load_seedvr2_with_progress(request.upscale_model, progress_callback, mode="video")
         run_video_file_upscale(upscaler, model, request, progress_callback=progress_callback, skip_signal=control_signal)
+
+    def _run_video_hdr_request(self, *, request: VideoHdrRequest, progress_callback: Callable[[EventPayload], None], control_signal: SkipSignal) -> None:
+        """Make the HDR copy inside the worker thread; Quit stops it after the current chunk."""
+        if control_signal.pending() == "quit":
+            progress_callback({"type": "batch_cancelled", "mode": "video", "completed_iterations": 0, "total_iterations": 1})
+            return
+        # An enhancer an on-demand Enhance left resident: this job does not run preflight, which would reuse it, so it is freed before the frames take the device.
+        prompt_enhancer_session.release_resident_enhancer()
+        run_video_hdr(request, device=hdr_device(), progress_callback=progress_callback, skip_signal=control_signal)
 
     def _run_ltx_video_upscale_request(
         self,

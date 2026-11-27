@@ -15,7 +15,7 @@ Each tile's **⋯** opens the [file panel](#the-file-panel), with the same actio
 A file's **⋯**, a right-click or a press and hold opens one panel with all its actions, the same on Gallery tiles, in the Workspace preview and strip, and in the viewer.
 
 - **Reuse settings** comes first, then the file's own action: **Edit** and **Adjust** for an image, **Extend** for a video, **Audio track** for an audio take. **Adjust** opens the viewer straight into its editor.
-- **Use as** and **Upscale** list their choices, each saying what it makes. A video's **Use as** holds **Audio track**, which makes its sound the audio track of a new clip. An upscale that may run out of memory reads **· high memory**, and one whose upscaler isn't downloaded yet names the download. A speech take's **Use as** holds **Voice** and **Saved voice**.
+- **Use as**, **Upscale** and **HDR** list their choices, each saying what it makes. A video's **Use as** holds **Audio track**, which makes its sound the audio track of a new clip. An upscale that may run out of memory reads **· high memory**, and one whose upscaler isn't downloaded yet names the download. A speech take's **Use as** holds **Voice** and **Saved voice**.
 - **Download**, **Move**, **Copy prompt** and **Delete** end the panel. **Delete** asks first.
 - **View** is in the panel's head where a click on the picture doesn't open the viewer: in Select mode, in the Workspace preview and in the strip.
 
@@ -88,7 +88,7 @@ What each one does is in [Use a frame of a video](../guides/video.md#a-frame-of-
 
 ## Details
 
-**Details** shows how the file was made, starting with its **Project**. The fields are in [Output files](../reference/data-folder.md#output-files). **Enhanced with** shows how an enhanced prompt was made, with **Your prompt** under it, and **Made from** names the image an edit, an upscale or an adjusted copy was made from. **Dimensions** is the size of the file itself, so it changes after an adjusted crop; **Ratio** is hidden for a cropped or rotated picture. **Reuse notice** lists what **Reuse settings** would have to change, such as an original model that isn't set up here (the default model is used instead).
+**Details** shows how the file was made, starting with its **Project**. The fields are in [Output files](../reference/data-folder.md#output-files). **Enhanced with** shows how an enhanced prompt was made, with **Your prompt** under it, and **Made from** names the file an edit, an upscale, an adjusted copy or an HDR copy was made from. **Dimensions** is the size of the file itself, so it changes after an adjusted crop; **Ratio** is hidden for a cropped or rotated picture. **Reuse notice** lists what **Reuse settings** would have to change, such as an original model that isn't set up here (the default model is used instead).
 
 ### Audio takes { #audio }
 
@@ -135,3 +135,7 @@ The choices are **2×** and **4×**, and **2× creative** and **4× creative** w
 ### A video { #upscale-a-video }
 
 One **Upscale 2×** choice makes a 2× copy. Which clips have it, what the markers beside a size mean and how it differs between macOS and Windows or Linux is in [Upscaling a finished video](../concepts/upscaling.md#upscaling-an-existing-video).
+
+## HDR { #hdr }
+
+**HDR** makes an HDR copy of a video in a **Natural** or **Vivid** look; see [Make an HDR copy](../guides/video.md#hdr).

@@ -1,4 +1,5 @@
 import { reuseParams, workflowLabel } from '$lib/state/assetActions';
+import { hdrLookLabel } from '$lib/state/hdr';
 import { audioModelLabel, audioRowOf, formatFact, kindFact, lengthFact } from '$lib/state/audioAsset';
 import { formatTimestamp } from '$lib/state/audioTrack';
 import { sizeLabel } from '$lib/state/downloadProgress';
@@ -55,6 +56,7 @@ export function assetDetailSections(asset: GalleryAsset, audioModels?: readonly 
     ]),
     postProcessing: compact([
       upscale?.factor ? { label: 'Upscale', value: describeUpscale(upscale), wide: true } : null,
+      hdrLookLabel(generation.hdr?.look) ? { label: 'HDR', value: hdrLookLabel(generation.hdr?.look)! } : null,
       generation.sharpen != null ? { label: 'Sharpen', value: String(generation.sharpen) } : null,
       generation.contrast != null ? { label: 'Contrast', value: String(generation.contrast) } : null,
       generation.saturation != null ? { label: 'Saturation', value: String(generation.saturation) } : null,

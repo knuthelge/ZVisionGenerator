@@ -47,6 +47,8 @@
   import { pagerOutcome, pullBackdropOpacity, pullOutcome, pullTransform, type PagerOutcome } from './viewerPager';
   import { lockAxis, releaseVelocity, rubberBand, type PanAxis, type PanSample } from '$lib/actions/pan';
   import { hold } from '$lib/actions/hold';
+  import { HDR_SCREEN_NOTE, isHdrCopy } from '$lib/state/hdr';
+  import { hdrScreen } from '$lib/state/hdrScreen.svelte';
   import { FIT, actualPixelsScale, clampPan, fitOffset, settleZoom, stageReach, zoomAt, type Cover, type Zoom } from './viewerZoom';
 
   interface Props extends Omit<AssetActionHandlers, 'onpreview' | 'onadjust'> {
@@ -96,6 +98,7 @@
     onuseframe,
     onedit,
     onupscale,
+    onhdr,
     onuseaudio,
     ondelete,
     onmove,
@@ -136,8 +139,8 @@
   let fullView = $state(false);
   const showDetails = $derived(detailsOpen && !fullView);
   // The one popup open over the viewer, and the element it opens from, taken when it opens: a button's, the one a key names, or none.
-  // Use as and Upscale open the panel's own choices, More the whole panel, Move the project list.
-  let popup = $state<'useas' | 'upscale' | 'move' | 'more' | null>(null);
+  // Use as, Upscale and HDR open the panel's own choices, More the whole panel, Move the project list.
+  let popup = $state<'useas' | 'upscale' | 'hdr' | 'move' | 'more' | null>(null);
   let popupAnchor = $state<HTMLElement | null>(null);
   let viewerEl = $state<HTMLElement | null>(null);
   let closeButton = $state<HTMLButtonElement | null>(null);
@@ -155,7 +158,9 @@
     if (asset && isAudio) audioPeaks.ensure(asset);
   });
   // The file panel's own list of actions: the toolbar, the menus and the keys all read it. Extend means from the end here, as the E key does.
-  const panelHandlers = $derived({ onreuse, onreference, onextend, onedit, onadjust: () => void startAdjust(), onupscale, onuseaudio, ondelete, onstar });
+  const panelHandlers = $derived({ onreuse, onreference, onextend, onedit, onadjust: () => void startAdjust(), onupscale, onhdr, onuseaudio, ondelete, onstar });
+  // An HDR copy on a screen that can't show HDR: one line under the picture says so.
+  const hdrNote = $derived(asset !== null && isHdrCopy(asset) && !hdrScreen.high);
   const panel = $derived(asset ? assetPanel(asset, panelHandlers, { deleting, useAs, openMove: onmove ? () => openPopup('move', buttonFor('move') ?? buttonFor('more')) : undefined }) : null);
   // Use as: an image's start image, reference, first and last frame; a speech take's voice and saved voice.
   const canUseAs = $derived(panel?.sections.some((section) => section.id === 'use-as') ?? false);
@@ -1133,6 +1138,10 @@
 
     <!-- The foot, dock and film strip, publishes its height (`--viewer-foot`) so a toast sits above it, as the Workspace's controls do. -->
     <div class="viewer-foot" inert={fullView} use:dockHeight={'--viewer-foot'} bind:offsetHeight={footHeight}>
+      {#if hdrNote}
+        <!-- Plain text, not a live region: it describes the file being shown, and is read in order after the picture. -->
+        <p class="viewer-note" data-testid="viewer-hdr-note"><Icon name="info" size={14} /><span>{HDR_SCREEN_NOTE}</span></p>
+      {/if}
       <!-- A finger gets the toolbar's actions in a dock under the picture: the full list on a tablet, four slots on a phone, a rail on the right when a phone is held sideways. -->
       {#if acts && (chrome === 'dock' || chrome === 'phone' || chrome === 'rail')}
         <div bind:offsetWidth={dockWidth} class="viewer-dock ui-tool-row" class:ui-tool-row-four={chrome !== 'dock'} class:ui-tool-row-wrap={chrome === 'dock'} data-dock={chrome} role="toolbar" aria-label="Actions">
@@ -1228,6 +1237,16 @@
       side={chrome === 'dock' ? 'above' : 'below'}
       onclose={() => closePopup('upscale')}
     />
+    <AssetPanelMenu
+      open={popup === 'hdr'}
+      anchor={popupAnchor}
+      {asset}
+      panel={panel!}
+      only="hdr"
+      align="start"
+      side={chrome === 'dock' ? 'above' : 'below'}
+      onclose={() => closePopup('hdr')}
+    />
     {#if adjusting}
       {#key asset.id}
         <AdjustEditor {asset} onclose={() => { adjusting = false; }} onsaved={(saved, replaced) => onadjusted?.(saved, replaced, adjustedId ?? asset.id)} />
@@ -1294,6 +1313,17 @@
     .asset-viewer[data-compact='false'][data-chrome='hidden'] .viewer-panel { border-radius: 0; box-shadow: none; }
   }
   .viewer-foot { flex: none; }
+  /* The HDR note: one centred line under the picture, above the dock or the strip. It fades and hides with them. */
+  .viewer-note {
+    position: relative; z-index: 3; display: flex; align-items: flex-start; justify-content: center; gap: var(--sp-6);
+    margin: 0; padding: var(--sp-6) var(--sp-12); font-size: var(--text-ui); line-height: 16px; color: var(--color-text-secondary);
+    text-align: left; text-wrap: balance; opacity: var(--pull, 1); transition: opacity 160ms ease;
+  }
+  .viewer-note :global(svg) { flex: none; margin-top: 1px; color: var(--color-text-muted); }
+  .asset-viewer[data-chrome='hidden'] .viewer-note { opacity: 0; }
+  .asset-viewer[data-compact='true'][data-details='true'] .viewer-note { display: none; }
+  .asset-viewer[data-dock='rail'] .viewer-note { padding-bottom: 0; }
+  @media (prefers-reduced-motion: reduce) { .viewer-note { transition: none; } }
   .viewer-bar, .viewer-main, .viewer-film { position: relative; }
   /* The bar and the strip lie over the stage, which runs under them. */
   .viewer-bar, .viewer-film { z-index: 3; opacity: var(--pull, 1); transition: opacity 160ms ease; }

@@ -23,6 +23,7 @@ REMOVED_REASON = "removed"
 GENERATION_CONTROLS = ("next", "pause", "resume", "repeat", "quit")
 REVIEW_DECISION_CONTROLS = ("approve", "discard")
 UPSCALE_SUPPORTED_CONTROLS = ("quit",)
+HDR_SUPPORTED_CONTROLS = ("quit",)
 
 
 def _with_review_decisions(controls: tuple[str, ...], *, review: bool) -> tuple[str, ...]:
