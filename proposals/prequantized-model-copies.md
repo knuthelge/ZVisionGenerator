@@ -87,7 +87,7 @@ MiniMax H3 can't be published: its licence allows distribution only within an Ap
 - **`ideo` on macOS.** ~9 GB, and its conversion takes seconds.
 - **The macOS LTX packs.** They are already quantized.
 - **Mirrors of the macOS enhancer repos** (`McG-221`, `TheCluster`). Byte-identical copies change nothing for the user.
-- **A byte-identical mirror of every other personal source** (`Hippotes`, `MarceloFSO`, `lxxxy6`, `akhaliq`, `LBH-123-AI`). Each mirror makes us the maintainer of someone else's file. Mirror a source only when we already publish that model, or when it shows signs of going away.
+- **A byte-identical mirror of every other personal source** (`Hippotes`, `MarceloFSO`, `lxxxy6`, `lvladikov`, `LBH-123-AI`). Each mirror makes us the maintainer of someone else's file. Mirror a source only when we already publish that model, or when it shows signs of going away.
 
 The macOS H3 saving comes from `mlx-community`'s text encoder instead (see Spike first).
 
