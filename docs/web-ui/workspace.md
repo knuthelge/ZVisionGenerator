@@ -96,7 +96,7 @@ Recents are kept in the app database on the server, not in the browser, so they 
 
 ## Settings
 
-*Settings* holds everything else, grouped, with **Copy CLI command** in its header (see [Copy as a command](#copy-as-a-command)) and **Reset** and **Generate** at its foot. On a phone, a strip of chips under the preview opens each setting in a sheet; see [Phones, tablets and other computers](devices.md#on-a-phone).
+*Settings* holds everything else, grouped, with **Copy CLI command** in its header (see [Copy as a command](#copy-as-a-command)) and **Reset** and **Generate** at its foot. On a computer, the arrow before the *Settings* title hides the settings so *Compose* gets the sidebar's height; ++alt+2++ brings them back. On a phone, a strip of chips under the preview opens each setting in a sheet; see [Phones, tablets and other computers](devices.md#on-a-phone).
 
 | Group | Has | How to use it |
 |---|---|---|

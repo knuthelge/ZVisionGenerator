@@ -84,6 +84,7 @@ const DEFAULT_DRAFT: DraftState = {
   quantize: null,
   historyCollapsed: false,
   sidebarCollapsed: false,
+  settingsCollapsed: false,
   lastGeneratedAt: null,
   version: SCHEMA_VERSION,
   scheduler: null,

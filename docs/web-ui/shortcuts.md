@@ -20,7 +20,7 @@ Every key the Web UI answers to is in the tables below, grouped by where it work
 | ++cmd+enter++ in **Describe it** | Fill what is empty from the idea |
 | ++alt+up++ | Open the recent prompts (in an empty prompt box); ++up++ and ++down++ move, ++enter++ picks, ++esc++ closes |
 | ++alt+enter++ | Open the Insert menu at the caret (in the Speech text of the Audio tab) |
-| ++alt+1++ / ++alt+2++ | Focus the prompt / the settings (expands the sidebar) |
+| ++alt+1++ / ++alt+2++ | Focus the prompt / the settings (expands the sidebar and shows hidden settings) |
 | ++alt+3++ | Focus the newest Gallery strip tile (expands the strip; ++left++ / ++right++ move between tiles) |
 | ++alt+shift+1++ / ++alt+shift+2++ | Show or hide the sidebar (focuses the prompt / the settings when shown) |
 | ++alt+shift+3++ | Show or hide the Gallery strip (focuses the newest tile when shown) |

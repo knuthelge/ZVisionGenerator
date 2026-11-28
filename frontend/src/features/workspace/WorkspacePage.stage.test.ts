@@ -1176,6 +1176,20 @@ describe('WorkspacePage extend', () => {
       expect(document.activeElement).toBe(input('ws-source-path'));
     });
 
+    it('unfolds Settings to focus the path field when Generate is refused', async () => {
+      draft.update('settingsCollapsed', true);
+      await mountExtend();
+      expect((target.querySelector('#ws-settings-body') as HTMLElement).hidden).toBe(true);
+
+      expect(await submit()).toBeUndefined();
+      await settle();
+
+      expect(workspaceApiMocks.submitGenerate).not.toHaveBeenCalled();
+      expect(draft.state.settingsCollapsed).toBe(false);
+      expect((target.querySelector('#ws-settings-body') as HTMLElement).hidden).toBe(false);
+      expect(document.activeElement).toBe(input('ws-source-path'));
+    });
+
     it('disables Generate on the collapsed strip with the reason as its title', async () => {
       draft.update('sidebarCollapsed', true);
       await mountExtend();

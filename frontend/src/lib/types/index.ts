@@ -1369,6 +1369,8 @@ export interface DraftState {
   historyCollapsed: boolean;
   /** Compose and Settings are folded into a narrow strip. */
   sidebarCollapsed: boolean;
+  /** Settings are folded to their head, so Compose has the sidebar's height. */
+  settingsCollapsed: boolean;
   lastGeneratedAt: string | null;
   version: number;
   scheduler: string | null;
@@ -1507,7 +1509,7 @@ export interface DraftState {
 /** Workspace prefill parameters; a name can repeat (`reference_path`), which makes its value a list. */
 export type PrefillParams = Record<string, string | string[]>;
 
-export type WorkspacePrefill = Partial<Omit<DraftState, 'historyCollapsed' | 'sidebarCollapsed' | 'lastGeneratedAt' | 'version'>>;
+export type WorkspacePrefill = Partial<Omit<DraftState, 'historyCollapsed' | 'sidebarCollapsed' | 'settingsCollapsed' | 'lastGeneratedAt' | 'version'>>;
 
 // ── Saved voices ──────────────────────────────────────────────────────────────
 

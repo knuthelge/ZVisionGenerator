@@ -51,7 +51,7 @@ const MARKED: DraftState = {
   audioTrackPath: '/audio/song.mp3', audioTrackUpload: 'memo.m4a', audioTrackStart: 90,
   extendAudioTrackPath: '/audio/other.mp3', extendAudioTrackUpload: 'extend.m4a', extendAudioTrackStart: 12,
   referenceImageStrength: 0.9, frameCount: 33, fps: 30, audio: false, lowMemory: false, autoChain: true, upscaleEnabled: true, upscaleFactor: 4, quantize: 4,
-  historyCollapsed: true, sidebarCollapsed: true, lastGeneratedAt: '2026-01-01T00:00:00Z', version: 3, scheduler: 'beta',
+  historyCollapsed: true, sidebarCollapsed: true, settingsCollapsed: true, lastGeneratedAt: '2026-01-01T00:00:00Z', version: 3, scheduler: 'beta',
   postprocessSharpenEnabled: false, postprocessSharpenAmount: 0.6, postprocessContrastEnabled: true, postprocessContrastAmount: 1.3,
   postprocessSaturationEnabled: true, postprocessSaturationAmount: 1.2, postprocessTransparent: true,
   upscaleDenoise: 0.3, upscaleSteps: 12, upscaleGuidance: 1.5, upscaleSharpen: false, upscaleReview: true,

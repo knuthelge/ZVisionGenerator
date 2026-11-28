@@ -46,6 +46,9 @@
   // The panes wait for the held uploads to be read back, as the page does: a lost upload cannot be told from one still coming.
   const authorityReady = $derived(context !== null && draft.authorityReady && heldUploads.restored);
   const collapsed = $derived(draft.state.sidebarCollapsed && !tall);
+  // Settings fold where they sit under Compose: side by side (a portrait tablet) or alone (a phone's sheet) there is no height to give.
+  const canFoldSettings = $derived(panes === 'both' && !tall);
+  const settingsFolded = $derived(canFoldSettings && draft.state.settingsCollapsed);
   const block = $derived(generateBlock(draft.state, context?.loras ?? []));
   // An extension waits for a source it can read; the strip's Generate follows the same rule as the footer's.
   const sourceGuard = $derived(extendGuard(draft.state, draft.extendSource, extendInspection.statusFor(draft.state.extendSourcePath)));
@@ -63,12 +66,12 @@
 <!-- Left column: Compose on top, Settings below with Generate pinned at its foot. When collapsed, the panes stay
      in the DOM (hidden) because their fields belong to the generate form; a narrow strip takes their place. -->
 <aside id="ws-controls-sidebar" class="workspace-left ui-pane ui-pane-left" class:collapsed class:tall aria-label="Compose and settings">
-  <div class="sidebar-panes">
+  <div class="sidebar-panes" class:settings-folded={settingsFolded}>
     {#if authorityReady && context && images && audioTrack && audio}
       {#if panes === 'both'}
         <ComposePane {context} {busy} {images} {audio} {jobsActive} oncollapse={tall ? undefined : () => setCollapsed(true)} />
       {/if}
-      <SettingsPane {context} {busy} {jobsActive} {submitError} {lastSeed} {images} {audioTrack} {audio} {oncopycli} submit={settingsSubmit} ondone={onsettingsdone} />
+      <SettingsPane {context} {busy} {jobsActive} {submitError} {lastSeed} {images} {audioTrack} {audio} {oncopycli} submit={settingsSubmit} ondone={onsettingsdone} folded={settingsFolded} onfold={canFoldSettings ? (folded) => draft.update('settingsCollapsed', folded) : undefined} />
     {:else}
       <div class="flex-1 overflow-y-auto p-3">
         <p class="flex items-center gap-2 text-ui text-text-muted" role="status"><Spinner size="sm" />Loading settings…</p>
@@ -117,6 +120,8 @@
 <style>
   .workspace-left { display: flex; min-height: 0; flex-direction: column; }
   .sidebar-panes { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+  /* Settings folded: Compose fills the column down to the Settings head. */
+  .sidebar-panes.settings-folded > :global(.compose-pane) { flex: 1; min-height: 0; max-height: none; }
   .sidebar-strip { display: none; }
   @media (min-width: 640px) {
     .workspace-left.collapsed .sidebar-panes { display: none; }

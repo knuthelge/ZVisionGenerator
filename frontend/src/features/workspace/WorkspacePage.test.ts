@@ -363,6 +363,145 @@ describe('WorkspacePage', () => {
     expect(target.querySelector('[data-testid="sidebar-strip"]')).toBeNull();
   });
 
+  it('folds Settings to their head, remembers it, and still submits every field', async () => {
+    draft.update('prompt', 'A lighthouse at dusk');
+    await mountWorkspace(makeContext());
+    const body = target.querySelector('#ws-settings-body') as HTMLElement;
+    const fold = target.querySelector('.settings-pane button[aria-controls="ws-settings-body"]') as HTMLButtonElement;
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+
+    fold.click();
+    await settle();
+    expect(body.hidden).toBe(true);
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    expect(JSON.parse(localStorage.getItem('ziv-workspace-draft-v1')!).settingsCollapsed).toBe(true);
+
+    (target.querySelector('#ws-submit') as HTMLButtonElement).click();
+    await settle();
+    const [submitted] = workspaceApiMocks.submitGenerate.mock.calls[0] ?? [];
+    expect(submitted.get('prompt')).toBe('A lighthouse at dusk');
+    expect(submitted.get('steps')).toBe(String(draft.state.steps));
+
+    fold.click();
+    await settle();
+    expect(body.hidden).toBe(false);
+  });
+
+  it('unfolds Settings when Alt+2 focuses them', async () => {
+    draft.update('settingsCollapsed', true);
+    await mountWorkspace(makeContext());
+    expect((target.querySelector('#ws-settings-body') as HTMLElement).hidden).toBe(true);
+
+    pressKey('2', { altKey: true, code: 'Digit2' });
+    await settle();
+    expect(draft.state.settingsCollapsed).toBe(false);
+    expect(document.activeElement?.closest('#ws-settings-body')).not.toBeNull();
+  });
+
+  it('keeps Alt+Shift+2 a sidebar toggle: hiding leaves the fold alone, showing unfolds to focus Settings', async () => {
+    draft.update('settingsCollapsed', true);
+    await mountWorkspace(makeContext());
+
+    pressKey('@', { altKey: true, shiftKey: true, code: 'Digit2' });
+    expect(draft.state.sidebarCollapsed).toBe(true);
+    expect(draft.state.settingsCollapsed).toBe(true);
+
+    pressKey('@', { altKey: true, shiftKey: true, code: 'Digit2' });
+    await settle();
+    expect(draft.state.sidebarCollapsed).toBe(false);
+    expect(draft.state.settingsCollapsed).toBe(false);
+    expect(document.activeElement?.closest('#ws-settings-body')).not.toBeNull();
+  });
+
+  it('keeps the footer usable while Settings are folded', async () => {
+    draft.update('settingsCollapsed', true);
+    await mountWorkspace(makeContext());
+    const body = target.querySelector('#ws-settings-body') as HTMLElement;
+    expect(body.hidden).toBe(true);
+    const submit = target.querySelector('#ws-submit') as HTMLButtonElement;
+    const reset = target.querySelector('#ws-reset') as HTMLButtonElement;
+    expect(submit.closest('#ws-settings-body')).toBeNull();
+    expect(reset.closest('#ws-settings-body')).toBeNull();
+    expect(submit.hidden).toBe(false);
+    expect(reset.hidden).toBe(false);
+    expect(reset.disabled).toBe(false);
+  });
+
+  it('keeps the fold through Reset', async () => {
+    draft.update('settingsCollapsed', true);
+    await mountWorkspace(makeContext());
+    const fold = target.querySelector('.settings-pane button[aria-controls="ws-settings-body"]') as HTMLButtonElement;
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+
+    (target.querySelector('#ws-reset') as HTMLButtonElement).click();
+    await settle();
+
+    expect(draft.state.settingsCollapsed).toBe(true);
+    expect((target.querySelector('#ws-settings-body') as HTMLElement).hidden).toBe(true);
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('unfolds folded Settings when a gallery action fills the form', async () => {
+    draft.update('settingsCollapsed', true);
+    await mountWorkspace(makeContext());
+    expect((target.querySelector('#ws-settings-body') as HTMLElement).hidden).toBe(true);
+
+    requestJobSettings({ mode: 'image', workflow: 'txt2img', model: 'zit', prompt_source: 'inline', prompt: 'from the job log', steps: '7' });
+    await settle();
+
+    expect(draft.state.settingsCollapsed).toBe(false);
+    expect((target.querySelector('#ws-settings-body') as HTMLElement).hidden).toBe(false);
+  });
+
+  it('unfolds Settings to report an invalid field inside them', async () => {
+    draft.update('prompt', 'A lighthouse at dusk');
+    draft.update('settingsCollapsed', true);
+    await mountWorkspace(makeContext());
+    const steps = target.querySelector('#ws-steps') as HTMLInputElement;
+    steps.setCustomValidity('Steps out of range');
+    expect(steps.checkValidity()).toBe(false);
+    const report = vi.spyOn(steps, 'reportValidity');
+
+    target.querySelector('form')!.requestSubmit();
+    await settle();
+
+    expect(workspaceApiMocks.submitGenerate).not.toHaveBeenCalled();
+    expect(draft.state.settingsCollapsed).toBe(false);
+    expect((target.querySelector('#ws-settings-body') as HTMLElement).hidden).toBe(false);
+    expect(report).toHaveBeenCalled();
+  });
+
+  describe('where Settings cannot fold', () => {
+    async function mountSidebar(props: { tall?: boolean; panes?: 'both' | 'settings' }): Promise<void> {
+      const context = makeContext();
+      draft.update('settingsCollapsed', true);
+      draft.hydrateFromContext(context, 'zit');
+      await heldUploads.restore();
+      app = flushSync(() => mount(ControlsSidebar, { target, props: { context, get images() { return currentImagesView(context); }, get audioTrack() { return currentAudioTrackView(context); }, get audio() { return currentAudioView(context); }, busy: false, ...props } }));
+      await settle();
+    }
+
+    it('shows the fold button and hides the body on the desktop sidebar', async () => {
+      await mountSidebar({});
+      expect(target.querySelector('.settings-pane button[aria-controls="ws-settings-body"]')).not.toBeNull();
+      expect((target.querySelector('#ws-settings-body') as HTMLElement).hidden).toBe(true);
+    });
+
+    it('shows no fold button and never hides the body on a portrait tablet', async () => {
+      await mountSidebar({ tall: true });
+      expect(draft.state.settingsCollapsed).toBe(true);
+      expect(target.querySelector('button[aria-controls="ws-settings-body"]')).toBeNull();
+      expect((target.querySelector('#ws-settings-body') as HTMLElement).hidden).toBe(false);
+    });
+
+    it('shows no fold button and never hides the body in the phone All sheet', async () => {
+      await mountSidebar({ panes: 'settings' });
+      expect(draft.state.settingsCollapsed).toBe(true);
+      expect(target.querySelector('button[aria-controls="ws-settings-body"]')).toBeNull();
+      expect((target.querySelector('#ws-settings-body') as HTMLElement).hidden).toBe(false);
+    });
+  });
+
   it('expands the collapsed sidebar to report an empty prompt', async () => {
     draft.update('prompt', '');
     draft.update('sidebarCollapsed', true);
@@ -407,7 +546,7 @@ describe('WorkspacePage', () => {
     expect(pressKey('1', { altKey: true, code: 'Digit1' }).defaultPrevented).toBe(true);
     expect(document.activeElement?.id).toBe('ws-prompt');
     pressKey('2', { altKey: true, code: 'Digit2' });
-    expect(document.activeElement?.closest('.settings-pane')).not.toBeNull();
+    expect(document.activeElement?.closest('#ws-settings-body')).not.toBeNull();
 
     draft.update('sidebarCollapsed', true);
     pressKey('1', { altKey: true, code: 'Digit1' });
@@ -419,7 +558,7 @@ describe('WorkspacePage', () => {
     pressKey('2', { altKey: true, code: 'Digit2' });
     await settle();
     expect(draft.state.sidebarCollapsed).toBe(false);
-    expect(document.activeElement?.closest('.settings-pane')).not.toBeNull();
+    expect(document.activeElement?.closest('#ws-settings-body')).not.toBeNull();
   });
 
   it('toggles the sidebar with Alt+Shift+1 or Alt+Shift+2, focusing the pane when it opens', async () => {
@@ -436,7 +575,7 @@ describe('WorkspacePage', () => {
     pressKey('@', { altKey: true, shiftKey: true, code: 'Digit2' });
     await settle();
     expect(draft.state.sidebarCollapsed).toBe(false);
-    expect(document.activeElement?.closest('.settings-pane')).not.toBeNull();
+    expect(document.activeElement?.closest('#ws-settings-body')).not.toBeNull();
     expect(draft.state.historyCollapsed).toBe(false);
   });
 

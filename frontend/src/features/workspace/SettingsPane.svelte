@@ -54,9 +54,13 @@
     /** Off: the footer closes the pane (`ondone`) instead of generating, where another button owns Generate. */
     submit?: boolean;
     ondone?: () => void;
+    /** Settings are folded to their head: the rows are hidden and the footer stays. */
+    folded?: boolean;
+    /** Fold or unfold Settings; no button is shown when absent. */
+    onfold?: (folded: boolean) => void;
   }
 
-  let { context, busy, jobsActive = false, submitError = null, lastSeed, images, audioTrack, audio, oncopycli, submit = true, ondone }: Props = $props();
+  let { context, busy, jobsActive = false, submitError = null, lastSeed, images, audioTrack, audio, oncopycli, submit = true, ondone, folded = false, onfold }: Props = $props();
 
   const s = $derived(draft.state);
   const caps = $derived(workspaceCapabilities(context, s));
@@ -222,11 +226,18 @@
   <p class="row-hint" data-testid={testid}>{text}</p>
 {/snippet}
 
-<section class="settings-pane" aria-labelledby="ws-settings-title">
+<section class="settings-pane" class:folded aria-labelledby="ws-settings-title">
   <div class="settings-head">
-    <h2 id="ws-settings-title" class="ui-area-label">Settings</h2>
+    <div class="settings-title">
+      {#if onfold}
+        <button type="button" class="fold-toggle" aria-label={folded ? 'Show settings' : 'Hide settings'} title={folded ? 'Show settings' : 'Hide settings'} aria-controls="ws-settings-body" aria-expanded={!folded} onclick={() => onfold(!folded)}>
+          <Icon name="chevright" size={14} />
+        </button>
+      {/if}
+      <h2 id="ws-settings-title" class="ui-area-label">Settings</h2>
+    </div>
     <div class="settings-head-end">
-      <span class="settings-hint" title="Drag a label left or right to change its value; arrow keys nudge (Shift ×10)">Drag labels to scrub</span>
+      <span class="settings-hint" hidden={folded} title="Drag a label left or right to change its value; arrow keys nudge (Shift ×10)">Drag labels to scrub</span>
       {#if oncopycli}
         <button
           id="ws-copy-cli"
@@ -240,7 +251,8 @@
     </div>
   </div>
 
-  <div class="settings-scroll">
+  <!-- Folded, the rows stay in the page: their fields belong to the generate form. -->
+  <div id="ws-settings-body" class="settings-scroll" hidden={folded}>
     <!-- On a phone the same content is the card above the settings chips (ImageToEditCard). -->
     {#if caps.isEdit && !layout.compact}
       <ImageToEditSection {busy} />
@@ -646,6 +658,12 @@
   .settings-pane { display: flex; flex: 1; min-height: 0; flex-direction: column; }
   .settings-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 8px; border-bottom: 1px solid var(--color-border-subtle); }
   .settings-head-end { display: flex; align-items: center; gap: 6px; }
+  .settings-title { display: flex; align-items: center; gap: 6px; }
+  .fold-toggle { display: grid; place-items: center; width: 24px; height: 24px; margin-left: -4px; border-radius: 4px; color: var(--color-text-muted); }
+  @media (hover: hover) { .fold-toggle:hover { background: var(--color-bg-surface-hover); color: var(--color-text-primary); } }
+  .fold-toggle[aria-expanded='true'] :global(svg) { transform: rotate(90deg); }
+  /* Folded: the head and the footer only, and Compose takes the height. */
+  .settings-pane.folded { flex: none; }
   .settings-hint { font-size: var(--text-meta); color: var(--color-text-muted); }
   /* Touch: no scrubbing to hint at. */
   @media (pointer: coarse) {

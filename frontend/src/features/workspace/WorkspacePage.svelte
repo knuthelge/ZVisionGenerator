@@ -916,6 +916,8 @@
     // The source brings its own settings, so the form no longer starts from a preset. A Use as brings none (an image or a take
     // only): the settings stay, or were reset with the model by the hydrate above, and so does the preset they came from.
     if (params.use_as === undefined) draft.setAppliedPreset(null);
+    // A gallery action puts its image and settings in the Settings body, and folded Settings would hide them.
+    draft.patch({ settingsCollapsed: false });
   }
 
   /** Refill the form from the settings a job was submitted with. */
@@ -1170,7 +1172,10 @@
     '.compose-pane textarea:not([hidden]):not([disabled])',
     '.compose-pane button:not([disabled])',
   ];
-  const SETTINGS_FOCUS = ['.settings-pane :is(input, select, textarea, button):not([disabled]):not([type="hidden"])'];
+  // The first control in the Settings body, not the button that folds it: Enter there would fold Settings again.
+  const SETTINGS_FOCUS = [
+    '#ws-settings-body :is(input, select, textarea, button):not([disabled]):not([type="hidden"])',
+  ];
   // The newest history tile, else the strip's toggle when there is no history yet.
   const HISTORY_FOCUS = ['#ws-history-scroll .asset-tile-media', '#ws-history-toggle'];
   // Each Alt+digit pane: the draft flag that collapses it (Compose and Settings share the sidebar) and its focus targets.
@@ -1189,8 +1194,10 @@
 
   async function focusPane(code: string): Promise<void> {
     const { collapsedKey, focus } = PANES[code];
-    if (draft.state[collapsedKey]) {
-      draft.update(collapsedKey, false);
+    // Folded Settings have nothing to focus but their fold button.
+    const unfold = code === 'Digit2' && draft.state.settingsCollapsed;
+    if (draft.state[collapsedKey] || unfold) {
+      draft.patch({ [collapsedKey]: false, ...(unfold ? { settingsCollapsed: false } : {}) });
       await tick();
     }
     focusFirst(focus);
@@ -1516,13 +1523,14 @@
 
   let revealingInvalid = false;
 
-  // The browser cannot report an invalid field it cannot show: inside the collapsed sidebar, the folded composer or the
+  // The browser cannot report an invalid field it cannot show: inside the collapsed sidebar, the folded Settings, the folded composer or the
   // closed All sheet. Open the pane that holds it and report once shown.
   function revealInvalidField(event: Event): void {
     const field = event.target as HTMLInputElement;
     let reveal: (() => void) | null = null;
     if (field.closest?.('.composer-pane') && !composerOpen) reveal = () => { composerOpen = true; };
     else if (field.closest?.('[data-testid="sheet"]') && !sheetOpen) reveal = () => { sheetOpen = true; };
+    else if (field.closest?.('#ws-settings-body[hidden]')) reveal = () => draft.patch({ sidebarCollapsed: false, settingsCollapsed: false });
     else if (draft.state.sidebarCollapsed && field.closest?.('#ws-controls-sidebar')) reveal = () => draft.update('sidebarCollapsed', false);
     if (!reveal) return;
     event.preventDefault();
@@ -1640,8 +1648,8 @@
     if (guard.note) addToast(guard.note, 'error');
     // The path field sits in the Source video section; the collapsed sidebar has to open for it to take focus.
     void (async () => {
-      if (draft.state.sidebarCollapsed) {
-        draft.update('sidebarCollapsed', false);
+      if (draft.state.sidebarCollapsed || draft.state.settingsCollapsed) {
+        draft.patch({ sidebarCollapsed: false, settingsCollapsed: false });
         await tick();
       }
       document.getElementById('ws-source-path')?.focus();
