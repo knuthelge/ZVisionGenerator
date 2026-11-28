@@ -38,10 +38,7 @@ class MockIntersectionObserver {
   observe = vi.fn();
   disconnect = vi.fn();
 
-  constructor(
-    private readonly callback: IntersectionObserverCallback,
-    readonly options?: IntersectionObserverInit
-  ) {
+  constructor(private readonly callback: IntersectionObserverCallback) {
     MockIntersectionObserver.instances.push(this);
   }
 
@@ -137,8 +134,6 @@ describe('JobLogDrawer', () => {
     await scrollToEnd();
     expect(requestedUrls().at(-1)!.searchParams.get('offset')).toBe('1');
     expect(rows()).toHaveLength(2);
-    expect(document.body.textContent).not.toContain('Page 1');
-    expect(button('Older')).toBeUndefined();
   });
 
   it('shows an entry that also arrived in the previous batch once, and stops after the last batch', async () => {

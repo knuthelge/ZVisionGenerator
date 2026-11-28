@@ -3758,7 +3758,7 @@ def api_job_log(offset: int = Query(0, ge=0), status: Literal["all", "failed", "
         raise _job_log_unavailable(exc) from exc
     root = _media_output_root()
     for entry in result["entries"]:
-        entry["output_assets"] = job_output_files(root, entry["outputs"])
+        entry["output_assets"] = job_output_files(root, entry.pop("outputs"))
     return result
 
 

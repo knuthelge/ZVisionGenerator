@@ -20,7 +20,7 @@ Two kinds of component exist, and the difference decides how a change is made:
 
 ## Job log
 
-`web/job_log.py` is the `jobs` component: one row per finished job in `jobs_entries_v1`, ordered by `seq`. `server.py` builds it as `JobLog(app_db.app_db_path)`, and `WebRunner` writes nothing without one. Each row holds the job id and the entry's JSON exactly as written; a listing returns that and adds `output_assets`, the job's files still at the path it saved them to (`job_output_files` in `web/gallery.py`: a stat of each, not a gallery scan).
+`web/job_log.py` is the `jobs` component: one row per finished job in `jobs_entries_v1`, ordered by `seq`. `server.py` builds it as `JobLog(app_db.app_db_path)`, and `WebRunner` writes nothing without one. Each row holds the job id and the entry's JSON exactly as written; a listing returns that with `outputs` replaced by `output_assets`, the job's files still at the path it saved them to (`job_output_files` in `web/gallery.py`: a stat of each, not a gallery scan).
 
 - **Which jobs.** Only image, video, audio and upscale jobs that started. A job removed from the queue never started, and `dummy` jobs are not generation jobs.
 - **Once only.** A job is logged when it first reaches a terminal status. A later terminal event changes the in-memory status but writes no second entry, so the log keeps the first outcome. A job whose runs partly failed keeps its `completed` or `cancelled` status and counts them in `failed_runs`, which the `failed` filter matches.

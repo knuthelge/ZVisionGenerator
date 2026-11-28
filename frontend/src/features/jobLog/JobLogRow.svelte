@@ -75,7 +75,7 @@
     </span>
     <div class="row-body">
       <div class="row-title">
-        <span class="ui-area-label">{workflowLabel(entry.workflow)}</span>
+        <span class="row-label ui-area-label">{workflowLabel(entry.workflow)}</span>
         {#if entry.model}<span class="row-model">{entry.model}</span>{/if}
         <span class="row-time">
           {#if duration}<span>{duration}</span>{/if}
@@ -143,8 +143,9 @@
   .row-main { display: flex; align-items: flex-start; gap: 10px; }
   .row-icon { display: grid; flex: none; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--row-tone); background: color-mix(in srgb, var(--row-tone) 14%, transparent); }
   .row-body { min-width: 0; flex: 1; }
-  .row-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-  .row-model { min-width: 0; overflow: hidden; font-size: var(--text-meta); color: var(--color-text-muted); white-space: nowrap; text-overflow: ellipsis; }
+  .row-title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; }
+  .row-label { flex: none; white-space: nowrap; }
+  .row-model { flex: 1 1 8rem; min-width: 0; overflow: hidden; font-size: var(--text-meta); color: var(--color-text-muted); white-space: nowrap; text-overflow: ellipsis; }
   .row-prompt { margin-top: 2px; overflow: hidden; font-size: var(--text-content); color: var(--color-text-primary); white-space: nowrap; text-overflow: ellipsis; }
   .row-prompt-empty { color: var(--color-text-muted); }
   .row-time { display: flex; flex: none; gap: 8px; margin-left: auto; font-size: var(--text-meta); color: var(--color-text-muted); white-space: nowrap; }

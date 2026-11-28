@@ -2350,7 +2350,7 @@ class TestJobLogRoutes:
             response = client.get("/api/jobs/log")
 
         assert b'"created_at":100.0' in response.content
-        assert list(response.json()["entries"][0]) == [*entry, "output_assets"]
+        assert list(response.json()["entries"][0]) == [*(key for key in entry if key != "outputs"), "output_assets"]
 
     def test_listing_returns_only_the_outputs_still_in_the_output_folder(self, path, tmp_path):
         write_png(tmp_path / "a.png")
