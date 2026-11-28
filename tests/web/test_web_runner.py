@@ -2351,7 +2351,7 @@ class TestJobLogHook:
     @staticmethod
     def _entries(db_path: Path) -> list[dict]:
         """Return the logged entries, oldest first."""
-        return JobLog(lambda: db_path).page("all", 1, 10_000)["entries"][::-1]
+        return JobLog(lambda: db_path).page("all", 0, 10_000)["entries"][::-1]
 
     @staticmethod
     def _drain(runner: web_runner_module.WebRunner) -> None:

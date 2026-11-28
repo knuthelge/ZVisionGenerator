@@ -3750,10 +3750,10 @@ def api_list_jobs() -> dict[str, Any]:
 
 
 @app.get("/api/jobs/log")
-def api_job_log(page: int = Query(1, ge=1), status: Literal["all", "failed", "completed", "cancelled"] = "all") -> dict[str, Any]:
-    """Return one newest-first page of the finished-job log, filtered by outcome."""
+def api_job_log(offset: int = Query(0, ge=0), status: Literal["all", "failed", "completed", "cancelled"] = "all") -> dict[str, Any]:
+    """Return the next newest-first entries of the finished-job log from *offset*, filtered by outcome."""
     try:
-        result = job_log.page(status, page, JOB_LOG_PAGE_SIZE)
+        result = job_log.page(status, offset, JOB_LOG_PAGE_SIZE)
     except JobLogError as exc:
         raise _job_log_unavailable(exc) from exc
     root = _media_output_root()

@@ -10,7 +10,7 @@ A row shows the workflow, the model, the first line of the prompt, how long the 
 
 **On a phone:** the clock button is at the right end of the top strip; see [Phones, tablets and other computers](devices.md#on-a-phone).
 
-**All**, **Failed** and **Completed** narrow the list, and older jobs are on further pages.
+**All**, **Failed** and **Completed** narrow the list, and older jobs load as you scroll.
 
 ## Actions
 

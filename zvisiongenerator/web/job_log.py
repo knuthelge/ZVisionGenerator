@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import sqlite3
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -146,20 +145,12 @@ def matches_status(entry: Mapping[str, Any], status: str) -> bool:
     return entry.get("status") == status
 
 
-def page_entries(entries_oldest_first: list[JobLogEntry], *, status: str, page: int, page_size: int) -> dict[str, Any]:
-    """Filter entries by *status* and return one newest-first page with paging facts; *page* is clamped."""
+def page_entries(entries_oldest_first: list[JobLogEntry], *, status: str, offset: int, page_size: int) -> dict[str, Any]:
+    """Filter entries by *status* and return the newest-first slice that starts at *offset* with the matching total."""
     size = max(1, page_size)
+    start = max(0, offset)
     matching = [entry for entry in reversed(entries_oldest_first) if matches_status(entry, status)]
-    total_pages = max(1, math.ceil(len(matching) / size))
-    current = min(max(1, page), total_pages)
-    start = (current - 1) * size
-    return {
-        "entries": matching[start : start + size],
-        "page": current,
-        "total_pages": total_pages,
-        "total_count": len(matching),
-        "page_size": size,
-    }
+    return {"entries": matching[start : start + size], "total_count": len(matching)}
 
 
 class JobLogError(RuntimeError):
@@ -206,11 +197,11 @@ class JobLog:
 
         self._run(write)
 
-    def page(self, status: str, page: int, page_size: int = JOB_LOG_PAGE_SIZE) -> dict[str, Any]:
-        """Return one newest-first page of entries matching *status*."""
+    def page(self, status: str, offset: int, page_size: int = JOB_LOG_PAGE_SIZE) -> dict[str, Any]:
+        """Return up to *page_size* newest-first entries matching *status*, starting at *offset*."""
         rows = self._run(lambda conn: conn.execute(f"SELECT entry FROM {_TABLE} ORDER BY seq").fetchall())
         entries = [json.loads(text) for (text,) in rows]
-        return page_entries(entries, status=status, page=page, page_size=page_size)
+        return page_entries(entries, status=status, offset=offset, page_size=page_size)
 
     def delete(self, job_id: str) -> bool:
         """Remove the entries of *job_id*; return whether there were any."""

@@ -15,23 +15,23 @@ afterEach(() => {
 });
 
 describe('job log API', () => {
-  it('requests a page with its status filter', async () => {
-    const fetchMock = stubFetch({ entries: [], page: 2, total_pages: 3, total_count: 120, page_size: 50 });
-    await expect(getJobLog(2, 'failed')).resolves.toMatchObject({ page: 2, total_count: 120 });
+  it('requests a batch from an offset with its status filter', async () => {
+    const fetchMock = stubFetch({ entries: [], total_count: 120 });
+    await expect(getJobLog(50, 'failed')).resolves.toMatchObject({ total_count: 120 });
 
     const [url, init] = lastCall(fetchMock);
     const parsed = new URL(url, 'http://localhost');
     expect(parsed.pathname).toBe('/api/jobs/log');
-    expect(parsed.searchParams.get('page')).toBe('2');
+    expect(parsed.searchParams.get('offset')).toBe('50');
     expect(parsed.searchParams.get('status')).toBe('failed');
     expect(init.method ?? 'GET').toBe('GET');
   });
 
-  it('defaults to page 1 of every outcome', async () => {
+  it('defaults to the newest entries of every outcome', async () => {
     const fetchMock = stubFetch({});
     await getJobLog();
     const parsed = new URL(lastCall(fetchMock)[0], 'http://localhost');
-    expect(parsed.searchParams.get('page')).toBe('1');
+    expect(parsed.searchParams.get('offset')).toBe('0');
     expect(parsed.searchParams.get('status')).toBe('all');
   });
 

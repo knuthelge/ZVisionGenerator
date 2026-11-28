@@ -482,7 +482,7 @@ class TestEndToEnd:
         assert env.client.get("/api/gallery").json() == gallery_before
         assert env.submitted["save_project"] is None
         assert env.client.get("/api/voices").json()["voices"][0]["slug"] == saved.json()["slug"]
-        assert env.log.page("all", 1, 10)["entries"] == []
+        assert env.log.page("all", 0, 10)["entries"] == []
         assert sorted(path.suffix for path in candidates_dir().iterdir()) == [".wav", ".wav", ".wav", ".yaml"]
         assert [path.name for path in env.root.iterdir() if path.name not in ("out", "log.sqlite3")] == []
 

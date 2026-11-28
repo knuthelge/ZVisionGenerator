@@ -2010,12 +2010,10 @@ export interface JobLogEntry {
   failed_runs: number;
 }
 
+/** One batch of the job log, newest first, with how many entries match the filter in all. */
 export interface JobLogPage {
   entries: JobLogEntry[];
-  page: number;
-  total_pages: number;
   total_count: number;
-  page_size: number;
 }
 
 // ── Config types ───────────────────────────────────────────────────────────────

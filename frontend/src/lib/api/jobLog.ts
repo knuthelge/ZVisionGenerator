@@ -1,9 +1,9 @@
 import { api } from './client';
 import type { JobLogFilter, JobLogPage } from '$lib/types';
 
-/** Fetch one newest-first page of the finished-job log, narrowed to *status*. */
-export function getJobLog(page: number = 1, status: JobLogFilter = 'all'): Promise<JobLogPage> {
-  const params = new URLSearchParams({ page: String(page), status });
+/** Fetch the next newest-first batch of the finished-job log from *offset*, narrowed to *status*. */
+export function getJobLog(offset: number = 0, status: JobLogFilter = 'all'): Promise<JobLogPage> {
+  const params = new URLSearchParams({ offset: String(offset), status });
   return api.get<JobLogPage>(`/api/jobs/log?${params}`);
 }
 

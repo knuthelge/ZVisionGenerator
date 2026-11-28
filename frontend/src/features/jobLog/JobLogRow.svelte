@@ -77,12 +77,12 @@
       <div class="row-title">
         <span class="ui-area-label">{workflowLabel(entry.workflow)}</span>
         {#if entry.model}<span class="row-model">{entry.model}</span>{/if}
+        <span class="row-time">
+          {#if duration}<span>{duration}</span>{/if}
+          {#if finishedAt !== null}<span title={new Date(finishedAt * 1000).toLocaleString()}>{timeAgo(finishedAt, now)}</span>{/if}
+        </span>
       </div>
       <p class="row-prompt" class:row-prompt-empty={!prompt}>{prompt || 'No prompt'}</p>
-      <p class="row-meta">
-        {#if duration}<span>{duration}</span>{/if}
-        {#if finishedAt !== null}<span title={new Date(finishedAt * 1000).toLocaleString()}>{timeAgo(finishedAt, now)}</span>{/if}
-      </p>
     </div>
     {#if detailed}
       <button
@@ -147,8 +147,8 @@
   .row-model { min-width: 0; overflow: hidden; font-size: var(--text-meta); color: var(--color-text-muted); white-space: nowrap; text-overflow: ellipsis; }
   .row-prompt { margin-top: 2px; overflow: hidden; font-size: var(--text-content); color: var(--color-text-primary); white-space: nowrap; text-overflow: ellipsis; }
   .row-prompt-empty { color: var(--color-text-muted); }
-  .row-meta { display: flex; gap: 8px; margin-top: 2px; font-size: var(--text-meta); color: var(--color-text-muted); }
-  .row-meta > span + span::before { content: '\00b7'; margin-right: 8px; }
+  .row-time { display: flex; flex: none; gap: 8px; margin-left: auto; font-size: var(--text-meta); color: var(--color-text-muted); white-space: nowrap; }
+  .row-time > span + span::before { content: '\00b7'; margin-right: 8px; }
   .row-files { display: flex; gap: 6px; margin: 6px 0 0 32px; padding: 0; overflow-x: auto; list-style: none; }
   .row-file { position: relative; display: grid; flex: none; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: var(--radius-sm); background: var(--color-bg-surface-hover); }
   .row-file img { display: block; width: 100%; height: 100%; object-fit: cover; }

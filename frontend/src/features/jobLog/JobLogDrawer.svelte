@@ -9,7 +9,7 @@
   import { ApiError, errorText, isRetryable } from '$lib/api/client';
   import { clearJobLog, deleteJobLogEntry, getJobLog } from '$lib/api/jobLog';
   import { addToast } from '$lib/state/toasts.svelte';
-  import type { JobLogEntry, JobLogFilter, JobLogPage } from '$lib/types';
+  import type { JobLogEntry, JobLogFilter } from '$lib/types';
   import JobLogRow from './JobLogRow.svelte';
 
   interface Props {
@@ -32,31 +32,51 @@
   };
 
   let filter = $state<JobLogFilter>('all');
-  let page = $state(1);
-  let data = $state<JobLogPage | null>(null);
+  // Null until the first batch of the current filter arrives.
+  let entries = $state<JobLogEntry[] | null>(null);
+  let totalCount = $state(0);
+  let hasMore = $state(false);
   let error = $state<unknown>(null);
   let loading = $state(false);
-  // The moment the rows' relative times are counted from: when their page arrived.
+  let loadingMore = $state(false);
+  // The moment the rows' relative times are counted from: when their batch arrived.
   let now = $state(Date.now());
-  // Only the newest request may fill the list, so a slow earlier page cannot overwrite a later one.
+  // Only the newest request may fill the list, so a slow earlier batch cannot overwrite a later one.
   let latestRequest = 0;
+  let scrollEl = $state<HTMLElement | null>(null);
+  let sentinelEl = $state<HTMLElement | null>(null);
+  // Start fetching older entries about two screens before the end comes into view.
+  const PREFETCH_MARGIN = '0px 0px 200% 0px';
 
-  async function load(): Promise<void> {
+  /** Load the newest entries, or with *more* the batch that follows the ones shown. */
+  async function load(more = false): Promise<void> {
     const request = ++latestRequest;
-    loading = true;
+    const offset = more && entries ? entries.length : 0;
+    loading = !more;
+    loadingMore = more;
     error = null;
     try {
-      const result = await getJobLog(page, filter);
+      const result = await getJobLog(offset, filter);
       if (request !== latestRequest) return;
-      data = result;
-      page = result.page;
+      if (more && entries) {
+        // Jobs that finished meanwhile shift the offset, so a batch can repeat entries already shown.
+        const shown = new Set(entries.map((e) => e.job_id));
+        entries = [...entries, ...result.entries.filter((e) => !shown.has(e.job_id))];
+      } else {
+        entries = result.entries;
+      }
+      totalCount = result.total_count;
+      hasMore = offset + result.entries.length < result.total_count;
       now = Date.now();
     } catch (err) {
       if (request !== latestRequest) return;
-      data = null;
+      if (!more) entries = null;
       error = err;
     } finally {
-      if (request === latestRequest) loading = false;
+      if (request === latestRequest) {
+        loading = false;
+        loadingMore = false;
+      }
     }
   }
 
@@ -68,20 +88,28 @@
     }
     untrack(() => {
       filter = 'all';
-      page = 1;
-      data = null;
+      entries = null;
+      hasMore = false;
       void load();
     });
   });
 
+  // Re-observing after each batch lands re-checks the sentinel, so a short batch that leaves it in view loads the next one.
+  $effect(() => {
+    void entries?.length;
+    if (!scrollEl || !sentinelEl || !hasMore || loading || loadingMore || error || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (observed) => { if (observed[0]?.isIntersecting) void load(true); },
+      { root: scrollEl, rootMargin: PREFETCH_MARGIN }
+    );
+    io.observe(sentinelEl);
+    return () => io.disconnect();
+  });
+
   function setFilter(next: JobLogFilter): void {
     filter = next;
-    page = 1;
-    void load();
-  }
-
-  function goToPage(next: number): void {
-    page = next;
+    entries = null;
+    hasMore = false;
     void load();
   }
 
@@ -90,16 +118,16 @@
       await deleteJobLogEntry(entry.job_id);
     } catch (err) {
       addToast(errorText(err, 'Could not delete the job from the log.'), 'error');
-      // Gone already (another tab): the list is stale, so show the real one.
-      if (err instanceof ApiError && err.status === 404) await load();
-      return;
+      // Not gone yet: the entry is still listed. Gone already (another tab): fall through and drop it.
+      if (!(err instanceof ApiError && err.status === 404)) return;
     }
-    // The server clamps a page that deletes emptied.
-    await load();
+    if (!entries) return;
+    entries = entries.filter((e) => e.job_id !== entry.job_id);
+    totalCount = Math.max(0, totalCount - 1);
   }
 
   async function clearLog(): Promise<void> {
-    const count = data?.total_count ?? 0;
+    const count = totalCount;
     const approved = await requestConfirm({
       question: 'Clear the whole job log?',
       info: `All ${count} ${count === 1 ? 'entry is' : 'entries are'} removed, not just the ones shown.`,
@@ -114,7 +142,6 @@
       addToast(errorText(err, 'Could not clear the job log.'), 'error');
       return;
     }
-    page = 1;
     await load();
     addToast('Job log cleared', 'success');
   }
@@ -125,7 +152,7 @@
     <Button
       size="sm"
       variant="danger"
-      disabled={filter !== 'all' || !data || data.total_count === 0}
+      disabled={filter !== 'all' || !entries || totalCount === 0}
       title={filter === 'all' ? 'Remove every entry from the job log' : 'Switch to All to clear the whole log'}
       onclick={clearLog}
     >Clear log</Button>
@@ -133,31 +160,29 @@
   <div class="flex shrink-0 items-center border-b border-border-subtle px-4 py-2">
     <Segmented options={FILTERS} value={filter} label="Show jobs" size="sm" testId="job-log-filter" onchange={setFilter} />
   </div>
-  <div class="min-h-0 flex-1 overflow-y-auto" data-testid="job-log-list">
-    {#if error}
-      <div class="flex flex-col items-start gap-2 p-4">
-        <Alert tone="error" live>{errorText(error, 'Could not load the job log.')}</Alert>
-        {#if isRetryable(error)}<Button size="sm" onclick={load}>Retry</Button>{/if}
-      </div>
-    {:else if !data}
-      <div class="flex justify-center p-6"><Spinner size="lg" label="Loading the job log" /></div>
-    {:else if data.entries.length === 0}
-      <EmptyState title={EMPTY_TITLES[filter]}>
-        {#if filter === 'all'}Jobs that finish, fail or are cancelled are recorded here.{/if}
-      </EmptyState>
-    {:else}
-      <ul aria-label="Finished jobs" aria-busy={loading}>
-        {#each data.entries as entry (entry.job_id)}
+  <div class="min-h-0 flex-1 overflow-y-auto" data-testid="job-log-list" bind:this={scrollEl}>
+    {#if entries && (entries.length > 0 || hasMore)}
+      <ul aria-label="Finished jobs" aria-busy={loading || loadingMore}>
+        {#each entries as entry (entry.job_id)}
           <JobLogRow {entry} {now} onloadsettings={(picked) => onloadsettings?.(picked)} ondelete={deleteEntry} />
         {/each}
       </ul>
     {/if}
+    {#if error}
+      <div class="flex flex-col items-start gap-2 p-4">
+        <Alert tone="error" live>{errorText(error, 'Could not load the job log.')}</Alert>
+        {#if isRetryable(error)}<Button size="sm" onclick={() => load(entries !== null)}>Retry</Button>{/if}
+      </div>
+    {:else if !entries}
+      <div class="flex justify-center p-6"><Spinner size="lg" label="Loading the job log" /></div>
+    {:else if entries.length === 0 && !hasMore}
+      <EmptyState title={EMPTY_TITLES[filter]}>
+        {#if filter === 'all'}Jobs that finish, fail or are cancelled are recorded here.{/if}
+      </EmptyState>
+    {:else if hasMore}
+      <div bind:this={sentinelEl} class="flex h-12 items-center justify-center" aria-hidden="true">
+        {#if loadingMore}<Spinner />{/if}
+      </div>
+    {/if}
   </div>
-  {#if data && data.total_pages > 1}
-    <nav class="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle px-4 py-2" aria-label="Job log pages">
-      <Button size="sm" disabled={loading || data.page <= 1} onclick={() => goToPage(data!.page - 1)}>Newer</Button>
-      <span class="text-meta text-text-muted">Page {data.page} of {data.total_pages}</span>
-      <Button size="sm" disabled={loading || data.page >= data.total_pages} onclick={() => goToPage(data!.page + 1)}>Older</Button>
-    </nav>
-  {/if}
 </Modal>

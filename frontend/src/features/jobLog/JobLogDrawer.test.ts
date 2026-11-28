@@ -29,7 +29,25 @@ function entry(overrides: Partial<JobLogEntry> = {}): JobLogEntry {
 }
 
 function pageOf(entries: JobLogEntry[], overrides: Partial<JobLogPage> = {}): JobLogPage {
-  return { entries, page: 1, total_pages: 1, total_count: entries.length, page_size: 50, ...overrides };
+  return { entries, total_count: entries.length, ...overrides };
+}
+
+class MockIntersectionObserver {
+  static instances: MockIntersectionObserver[] = [];
+
+  observe = vi.fn();
+  disconnect = vi.fn();
+
+  constructor(
+    private readonly callback: IntersectionObserverCallback,
+    readonly options?: IntersectionObserverInit
+  ) {
+    MockIntersectionObserver.instances.push(this);
+  }
+
+  trigger(isIntersecting: boolean): void {
+    this.callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+  }
 }
 
 function okResponse(body: unknown) {
@@ -42,6 +60,8 @@ describe('JobLogDrawer', () => {
   beforeEach(() => {
     fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
+    MockIntersectionObserver.instances = [];
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
   });
 
   afterEach(() => vi.unstubAllGlobals());
@@ -56,16 +76,21 @@ describe('JobLogDrawer', () => {
 
   const requestedUrls = (): URL[] => fetchMock.mock.calls.map((call) => new URL(String(call[0]), 'http://localhost'));
   const rows = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('[data-testid="job-log-row"]'));
+  /** Bring the end of the list into view: the newest observer is the one watching the sentinel. */
+  async function scrollToEnd(): Promise<void> {
+    MockIntersectionObserver.instances.at(-1)!.trigger(true);
+    await settle();
+  }
   const button = (name: string): HTMLButtonElement => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.trim() === name)!;
 
-  it('fetches the first page of every outcome on open and lists the entries', async () => {
+  it('fetches the newest entries of every outcome on open and lists them', async () => {
     fetchMock.mockResolvedValue(okResponse(pageOf([entry(), entry({ job_id: 'job-2', status: 'failed', error: 'boom' })])));
     await openDrawer();
 
     expect(fetchMock).toHaveBeenCalledOnce();
     const url = requestedUrls()[0];
     expect(url.pathname).toBe('/api/jobs/log');
-    expect(url.searchParams.get('page')).toBe('1');
+    expect(url.searchParams.get('offset')).toBe('0');
     expect(url.searchParams.get('status')).toBe('all');
     expect(rows().map((row) => row.dataset.tone)).toEqual(['completed', 'failed']);
     expect(rows()[0].textContent).toContain('a red fox');
@@ -79,15 +104,21 @@ describe('JobLogDrawer', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('refetches page 1 with the chosen status when the filter changes', async () => {
-    fetchMock.mockResolvedValue(okResponse(pageOf([entry()])));
+  it('restarts from the newest entries with the chosen status when the filter changes', async () => {
+    fetchMock.mockImplementation(async (input: string) => {
+      const offset = Number(new URL(input, 'http://localhost').searchParams.get('offset'));
+      return okResponse(pageOf([entry({ job_id: `job-o${offset}` })], { total_count: 120 }));
+    });
     await openDrawer();
+    await scrollToEnd();
+    expect(requestedUrls().at(-1)!.searchParams.get('offset')).toBe('1');
 
     button('Failed').click();
     await settle();
     let url = requestedUrls().at(-1)!;
     expect(url.searchParams.get('status')).toBe('failed');
-    expect(url.searchParams.get('page')).toBe('1');
+    expect(url.searchParams.get('offset')).toBe('0');
+    expect(rows()).toHaveLength(1);
 
     button('Completed').click();
     await settle();
@@ -95,23 +126,34 @@ describe('JobLogDrawer', () => {
     expect(url.searchParams.get('status')).toBe('completed');
   });
 
-  it('pages with Older and Newer', async () => {
+  it('loads the next batch when the end comes near and appends it', async () => {
     fetchMock.mockImplementation(async (input: string) => {
-      const page = Number(new URL(input, 'http://localhost').searchParams.get('page'));
-      return okResponse(pageOf([entry({ job_id: `job-p${page}` })], { page, total_pages: 3, total_count: 120 }));
+      const offset = Number(new URL(input, 'http://localhost').searchParams.get('offset'));
+      return okResponse(pageOf([entry({ job_id: `job-o${offset}` })], { total_count: 3 }));
     });
     await openDrawer();
-    expect(document.body.textContent).toContain('Page 1 of 3');
-    expect(button('Newer').disabled).toBe(true);
+    expect(rows()).toHaveLength(1);
 
-    button('Older').click();
-    await settle();
-    expect(requestedUrls().at(-1)!.searchParams.get('page')).toBe('2');
-    expect(document.body.textContent).toContain('Page 2 of 3');
+    await scrollToEnd();
+    expect(requestedUrls().at(-1)!.searchParams.get('offset')).toBe('1');
+    expect(rows()).toHaveLength(2);
+    expect(document.body.textContent).not.toContain('Page 1');
+    expect(button('Older')).toBeUndefined();
+  });
 
-    button('Newer').click();
+  it('shows an entry that also arrived in the previous batch once, and stops after the last batch', async () => {
+    fetchMock.mockResolvedValueOnce(okResponse(pageOf([entry({ job_id: 'a' }), entry({ job_id: 'b' })], { total_count: 3 })));
+    fetchMock.mockResolvedValueOnce(okResponse(pageOf([entry({ job_id: 'b' }), entry({ job_id: 'c' })], { total_count: 4 })));
+    await openDrawer();
+
+    await scrollToEnd();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(rows()).toHaveLength(3);
+    const observers = MockIntersectionObserver.instances.length;
     await settle();
-    expect(requestedUrls().at(-1)!.searchParams.get('page')).toBe('1');
+    expect(MockIntersectionObserver.instances.length).toBe(observers);
+    expect(MockIntersectionObserver.instances.at(-1)!.disconnect).toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('shows an empty state when nothing is logged', async () => {
@@ -195,9 +237,10 @@ describe('JobLogDrawer', () => {
     expect(rows().map((row) => row.dataset.tone)).toEqual(['failed']);
   });
 
-  it('starts from page 1 of every outcome each time it opens', async () => {
-    fetchMock.mockResolvedValue(okResponse(pageOf([entry()])));
+  it('starts from the newest entries of every outcome each time it opens', async () => {
+    fetchMock.mockResolvedValue(okResponse(pageOf([entry()], { total_count: 80 })));
     const props = await openDrawer();
+    await scrollToEnd();
     button('Failed').click();
     await settle();
 
@@ -207,7 +250,7 @@ describe('JobLogDrawer', () => {
     await settle();
     const url = requestedUrls().at(-1)!;
     expect(url.searchParams.get('status')).toBe('all');
-    expect(url.searchParams.get('page')).toBe('1');
+    expect(url.searchParams.get('offset')).toBe('0');
   });
 
   describe('row actions', () => {
@@ -239,26 +282,35 @@ describe('JobLogDrawer', () => {
       expect(onloadsettings.mock.calls[0][0]).toMatchObject({ job_id: 'job-s' });
     });
 
-    it('deletes one entry without asking and refetches the page', async () => {
-      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => (init?.method === 'DELETE' ? okResponse({ deleted: 'job-2' }) : okResponse(pageOf([entry({ job_id: 'job-2' })], { page: 2, total_pages: 2, total_count: 51 }))));
+    it('deletes one entry without asking or refetching', async () => {
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => (init?.method === 'DELETE' ? okResponse({ deleted: 'job-2' }) : okResponse(pageOf([entry(), entry({ job_id: 'job-2' })]))));
       await openDrawer();
-      button('Older').click();
-      await settle();
       const before = fetchMock.mock.calls.length;
 
-      rowButton(rows()[0], 'Delete')!.click();
+      rowButton(rows()[1], 'Delete')!.click();
       await settle();
 
       expect(document.querySelector('[role="alertdialog"]')).toBeNull();
       const deletes = methodCalls('DELETE');
       expect(deletes).toHaveLength(1);
       expect(String(deletes[0][0])).toBe('/api/jobs/log/job-2');
-      const refetch = new URL(String(fetchMock.mock.calls[before + 1][0]), 'http://localhost');
-      expect(refetch.pathname).toBe('/api/jobs/log');
-      expect(refetch.searchParams.get('page')).toBe('2');
+      expect(fetchMock.mock.calls.length).toBe(before + 1);
+      expect(rows()).toHaveLength(1);
     });
 
-    it('reports a failed delete, and refetches when the entry was already gone', async () => {
+    it('reports a failed delete and keeps the row', async () => {
+      const failed = { ok: false, status: 500, statusText: 'Error', text: async () => '{"detail":"Could not write the job log."}' };
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => (init?.method === 'DELETE' ? failed : okResponse(pageOf([entry()]))));
+      await openDrawer();
+
+      rowButton(rows()[0], 'Delete')!.click();
+      await settle();
+
+      expect(toasts.map((toast) => [toast.type, toast.message])).toContainEqual(['error', 'Could not write the job log.']);
+      expect(rows()).toHaveLength(1);
+    });
+
+    it('reports a delete of an entry that was already gone and drops the row without a refetch', async () => {
       fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => (init?.method === 'DELETE' ? notFound : okResponse(pageOf([entry()]))));
       await openDrawer();
       const before = fetchMock.mock.calls.length;
@@ -267,7 +319,8 @@ describe('JobLogDrawer', () => {
       await settle();
 
       expect(toasts.map((toast) => [toast.type, toast.message])).toContainEqual(['error', 'No such job.']);
-      expect(fetchMock.mock.calls.length).toBe(before + 2);
+      expect(fetchMock.mock.calls.length).toBe(before + 1);
+      expect(rows()).toHaveLength(0);
     });
 
     it('copies the error of a failed row and says so once', async () => {
@@ -314,7 +367,7 @@ describe('JobLogDrawer', () => {
       expect(methodCalls('DELETE')).toHaveLength(0);
     });
 
-    it('clears the log after confirmation and shows the first page again', async () => {
+    it('clears the log after confirmation and shows the newest entries again', async () => {
       let cleared = false;
       fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
         if (init?.method === 'DELETE') { cleared = true; return okResponse({ deleted_count: 2 }); }
@@ -331,7 +384,7 @@ describe('JobLogDrawer', () => {
       expect(deletes).toHaveLength(1);
       expect(String(deletes[0][0])).toBe('/api/jobs/log');
       expect(rows()).toHaveLength(0);
-      expect(requestedUrls().at(-1)!.searchParams.get('page')).toBe('1');
+      expect(requestedUrls().at(-1)!.searchParams.get('offset')).toBe('0');
       expect(toasts.map((toast) => toast.type)).toEqual(['success']);
     });
 

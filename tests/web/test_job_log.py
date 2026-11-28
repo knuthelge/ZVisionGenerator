@@ -128,32 +128,33 @@ class TestHelpers:
         assert [matches_status(e, "cancelled") for e in (failed, partial_done, partial_cancelled, clean)] == [False, False, True, False]
         assert all(matches_status(e, "all") for e in (failed, partial_done, partial_cancelled, clean))
 
-    def test_page_entries_is_newest_first_and_clamps_the_page(self):
+    def test_page_entries_is_newest_first_from_the_offset(self):
         entries = [_entry(f"j{i}") for i in range(5)]
 
-        first = page_entries(entries, status="all", page=1, page_size=2)
-        last = page_entries(entries, status="all", page=99, page_size=2)
+        first = page_entries(entries, status="all", offset=0, page_size=2)
+        last = page_entries(entries, status="all", offset=4, page_size=2)
+        beyond = page_entries(entries, status="all", offset=99, page_size=2)
 
+        assert set(first) == {"entries", "total_count"}
         assert [e["job_id"] for e in first["entries"]] == ["j4", "j3"]
-        assert set(first) == {"entries", "page", "total_pages", "total_count", "page_size"}
-        assert (first["page"], first["total_pages"], first["total_count"], first["page_size"]) == (1, 3, 5, 2)
+        assert first["total_count"] == 5
         assert [e["job_id"] for e in last["entries"]] == ["j0"]
-        assert last["page"] == 3
+        assert beyond == {"entries": [], "total_count": 5}
 
-    def test_page_entries_counts_after_the_filter_and_has_one_empty_page(self):
+    def test_page_entries_counts_after_the_filter(self):
         entries = [_entry("a", status="failed"), _entry("b"), _entry("c", status="cancelled", failed_runs=1)]
 
-        failed = page_entries(entries, status="failed", page=1, page_size=50)
-        empty = page_entries([], status="all", page=5, page_size=50)
+        failed = page_entries(entries, status="failed", offset=0, page_size=50)
+        empty = page_entries([], status="all", offset=5, page_size=50)
 
         assert [e["job_id"] for e in failed["entries"]] == ["c", "a"]
         assert failed["total_count"] == 2
-        assert empty == {"entries": [], "page": 1, "total_pages": 1, "total_count": 0, "page_size": 50}
+        assert empty == {"entries": [], "total_count": 0}
 
 
 def _ids(log: JobLog) -> list[str]:
     """Return the ids in *log*, newest first."""
-    return [e["job_id"] for e in log.page("all", 1, 10_000)["entries"]]
+    return [e["job_id"] for e in log.page("all", 0, 10_000)["entries"]]
 
 
 def _seed_newer_schema(db: Path) -> None:
@@ -179,12 +180,12 @@ class TestJobLogStore:
         return JobLog(lambda: db)
 
     def test_empty_database_reads_as_empty(self, log):
-        assert log.page("all", 1, 50)["total_count"] == 0
+        assert log.page("all", 0, 50)["total_count"] == 0
         assert log.delete("x") is False
         assert log.clear() == 0
 
     def test_first_use_creates_the_table_and_records_the_version(self, log, db):
-        log.page("all", 1)
+        log.page("all", 0)
 
         assert "jobs_entries_v1" in _tables(db)
         with closing(sqlite3.connect(db)) as conn:
@@ -194,7 +195,7 @@ class TestJobLogStore:
         entry = _build(context={"prompt": "blå øyne", "settings": {"path": Path("/x")}})
         log.append(entry)
 
-        (stored,) = log.page("all", 1, 50)["entries"]
+        (stored,) = log.page("all", 0, 50)["entries"]
 
         assert list(stored) == list(entry)
         assert stored["created_at"] == 100.0
@@ -207,7 +208,7 @@ class TestJobLogStore:
         with pytest.raises(ValueError):
             log.append(entry)
 
-        assert log.page("all", 1, 50)["total_count"] == 0
+        assert log.page("all", 0, 50)["total_count"] == 0
 
     def test_delete_removes_every_entry_of_the_named_id_only(self, log):
         log.append(_entry("a"))
@@ -227,14 +228,14 @@ class TestJobLogStore:
         assert log.clear() == 2
         assert log.clear() == 0
 
-        assert log.page("all", 1, 50)["total_count"] == 0
+        assert log.page("all", 0, 50)["total_count"] == 0
 
     def test_page_uses_the_filter(self, log):
         log.append(_entry("ok"))
         log.append(_entry("bad", status="failed"))
 
-        assert [e["job_id"] for e in log.page("failed", 1, 50)["entries"]] == ["bad"]
-        assert [e["job_id"] for e in log.page("completed", 1, 50)["entries"]] == ["ok"]
+        assert [e["job_id"] for e in log.page("failed", 0, 50)["entries"]] == ["bad"]
+        assert [e["job_id"] for e in log.page("completed", 0, 50)["entries"]] == ["ok"]
 
     def test_the_path_is_resolved_on_every_call(self, tmp_path):
         current = {"path": tmp_path / "one.sqlite3"}
@@ -243,7 +244,7 @@ class TestJobLogStore:
         log.append(_entry("a"))
         current["path"] = tmp_path / "two.sqlite3"
 
-        assert log.page("all", 1, 50)["total_count"] == 0
+        assert log.page("all", 0, 50)["total_count"] == 0
         assert (tmp_path / "one.sqlite3").exists()
 
     def test_concurrent_appends_lose_nothing(self, log):
@@ -253,7 +254,7 @@ class TestJobLogStore:
         for thread in threads:
             thread.join()
 
-        assert log.page("all", 1, 50)["total_count"] == 20
+        assert log.page("all", 0, 50)["total_count"] == 20
         assert set(_ids(log)) == {f"j{i}" for i in range(20)}
 
 
@@ -261,7 +262,7 @@ class TestJobLogErrors:
     def test_a_directory_at_the_path_raises_job_log_error_and_is_left_alone(self, tmp_path):
         log = JobLog(lambda: tmp_path)
 
-        for call in (lambda: log.append(_entry("a")), lambda: log.page("all", 1, 50), lambda: log.delete("a"), log.clear):
+        for call in (lambda: log.append(_entry("a")), lambda: log.page("all", 0, 50), lambda: log.delete("a"), log.clear):
             with pytest.raises(JobLogError) as caught:
                 call()
             assert isinstance(caught.value.__cause__, sqlite3.Error)
@@ -274,7 +275,7 @@ class TestJobLogErrors:
         _seed_newer_schema(db)
         log = JobLog(lambda: db)
 
-        for call in (lambda: log.append(_entry("a")), lambda: log.page("all", 1, 50), lambda: log.delete("a"), log.clear):
+        for call in (lambda: log.append(_entry("a")), lambda: log.page("all", 0, 50), lambda: log.delete("a"), log.clear):
             with pytest.raises(JobLogError) as caught:
                 call()
             assert caught.value.__cause__ is None
@@ -306,8 +307,8 @@ class TestJobLogErrors:
 
         monkeypatch.setattr(app_db, "connect", failing_connect)
         with pytest.warns(UserWarning), pytest.raises(JobLogError):
-            log.page("all", 1, 50)
+            log.page("all", 0, 50)
         monkeypatch.setattr(app_db, "connect", real_connect)
 
         assert [p.name for p in tmp_path.iterdir() if p.name.startswith("ziv.sqlite3.corrupt-")]
-        assert log.page("all", 1, 50)["total_count"] == 0
+        assert log.page("all", 0, 50)["total_count"] == 0

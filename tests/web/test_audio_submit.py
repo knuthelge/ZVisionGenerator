@@ -591,7 +591,7 @@ class TestVoice:
         finally:
             runner.shutdown()
 
-        (entry,) = log.page("all", 1, 10)["entries"]
+        (entry,) = log.page("all", 0, 10)["entries"]
         assert entry["job_type"] == "audio" and entry["settings"]["voice_text"] == "Hello, this is me." and "voice_consent" not in entry["settings"]
 
     def test_the_tick_reaches_no_store_from_the_form_to_the_saved_file(self, env, voices, monkeypatch):

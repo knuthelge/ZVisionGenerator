@@ -2254,7 +2254,7 @@ class TestJobLogRoutes:
     def test_log_routes_run_in_the_threadpool(self, route):
         assert not inspect.iscoroutinefunction(route)
 
-    def test_listing_returns_the_page_keys_newest_first(self, path):
+    def test_listing_returns_entries_and_total_newest_first(self, path):
         self._seed([self._entry("a"), self._entry("b"), self._entry("c")])
 
         with TestClient(web_server.app) as client:
@@ -2262,23 +2262,23 @@ class TestJobLogRoutes:
 
         assert response.status_code == 200
         body = response.json()
-        assert set(body) == {"entries", "page", "total_pages", "total_count", "page_size"}
+        assert set(body) == {"entries", "total_count"}
         assert [entry["job_id"] for entry in body["entries"]] == ["c", "b", "a"]
-        assert (body["page"], body["total_pages"], body["total_count"], body["page_size"]) == (1, 1, 3, 50)
+        assert body["total_count"] == 3
 
-    def test_empty_log_is_one_empty_page(self, path):
+    def test_empty_log_has_no_entries(self, path):
         with TestClient(web_server.app) as client:
             body = client.get("/api/jobs/log").json()
 
-        assert body == {"entries": [], "page": 1, "total_pages": 1, "total_count": 0, "page_size": 50}
+        assert body == {"entries": [], "total_count": 0}
 
-    def test_the_page_query_selects_the_page(self, path):
+    def test_the_offset_query_skips_that_many_entries(self, path):
         self._seed([self._entry(f"j{i:03d}") for i in range(120)])
 
         with TestClient(web_server.app) as client:
-            second = client.get("/api/jobs/log", params={"page": 2}).json()
+            second = client.get("/api/jobs/log", params={"offset": 50}).json()
 
-        assert (second["page"], second["total_pages"], len(second["entries"])) == (2, 3, 50)
+        assert (second["total_count"], len(second["entries"])) == (120, 50)
         assert second["entries"][0]["job_id"] == "j069"
 
     def test_status_filters_include_partial_failures(self, path):
@@ -2302,7 +2302,7 @@ class TestJobLogRoutes:
         assert len(ids["all"]) == 5
         assert counted["total_count"] == 3
 
-    @pytest.mark.parametrize("params", [{"status": "bogus"}, {"page": 0}, {"page": -1}, {"page": "x"}])
+    @pytest.mark.parametrize("params", [{"status": "bogus"}, {"offset": -1}, {"offset": "x"}])
     def test_invalid_query_is_422(self, path, params):
         with TestClient(web_server.app) as client:
             assert client.get("/api/jobs/log", params=params).status_code == 422
