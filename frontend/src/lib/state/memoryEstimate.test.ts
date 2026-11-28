@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { JobMemory } from '$lib/types';
 import { imageMemory, memoryRow, singleMemory } from '../../test-utils/memory';
-import { currentRow, lowMemoryLevelKey, memoryEstimateSpeech, memoryEstimateView, quantLevelKey } from './memoryEstimate';
+import { bestMemoryWord, currentRow, lowMemoryLevelKey, memoryEstimateSpeech, memoryEstimateView, quantLevelKey } from './memoryEstimate';
 
 const MAC: JobMemory = {
   ...imageMemory('4'),
@@ -117,5 +117,39 @@ describe('the words come from the server', () => {
     expect(quantLevelKey(4)).toBe('4');
     expect(lowMemoryLevelKey(true)).toBe('on');
     expect(lowMemoryLevelKey(false)).toBe('off');
+  });
+});
+
+describe('the best memory word of a model', () => {
+  it('takes the word, status and level of the best row, wherever it sits', () => {
+    expect(bestMemoryWord(imageMemory('none'))).toEqual({ text: 'Fits', status: 'fits', level: '8' });
+    expect(bestMemoryWord(imageMemory('4'))).toEqual({ text: 'Fits', status: 'fits', level: '8' });
+  });
+
+  it('ranks tight above too large', () => {
+    const memory = imageMemory('none', { rows: [memoryRow('none', 'too_large', 20, 40), memoryRow('8', 'tight', 12, 30), memoryRow('4', 'too_large', 10, 20)] });
+
+    expect(bestMemoryWord(memory)).toEqual({ text: 'Tight', status: 'tight', level: '8' });
+  });
+
+  it('is Too large only when every row is', () => {
+    const memory = imageMemory('none', { rows: [memoryRow('none', 'too_large', 20, 40), memoryRow('4', 'too_large', 12, 30)] });
+
+    expect(bestMemoryWord(memory)).toEqual({ text: 'Too large', status: 'too_large', level: 'none' });
+  });
+
+  it('names the first of equal rows as the level, so the unquantized one wins a tie', () => {
+    const memory = imageMemory('4', { rows: [memoryRow('none', 'fits', 8, 17), memoryRow('8', 'fits', 6, 12), memoryRow('4', 'fits', 4, 8)] });
+
+    expect(bestMemoryWord(memory)?.level).toBe('none');
+  });
+
+  it('reads a single row as it is', () => {
+    expect(bestMemoryWord(singleMemory('tight'))).toEqual({ text: 'Tight', status: 'tight', level: 'only' });
+  });
+
+  it('is null when there is no answer', () => {
+    expect(bestMemoryWord(null)).toBeNull();
+    expect(bestMemoryWord(undefined)).toBeNull();
   });
 });

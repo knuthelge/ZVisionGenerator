@@ -26,7 +26,7 @@ import { currentAudioView } from './audioView';
 import { currentImagesView } from './imagesView';
 import { chooseInBrowser, listingWith, placesFor } from '../../test-utils/pathBrowser';
 import { lastEventSource } from '../../test-utils/eventSource';
-import { optionLabels, optionValues, pickOption } from '../../test-utils/select';
+import { optionLabels, optionParts, optionValues, pickOption } from '../../test-utils/select';
 import { imageMemory, singleMemory } from '../../test-utils/memory';
 import { jobSnap, makeAsset, makeContext, makeGalleryPage, makeIdeogramDefaults, makeImageDefaults, makeVideoDefaults, withEnhancer, withVideoEnhancer } from '../../test-utils/workspace';
 import { addFiles, answerConfirm, choosePrompts, chooseSource, createHost, expectRenderedLabelsToResolveControls, fakeDebounceTimers, field, mockClipboard, mountWorkspacePage, openEnhanceRun, pressKey, resetWorkspaceTest, settle, submitForm, type, waitDebounce } from '../../test-utils/workspaceHarness';
@@ -2793,12 +2793,32 @@ describe('WorkspacePage', () => {
     expect(fitBadge()?.getAttribute('data-status')).toBe('fits');
 
     const modelSelect = target.querySelector('#ws-model') as HTMLButtonElement;
-    expect(optionLabels(modelSelect)).toEqual(['zit', 'flux-lite (not downloaded)']);
+    expect(optionParts(modelSelect).map((o) => [o.label, o.hint])).toEqual([['zit', null], ['flux-lite', 'Not downloaded']]);
     pickOption(modelSelect, 'flux-lite');
     await settle();
     await waitDebounce();
     expect(target.querySelector('[data-testid="model-download-status"]')?.textContent).toContain('Not downloaded');
     expect(fitBadge()).toBeNull();
+  });
+
+  it('lists a model by its name, and gives a model still to download a second line with its size', async () => {
+    const context = makeContext({
+      image_models: [
+        { id: 'zit', label: 'zit', type: 'image', downloaded: true, memory: imageMemory('8') },
+        { id: 'flux-lite', label: 'flux-lite', type: 'image', downloaded: false, download_size_label: '24 GB', memory: singleMemory('too_large') },
+      ],
+    });
+    memoryApiMocks.checkMemory.mockImplementation(async (body: Record<string, unknown>) => (body.model === 'zit' ? imageMemory('none') : null));
+    fakeDebounceTimers();
+
+    await mountWorkspace(context);
+    await waitDebounce();
+
+    const modelSelect = target.querySelector('#ws-model') as HTMLButtonElement;
+    expect(optionParts(modelSelect)).toEqual([
+      { label: 'zit', hint: null },
+      { label: 'flux-lite', hint: '24 GB download' },
+    ]);
   });
 
   describe('model downloads from the Models page', () => {
@@ -2817,7 +2837,7 @@ describe('WorkspacePage', () => {
       await mountWorkspace(downloadContext());
 
       const modelSelect = target.querySelector('#ws-model') as HTMLButtonElement;
-      expect(optionLabels(modelSelect)).toEqual(['zit', 'flux-lite (downloading 42%)']);
+      expect(optionParts(modelSelect).map((o) => [o.label, o.hint])).toEqual([['zit', null], ['flux-lite', 'Downloading 42%']]);
 
       pickOption(modelSelect, 'flux-lite');
       await settle();
@@ -2831,7 +2851,7 @@ describe('WorkspacePage', () => {
       await mountWorkspace(downloadContext());
 
       const modelSelect = target.querySelector('#ws-model') as HTMLButtonElement;
-      expect(optionLabels(modelSelect)[1]).toBe('flux-lite (download queued)');
+      expect(optionParts(modelSelect)[1]).toMatchObject({ label: 'flux-lite', hint: 'Download queued' });
     });
 
     it('reads the model status again when a download that was running finishes', async () => {

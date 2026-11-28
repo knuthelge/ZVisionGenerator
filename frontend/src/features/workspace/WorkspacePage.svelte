@@ -59,7 +59,7 @@
   import { chainPlanFor, chainTag } from '$lib/state/videoParts';
   import { partsShown, sentPartLines } from '$lib/state/partLines';
   import { INPUT_DEBOUNCE_MS } from '$lib/state/debounce';
-  import { currentRow, lowMemoryLevelKey, quantLevelKey } from '$lib/state/memoryEstimate';
+  import { bestMemoryWord, currentRow, lowMemoryLevelKey, quantLevelKey } from '$lib/state/memoryEstimate';
   import { clipMemoryRequest, extensionMemoryRequest, imageMemoryRequest } from '$lib/state/memoryRequest';
   import { referenceListOf, referencePathsKey, sentReferenceCount } from '$lib/state/references';
   import { referenceSizes } from '$lib/state/referenceSizes.svelte';
@@ -77,6 +77,7 @@
   import JobColumn from './JobColumn.svelte';
   import FirstRunDialog from './FirstRunDialog.svelte';
   import { firstRun, shouldOfferFirstRun } from './firstRun.svelte';
+  import { modelMenuOptions } from './modelMenu';
   import { confirmDeleteAsset } from '$lib/state/assetActions';
   import { trackLengths } from '$lib/state/audioTrackLength.svelte';
   import ControlsSidebar from './ControlsSidebar.svelte';
@@ -430,7 +431,8 @@
   );
   // The models the open tab offers: Edit's are the ones that can edit.
   const currentModels = $derived<ModelOption[]>(!context ? [] : isAudio ? audioModelsOf(context, draft.state.workflow as AudioWorkflow) : modelsOf(context, draft.state.workflow));
-  const modelOptions = $derived(currentModels.map((m) => ({ value: m.id, label: modelOptionText(m) })));
+  // The Model menu: a model's name, and under it the download size or progress of one that is not downloaded.
+  const modelOptions = $derived(modelMenuOptions(currentModels, (model) => downloadStatusText(downloadStore.activeModel(model))));
   // Matches the toolbar label, which falls back to the first model when the draft has none.
   const selectedModel = $derived(currentModels.find((m) => m.id === (draft.state.model || currentModels[0]?.id)) ?? null);
   const loraOptions = $derived(context?.loras ?? []);
@@ -782,13 +784,6 @@
         workspaceMemory.set(context);
       })
       .catch(() => undefined);
-  }
-
-  /** A picker option's text: the model's label, plus its download state when its files are not all there. */
-  function modelOptionText(model: ModelOption): string {
-    if (model.downloaded !== false) return model.label;
-    const status = downloadStatusText(downloadStore.activeModel(model));
-    return `${model.label} (${status ? status.toLowerCase() : 'not downloaded'})`;
   }
 
   async function handleJobComplete(outputs: GalleryAsset[]): Promise<void> {
@@ -1818,7 +1813,14 @@
     untrack(followDraft);
   });
 
-  /** Download the model chosen in the first-run dialog; once it is queued, make it the default and select it. */
+  /** Set the Quant level the first-run dialog judged *model* at (its best row), when the form offers that level for it; the memory tag then agrees with the dialog's word. */
+  function selectJudgedQuant(model: ModelOption): void {
+    const best = bestMemoryWord(model.memory);
+    if (best === null || model.memory?.control !== 'quantize' || best.level === quantLevelKey(null)) return;
+    if (supportsQuantize && quantizeOptions.some((bits) => quantLevelKey(bits) === best.level)) draft.update('quantize', Number(best.level));
+  }
+
+  /** Download the model chosen in the first-run dialog; once it is queued, make it the default, select it and the Quant level it was judged at. */
   async function downloadFirstRunModel(model: ModelOption): Promise<DownloadRequestResult> {
     const result = await downloadStore.request('model', model.id, model.label);
     if (result !== 'queued' && result !== 'present') return result;
@@ -1828,7 +1830,10 @@
     } catch (e) {
       addToast(errorText(e, 'Could not save the default model.'), 'error');
     }
-    if (isImageMode) switchModel(model.id);
+    if (isImageMode) {
+      switchModel(model.id);
+      selectJudgedQuant(model);
+    }
     return result;
   }
 

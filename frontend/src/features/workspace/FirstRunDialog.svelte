@@ -5,7 +5,8 @@
   import { Modal } from '$lib/components/molecules';
   import type { DownloadRequestResult } from '$lib/state/downloads.svelte';
   import { layout } from '$lib/state/layoutMode.svelte';
-  import type { ModelOption } from '$lib/types';
+  import { bestMemoryWord, MEMORY_VARIANTS } from '$lib/state/memoryEstimate';
+  import type { MemoryFitStatus, ModelOption } from '$lib/types';
 
   interface Props {
     /** The image models to choose from, in the order the menu lists them. */
@@ -25,10 +26,13 @@
   const STRIP_SRC = '/app-static/welcome/strip.webp';
   // How long Blob waves before settling into idle.
   const WAVE_MS = 2400;
+  // What joins the memory word to the rest of the card's sentence: `Fits this machine's memory`, `Tight on …`, `Too large for …`.
+  const CARD_CONNECTOR: Record<MemoryFitStatus, string> = { fits: 'this', tight: 'on this', too_large: 'for this' };
 
   const uid = $props.id();
   const featured = $derived(models.find((model) => model.id === recommended) ?? null);
   const others = $derived(models.filter((model) => model.id !== featured?.id));
+  const featuredWord = $derived(featured ? bestMemoryWord(featured.memory) : null);
 
   let open = $state(true);
   let selected = $state('');
@@ -146,13 +150,19 @@
             bind:group={selected}
             onchange={select}
             onkeydown={keepEnterFromActing}
-            aria-describedby="{uid}-badge{featured.download_size_label ? ` ${uid}-size-${featured.id}` : ''}"
+            aria-describedby="{uid}-badge{featuredWord || featured.download_size_label ? ` ${uid}-size-${featured.id}` : ''}"
             data-testid="first-run-model-{featured.id}"
           />
           <span id="{uid}-badge" class="ui-area-label fr-badge"><Icon name="sparkle" size={12} />Recommended for this machine</span>
           <span class="text-display fr-feat-name">{featured.label}</span>
-          {#if featured.download_size_label}
-            <span id="{uid}-size-{featured.id}" class="fr-feat-size">≈{featured.download_size_label} · one-time download</span>
+          {#if featuredWord || featured.download_size_label}
+            <span id="{uid}-size-{featured.id}" class="fr-feat-line" data-testid="first-run-recommended-line">
+              {#if featuredWord}
+                <span><span class="fr-word fr-word-{MEMORY_VARIANTS[featuredWord.status]}" data-status={featuredWord.status}>{featuredWord.text}</span> {CARD_CONNECTOR[featuredWord.status]} machine's memory</span>
+              {/if}
+              {#if featuredWord && featured.download_size_label && !layout.compact}<span aria-hidden="true"> · </span>{/if}
+              {#if featured.download_size_label}<span class="fr-feat-size">≈{featured.download_size_label} download</span>{/if}
+            </span>
           {/if}
           {@render tickMark()}
         </label>
@@ -162,6 +172,7 @@
         <span class="ui-area-label fr-menu-title">{featured ? 'Or choose another' : 'Choose a model'}</span>
         <div class="fr-menu">
           {#each others as model (model.id)}
+            {@const word = bestMemoryWord(model.memory)}
             <label class="fr-row" class:selected={selected === model.id}>
               <input
                 type="radio"
@@ -171,14 +182,17 @@
                 bind:group={selected}
                 onchange={select}
                 onkeydown={keepEnterFromActing}
-                aria-describedby={model.download_size_label ? `${uid}-size-${model.id}` : undefined}
+                aria-describedby={word || model.download_size_label ? `${uid}-size-${model.id}` : undefined}
                 data-testid="first-run-model-{model.id}"
               />
               {@render tickMark()}
               <span class="fr-row-name">{model.label}</span>
-              {#if model.download_size_label}
+              {#if word || model.download_size_label}
                 <span class="fr-leader" aria-hidden="true"></span>
-                <span id="{uid}-size-{model.id}" class="fr-row-size" data-testid="first-run-size">≈{model.download_size_label}</span>
+                <span id="{uid}-size-{model.id}" class="fr-row-meta">
+                  {#if word}<span class="fr-row-word fr-word fr-word-{MEMORY_VARIANTS[word.status]}" data-status={word.status} data-testid="first-run-word"><span class="sr-only">Memory:</span> {word.text}</span>{/if}
+                  {#if model.download_size_label}<span class="fr-row-size" data-testid="first-run-size">≈{model.download_size_label}</span>{/if}
+                </span>
               {/if}
             </label>
           {/each}
@@ -293,7 +307,10 @@
   .fr.compact .fr-feat > .fr-tick { top: 14px; right: 14px; }
   .fr-badge { display: inline-flex; align-items: center; gap: 5px; color: var(--color-primary-main); }
   .fr-feat-name { font-family: var(--font-heading); font-weight: 800; line-height: 1.05; color: var(--color-text-primary); }
-  .fr-feat-size { font-family: var(--font-mono); font-size: var(--text-content); color: var(--color-text-secondary); }
+  .fr-feat-line { font-size: var(--text-content); color: var(--color-text-secondary); }
+  .fr-feat-size { font-variant-numeric: tabular-nums; }
+  /* A phone's card is too narrow for the sentence and the size on one line: the size goes on a second line. */
+  .fr.compact .fr-feat-line { display: flex; flex-direction: column; gap: 2px; }
 
   .fr-menu-title { margin-bottom: 2px; }
   .fr-menu { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; row-gap: 2px; }
@@ -314,7 +331,13 @@
   .fr-row-name { min-width: 0; overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; color: var(--color-text-primary); }
   .fr-row.selected .fr-row-name { color: var(--color-primary-main); }
   .fr-leader { flex: 1; min-width: 16px; border-bottom: 1px dotted var(--color-border-strong); translate: 0 -3px; }
-  .fr-row-size { flex: none; font-family: var(--font-mono); font-size: var(--text-ui); font-variant-numeric: tabular-nums; color: var(--color-text-secondary); }
+  .fr-row-meta { display: flex; flex: none; align-items: baseline; gap: 12px; font-family: var(--font-mono); font-size: var(--text-ui); font-variant-numeric: tabular-nums; }
+  .fr-word { font-weight: 600; white-space: nowrap; }
+  .fr-word-success { color: var(--color-success); }
+  .fr-word-warning { color: var(--color-warning); }
+  .fr-word-error { color: var(--color-error); }
+  .fr-row-word { min-width: 6ch; }
+  .fr-row-size { color: var(--color-text-secondary); }
 
   @media (hover: hover) {
     .fr-row:hover { background: var(--color-bg-surface); }

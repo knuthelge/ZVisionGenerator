@@ -24,6 +24,8 @@ The toolbar above the sidebar and the preview picks the **Model** for the curren
 
 Each model carries a memory tag; see [The memory tag](../concepts/memory.md#the-memory-tag).
 
+A model that is not downloaded shows its download size in the **Model** menu, or its progress while it downloads.
+
 Which LoRAs are offered, and how they are remembered per model, is in [LoRAs](../concepts/loras.md#use-one).
 
 ### Discover LoRAs

@@ -22,6 +22,26 @@ export function optionLabels(box: HTMLElement): string[] {
   return labels;
 }
 
+/** What one open option shows: its name and the second line under it (null when it has none). */
+export interface OptionParts {
+  label: string;
+  hint: string | null;
+}
+
+/** Return the parts every option of the Select whose button is *box* shows, leaving it closed. */
+export function optionParts(box: HTMLElement): OptionParts[] {
+  const parts = openOptions(box).map((option) => {
+    const hint = option.querySelector('[data-part="hint"]');
+    const name = Array.from(option.querySelector('span')!.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE);
+    return {
+      label: name.map((node) => node.textContent).join('').trim(),
+      hint: hint?.textContent?.trim() ?? null,
+    };
+  });
+  flushSync(() => box.click());
+  return parts;
+}
+
 /** Choose *value* in the Select whose button is *box*, the way a pointer would: open it and click the option. */
 export function pickOption(box: HTMLElement, value: string): void {
   const option = openOptions(box).find((item) => item.dataset.value === value);

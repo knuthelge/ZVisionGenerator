@@ -404,6 +404,55 @@ describe('WorkspacePage clip memory tag', () => {
       expect(draft.state.model).toBe('klein4b');
     });
 
+    describe('the Quant level the dialog judged the model at', () => {
+      const withMemory = (memory: JobMemory | null, defaults = makeImageDefaults({ steps: 4 })) => firstRunContext({
+        image_models: [
+          { id: 'zit', label: 'Z-Image Turbo', type: 'image', downloaded: false, memory: null, download_size_label: '33 GB' },
+          { id: 'klein4b', label: 'FLUX.2 Klein 4B', type: 'image', downloaded: false, memory, download_size_label: '16 GB' },
+        ],
+        image_model_defaults: { zit: makeImageDefaults({}), klein4b: defaults },
+      });
+
+      it('selects the quant level of the best row for the chosen model, as the Quant menu does', async () => {
+        vi.spyOn(downloadStore, 'request').mockResolvedValue('queued');
+        // q8 fits, unquantized is only tight: the dialog said Fits.
+        await mountWorkspace(withMemory(imageMemory('none')));
+
+        await press('first-run-download');
+
+        expect(draft.state.model).toBe('klein4b');
+        expect(draft.state.quantize).toBe(8);
+      });
+
+      it('leaves the quant alone when the best row is the unquantized one', async () => {
+        vi.spyOn(downloadStore, 'request').mockResolvedValue('queued');
+        const memory = imageMemory('none', { rows: [memoryRow('none', 'fits', 8, 17), memoryRow('8', 'fits', 6, 12), memoryRow('4', 'tight', 4, 8)] });
+        await mountWorkspace(withMemory(memory));
+        const before = draft.state.quantize;
+
+        await press('first-run-download');
+
+        expect(draft.state.model).toBe('klein4b');
+        expect(draft.state.quantize).toBe(before);
+      });
+
+      it.each([
+        ['a model without Quant', () => withMemory(imageMemory('none'), makeImageDefaults({ steps: 4, supports_quantize: false }))],
+        ['a level the form does not offer', () => withMemory(imageMemory('none', { rows: [memoryRow('none', 'tight', 8, 32), memoryRow('6', 'fits', 8, 17)] }))],
+        ['an answer for another control', () => withMemory(imageMemory('none', { control: 'low_memory' }))],
+        ['no answer', () => withMemory(null)],
+      ])('leaves the quant alone for %s', async (_name, context) => {
+        vi.spyOn(downloadStore, 'request').mockResolvedValue('queued');
+        await mountWorkspace(context());
+        const before = draft.state.quantize;
+
+        await press('first-run-download');
+
+        expect(draft.state.model).toBe('klein4b');
+        expect(draft.state.quantize).toBe(before);
+      });
+    });
+
     it.each(['declined', 'failed'] as const)('stays open and saves nothing when the download is %s', async (result) => {
       vi.spyOn(downloadStore, 'request').mockResolvedValue(result);
       await mountWorkspace(firstRunContext());

@@ -3,6 +3,16 @@ import type { JobMemory, MemoryFitStatus, MemoryRow } from '$lib/types';
 /** The badge colour of a status. The words come from the server. */
 export const MEMORY_VARIANTS: Record<MemoryFitStatus, 'success' | 'warning' | 'error'> = { fits: 'success', tight: 'warning', too_large: 'error' };
 
+const STATUS_RANK: Record<MemoryFitStatus, number> = { too_large: 0, tight: 1, fits: 2 };
+
+/** A model's memory word (the server's wording), its status, and the level (row key) it was judged at. */
+export interface MemoryWord {
+  text: string;
+  status: MemoryFitStatus;
+  /** The row the word comes from: a Quant level key (`none`, `8`), a Low memory key (`on`, `off`) or the single row's key. */
+  level: string;
+}
+
 /** One figure column of the table: its resource and the budget it is judged against. */
 export interface MemoryColumn {
   label: 'GPU' | 'RAM' | 'Memory';
@@ -63,6 +73,13 @@ export const lowMemoryLevelKey = (on: boolean): string => (on ? 'on' : 'off');
 /** The row the tag judges: the level asked for when the answer has it, else the one the answer says the job falls on. */
 export function currentRow(memory: JobMemory, level: string | null | undefined): MemoryRow {
   return memory.rows.find((row) => row.key === level) ?? memory.rows.find((row) => row.key === memory.current) ?? memory.rows[0];
+}
+
+/** The word, status and level of the answer's best row (fits beats tight beats too large; the first of equals), so it says whether the model can run at all; null when there is no answer. */
+export function bestMemoryWord(memory: JobMemory | null | undefined): MemoryWord | null {
+  if (!memory || memory.rows.length === 0) return null;
+  const best = memory.rows.reduce((top, row) => (STATUS_RANK[row.status] > STATUS_RANK[top.status] ? row : top));
+  return { text: best.word, status: best.status, level: best.key };
 }
 
 /** Lay out one answer: the status, the column budgets and the rows of the table, with the server's words. */

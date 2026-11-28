@@ -299,7 +299,7 @@
   >
     <span class="min-w-0 flex-1 truncate">
       {option.label}
-      {#if option.hint}<small class="ui-select-hint">{option.hint}</small>{/if}
+      {#if option.hint}<small class="ui-select-hint" data-part="hint">{option.hint}</small>{/if}
     </span>
     {#if option.value === value}<Icon name="check" size={14} class="shrink-0 text-primary-main" />{/if}
   </div>

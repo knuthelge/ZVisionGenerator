@@ -10,7 +10,7 @@ The first image downloads a model and loads it into memory, so it is the slowest
 
 ## 1. Pick a model { #pick-a-model }
 
-The first time, a welcome dialog offers an image model picked for your machine. Press **Download**; it becomes your default image model, and you can write your prompt while it downloads.
+The first time, a welcome dialog offers an image model picked for your machine, and marks each model **Fits**, **Tight** or **Too large** for this machine at its best quantization (see [The memory tag](../concepts/memory.md#the-memory-tag)). Press **Download**; it becomes your default image model at that quantization, and you can write your prompt while it downloads.
 
 ![The welcome dialog with FLUX.2 Klein 4B picked for this machine](../assets/screenshots/first-run-dialog.webp)
 

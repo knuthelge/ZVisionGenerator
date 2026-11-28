@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DownloadRequestResult } from '$lib/state/downloads.svelte';
 import type { ModelOption } from '$lib/types';
+import { imageMemory, singleMemory } from '../../test-utils/memory';
 import FirstRunDialog from './FirstRunDialog.svelte';
 
 const models: ModelOption[] = [
@@ -78,6 +79,75 @@ describe('FirstRunDialog', () => {
     expect(text).not.toContain('klein9b');
     expect(text).not.toContain('krea2');
     expect(document.querySelectorAll('[data-testid="first-run-size"]')).toHaveLength(1);
+  });
+
+  describe('the memory words', () => {
+    const withMemory = (status: 'fits' | 'tight' | 'too_large', overrides: Partial<ModelOption> = {}): ModelOption => ({
+      id: 'klein9b', label: 'FLUX.2 Klein 9B', type: 'image', download_size_label: '35 GB', memory: singleMemory(status), ...overrides,
+    });
+    const line = () => document.querySelector('[data-testid="first-run-recommended-line"]') as HTMLElement | null;
+    const lineText = () => line()?.textContent?.replace(/\s+/g, ' ').trim();
+
+    it.each(['fits', 'tight', 'too_large'] as const)("marks the recommended card's memory word for a %s model, with the size beside it", (status) => {
+      open({ models: [withMemory(status), ...models.slice(1)] });
+
+      const words = line()!.querySelectorAll<HTMLElement>('[data-status]');
+      expect(words).toHaveLength(1);
+      expect(words[0].dataset.status).toBe(status);
+      expect(lineText()).toContain('≈35 GB download');
+    });
+
+    it('shows the size alone on the card when no memory is known', () => {
+      open({ models: [withMemory('fits', { memory: null }), ...models.slice(1)] });
+
+      expect(lineText()).toBe('≈35 GB download');
+      expect(line()!.querySelector('[data-status]')).toBeNull();
+    });
+
+    it('shows the sentence and no size when the size is unknown', () => {
+      open({ models: [withMemory('tight', { download_size_label: null }), ...models.slice(1)] });
+
+      expect(line()!.querySelector<HTMLElement>('[data-status]')?.dataset.status).toBe('tight');
+      expect(lineText()).not.toContain('GB');
+    });
+
+    it("judges a model at its best level: Fits when any quantization fits, on the card and on a row", () => {
+      open({ models: [withMemory('fits', { memory: imageMemory('none') }), { id: 'zit', label: 'Z-Image Turbo', type: 'image', download_size_label: '33 GB', memory: imageMemory('none') }] });
+
+      expect(line()!.querySelector<HTMLElement>('[data-status]')?.dataset.status).toBe('fits');
+      const word = radio('zit').closest('label')!.querySelector<HTMLElement>('[data-testid="first-run-word"]');
+      expect(word?.dataset.status).toBe('fits');
+      expect(word?.textContent).toContain('Fits');
+    });
+
+    it("shows each other row's word, coloured, before its size", () => {
+      open({
+        models: [
+          withMemory('fits'),
+          { id: 'zit', label: 'Z-Image Turbo', type: 'image', download_size_label: '33 GB', memory: singleMemory('too_large') },
+          { id: 'krea2', label: 'Krea 2 Turbo', type: 'image', download_size_label: null, memory: singleMemory('tight') },
+          { id: 'moss', label: 'MOSS-Image', type: 'image', download_size_label: '28 GB', memory: null },
+        ],
+      });
+
+      const row = (id: string) => radio(id).closest('label') as HTMLElement;
+      const word = (id: string) => row(id).querySelector<HTMLElement>('[data-testid="first-run-word"]');
+      expect(word('zit')?.dataset.status).toBe('too_large');
+      expect(word('zit')?.textContent).toContain('Too large');
+      expect(word('krea2')?.dataset.status).toBe('tight');
+      expect(row('krea2').querySelector('[data-testid="first-run-size"]')).toBeNull();
+      expect(word('moss')).toBeNull();
+      expect(row('moss').querySelector('[data-testid="first-run-size"]')?.textContent).toBe('≈28 GB');
+      const size = row('zit').querySelector('[data-testid="first-run-size"]')!;
+      expect(word('zit')!.compareDocumentPosition(size) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('does not change which model is recommended or preselected', () => {
+      open({ models: [withMemory('too_large'), ...models.slice(1)] });
+
+      expect(radio('klein9b').checked).toBe(true);
+      expect(document.querySelector('[data-testid="first-run-recommended"]')).not.toBeNull();
+    });
   });
 
   it('downloads the model that was chosen', async () => {
