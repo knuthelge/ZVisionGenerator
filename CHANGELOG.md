@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 - **The Job log loads older jobs as you scroll.**
+- **Sharper MOSS-Image Turbo at large sizes.** `moss` uses a new Turbo LoRA, still 4 steps and just as fast, that keeps detail above 1024×1024, follows the prompt more boldly and writes text more reliably. The first `moss` job after updating downloads the new 595 MB LoRA and rebuilds the model folder.
 - **On a phone the prompt opens in a sheet over the page** on every tab, and the box you type in stays above the keyboard.
 - **The Gallery and the viewer list a file's actions the same way everywhere.** ⋯, right-click and press and hold open one [file panel](https://knuthelge.github.io/ZVisionGenerator/web-ui/gallery/#the-file-panel) whose choices say what they make, and the viewer's toolbar and touch docks follow its order. A narrow window shows icons instead of hiding actions, Copy prompt is on every tile, a touch tile's star is one tap, and E starts Audio track on an audio take.
 - **A redesigned job card and queue.** Blob stands inside a progress ring with one arc for each image and the job's percentage at its foot. A mark replaces the percentage when a job pauses or ends, and a beating dot shows that work is running. The card is never cut off: the queue folds to one line, or the column scrolls. Queued jobs show their kind, runs, model and file.

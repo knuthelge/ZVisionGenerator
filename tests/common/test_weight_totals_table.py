@@ -39,8 +39,8 @@ class TestMemorySources:
     def test_moss_turbo_reads_the_lora_file_and_sft_does_not(self) -> None:
         turbo, sft = _kinds("moss"), _kinds("moss-sft")
 
-        assert ("akhaliq/MOSS-Image-SFT-4-steps", IMAGE) in turbo and ("akhaliq/MOSS-Image-SFT-4-steps", IMAGE) not in sft
-        assert turbo[("akhaliq/MOSS-Image-SFT-4-steps", IMAGE)] == ("moss_image_sft_4step_v2.0.safetensors",)
+        assert ("lvladikov/MOSS-SFT-Distill-4step-LoRA", IMAGE) in turbo and ("lvladikov/MOSS-SFT-Distill-4step-LoRA", IMAGE) not in sft
+        assert turbo[("lvladikov/MOSS-SFT-Distill-4step-LoRA", IMAGE)] == ("moss_sft_4step_rank_64_lora.safetensors",)
 
     def test_ltx_reads_the_diffusers_repo_and_the_transformer_file_on_cuda_and_the_packs_on_mac(self) -> None:
         kinds = {kind for _, kind in _kinds("ltx-4")}

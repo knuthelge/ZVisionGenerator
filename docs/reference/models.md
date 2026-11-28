@@ -121,7 +121,7 @@ For **4× creative** upscales of a MOSS-Image picture on a 10 GB GPU, results up
 - **Start image, upscale, LoRAs and live previews** work. LoRAs must be MOSS-Image LoRAs: see [LoRAs](../concepts/loras.md). The Turbo LoRA stays on, and a LoRA of your own is added on top.
 - **No JSON captions.** MOSS-Image takes plain prompts, so `--json-prompt` and the enhancer's JSON format don't apply.
 
-**The first job builds the model** in `models/moss` or `models/moss-sft` in the data folder from the shared download, which takes a moment. The community Turbo LoRA comes from `akhaliq/MOSS-Image-SFT-4-steps`, pinned to a checked revision.
+**The first job builds the model** in `models/moss` or `models/moss-sft` in the data folder from the shared download, which takes a moment. The community Turbo LoRA comes from `lvladikov/MOSS-SFT-Distill-4step-LoRA`, pinned to a checked revision.
 
 ## Video models
 

@@ -455,7 +455,7 @@ models:
     licences: [moss-apache]
     downloads:
       - &moss_sft { ref: "OpenMOSS-Team/MOSS-Image-SFT@f972bd4b4b9e3852133cc5da954d87bc32cd8fb9", files: [model_index.json, LICENSE, "transformer/*", "text_encoder/*", "tokenizer/*", "scheduler/*", "vae/*"], ignore: ["*.py"], role: sft }
-      - { ref: "akhaliq/MOSS-Image-SFT-4-steps@2ded95c37a029360245926fe72e475e30039bbfb", files: [moss_image_sft_4step_v2.0.safetensors], role: turbo_lora }
+      - { ref: "lvladikov/MOSS-SFT-Distill-4step-LoRA@a8e3d03a8b3450bda45112f8b1d77c3fa48e59c0", files: [moss_sft_4step_rank_64_lora.safetensors], role: turbo_lora }
   moss-sft:
     kind: image
     build: moss
@@ -637,9 +637,6 @@ weight_totals:
       text_encoder: { float_matrix_elements: 4022272000, float_other_elements: 196096, embedding_elements: 388956160 }
       transformer: { float_matrix_elements: 6153870848, float_other_elements: 1037888 }
       vae: { float_matrix_elements: 2097152, float_other_elements: 81722531 }
-  "akhaliq/MOSS-Image-SFT-4-steps@2ded95c37a029360245926fe72e475e30039bbfb":
-    files:
-      moss_image_sft_4step_v2.0.safetensors: { float_matrix_elements: 297271296, float_other_elements: 252, bytes: 1189086192 }
   "black-forest-labs/FLUX.2-klein-4B":
     revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
     family: flux2_klein
@@ -654,6 +651,9 @@ weight_totals:
     ltx_mlx: { connector: 6344455168, transformer: 20586715648, decoders: 1179005524, upsampler: 995735808 }
   "diffusers/LTX-2.3-Distilled-Diffusers@432e0d3c2d1769aaa4d295f9243f7062bf6b47ee":
     ltx_cuda: { connectors: 3172227584, text_encoder_bytes: 13200494448 }
+  "lvladikov/MOSS-SFT-Distill-4step-LoRA@a8e3d03a8b3450bda45112f8b1d77c3fa48e59c0":
+    files:
+      moss_sft_4step_rank_64_lora.safetensors: { float_matrix_elements: 148635648, float_other_elements: 252, bytes: 594543600 }
   "mlx-community/gemma-3-12b-it-4bit@86cc6a8dedbc456dd0e4af01a9d09f396f77e558":
     ltx_mlx: { gemma: 8028445920 }
   "unsloth/FLUX.2-klein-9B":
