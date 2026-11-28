@@ -1,5 +1,5 @@
 import { api } from './client';
-import type { DeleteResult, GalleryPage, HdrLook, JobContext, JobDownloadPlan, MoveResult, UpscaleFactor, UpscaleMethod } from '$lib/types';
+import type { DeleteResult, GalleryAsset, GalleryPage, HdrLook, JobContext, JobDownloadPlan, MoveResult, UpscaleFactor, UpscaleMethod } from '$lib/types';
 
 /** One page of the Gallery; `project` narrows it to that project's files (null or absent lists everything) and `starred` to the starred ones. */
 export function getGallery(
@@ -24,6 +24,11 @@ export function getGalleryIds(filter?: string, project?: string | null, starred:
   if (project) params.set('project', project);
   if (starred) params.set('starred', 'true');
   return api.get<{ ids: string[] }>(`/api/gallery/ids?${params}`).then((reply) => reply.ids);
+}
+
+/** The full assets of the given files that still exist, in the order asked; a missing ID is left out. */
+export function getGalleryAssets(assetIds: string[]): Promise<GalleryAsset[]> {
+  return api.post<{ assets: GalleryAsset[] }>('/api/gallery/assets', { asset_ids: assetIds }).then((reply) => reply.assets);
 }
 
 /** Delete many files in one request; reports what was removed (with the facts the lists need) and what failed. */

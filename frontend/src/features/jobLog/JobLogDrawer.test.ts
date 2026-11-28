@@ -202,6 +202,24 @@ describe('JobLogDrawer', () => {
     expect(list?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('b.flac');
   });
 
+  it('hands the entry and the clicked file to the owner on a file tile', async () => {
+    const files: JobLogFile[] = [
+      { id: 'out/a.png', media_type: 'image', filename: 'a.png', thumbnail_url: '/thumbs/out/a.png' },
+      { id: 'out/b.png', media_type: 'image', filename: 'b.png', thumbnail_url: '/thumbs/out/b.png' }
+    ];
+    const job = entry({ output_assets: files });
+    fetchMock.mockResolvedValue(okResponse(pageOf([job])));
+    const onviewoutput = vi.fn();
+    const props = reactiveProps<{ open: boolean; onviewoutput: (e: JobLogEntry, f: JobLogFile) => void }>({ open: false, onviewoutput });
+    mountComponent(JobLogDrawer, props);
+    flushSync(() => { props.open = true; });
+    await settle();
+
+    rows()[0].querySelector<HTMLButtonElement>('button[aria-label="View a.png"]')!.click();
+
+    expect(onviewoutput).toHaveBeenCalledWith(job, files[0]);
+  });
+
   it('reports a failed load and retries it', async () => {
     fetchMock.mockResolvedValueOnce({ ok: false, status: 503, statusText: 'Unavailable', text: async () => '{"detail":"The job log cannot be read."}' });
     await openDrawer();

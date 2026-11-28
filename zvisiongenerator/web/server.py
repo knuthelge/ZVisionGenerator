@@ -148,6 +148,7 @@ from zvisiongenerator.web.gallery import (
     filter_and_sort_assets,
     gallery_asset_for_output_path,
     gallery_asset_to_json,
+    gallery_assets_for_ids,
     job_output_files,
     list_gallery_assets,
     move_gallery_assets,
@@ -3859,6 +3860,19 @@ async def _asset_ids_payload(request: Request) -> tuple[dict[str, Any], list[str
     if not isinstance(asset_ids, list) or not all(isinstance(asset_id, str) for asset_id in asset_ids):
         raise HTTPException(status_code=422, detail="Field 'asset_ids' must be a list of strings.")
     return payload, asset_ids
+
+
+@app.post("/api/gallery/assets")
+async def api_gallery_assets(request: Request) -> dict[str, Any]:
+    """Return the full gallery assets of the given IDs that still exist, in the order asked."""
+    _, asset_ids = await _asset_ids_payload(request)
+    return await run_in_threadpool(_gallery_assets_response, asset_ids)
+
+
+def _gallery_assets_response(asset_ids: list[str]) -> dict[str, Any]:
+    """Build the assets of *asset_ids*; runs off the event loop because the config load reads the model inventory."""
+    web_config = load_web_config()
+    return {"assets": [gallery_asset_to_json(asset, web_config) for asset in gallery_assets_for_ids(web_config.output_dir, asset_ids)]}
 
 
 @app.post("/api/gallery/move")

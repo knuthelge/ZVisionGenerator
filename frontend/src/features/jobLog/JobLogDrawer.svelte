@@ -9,16 +9,18 @@
   import { ApiError, errorText, isRetryable } from '$lib/api/client';
   import { clearJobLog, deleteJobLogEntry, getJobLog } from '$lib/api/jobLog';
   import { addToast } from '$lib/state/toasts.svelte';
-  import type { JobLogEntry, JobLogFilter } from '$lib/types';
+  import type { JobLogEntry, JobLogFile, JobLogFilter } from '$lib/types';
   import JobLogRow from './JobLogRow.svelte';
 
   interface Props {
     open?: boolean;
     /** Refill the Workspace form from an entry's settings; the owner closes the drawer. */
     onloadsettings?: (entry: JobLogEntry) => void;
+    /** Open one of an entry's files in the Workspace viewer; the owner closes the drawer. */
+    onviewoutput?: (entry: JobLogEntry, file: JobLogFile) => void;
   }
 
-  let { open = $bindable(false), onloadsettings }: Props = $props();
+  let { open = $bindable(false), onloadsettings, onviewoutput }: Props = $props();
 
   const FILTERS: { value: JobLogFilter; label: string }[] = [
     { value: 'all', label: 'All' },
@@ -164,7 +166,7 @@
     {#if entries && (entries.length > 0 || hasMore)}
       <ul aria-label="Finished jobs" aria-busy={loading || loadingMore}>
         {#each entries as entry (entry.job_id)}
-          <JobLogRow {entry} {now} onloadsettings={(picked) => onloadsettings?.(picked)} ondelete={deleteEntry} />
+          <JobLogRow {entry} {now} onloadsettings={(picked) => onloadsettings?.(picked)} onviewoutput={(picked, file) => onviewoutput?.(picked, file)} ondelete={deleteEntry} />
         {/each}
       </ul>
     {/if}

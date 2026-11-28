@@ -22,7 +22,7 @@
   import { updateConfig } from '$lib/api/config';
   import { workspaceMemory } from '$lib/state/pageMemory';
   import { emptySlotsHolding } from '$lib/state/assetRemoval';
-  import { deleteAssets } from '$lib/api/gallery';
+  import { deleteAssets, getGalleryAssets } from '$lib/api/gallery';
   import { completionToast } from '$lib/state/completionToast';
   import { moveAndReconcile } from '$lib/state/moveAndReconcile';
   import { starAndReconcile } from '$lib/state/starAndReconcile';
@@ -122,6 +122,7 @@
   import { startHdr } from '$lib/state/hdr';
   import { startUpscale } from '$lib/state/upscale';
   import { hasPendingJobSettings, takeJobSettings } from '$lib/state/pendingJobSettings.svelte';
+  import { hasPendingJobOutputs, takeJobOutputs } from '$lib/state/pendingJobOutputs.svelte';
   import { hasPendingReference, takeReference } from '$lib/state/pendingReference.svelte';
   import { heldUploads } from '$lib/state/heldUploads.svelte';
   import { IMAGE_KINDS, isAudioWorkflow, videoKinds, workspaceTab } from '$lib/state/workspaceTab';
@@ -169,7 +170,9 @@
   let lightboxOpen = $state(false);
   // The viewer follows its asset by id, not by place: a new output lands at the front of History while it is open.
   let viewerAssetId = $state<string | null>(null);
-  let lightboxMode = $state<'history' | 'completed-output'>('history');
+  let lightboxMode = $state<'history' | 'completed-output' | 'job-log'>('history');
+  // The files of a Job log entry the viewer is open on; it follows what the server did to them.
+  let jobLogAssets = $state<GalleryAsset[]>([]);
   // A tile's Adjust opens the viewer with the editor already on its picture.
   let adjustOnOpen = $state(false);
   let completedOutputTrigger = $state<HTMLElement | null>(null);
@@ -381,7 +384,9 @@
   const lightboxAssets = $derived<GalleryAsset[]>(
     lightboxMode === 'completed-output'
       ? jobOutputs
-      : galleryStore.assets
+      : lightboxMode === 'job-log'
+        ? jobLogAssets
+        : galleryStore.assets
   );
 
   // Surface successful batch items in History as soon as their SSE event lands.
@@ -853,7 +858,10 @@
    * lists the job's outputs only, so the viewer leaves it. A replace keeps the file's id and place.
    */
   function adjustedInViewer(saved: GalleryAsset, replaced: boolean): void {
-    if (replaced) return;
+    if (replaced) {
+      jobLogAssets = jobLogAssets.map((item) => (item.id === saved.id ? saved : item));
+      return;
+    }
     lightboxMode = 'history';
     completedOutputJobId = null;
     viewerAssetId = saved.id;
@@ -931,6 +939,30 @@
     if (context === null || !hasPendingJobSettings()) return;
     const settings = takeJobSettings();
     if (settings) untrack(() => loadJobSettings(settings, 'Loaded the job\'s settings'));
+  });
+
+  /** Open the viewer on a Job log entry's files, at the clicked one; the files are read fresh because the log only holds their names. */
+  async function openJobLogViewer(request: { ids: string[]; startId: string }): Promise<void> {
+    try {
+      const assets = await getGalleryAssets(request.ids);
+      if (!assets.some((asset) => asset.id === request.startId)) return;
+      jobLogAssets = assets;
+      lightboxMode = 'job-log';
+      viewerAssetId = request.startId;
+      completedOutputTrigger = null;
+      completedOutputJobId = null;
+      adjustOnOpen = false;
+      lightboxOpen = true;
+    } catch (e) {
+      addToast(errorText(e, 'Could not open the job\'s files'), 'error');
+    }
+  }
+
+  // Files the Job log asked to see wait for the context too, like its settings.
+  $effect(() => {
+    if (context === null || !hasPendingJobOutputs()) return;
+    const request = takeJobOutputs();
+    if (request) untrack(() => void openJobLogViewer(request));
   });
 
   async function removeQueuedJob(job: JobSnapshot): Promise<void> {
@@ -1186,6 +1218,7 @@
       }
       jobStore.removeOutputs([asset.id]);
       galleryStore.removeAssets([asset]);
+      jobLogAssets = jobLogAssets.filter((item) => item.id !== asset.id);
       // A slot pointing at the deleted file would fail the next run: it empties, and the workflow follows from what is left.
       // A reference row stays, flagged missing, so the prompt's "image 2" keeps meaning the same row.
       if (emptySlotsHolding([asset.file_path], context)) void recheckImages();
@@ -1203,6 +1236,14 @@
     // The stage and the viewer follow a file that stays in the list under its new ID; one that left is stepped past.
     if (moved && viewedId === asset.id) viewedId = moved.asset.id;
     if (moved && viewerAssetId === asset.id) viewerAssetId = moved.asset.id;
+    if (moved) jobLogAssets = jobLogAssets.map((item) => (item.id === asset.id ? moved.asset : item));
+  }
+
+  /** Star from the viewer; the files of a Job log entry take the new state once the server has saved it. */
+  async function starViewerAsset(asset: Pick<GalleryAsset, 'id'>, starred: boolean): Promise<boolean> {
+    const saved = await starAndReconcile(asset, starred);
+    if (saved) jobLogAssets = jobLogAssets.map((item) => (item.id === asset.id ? { ...item, starred } : item));
+    return saved;
   }
 
   function openCompletedOutputViewer(index: number, trigger: HTMLElement | null, adjust = false): void {
@@ -1236,6 +1277,8 @@
     if (!lightboxOpen) return;
     if (lightboxMode === 'history') {
       if (galleryStore.assets.length === 0) closeLightbox();
+    } else if (lightboxMode === 'job-log') {
+      if (jobLogAssets.length === 0) closeLightbox();
     } else if (jobOutputs.length === 0 || completedOutputJobId !== jobStore.current?.job_id) {
       closeLightbox();
     }
@@ -2507,7 +2550,7 @@
   origin={completedOutputTrigger}
   currentId={viewerAssetId}
   open={lightboxOpen}
-  setLabel={lightboxMode === 'completed-output' ? 'This run' : 'Gallery'}
+  setLabel={lightboxMode === 'history' ? 'Gallery' : 'This run'}
   {deletingIds}
   onclose={closeLightbox}
   onnavigate={navigateLightbox}
@@ -2525,7 +2568,7 @@
   onhdr={hdrAsset}
   ondelete={deleteWorkspaceAsset}
   onmove={moveWorkspaceAsset}
-  onstar={starAndReconcile}
+  onstar={starViewerAsset}
 />
 
 <SaveVoiceDialog asset={voiceTake} model={useAs.voiceModel ?? null} vocabulary={context?.audio_settings} onclose={() => { voiceTake = null; }} />

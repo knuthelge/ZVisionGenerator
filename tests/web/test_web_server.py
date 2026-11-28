@@ -2536,6 +2536,29 @@ class TestGalleryProjectFilter:
         assert (body["total_count"], body["assets"]) == (0, [])
 
 
+class TestGalleryAssets:
+    @pytest.fixture
+    def env(self, monkeypatch, tmp_path):
+        web_config = make_web_config()
+        web_config.output_dir = str(tmp_path)
+        monkeypatch.setattr(web_server, "load_web_config", lambda: web_config)
+        monkeypatch.setattr(web_server, "_media_output_root", lambda: tmp_path.resolve())
+        monkeypatch.setattr("zvisiongenerator.web.gallery.ffprobe_json", MagicMock(side_effect=RuntimeError("no ffprobe")))
+        for relative in ("A/1.png", "2.png"):
+            (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+            write_png(tmp_path / relative)
+        with TestClient(web_server.app) as client:
+            yield SimpleNamespace(client=client, root=tmp_path)
+
+    def test_returns_the_assets_of_existing_files_in_order_and_leaves_out_missing_ones(self, env):
+        response = env.client.post("/api/gallery/assets", json={"asset_ids": ["2.png", "gone.png", "A/1.png"]})
+
+        assert response.status_code == 200
+        assets = response.json()["assets"]
+        assert [asset["id"] for asset in assets] == ["2.png", "A/1.png"]
+        assert assets[1]["url"] == f"/media/A/1.png?v={(env.root / 'A' / '1.png').stat().st_mtime_ns}"
+
+
 class TestGalleryMove:
     @pytest.fixture
     def env(self, monkeypatch, tmp_path):

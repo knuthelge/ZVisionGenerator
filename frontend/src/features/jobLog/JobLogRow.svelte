@@ -7,7 +7,7 @@
   import { isAudioWorkflow } from '$lib/state/workspaceTab';
   import { addToast } from '$lib/state/toasts.svelte';
   import { hasJobSettings } from '$lib/state/jobSettings';
-  import type { JobLogEntry } from '$lib/types';
+  import type { JobLogEntry, JobLogFile } from '$lib/types';
   import { promptFirstLine, timeAgo } from '$lib/format';
   import { hasErrorDetail, jobLogDuration, jobLogTime, jobLogTone, jobLogToneLabel, type JobLogTone } from './jobLogView';
 
@@ -17,11 +17,13 @@
     now: number;
     /** Refill the Workspace form from this entry's settings. */
     onloadsettings: (entry: JobLogEntry) => void;
+    /** Open one of this entry's files in the Workspace viewer. */
+    onviewoutput: (entry: JobLogEntry, file: JobLogFile) => void;
     /** Remove this entry from the log; the row stays disabled until it settles. */
     ondelete: (entry: JobLogEntry) => Promise<void>;
   }
 
-  let { entry, now, onloadsettings, ondelete }: Props = $props();
+  let { entry, now, onloadsettings, onviewoutput, ondelete }: Props = $props();
 
   const uid = $props.id();
 
@@ -101,14 +103,16 @@
     <ul class="row-files" aria-label="Files this job made">
       {#each entry.output_assets as asset (asset.id)}
         <li class="row-file">
-          {#if asset.media_type === 'audio'}
-            <span class="row-file-audio" role="img" aria-label={asset.filename}><Icon name={kindIcon({ kind: isAudioWorkflow(entry.workflow) ? entry.workflow : null })} size={18} /></span>
-          {:else}
-            <img src={asset.thumbnail_url} alt={asset.filename} loading="lazy">
-            {#if asset.media_type === 'video'}
-              <span class="row-file-play" aria-hidden="true"><Icon name="play" size={12} /></span>
+          <button type="button" aria-label="View {asset.filename}" onclick={() => onviewoutput(entry, asset)}>
+            {#if asset.media_type === 'audio'}
+              <span class="row-file-audio" role="img" aria-label={asset.filename}><Icon name={kindIcon({ kind: isAudioWorkflow(entry.workflow) ? entry.workflow : null })} size={18} /></span>
+            {:else}
+              <img src={asset.thumbnail_url} alt={asset.filename} loading="lazy">
+              {#if asset.media_type === 'video'}
+                <span class="row-file-play" aria-hidden="true"><Icon name="play" size={12} /></span>
+              {/if}
             {/if}
-          {/if}
+          </button>
         </li>
       {/each}
     </ul>
@@ -152,6 +156,8 @@
   .row-time > span + span::before { content: '\00b7'; margin-right: 8px; }
   .row-files { display: flex; gap: 6px; margin: 6px 0 0 32px; padding: 0; overflow-x: auto; list-style: none; }
   .row-file { position: relative; display: grid; flex: none; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: var(--radius-sm); background: var(--color-bg-surface-hover); }
+  .row-file button { display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+  .row-file button:focus-visible { outline-offset: -2px; }
   .row-file img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .row-file-audio { color: var(--color-text-muted); }
   .row-file-play { position: absolute; right: 2px; bottom: 2px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: color-mix(in srgb, var(--color-bg-base) 78%, transparent); color: var(--color-text-primary); }

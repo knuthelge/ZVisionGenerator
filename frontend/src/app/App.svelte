@@ -12,9 +12,10 @@
   import { projectPick } from '$lib/state/projectPick.svelte';
   import { projectsStore } from '$lib/state/projects.svelte';
   import { requestJobSettings } from '$lib/state/pendingJobSettings.svelte';
+  import { requestJobOutputs } from '$lib/state/pendingJobOutputs.svelte';
   import { voiceWindow } from '$lib/state/voiceWindow.svelte';
   import { voicesStore } from '$lib/state/voices.svelte';
-  import type { JobLogEntry, PageId, WorkspaceWorkflow } from '$lib/types';
+  import type { JobLogEntry, JobLogFile, PageId, WorkspaceWorkflow } from '$lib/types';
   import Spinner from '$lib/components/atoms/Spinner.svelte';
   import TopNav from '$lib/components/organisms/TopNav.svelte';
   import TopStrip from '$lib/components/organisms/TopStrip.svelte';
@@ -45,6 +46,13 @@
   /** Hand a logged job's settings to the Workspace, which applies them once it has loaded. */
   function loadJobLogSettings(entry: JobLogEntry): void {
     requestJobSettings(entry.settings);
+    jobLogOpen = false;
+    router.navigate('workspace');
+  }
+
+  /** Hand a logged job's files to the Workspace, which opens its viewer on the clicked one once it has loaded. */
+  function viewJobLogOutput(entry: JobLogEntry, file: JobLogFile): void {
+    requestJobOutputs(entry.output_assets.map((asset) => asset.id), file.id);
     jobLogOpen = false;
     router.navigate('workspace');
   }
@@ -148,7 +156,7 @@
     </div>
     <ToastContainer />
     <ShortcutsDialog currentPage={router.page} onnavigate={(page) => router.navigate(page)} onopenjoblog={() => { jobLogOpen = true; }} />
-    <JobLogDrawer bind:open={jobLogOpen} onloadsettings={loadJobLogSettings} />
+    <JobLogDrawer bind:open={jobLogOpen} onloadsettings={loadJobLogSettings} onviewoutput={viewJobLogOutput} />
   </div>
 {:else}
   <div class="flex min-h-screen items-center justify-center bg-bg-base text-primary-main">

@@ -829,6 +829,25 @@ def resolve_media_asset(root: Path, asset_id: str) -> tuple[str, Path, str] | No
     return rel_path, candidate, kind
 
 
+def gallery_assets_for_ids(output_dir: str, ids: list[str]) -> list[GalleryAsset]:
+    """Return the gallery asset of each of *ids* that is still a media file under *output_dir*, in order.
+
+    The facts of the files come from the gallery index in one batch, without scanning the output root. An ID that is invalid,
+    outside the root, of no media kind, or whose file is gone is left out.
+    """
+    root = Path(output_dir).resolve()
+    files: list[ScannedFile] = []
+    for asset_id in ids:
+        resolved = resolve_media_asset(root, asset_id)
+        file = _scanned_file(root, resolved[1]) if resolved is not None else None
+        if file is not None:
+            files.append(file)
+    facts = _GALLERY_INDEX.facts_for(_index_root_key(root), files, _read_scanned_facts, prune=False)
+    starred = _starred_ids()
+    assets = (_build_gallery_asset(root, file, facts[file.rel_path], starred) for file in files)
+    return [asset for asset in assets if asset is not None]
+
+
 def job_output_files(root: Path, ids: list[str]) -> list[dict[str, str]]:
     """Return ``{id, media_type, filename, thumbnail_url}`` for each of *ids* that is still a media file under *root*, in order.
 
