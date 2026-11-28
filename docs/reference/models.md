@@ -116,7 +116,7 @@ Memory, as peaks for Turbo images from 1024×1024 up to 4 megapixels, on a 10 GB
 
 For **4× creative** upscales of a MOSS-Image picture on a 10 GB GPU, results up to about 8 megapixels fit (576×864 to 2304×3456 takes about a minute at `q8`); a 16-megapixel result runs out of memory, so use **2× creative** or the plain **4×** for a larger one.
 
-- **Sizes** are multiples of 16, from about 0.25 to 4 megapixels. The model is made for about 1–2 megapixels, but Turbo's 4 steps stay sharp up to 4; more steps make skin and textures smoother, not sharper.
+- **Sizes** are multiples of 16, from about 0.25 to 4 megapixels. The model is made for about 1–2 megapixels; at 4 steps Turbo stays sharp up to 4 megapixels, and more steps only smooth skin and textures.
 - **Text.** Put the words you want in the image in quotes in the prompt.
 - **Start image, upscale, LoRAs and live previews** work. LoRAs must be MOSS-Image LoRAs: see [LoRAs](../concepts/loras.md). The Turbo LoRA stays on, and a LoRA of your own is added on top.
 - **No JSON captions.** MOSS-Image takes plain prompts, so `--json-prompt` and the enhancer's JSON format don't apply.
