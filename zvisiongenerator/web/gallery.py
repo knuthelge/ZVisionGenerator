@@ -829,6 +829,36 @@ def resolve_media_asset(root: Path, asset_id: str) -> tuple[str, Path, str] | No
     return rel_path, candidate, kind
 
 
+def job_output_files(root: Path, ids: list[str]) -> list[dict[str, str]]:
+    """Return ``{id, media_type, filename, thumbnail_url}`` for each of *ids* that is still a media file under *root*, in order.
+
+    One stat per file; the gallery index, its lock and the files' contents are not touched. An ID that is invalid, outside the
+    root, of no media kind, or whose file is gone is left out.
+    """
+    files: list[dict[str, str]] = []
+    for asset_id in ids:
+        resolved = resolve_media_asset(root, asset_id)
+        if resolved is None:
+            continue
+        rel_path, path, kind = resolved
+        try:
+            file_stat = path.stat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(file_stat.st_mode):
+            continue
+        route = "/media" if kind == "audio" else "/thumbs"
+        files.append(
+            {
+                "id": rel_path,
+                "media_type": kind,
+                "filename": path.name,
+                "thumbnail_url": _image_versioned_url(f"{route}/{quote(rel_path, safe='/')}", kind, file_stat.st_mtime_ns),
+            }
+        )
+    return files
+
+
 def normalize_asset_id(asset_id: str) -> str | None:
     """Return a canonical output-root-relative POSIX asset ID, or None when invalid."""
     text = unquote(str(asset_id)).strip()

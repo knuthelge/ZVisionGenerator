@@ -2226,9 +2226,8 @@ class TestJobLogRoutes:
     """The job log routes: paging and filters, single delete, clear, and store failures."""
 
     @pytest.fixture(autouse=True)
-    def _no_output_folder_walk(self, monkeypatch) -> None:
-        monkeypatch.setattr(web_server, "load_web_config", make_web_config)
-        monkeypatch.setattr(web_server, "list_gallery_assets", lambda _output_dir: [])
+    def _output_root(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setattr(web_server, "_media_output_root", lambda: tmp_path)
 
     @pytest.fixture()
     def path(self, tmp_path, monkeypatch) -> Path:
@@ -2353,15 +2352,14 @@ class TestJobLogRoutes:
         assert b'"created_at":100.0' in response.content
         assert list(response.json()["entries"][0]) == [*entry, "output_assets"]
 
-    def test_listing_returns_only_the_outputs_still_in_the_output_folder(self, path, monkeypatch):
+    def test_listing_returns_only_the_outputs_still_in_the_output_folder(self, path, tmp_path):
+        write_png(tmp_path / "a.png")
         self._seed([{**self._entry("a"), "outputs": ["a.png", "gone.png"]}])
-        monkeypatch.setattr(web_server, "list_gallery_assets", lambda _output_dir: [SimpleNamespace(id="a.png")])
-        monkeypatch.setattr(web_server, "gallery_asset_to_json", lambda a, _c: {"id": a.id})
 
         with TestClient(web_server.app) as client:
             body = client.get("/api/jobs/log").json()
 
-        assert body["entries"][0]["output_assets"] == [{"id": "a.png"}]
+        assert [file["id"] for file in body["entries"][0]["output_assets"]] == ["a.png"]
 
     def test_log_routes_are_not_swallowed_by_job_id_routes(self, path):
         with TestClient(web_server.app) as client:

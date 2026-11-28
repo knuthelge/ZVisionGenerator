@@ -1982,6 +1982,14 @@ export type JobLogStatus = 'completed' | 'failed' | 'cancelled';
 /** The outcome filters the job log offers. */
 export type JobLogFilter = 'all' | 'failed' | 'completed';
 
+/** A file a logged job made, as a row shows it: just enough for a thumbnail. */
+export interface JobLogFile {
+  id: string;
+  media_type: 'image' | 'video' | 'audio';
+  filename: string;
+  thumbnail_url: string;
+}
+
 /** One finished job as the server's job log records it; times are epoch seconds. */
 export interface JobLogEntry {
   job_id: string;
@@ -1995,9 +2003,8 @@ export interface JobLogEntry {
   started_at: number | null;
   completed_at: number | null;
   duration_secs: number;
-  outputs: string[];
-  /** The files the job made that are still in the output folder. */
-  output_assets: GalleryAsset[];
+  /** The files the job made that are still where the job saved them. */
+  output_assets: JobLogFile[];
   error: string | null;
   /** How many runs of the job failed; a completed or cancelled job can carry some. */
   failed_runs: number;

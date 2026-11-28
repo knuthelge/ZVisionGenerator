@@ -148,6 +148,7 @@ from zvisiongenerator.web.gallery import (
     filter_and_sort_assets,
     gallery_asset_for_output_path,
     gallery_asset_to_json,
+    job_output_files,
     list_gallery_assets,
     move_gallery_assets,
     output_source_folder,
@@ -3755,10 +3756,9 @@ def api_job_log(page: int = Query(1, ge=1), status: Literal["all", "failed", "co
         result = job_log.page(status, page, JOB_LOG_PAGE_SIZE)
     except JobLogError as exc:
         raise _job_log_unavailable(exc) from exc
-    web_config = load_web_config()
-    by_id = {asset.id: asset for asset in list_gallery_assets(web_config.output_dir)}
+    root = _media_output_root()
     for entry in result["entries"]:
-        entry["output_assets"] = [gallery_asset_to_json(by_id[i], web_config) for i in entry["outputs"] if i in by_id]
+        entry["output_assets"] = job_output_files(root, entry["outputs"])
     return result
 
 

@@ -18,7 +18,7 @@ from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 from tests._paths import FIXTURES
-from tests.web._helpers import ffprobe_cannot_read_files, make_web_config
+from tests.web._helpers import ffprobe_cannot_read_files, make_web_config, write_png
 
 from zvisiongenerator.utils import app_db
 from zvisiongenerator.utils.upscale import WORK_DIR_PREFIX, upscale_output_size
@@ -34,6 +34,7 @@ from zvisiongenerator.web.gallery import (
     delete_gallery_assets,
     gallery_asset_for_output_path,
     gallery_asset_to_json,
+    job_output_files,
     list_gallery_assets,
     move_gallery_assets,
     normalize_asset_id,
@@ -1912,3 +1913,18 @@ def test_image_urls_carry_the_modification_time_and_change_when_the_file_is_rewr
 
     assert second["url"] == f"/media/pic.png?v={stamp + 5_000_000_000}"
     assert second["thumbnail_url"] == f"/thumbs/pic.png?v={stamp + 5_000_000_000}"
+
+
+def test_job_output_files_returns_the_slim_fields_of_existing_files_and_leaves_out_missing_ones(tmp_path):
+    write_png(tmp_path / "sub" / "a b.png")
+
+    files = job_output_files(tmp_path, ["sub/a b.png", "gone.png"])
+
+    assert files == [
+        {
+            "id": "sub/a b.png",
+            "media_type": "image",
+            "filename": "a b.png",
+            "thumbnail_url": f"/thumbs/sub/a%20b.png?v={(tmp_path / 'sub' / 'a b.png').stat().st_mtime_ns}",
+        }
+    ]
