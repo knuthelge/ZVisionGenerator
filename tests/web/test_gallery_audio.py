@@ -217,6 +217,21 @@ class TestAssetJson:
         assert (song["model"], song["model_label"]) == ("yue2", "YuE2 3B")
         assert (talk["model"], talk["model_label"]) == ("qwen3_tts", "Qwen3-TTS 1.7B")
 
+    def test_a_take_lists_its_whole_recorded_settings_object_and_its_size(self, tmp_path):
+        config = {**_CLONED, "future_key": {"nested": [1, 2]}}
+        _take(tmp_path, "talk.flac", config)
+
+        payload = _json(tmp_path, "talk.flac")
+
+        assert payload["recorded"] == config
+        assert payload["file_bytes"] == (tmp_path / "talk.flac").stat().st_size
+        assert "details" not in payload
+
+    def test_a_take_without_settings_lists_an_empty_recorded_object(self, tmp_path):
+        _take(tmp_path, "plain.flac", None)
+
+        assert _json(tmp_path, "plain.flac")["recorded"] == {}
+
     def test_a_search_matches_the_lyrics_of_a_song(self, tmp_path):
         _take(tmp_path, "song.flac", _SONG)
         _take(tmp_path, "rain.flac", _SOUND)

@@ -157,10 +157,14 @@ export interface GalleryAsset {
   peaks?: number[] | null;
   channels?: number | null;
   sample_rate?: number | null;
-  /** An audio take: the label of the model's preset, null when no such preset is configured; `model` stays its id. */
+  /** How the model reads in the app: an image or video model's display name, an audio take's preset label; null when the file records no model or no such preset is configured. `model` stays what the file records. */
   model_label?: string | null;
-  /** An audio file's size in bytes. */
+  /** The file's size in bytes. */
   file_bytes?: number | null;
+  /** A video's frame rate in frames per second; null when the file reports none, absent for other files. */
+  fps?: number | null;
+  /** The file's whole recorded settings object (paths `~`-collapsed), as the file embeds it; empty for a file without settings. */
+  recorded?: Record<string, unknown>;
   /** A speech take made from a recording of a voice (the recording itself is not stored with the take). */
   has_reference_voice?: boolean;
   /** A speech take made in a saved voice that still exists: the voice's name; null once it is deleted or for any other take. */
@@ -187,7 +191,7 @@ export interface GalleryAsset {
   /** The image was cut out and has a transparent background; absent or false for opaque assets. */
   transparent?: boolean;
   media_type: 'image' | 'video' | 'audio';
-  /** Recorded settings beyond the reuse fields, shown in the asset viewer. */
+  /** The recorded settings other features read: the family, the generation block and the source. */
   details?: AssetDetails;
   /** How the prompt was enhanced; null when it was not, or the file predates the record. */
   enhance?: AssetEnhance | null;
@@ -266,21 +270,13 @@ export interface ExtendSourceInfo {
 
 /** How a saved asset was made, as recorded in its embedded settings. */
 export interface AssetDetails {
-  /** The workflow as recorded, e.g. `upscale`; `workflow` holds the one Reuse settings uses. */
-  recorded_workflow?: string | null;
-  negative_prompt?: string | null;
-  scheduler?: string | null;
   model_family?: string | null;
-  image_strength?: number | null;
   generation?: AssetGeneration;
   /** The image an upscale or an edit started from; `id` is set while it is still in the gallery. */
   source?: { path: string; width: number | null; height: number | null; id: string | null } | null;
 }
 
 export interface AssetGeneration {
-  /** Seconds the model spent generating. */
-  time?: number;
-  quantize?: number;
   upscale?: {
     factor?: number;
     method?: UpscaleMethod;
@@ -295,13 +291,6 @@ export interface AssetGeneration {
   };
   /** Set on an HDR copy: the look it was made with. Its presence is what makes a file an HDR copy. */
   hdr?: { look: HdrLook };
-  sharpen?: number;
-  contrast?: number;
-  saturation?: number;
-  /** The subject was cut out onto a transparent background. */
-  transparent?: boolean;
-  audio?: boolean;
-  output_format?: string;
 }
 
 export interface AssetUpscaleFactor {

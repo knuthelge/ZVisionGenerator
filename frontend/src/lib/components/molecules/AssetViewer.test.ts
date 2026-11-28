@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GalleryAsset } from '$lib/types';
 
 import AssetViewer from './AssetViewer.svelte';
+import { assetDetailSections } from './assetDetails';
 import { escapeLayerOpen } from '$lib/actions/escapeStack';
 import { mountComponent, settle } from '../../../test-utils/mount';
 import { reactiveProps } from '../../../test-utils/reactiveProps.svelte';
@@ -43,6 +44,7 @@ function makeAsset(overrides: Partial<GalleryAsset> = {}): GalleryAsset {
     media_type: 'image',
     file_path: '/outputs/out/asset-a.png',
     seed: 1234,
+    recorded: { workflow: 'txt2img', prompt: 'Test asset', seed: 1234 },
     has_reusable_config: true,
     reuse_workspace_url: '#/workspace?workflow=txt2img',
     ...overrides,
@@ -112,34 +114,32 @@ describe('AssetViewer', () => {
 
     const video = { media_type: 'video', workflow: 'txt2vid', filename: 'clip.mp4' } as const;
 
-    it('shows the scene beside a prompt that differs from it', () => {
-      const details = openDetails(makeAsset({ ...video, scene: 'A castle at dusk.', prompt: 'A knight rides in.' }));
+    it('shows the scene of a video beside an action that differs from it', () => {
+      const details = openDetails(makeAsset({ ...video, recorded: { workflow: 'txt2vid', scene: 'A castle at dusk.', prompt: 'A knight rides in.' } }));
       expect(details.querySelector('[data-testid="viewer-scene"]')?.textContent).toContain('A castle at dusk.');
-      expect(details.textContent).toContain('A knight rides in.');
+      expect(details.querySelector('[data-testid="viewer-prompt"]')?.textContent).toContain('A knight rides in.');
     });
 
     it('shows a scene-only video once', () => {
-      // The gallery reports the scene as the prompt of a video made without one.
-      const details = openDetails(makeAsset({ ...video, scene: 'A castle at dusk.', prompt: 'A castle at dusk.' }));
-      expect(details.querySelector('[data-testid="viewer-scene"]')).toBeNull();
+      const details = openDetails(makeAsset({ ...video, recorded: { workflow: 'txt2vid', scene: 'A castle at dusk.' } }));
+      expect(details.querySelector('[data-testid="viewer-prompt"]')).toBeNull();
       expect(details.textContent?.match(/A castle at dusk\./g)).toHaveLength(1);
     });
 
     it('shows how an enhanced prompt was made and the own prompt it came from', () => {
       const enhance = { summary: 'Fast · Cinematic, Longer', tier: 'fast', model: 'org/fast', format: 'text', settings: { style: 'cinematic' }, prompt_input: 'a knight', scene_input: null } as const;
-      const details = openDetails(makeAsset({ prompt: 'A knight rides in at dusk.', enhance }));
-      const section = details.querySelector('[data-testid="viewer-enhance"]');
-      expect(section?.textContent).toContain('Fast · Cinematic, Longer');
-      expect(section?.textContent).toContain('a knight');
+      const details = openDetails(makeAsset({ recorded: { workflow: 'txt2img', prompt: 'A knight rides in at dusk.' }, enhance }));
+      expect(details.querySelector('[data-testid="viewer-enhance"]')?.textContent).toContain('Fast · Cinematic, Longer');
+      expect(details.querySelector('[data-testid="viewer-prompt-input"]')?.textContent).toContain('a knight');
     });
 
     it('shows no enhance section for an asset that was not enhanced', () => {
-      const details = openDetails(makeAsset({ prompt: 'A fox.' }));
+      const details = openDetails(makeAsset({ recorded: { workflow: 'txt2img', prompt: 'A fox.' } }));
       expect(details.querySelector('[data-testid="viewer-enhance"]')).toBeNull();
     });
 
     it('shows no scene section for an asset without one', () => {
-      const details = openDetails(makeAsset({ prompt: 'A fox.' }));
+      const details = openDetails(makeAsset({ recorded: { workflow: 'txt2img', prompt: 'A fox.' } }));
       expect(details.querySelector('[data-testid="viewer-scene"]')).toBeNull();
     });
   });
@@ -688,13 +688,8 @@ describe('AssetViewer', () => {
     const upscaled = makeAsset({
       id: 'out/source_2x.png',
       filename: 'source_2x.png',
-      details: {
-        recorded_workflow: 'upscale',
-        negative_prompt: 'blurry',
-        scheduler: 'beta',
-        generation: { time: 12.3, upscale: { factor: 2, denoise: 0.4, steps: 3, pre_sharpen: 0.6 }, sharpen: 1.2 },
-        source: { path: '/outputs/out/source.png', width: 832, height: 1216, id: 'out/source.png' },
-      },
+      recorded: { workflow: 'upscale', source: { path: '/outputs/out/source.png', width: 832, height: 1216 } },
+      details: { source: { path: '/outputs/out/source.png', width: 832, height: 1216, id: 'out/source.png' } },
     });
     mountViewer({ assets: [upscaled, source], onnavigate });
     press('i');
@@ -709,7 +704,8 @@ describe('AssetViewer', () => {
     const edited = makeAsset({
       id: 'out/a_edit.png',
       filename: 'a_edit.png',
-      details: { recorded_workflow: 'edit', source: { path: '/outputs/out/a.png', width: 832, height: 1216, id: null } },
+      recorded: { workflow: 'edit', source: { path: '/outputs/out/a.png', width: 832, height: 1216 } },
+      details: { source: { path: '/outputs/out/a.png', width: 832, height: 1216, id: null } },
     });
     mountViewer({ assets: [edited] });
     press('i');
@@ -718,19 +714,53 @@ describe('AssetViewer', () => {
     expect(section.textContent).toContain('a.png');
   });
 
-  it('lists every recorded LoRA on its own row with the full entry on hover', () => {
+  it('lists every recorded LoRA with its weight in the Generation card', () => {
     const lora = '/Users/me/.ziv/loras/style.safetensors:0.8,C:\\loras\\detail.safetensors:1,legacy';
-    mountViewer({ assets: [makeAsset({ lora })] });
+    const withLoras = makeAsset({ lora });
+    mountViewer({ assets: [withLoras] });
     press('i');
 
-    const rows = Array.from(document.querySelectorAll('#asset-viewer-details dl div'));
-    const loraRows = rows.filter((row) => row.querySelector('dt')?.textContent?.startsWith('LoRA'));
-    expect(loraRows.map((row) => [row.querySelector('dt')?.textContent, row.querySelector('dd')?.textContent])).toEqual([
-      ['LoRA 1', 'style · 0.8'],
-      ['LoRA 2', 'detail · 1'],
-      ['LoRA 3', 'legacy'],
-    ]);
-    expect(loraRows[0].querySelector('dd')?.getAttribute('title')).toBe('/Users/me/.ziv/loras/style.safetensors:0.8');
+    const shown = assetDetailSections(withLoras);
+    expect(shown.card.loras).toEqual([{ name: 'style', weight: '0.8' }, { name: 'detail', weight: '1' }, { name: 'legacy', weight: null }]);
+    expect(document.querySelectorAll('#asset-viewer-details [data-testid="viewer-generation"] [aria-label="LoRAs"] li')).toHaveLength(shown.card.loras.length);
+  });
+
+  it('shows the model by its display name as the card title, with the workflow word', () => {
+    const named = makeAsset({ model_label: 'Z-Image Turbo' });
+    mountViewer({ assets: [named] });
+    press('i');
+
+    const { card } = assetDetailSections(named);
+    expect([card.kicker, card.headline]).toEqual(['Text to image', 'Z-Image Turbo']);
+    expect(document.querySelector('#asset-viewer-details [data-testid="viewer-generation"] h3')?.textContent).toBe(card.headline);
+  });
+
+  it('opens a file the shown one was made from, a start image included, when it is in the list', () => {
+    const start = makeAsset({ id: 'out/start.png', filename: 'start.png', file_path: '/in/start.png', width: 512, height: 768, prompt: 'Start' });
+    const made = makeAsset({ id: 'out/made.png', filename: 'made.png', image_path: '/in/start.png', recorded: { workflow: 'img2img', image_strength: 0.65, image_path: '~/start.png' } });
+    const onnavigate = vi.fn();
+    mountViewer({ assets: [made, start], onnavigate });
+    press('i');
+
+    const row = document.querySelector<HTMLButtonElement>('#asset-viewer-details [data-testid="viewer-source"] button')!;
+    expect(assetDetailSections(made, { assets: [made, start] }).madeFrom.map((item) => [item.id, item.role])).toEqual([['image', 'Start image · strength 0.65']]);
+    expect(row.dataset.source).toBe('image');
+    flushSync(() => row.click());
+    expect(onnavigate).toHaveBeenCalledWith(1);
+  });
+
+  it('says a file without recorded settings has none, and shows its size and the file facts', () => {
+    const bare = makeAsset({ recorded: {}, width: 32, height: 32, seed: null, file_bytes: 2048 });
+    mountViewer({ assets: [bare] });
+    press('i');
+
+    const sections = assetDetailSections(bare);
+    expect(sections.noSettings).toBe(true);
+    expect(sections.card.rows.map((row) => [row.label, row.value])).toEqual([['Size', '32 × 32']]);
+    const pane = document.querySelector('#asset-viewer-details')!;
+    expect(pane.querySelector('[data-testid="viewer-generation"] h3')?.textContent).toBe(sections.card.headline);
+    expect(pane.querySelector('[data-testid="viewer-more-settings"]')).toBeNull();
+    expect(pane.querySelector('[data-testid="viewer-file"]')).not.toBeNull();
   });
 
   describe('checkerboard', () => {
@@ -1316,6 +1346,7 @@ describe('AssetViewer adjust', () => {
         id: 'out/asset-a_adjusted.png',
         filename: 'asset-a_adjusted.png',
         file_path: '/out/asset-a_adjusted.png',
+        recorded: { workflow: 'txt2img', copied_from: '/outputs/out/asset-a.png' },
         details: { source: { path: '/outputs/out/asset-a.png', width: null, height: null, id: picture.id } },
       });
       const onnavigate = vi.fn();
@@ -1602,5 +1633,72 @@ describe('AssetViewer chrome', () => {
   it('offers no Adjust for a video', () => {
     mountViewer({ assets: [makeAsset({ media_type: 'video', filename: 'clip.mp4', file_path: '/out/clip.mp4' })] });
     expect(document.querySelector('[data-action="adjust"]')).toBeNull();
+  });
+});
+
+describe('AssetViewer details band', () => {
+  const LONG = 'A lone lighthouse on a basalt headland at blue hour. '.repeat(30).trim();
+  const long = makeAsset({ recorded: { workflow: 'txt2img', prompt: LONG } });
+  const next = makeAsset({ id: 'out/asset-b.png', filename: 'asset-b.png', recorded: { workflow: 'txt2img', prompt: LONG } });
+
+  beforeEach(() => {
+    localStorage.clear();
+    Object.assign(touch, { coarse: false, compact: false, short: false });
+    // jsdom has no layout: a lead text reads as taller than its box exactly while it is cut.
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 100 });
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get(this: HTMLElement) { return this.closest('.clamped') !== null ? 240 : 100; } });
+  });
+  afterEach(() => {
+    Object.assign(touch, { coarse: false, compact: false, short: false });
+    Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight');
+  });
+
+  const press = (key: string): void => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    flushSync();
+  };
+  const showAll = () => document.querySelector<HTMLButtonElement>('#asset-viewer-details button[aria-controls]');
+
+  it('cuts the next file again after Show all was pressed on the one before', () => {
+    const props = reactiveProps({ assets: [long, next], currentId: long.id, open: true, onclose: vi.fn(), onnavigate: vi.fn() });
+    mountComponent(AssetViewer, props);
+    press('i');
+
+    flushSync(() => showAll()!.click());
+    expect(showAll()?.getAttribute('aria-expanded')).toBe('true');
+
+    props.currentId = next.id;
+    flushSync();
+    expect(showAll()?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  describe('on a phone', () => {
+    const openSheet = (): HTMLElement => {
+      Object.assign(touch, { coarse: true, compact: true });
+      mountComponent(AssetViewer, { assets: [long], currentId: long.id, open: true, onclose: vi.fn(), onnavigate: vi.fn() });
+      press('i');
+      return document.querySelector<HTMLElement>('#asset-viewer-details')!;
+    };
+
+    it('opens the sheet on the band, with no Details heading row, and keeps its name for assistive technology', () => {
+      const sheet = openSheet();
+
+      expect(sheet.getAttribute('aria-label')).toBe('File details');
+      expect(sheet.querySelector('h2')).not.toBeNull();
+      expect(sheet.querySelector('[data-testid]')?.getAttribute('data-testid')).toBe('viewer-generation');
+    });
+
+    it('keeps the drag handle and a Close that closes the sheet', () => {
+      const sheet = openSheet();
+
+      const handles = Array.from(sheet.querySelectorAll('[data-sheet-handle]'));
+      expect(handles).toHaveLength(2);
+      const close = sheet.querySelector<HTMLButtonElement>('button[aria-label="Close details"]')!;
+      expect(handles.some((handle) => handle.contains(close))).toBe(true);
+
+      flushSync(() => close.click());
+      expect(document.querySelector('#asset-viewer-details')).toBeNull();
+    });
   });
 });

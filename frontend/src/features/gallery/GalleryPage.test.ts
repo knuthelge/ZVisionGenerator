@@ -135,6 +135,7 @@ function makeAsset(overrides: Partial<GalleryAsset> = {}): GalleryAsset {
     workflow: 'txt2img',
     prompt,
     model: 'zit',
+    recorded: { workflow: 'txt2img', prompt },
     reuse_workspace_url: '#/workspace?workflow=txt2img&prompt=A%20calm%20shoreline%20at%20dusk',
     has_reusable_config: true,
     media_type: 'image',
@@ -1114,10 +1115,12 @@ describe('GalleryPage regressions', () => {
     expect(notice?.querySelectorAll('li')).toHaveLength(2);
   });
 
-  it('shows a display prompt without offering reuse when embedded config is missing', async () => {
+  it('says there are no settings, and does not offer reuse, when embedded config is missing', async () => {
     const asset = makeAsset({
       model: 'Unavailable',
+      model_label: null,
       prompt: 'Display-only prompt',
+      recorded: {},
       reuse_workspace_url: '#/workspace?workflow=txt2img',
       has_reusable_config: false,
       reuse_state: {
@@ -1143,8 +1146,7 @@ describe('GalleryPage regressions', () => {
     await openViewer(asset.filename);
 
     expect(getViewer()?.querySelector('[role="note"]')).toBeNull();
-    expect(getViewer()?.textContent).toContain('Unavailable');
-    expect(getViewer()?.textContent).toContain('Display-only prompt');
+    expect(getViewer()?.textContent).toContain('No settings recorded');
     expect(getViewer()?.querySelector('[data-action="reuse"]')?.getAttribute('aria-disabled')).toBe('true');
     expect(routerMocks.navigate).not.toHaveBeenCalled();
   });

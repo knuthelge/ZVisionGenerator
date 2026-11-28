@@ -1973,6 +1973,60 @@ def test_a_copy_of_an_upscale_shows_the_original_as_its_source_not_the_upscales_
     assert _asset_json(tmp_path, "original.png")["details"]["source"]["path"] == "/out/before.png"
 
 
+def test_an_image_lists_its_whole_recorded_settings_its_display_name_and_its_file_size(tmp_path):
+    config = {**_GENERATED, "model": "zit", "first_sigma": 1.005, "tiling": {"overlap": 64}}
+    path = tmp_path / "pic.png"
+    _make_png_with_config(path, config)
+
+    payload = _asset_json(tmp_path, "pic.png")
+
+    assert payload["recorded"] == json.loads(json.dumps(config))
+    assert payload["model"] == "zit"
+    assert payload["model_label"] == gallery.model_display_name("zit")
+    assert payload["file_bytes"] == path.stat().st_size
+    assert payload["fps"] is None
+
+
+def test_the_details_projection_keeps_only_what_other_features_read(tmp_path):
+    _make_png_with_config(tmp_path / "pic.png", {**_GENERATED, "negative_prompt": "blurry", "scheduler": "beta"})
+
+    details = _asset_json(tmp_path, "pic.png")["details"]
+
+    assert set(details) == {"model_family", "generation", "source"}
+
+
+def test_an_image_without_settings_lists_an_empty_recorded_object_and_no_model_label(tmp_path):
+    _make_plain_png(tmp_path / "plain.png")
+
+    payload = _asset_json(tmp_path, "plain.png")
+
+    assert (payload["recorded"], payload["model_label"]) == ({}, None)
+    assert payload["file_bytes"] == (tmp_path / "plain.png").stat().st_size
+
+
+def test_a_video_lists_its_whole_recorded_settings_its_file_size_and_its_frame_rate(tmp_path):
+    config = {"schema": "zvisiongenerator.config.v1", "workflow": "txt2vid", "model": "ltx-8", "prompt": "A fox.", "frame_count": 121, "parts": 3, "part_lines": ["a", "b"]}
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"\x00" * 8)
+
+    with _video_probe_returning(config, size=(1280, 704)):
+        payload = gallery_asset_to_json(_find_asset(list_gallery_assets(str(tmp_path)), "clip.mp4"), make_web_config())
+
+    assert payload["recorded"] == config
+    assert (payload["file_bytes"], payload["fps"]) == (8, 24.0)
+    assert payload["model_label"] == gallery.model_display_name("ltx-8")
+    assert "recorded_workflow" not in payload["details"]
+
+
+def test_a_video_without_settings_lists_an_empty_recorded_object(tmp_path):
+    (tmp_path / "clip.mp4").write_bytes(b"\x00" * 8)
+
+    with _video_probe_returning(None, size=(64, 64)):
+        payload = gallery_asset_to_json(_find_asset(list_gallery_assets(str(tmp_path)), "clip.mp4"), make_web_config())
+
+    assert (payload["recorded"], payload["model_label"]) == ({}, None)
+
+
 def test_image_urls_carry_the_modification_time_and_change_when_the_file_is_rewritten(tmp_path):
     path = tmp_path / "pic.png"
     _make_png_with_config(path, _GENERATED)

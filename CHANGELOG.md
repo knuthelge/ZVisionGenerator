@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Changed
 - **The Job log loads older jobs as you scroll.**
 - **Sharper MOSS-Image Turbo at large sizes.** `moss` uses a new Turbo LoRA, still 4 steps and just as fast, that keeps detail above 1024×1024 and writes text more reliably. The first `moss` job after updating downloads the new 595 MB LoRA and rebuilds the model folder.
+- **A new Details panel in the viewer.** It leads with the model and the prompt, gives every text a copy button, and lists every setting the file records, including ones from newer versions. See [Details](https://knuthelge.github.io/ZVisionGenerator/web-ui/gallery/#details).
 - **The welcome dialog marks each model Fits, Tight or Too large for this machine**, and the **Model** menu shows a model's download size before you pick it.
 - **On a phone the prompt opens in a sheet over the page** on every tab, and the box you type in stays above the keyboard.
 - **The Gallery and the viewer list a file's actions the same way everywhere.** ⋯, right-click and press and hold open one [file panel](https://knuthelge.github.io/ZVisionGenerator/web-ui/gallery/#the-file-panel) whose choices say what they make, and the viewer's toolbar and touch docks follow its order. A narrow window shows icons instead of hiding actions, Copy prompt is on every tile, a touch tile's star is one tap, and E starts Audio track on an audio take.

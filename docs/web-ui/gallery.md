@@ -94,7 +94,14 @@ What each one does is in [Use a frame of a video](../guides/video.md#a-frame-of-
 
 ## Details
 
-**Details** shows how the file was made, starting with its **Project**. The fields are in [Output files](../reference/data-folder.md#output-files). **Enhanced with** shows how an enhanced prompt was made, with **Your prompt** under it, and **Made from** names the file an edit, an upscale, an adjusted copy or an HDR copy was made from. **Dimensions** is the size of the file itself, so it changes after an adjusted crop; **Ratio** is hidden for a cropped or rotated picture. **Reuse notice** lists what **Reuse settings** would have to change, such as an original model that isn't set up here (the default model is used instead).
+**Details** shows how the file was made. The fields are in [Output files](../reference/data-folder.md#output-files).
+
+- **Your prompt** below the band is what you typed.
+- **Size** is the size of the file itself, so it changes after an adjusted crop.
+- **Made from** lists the files it started from.
+- **More settings** lists every other recorded value, including settings this version has no name for.
+
+Every text has a copy button, which copies the whole text also while it is cut short. **Reuse notice** lists what **Reuse settings** would have to change, such as an original model that isn't set up here (the default model is used instead).
 
 ### Audio takes { #audio }
 

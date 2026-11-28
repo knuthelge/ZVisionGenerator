@@ -29,7 +29,7 @@ describe('the looks', () => {
 describe('isHdrCopy', () => {
   it('is true for a file whose settings record an HDR look, and for nothing else', () => {
     expect(isHdrCopy({ ...asset, details: { generation: { hdr: { look: 'natural' } } } })).toBe(true);
-    expect(isHdrCopy({ ...asset, details: { generation: { time: 4 } } })).toBe(false);
+    expect(isHdrCopy({ ...asset, details: { generation: { upscale: { factor: 2 } } } })).toBe(false);
     expect(isHdrCopy({ ...asset, details: {} })).toBe(false);
     expect(isHdrCopy(asset)).toBe(false);
   });

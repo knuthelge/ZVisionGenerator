@@ -30,7 +30,8 @@
   import { addToast, explainOff } from '$lib/state/toasts.svelte';
   import type { AudioModelOption, AudioSettingsVocabulary, GalleryAsset, UpscaleFactor } from '$lib/types';
   import AssetPanelMenu from './AssetPanelMenu.svelte';
-  import { assetDetailSections, fileName, type DetailFact } from './assetDetails';
+  import AssetDetailsPane from './AssetDetailsPane.svelte';
+  import { assetDetailSections } from './assetDetails';
   import { assetPanel, type PanelItem } from './assetMenu';
   import ViewerButton from './ViewerButton.svelte';
   import { chromeFor, phoneActs, viewerActs, type ViewerAct } from './viewerActions';
@@ -636,12 +637,13 @@
     if (drag && !drag.moved) toggleZoomAt(event.clientX, event.clientY, 1);
   }
 
-  const sections = $derived(asset ? assetDetailSections(asset, audioModels, audioVocabulary) : null);
-  const source = $derived(asset?.details?.source ?? null);
-  // A scene-only video carries its scene as its prompt; show it once, and a separate Scene section only when it differs.
-  const sceneOnly = $derived(Boolean(asset?.scene) && asset?.scene === asset?.prompt);
-  const separateScene = $derived(asset?.scene && asset.scene !== asset.prompt ? asset.scene : null);
-  const sourceIndex = $derived(source?.id ? assets.findIndex((item) => item.id === source.id) : -1);
+  const sections = $derived(asset && showDetails ? assetDetailSections(asset, { audioModels, vocabulary: audioVocabulary, assets }) : null);
+
+  /** Open the file a made-from row names, which is among the viewer's assets. */
+  function openAsset(id: string): void {
+    const target = assets.findIndex((item) => item.id === id);
+    if (target >= 0) onnavigate(target);
+  }
 
   /** Upscale the shown image by *factor* from the keyboard with the plain method; a disallowed factor explains why instead, and a warned size starts with its warning. */
   function runUpscale(factor: UpscaleFactor): boolean {
@@ -1063,64 +1065,14 @@
           {#if compact}
             <div class="ui-sheet-grab" data-sheet-handle aria-hidden="true"></div>
             <div class="ui-sheet-head" data-sheet-handle>
-              <h2 class="ui-area-label">Details</h2>
+              <h2 class="sr-only">Details</h2>
               <span class="ui-sheet-end">
                 <button type="button" class="ui-btn ui-btn-icon" aria-label="Close details" onclick={toggleDetails}><Icon name="close" size={16} /></button>
               </span>
             </div>
           {/if}
           <div class="viewer-details-body">
-          {#if !isAudio}
-          {#if separateScene}
-            <section data-testid="viewer-scene">
-              <h4 class="viewer-h ui-area-label">Scene</h4>
-              <p class="viewer-prompt">{separateScene}</p>
-            </section>
-          {/if}
-          <section>
-            <h4 class="viewer-h ui-area-label">{sceneOnly ? 'Scene' : 'Prompt'}</h4>
-            <p class="viewer-prompt">{asset.prompt || 'No prompt recorded.'}</p>
-          </section>
-          {/if}
-          {#if asset.enhance}
-            <section data-testid="viewer-enhance">
-              <h4 class="viewer-h ui-area-label">Enhanced with</h4>
-              <p class="viewer-enhance"><Icon name="sparkle" size={13} /><span>{asset.enhance.summary}</span></p>
-              {#if asset.enhance.scene_input && asset.enhance.scene_input !== asset.scene}
-                <h4 class="viewer-h viewer-h-sub ui-area-label">Your scene</h4>
-                <p class="viewer-prompt">{asset.enhance.scene_input}</p>
-              {/if}
-              {#if asset.enhance.prompt_input && asset.enhance.prompt_input !== asset.prompt}
-                <h4 class="viewer-h viewer-h-sub ui-area-label">Your prompt</h4>
-                <p class="viewer-prompt">{asset.enhance.prompt_input}</p>
-              {/if}
-            </section>
-          {/if}
-          {#if sections?.negativePrompt}
-            <section>
-              <h4 class="viewer-h ui-area-label">Negative prompt</h4>
-              <p class="viewer-prompt">{sections.negativePrompt}</p>
-            </section>
-          {/if}
-          {#if source}
-            <section data-testid="viewer-source">
-              <h4 class="viewer-h ui-area-label">Made from</h4>
-              {#snippet sourceLabel()}
-                <span class="truncate">{fileName(source.path)}</span>
-                {#if source.width && source.height}<small>{source.width}×{source.height}</small>{/if}
-              {/snippet}
-              {#if sourceIndex >= 0}
-                <button type="button" class="viewer-source" onclick={() => onnavigate(sourceIndex)}>{@render sourceLabel()}</button>
-              {:else}
-                <p class="viewer-source" title={source.path}>{@render sourceLabel()}</p>
-              {/if}
-            </section>
-          {/if}
-          {#if sections}
-            {@render factSection('Generation', sections.generation)}
-            {@render factSection('Post-processing', sections.postProcessing)}
-            {@render factSection('File', sections.file)}
-          {/if}
+          {#if sections}{#key asset?.id}<AssetDetailsPane {sections} onopen={openAsset} />{/key}{/if}
           {#if fallbackReasons.length > 0}
             <section class="ui-alert ui-alert-warning flex-col gap-1" role="note">
               <h4 class="viewer-h ui-area-label">Reuse notice</h4>
@@ -1282,22 +1234,6 @@
   {/if}
 {/snippet}
 
-{#snippet factSection(title: string, facts: DetailFact[])}
-  {#if facts.length > 0}
-    <section>
-      <h4 class="viewer-h ui-area-label">{title}</h4>
-      <dl class="viewer-facts">
-        {#each facts as fact (fact.label)}
-          <div class:wide={fact.wide} class:wrap={fact.wrap}>
-            <dt>{fact.label}</dt>
-            <dd title={fact.title ?? fact.value}>{fact.value}</dd>
-          </div>
-        {/each}
-      </dl>
-    </section>
-  {/if}
-{/snippet}
-
 <style>
   .asset-viewer { z-index: var(--z-viewer); display: flex; flex-direction: column; }
   /* The backdrop and the chrome clear as the image is pulled down (--pull), and the chrome goes on a tap. */
@@ -1442,23 +1378,12 @@
   .viewer-nav { position: absolute; top: calc(50% + (var(--viewer-cover-top, 0px) - var(--viewer-cover-bottom, 0px)) / 2); z-index: 2; width: var(--spacing-bar); height: var(--spacing-bar); transform: translateY(-50%); }
   .viewer-nav.prev { left: 14px; }
   .viewer-nav.next { right: 14px; }
-  .viewer-details { display: flex; flex: none; flex-direction: column; width: 340px; min-height: 0; background: var(--color-bg-surface); }
+  /* --band-top is the top colour of the pane's Generation band. */
+  .viewer-details { --band-top: color-mix(in srgb, var(--color-primary-main) 14%, var(--color-bg-surface)); display: flex; flex: none; flex-direction: column; width: 340px; min-height: 0; background: var(--color-bg-surface); }
   .viewer-details-body { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 16px; overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
   .viewer-h { margin: 0 0 6px; }
-  .viewer-h-sub { margin-top: 10px; }
-  .viewer-enhance { display: flex; align-items: baseline; gap: 6px; font-size: var(--text-ui); line-height: 1.45; color: var(--color-primary-main); }
-  .viewer-enhance :global(svg) { flex: none; transform: translateY(2px); }
   .viewer-prompt { padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-bg-base); font-size: var(--text-content); line-height: 1.55; color: var(--color-text-secondary); white-space: pre-wrap; user-select: text; }
-  .viewer-source { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-bg-base); font-size: var(--text-ui); color: var(--color-text-primary); text-align: left; }
-  .viewer-source small { flex: none; font-family: var(--font-mono); font-size: var(--text-meta); color: var(--color-text-muted); }
-  @media (hover: hover) { button.viewer-source:hover { background: var(--color-bg-surface-hover); } }
-  button.viewer-source:focus-visible, .viewer-film button:focus-visible { outline: 2px solid var(--color-primary-main); outline-offset: 2px; }
-  .viewer-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .viewer-facts div { min-width: 0; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--color-bg-base); }
-  .viewer-facts .wide { grid-column: span 2; }
-  .viewer-facts .wrap dd { white-space: normal; overflow-wrap: anywhere; }
-  .viewer-facts dt { font-size: var(--text-meta); color: var(--color-text-muted); }
-  .viewer-facts dd { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-ui); color: var(--color-text-primary); }
+  .viewer-film button:focus-visible { outline: 2px solid var(--color-primary-main); outline-offset: 2px; }
   .viewer-film { display: flex; flex: none; gap: 6px; overflow-x: auto; padding: 8px 12px 12px; }
   /* Auto margins centre a short strip but keep a long one scrollable from its first item. */
   .viewer-film > :first-child { margin-left: auto; }
@@ -1482,7 +1407,13 @@
   .asset-viewer[data-compact='true'] .viewer-main { flex-direction: column; }
   .asset-viewer[data-compact='true'] .viewer-details { position: static; z-index: 3; width: auto; max-height: 50%; flex: none; }
   .asset-viewer[data-compact='true'][data-details='true'] .viewer-film { display: none; }
-  .asset-viewer[data-compact='true'] .viewer-details-body { padding: 4px max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+  /* The sheet has no heading row: the band is its top. A clear 40px overlay is pinned over the scroller (the grab pill, and Close at its right): it never has a background, so the band's colour runs to the top edge and content slides under it as it scrolls. The sheet clips the band to its rounded top corners. */
+  .asset-viewer[data-compact='true'] .viewer-details.ui-sheet { position: relative; overflow: hidden; }
+  .viewer-details.ui-sheet .ui-sheet-grab { position: absolute; inset: 0 0 auto 0; z-index: 3; height: 40px; padding: 8px 0 0; align-items: flex-start; }
+  .viewer-details.ui-sheet .ui-sheet-grab::before { background: var(--color-hairline); }
+  .viewer-details.ui-sheet .ui-sheet-head { position: absolute; top: 4px; right: max(12px, env(safe-area-inset-right, 0px)); z-index: 4; min-height: 0; padding: 0; }
+  .viewer-details.ui-sheet .ui-sheet-head .ui-btn-icon { width: 32px; height: 32px; background: var(--color-bg-raised); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
+  .asset-viewer[data-compact='true'] .viewer-details-body { padding: 0 max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
   .asset-viewer[data-compact='true'] .viewer-film { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 
   /* The pager: the shown asset's pane between its neighbours, one pane to each side, moved by transform alone. */

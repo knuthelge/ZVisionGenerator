@@ -203,14 +203,33 @@ describe('AssetViewer with audio', () => {
     }
   });
 
-  it('shows the Generation and File facts of a take, with the cut at the cap', () => {
+  /** The label and value of every row of the open Details pane, by label. */
+  const factsOf = (): Record<string, string | undefined> => {
+    const pane = document.querySelector('#asset-viewer-details')!;
+    return Object.fromEntries(Array.from(pane.querySelectorAll('dt')).map((label) => [label.textContent, label.nextElementSibling?.textContent?.replace(/\s+/g, ' ').trim()]));
+  };
+
+  it('shows the Generation card and the File facts of a take, with the cut at the cap', () => {
     mountViewer({ assets: [makeAudioAsset({ cut: true, duration: 360, sample_rate: 24000, channels: 1 })] });
 
     flushSync(() => action('details')!.click());
-    const facts = Object.fromEntries(Array.from(document.querySelectorAll('.viewer-facts > div')).map((row) => [row.querySelector('dt')?.textContent, row.querySelector('dd')?.textContent]));
-    expect(facts).toMatchObject({ Kind: 'Music', Model: 'yue2', Length: '6:00 (cut at the cap)', Seed: '4127', Format: 'FLAC · 24 kHz · mono', Size: '1 MB' });
-    expect(Array.from(document.querySelectorAll('.viewer-h')).map((heading) => heading.textContent)).toEqual(expect.arrayContaining(['Generation', 'File']));
+    expect(factsOf()).toMatchObject({ Length: '6:00 (cut at the cap)', Seed: '4127', Format: 'FLAC · 24 kHz · mono', 'File size': '1 MB' });
+    const pane = document.querySelector('#asset-viewer-details')!;
+    expect(pane.textContent).toContain('Music');
+    expect(pane.textContent).toContain('yue2');
+    expect(pane.querySelector('[data-testid="viewer-generation"]')).not.toBeNull();
+    expect(pane.querySelector('[data-testid="viewer-file"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="viewer-enhance"]')).toBeNull();
+  });
+
+  it('lists the style and lyrics of a song as texts of the pane, each with a copy button', () => {
+    mountViewer({ assets: [makeAudioAsset()] });
+    flushSync(() => action('details')!.click());
+
+    const pane = document.querySelector('#asset-viewer-details')!;
+    expect(pane.querySelector('[data-testid="viewer-prompt"]')?.textContent).toContain('Dreamy synth-pop');
+    expect(pane.querySelector('[data-testid="viewer-lyrics"]')?.textContent).toContain('Streetlights hum a quiet tune');
+    expect(pane.querySelector('[data-testid="viewer-lyrics"] button[aria-label="Copy lyrics"]')).not.toBeNull();
   });
 
   it('shows how an enhanced take was written, with the user\'s own text, as it does for an image', () => {
@@ -218,30 +237,28 @@ describe('AssetViewer with audio', () => {
     mountViewer({ assets: [makeAudioAsset({ enhance })] });
     flushSync(() => action('details')!.click());
 
-    const block = document.querySelector('[data-testid="viewer-enhance"]');
-    expect(block?.textContent).toContain('Fast · Style · Folk');
-    expect(block?.textContent).toContain('sad folk');
+    expect(document.querySelector('[data-testid="viewer-enhance"]')?.textContent).toContain('Fast · Style · Folk');
+    expect(document.querySelector('[data-testid="viewer-prompt-input"]')?.textContent).toContain('sad folk');
   });
 
-  it('shows the notes of a take as one Note fact, and none for a take without', () => {
+  it('shows the notes of a take as one Note row, and none for a take without', () => {
     mountViewer({ assets: [makeAudioAsset({ notes: ["YuE2 couldn't plan with this tempo and key.", 'The voice stays.'] })] });
     flushSync(() => action('details')!.click());
-    const note = () => Array.from(document.querySelectorAll('.viewer-facts > div')).find((row) => row.querySelector('dt')?.textContent === 'Note');
 
-    expect(note()?.querySelector('dd')?.textContent).toBe("YuE2 couldn't plan with this tempo and key. The voice stays.");
+    expect(factsOf().Note).toBe("YuE2 couldn't plan with this tempo and key. The voice stays.");
   });
 
-  it('shows no Note fact for a take without notes', () => {
+  it('shows no Note row for a take without notes', () => {
     mountViewer({ assets: [makeAudioAsset({ notes: [] })] });
     flushSync(() => action('details')!.click());
 
-    expect(Array.from(document.querySelectorAll('.viewer-facts dt')).map((label) => label.textContent)).not.toContain('Note');
+    expect(Object.keys(factsOf())).not.toContain('Note');
   });
 
-  const voiceOf = (asset: ReturnType<typeof makeSpeechAsset>, audioModels = AUDIO_MODELS): string | null | undefined => {
+  const voiceOf = (asset: ReturnType<typeof makeSpeechAsset>, audioModels = AUDIO_MODELS): string | undefined => {
     mountViewer({ assets: [asset], audioModels });
     flushSync(() => action('details')!.click());
-    return Array.from(document.querySelectorAll('.viewer-facts > div')).find((row) => row.querySelector('dt')?.textContent === 'Voice')?.querySelector('dd')?.textContent;
+    return factsOf().Voice;
   };
 
   it('names the voice of a cloned take by its recording', () => {
@@ -262,8 +279,8 @@ describe('AssetViewer with audio', () => {
     expect(voiceOf(voiced, [])).toBe('vivian');
   });
 
-  it('shows a dash for a take that records no voice', () => {
-    expect(voiceOf(talk)).toBe('—');
+  it('shows no Voice row for a take that records no voice', () => {
+    expect(voiceOf(talk)).toBeUndefined();
   });
 
   it('keeps playing when the list is replaced by a fresh copy holding the same take', async () => {

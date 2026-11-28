@@ -715,8 +715,6 @@ def test_gallery_details_expose_recorded_settings(tmp_path):
 
     details = _asset_json(tmp_path, "a.png")["details"]
 
-    assert details["negative_prompt"] == "blurry"
-    assert details["scheduler"] == "beta"
     assert details["model_family"] == "zimage"
     # A file that predates the method reads as creative.
     assert details["generation"] == {"time": 12.3, "quantize": 8, "upscale": {"method": "creative", "factor": 2, "denoise": 0.4, "steps": 3, "pre_sharpen": 0.6}, "sharpen": 1.2}
@@ -747,7 +745,7 @@ def test_gallery_upscaled_image_links_source_and_reuses_source_size(tmp_path):
     payload = _asset_json(tmp_path, "portrait_2x.png")
 
     assert payload["workflow"] == "txt2img"
-    assert payload["details"]["recorded_workflow"] == "upscale"
+    assert payload["recorded"]["workflow"] == "upscale"
     assert payload["details"]["source"] == {"path": str(source), "width": 64, "height": 32, "workflow": None, "id": "portrait.png"}
     assert "width=64" in payload["reuse_workspace_url"]
     assert "height=32" in payload["reuse_workspace_url"]

@@ -40,7 +40,7 @@ def audio_asset_facts(config: Mapping[str, Any] | None, facts: Mapping[str, Any]
     computed yet: the gallery computes them on the first request, see ``gallery.audio_peaks``), ``channels``, ``sample_rate``, ``has_reference_voice``, ``lyrics``, ``seconds`` (the length of the take), ``requested_seconds`` (the length asked for, ``None`` for Auto),
     ``tempo``, ``key``, ``speaker`` (the built-in voice id of a speech take), ``emotion``, ``manner``, ``pace``, ``pitch``, ``expressiveness``
     (the delivery of a speech take in a built-in voice), ``sound_type``, ``voice_path`` (``~`` expanded), ``voice_text``, ``enhanced`` (the take
-    records how its text was written), ``prompt_input`` (the user's own text of an enhanced take, ``""`` allowed, else ``None``), ``enhance`` (the record of how it was written, else ``None``), ``cut``, ``notes`` (what the model noted about the take, else ``[]``) and ``parts``.
+    records how its text was written), ``prompt_input`` (the user's own text of an enhanced take, ``""`` allowed, else ``None``), ``enhance`` (the record of how it was written, else ``None``), ``cut`` and ``notes`` (what the model noted about the take, else ``[]``).
     """
     reusable = is_reusable_audio_config(config)
     recorded = config if reusable and config is not None else {}
@@ -71,7 +71,6 @@ def audio_asset_facts(config: Mapping[str, Any] | None, facts: Mapping[str, Any]
         "enhance": dict(recorded["enhance"]) if enhanced else None,
         "cut": generation.get("cut") is True,
         "notes": [note for note in generation.get("notes", ()) if isinstance(note, str) and note] if isinstance(generation.get("notes"), list) else [],
-        "parts": optional_int(generation.get("parts")),
     }
 
 
@@ -81,7 +80,8 @@ def audio_asset_json(asset: GalleryAsset, web_config: WebUiConfig) -> dict[str, 
     The facts include the recorded ``tempo``, ``key``, the five delivery values and ``sound_type`` (``None`` for what the take did not record), and
     ``enhance`` (the summary, the user's own ``prompt_input`` and the record of an enhanced take, else ``None``).
 
-    ``voice_name`` is the name of the saved voice the take followed while that voice exists, else ``None``.
+    ``voice_name`` is the name of the saved voice the take followed while that voice exists, else ``None``. ``recorded`` is the
+    file's whole embedded settings object, as in the image and video listing.
 
     ``reuse_workspace_url`` restores the recorded settings and never the speaker's consent.
     """
@@ -119,7 +119,7 @@ def audio_asset_json(asset: GalleryAsset, web_config: WebUiConfig) -> dict[str, 
         "has_reusable_config": asset.has_reusable_config,
         "reuse_state": reuse["state"],
         "reuse_workspace_url": f"#/workspace?{urlencode(reuse['params'])}",
-        "details": {"recorded_workflow": asset.workflow, "generation": _generation(audio)},
+        "recorded": asset.recorded,
     }
 
 
@@ -133,14 +133,6 @@ def _enhance_json(audio: Mapping[str, Any]) -> dict[str, Any] | None:
 def _model_label(model_id: str, web_config: WebUiConfig) -> str | None:
     """Return the label of the configured audio preset *model_id*, or ``None`` when there is no such preset."""
     return next((preset.label for preset in parse_audio_presets(web_config.app_config) if preset.id == model_id), None)
-
-
-def _generation(audio: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the recorded facts of how the take was made that the viewer shows."""
-    generation = {key: audio[key] for key in ("duration", "parts") if audio[key] is not None}
-    if audio["cut"]:
-        generation["cut"] = True
-    return generation
 
 
 def _saved_voice_name(slug: str | None) -> str | None:

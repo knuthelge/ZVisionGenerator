@@ -147,6 +147,12 @@ class GalleryAsset:
     recorded_height: int | None = None
     # The file's modification time in nanoseconds; images carry it as ``?v=`` so a rewritten file is fetched again.
     mtime_ns: int = 0
+    # The file's whole embedded settings object, as recorded (paths already ``~``-collapsed); empty for a file without settings.
+    recorded: dict[str, Any] = field(default_factory=dict)
+    # The file's size in bytes.
+    file_bytes: int | None = None
+    # A video's frame rate in frames per second, as the file reports it; None for other files or when it reports none.
+    fps: float | None = None
 
 
 def list_gallery_assets(output_dir: str) -> list[GalleryAsset]:
@@ -461,6 +467,7 @@ def gallery_asset_to_json(asset: GalleryAsset, web_config: WebUiConfig) -> dict[
         "prompt": asset.prompt or asset.scene or "",
         "scene": asset.scene,
         "model": asset.model_label,
+        "model_label": None if asset.model_label == "Unavailable" else model_display_name(asset.model_label),
         "width": asset.width,
         "height": asset.height,
         "ratio": None if _size_differs_from_recorded(asset) else asset.ratio,
@@ -479,6 +486,9 @@ def gallery_asset_to_json(asset: GalleryAsset, web_config: WebUiConfig) -> dict[
         "steps": asset.steps,
         "guidance": asset.guidance,
         "lora": asset.lora,
+        "fps": asset.fps,
+        "file_bytes": asset.file_bytes,
+        "recorded": asset.recorded,
         "transparent": asset.generation.get("transparent") is True,
         "media_type": asset.kind,
         "has_reusable_config": asset.has_reusable_config,
@@ -998,6 +1008,9 @@ def _build_gallery_asset(root: Path, file: ScannedFile, facts: dict[str, Any], s
         recorded_width=metadata["recorded_width"],
         recorded_height=metadata["recorded_height"],
         mtime_ns=file.mtime_ns,
+        recorded=metadata["recorded"],
+        file_bytes=file.size,
+        fps=metadata["fps"],
     )
 
 
@@ -1076,6 +1089,8 @@ def _asset_metadata(asset_path: Path, kind: str, facts: dict[str, Any]) -> dict[
         "part_lines": recorded.part_lines,
         "upscaled": bool(recorded.generation.get("upscale")),
         "audio": audio_asset_facts(config, facts.get("audio")) if kind == "audio" else {},
+        "recorded": config,
+        "fps": optional_float(video_metadata.get("fps")),
     }
 
 
@@ -1090,13 +1105,12 @@ def _is_orphan_hdr_copy(recorded: RecordedSettings) -> bool:
 
 
 def _asset_details_json(asset: GalleryAsset) -> dict[str, Any]:
-    """Return the recorded settings the asset viewer shows beyond the top-level reuse fields."""
+    """Return the recorded settings other features read beyond the top-level reuse fields: the family, the ``generation`` block and the source.
+
+    The viewer's Details pane reads the whole settings object from ``recorded``.
+    """
     return {
-        "recorded_workflow": asset.workflow,
-        "negative_prompt": asset.negative_prompt,
-        "scheduler": asset.scheduler,
         "model_family": asset.model_family,
-        "image_strength": asset.image_strength,
         "generation": dict(asset.generation),
         "source": dict(asset.copied_from) if asset.copied_from else (dict(asset.source) if asset.source is not None else None),
     }
@@ -1238,7 +1252,7 @@ def _read_video_facts(asset_path: Path) -> FactsRead:
         complete = False
     try:
         probe = parse_probe(data)
-        video = {"width": probe.width, "height": probe.height}
+        video = {"width": probe.width, "height": probe.height, "fps": round(probe.fps, 3) or None}
     except ValueError:
         video = {}
     return FactsRead({"config": config, "image": {}, "video": video}, complete)
