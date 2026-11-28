@@ -3006,8 +3006,9 @@ def api_gallery_json(
     sort_order: str = Query("newest"),
     project: str = Query(""),
     starred: bool = Query(False),
+    q: str = Query(""),
 ) -> dict[str, Any]:
-    """Return paginated gallery assets as JSON for the Svelte SPA gallery view, limited to one project when *project* is set and to starred files when *starred* is set."""
+    """Return paginated gallery assets as JSON for the Svelte SPA gallery view, limited to one project when *project* is set, to starred files when *starred* is set and to files whose prompt or name contains *q*."""
     web_config = load_web_config()
     all_assets = filter_and_sort_assets(
         list_gallery_assets(web_config.output_dir),
@@ -3015,19 +3016,21 @@ def api_gallery_json(
         sort_order=sort_order,
         project=project or None,
         starred=starred,
+        query=q,
     )
     return build_gallery_page_json(all_assets, web_config, page=page, page_size=web_config.gallery_page_size)
 
 
 @app.get("/api/gallery/ids")
-def api_gallery_ids(filter: str = Query("all"), project: str = Query(""), starred: bool = Query(False)) -> dict[str, list[str]]:
-    """Return the IDs of every asset the media filter, project and starred toggle match, newest first, for Select all."""
+def api_gallery_ids(filter: str = Query("all"), project: str = Query(""), starred: bool = Query(False), q: str = Query("")) -> dict[str, list[str]]:
+    """Return the IDs of every asset the media filter, project, starred toggle and search *q* match, newest first, for Select all."""
     assets = filter_and_sort_assets(
         list_gallery_assets(load_web_config().output_dir),
         media_filter=filter,
         sort_order="newest",
         project=project or None,
         starred=starred,
+        query=q,
     )
     return {"ids": [asset.id for asset in assets]}
 

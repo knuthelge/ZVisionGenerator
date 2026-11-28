@@ -15,8 +15,9 @@ afterEach(() => {
 describe('getGallery', () => {
   it('asks for the starred files only when starred is set', async () => {
     const fetchMock = stubFetch({ assets: [], page: 1, total_pages: 1, total_count: 0 });
-    await getGallery(2, 'image', 'newest', 'A', true);
+    await getGallery(2, 'image', 'newest', 'A', true, 'light house');
     const params = new URL(fetchMock.mock.calls[0][0] as string, 'http://x').searchParams;
+    expect(params.get('q')).toBe('light house');
     expect(params.get('page')).toBe('2');
     expect(params.get('filter')).toBe('image');
     expect(params.get('project')).toBe('A');
@@ -27,18 +28,20 @@ describe('getGallery', () => {
 describe('getGalleryIds', () => {
   it('sends the view narrowing and resolves to the IDs', async () => {
     const fetchMock = stubFetch({ ids: ['a/1.png', 'a/2.png'] });
-    await expect(getGalleryIds('image', 'a', true)).resolves.toEqual(['a/1.png', 'a/2.png']);
+    await expect(getGalleryIds('image', 'a', true, 'harbour')).resolves.toEqual(['a/1.png', 'a/2.png']);
     const url = new URL(fetchMock.mock.calls[0][0] as string, 'http://x');
     expect(url.pathname).toBe('/api/gallery/ids');
     expect(url.searchParams.get('filter')).toBe('image');
     expect(url.searchParams.get('project')).toBe('a');
     expect(url.searchParams.get('starred')).toBe('true');
+    expect(url.searchParams.get('q')).toBe('harbour');
   });
 
   it('leaves the defaults out of the query: starred of the listing, the all filter, an empty project and a false starred of the IDs', async () => {
     const listing = stubFetch({ assets: [], page: 1, total_pages: 1, total_count: 0 });
     await getGallery(1);
     expect(new URL(listing.mock.calls[0][0] as string, 'http://x').searchParams.has('starred')).toBe(false);
+    expect(new URL(listing.mock.calls[0][0] as string, 'http://x').searchParams.has('q')).toBe(false);
 
     const ids = stubFetch({ ids: [] });
     await getGalleryIds('all', null, false);

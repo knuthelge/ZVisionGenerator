@@ -2747,6 +2747,31 @@ class TestGalleryIds:
         assert response.json()["ids"] == ["A/1.png"]
 
 
+def _write_searchable_files(env) -> None:
+    """Give three of the gallery files something to search for: a prompt, an enhanced file's own prompt, and a name."""
+    config = {"schema": "zvisiongenerator.config.v1", "workflow": "txt2img", "model": "zit", "seed": 1, "steps": 8}
+    _write_png_with_config(env.root / "A" / "1.png", {**config, "prompt": "A Lighthouse at dusk"})
+    _write_png_with_config(env.root / "B" / "4.png", {**config, "prompt": "A tall stone beacon above the sea", "prompt_input": "a tower on a cliff"})
+    (env.root / "A" / "clip.mp4").rename(env.root / "A" / "lighthouse_clip.mp4")
+
+
+class TestGallerySearch:
+    def test_the_listing_passes_the_query_to_the_search(self, gallery_env):
+        _write_searchable_files(gallery_env)
+
+        body = gallery_env.client.get("/api/gallery", params={"page": 1, "q": "LIGHTHOUSE"}).json()
+
+        assert {asset["id"] for asset in body["assets"]} == {"A/1.png", "A/lighthouse_clip.mp4"}
+        assert body["total_count"] == 2
+
+    def test_the_ids_follow_the_same_query(self, gallery_env):
+        _write_searchable_files(gallery_env)
+
+        ids = sorted(gallery_env.client.get("/api/gallery/ids", params={"q": "lighthouse"}).json()["ids"])
+
+        assert ids == ["A/1.png", "A/lighthouse_clip.mp4"]
+
+
 class TestGalleryBulkDelete:
     def test_deletes_every_listed_file_in_one_request_and_reports_what_a_client_needs(self, gallery_env):
         listed = _listed(gallery_env)

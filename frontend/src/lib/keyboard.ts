@@ -154,6 +154,7 @@ export const APP_SHORTCUTS: readonly ShortcutGroup[] = [
   {
     title: 'Gallery',
     entries: [
+      { keys: ['/'], label: 'Search the Gallery (Esc clears it)' },
       { keys: ['←', '↑', '↓', '→'], label: 'Move between files' },
       { keys: ['Alt+3'], label: 'Focus the first file' },
       { keys: ['↵'], label: 'Open the viewer (also in Select mode)' },

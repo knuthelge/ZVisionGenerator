@@ -267,12 +267,30 @@ def _scan_output_root(root: Path) -> tuple[list[ScannedFile], bool]:
     return files, not errors
 
 
-def filter_and_sort_assets(assets: list[GalleryAsset], *, media_filter: str, sort_order: str, project: str | None = None, starred: bool = False) -> list[GalleryAsset]:
+def _matches_query(asset: GalleryAsset, needle: str) -> bool:
+    """Return whether *needle* (already casefolded) is in what the search reads of the asset.
+
+    That is its recorded prompt and scene, the prompt and scene the user wrote for an enhanced file, a song's lyrics and its file name.
+    """
+    texts = (asset.prompt, asset.scene, asset.prompt_input, asset.scene_input, asset.audio.get("lyrics"), asset.name)
+    return any(needle in text.casefold() for text in texts if text)
+
+
+def filter_and_sort_assets(
+    assets: list[GalleryAsset],
+    *,
+    media_filter: str,
+    sort_order: str,
+    project: str | None = None,
+    starred: bool = False,
+    query: str = "",
+) -> list[GalleryAsset]:
     """Apply gallery filter and sort controls to a list of assets.
 
     A *project* keeps only the assets whose first ID segment is exactly that name. The ``no_project`` filter keeps the
     assets that sit in no project; it is a value of the media filter because a project folder can be named anything.
-    With *starred* only starred assets are kept, whatever the media filter and project.
+    With *starred* only starred assets are kept, whatever the media filter and project. A non-blank *query* keeps the
+    assets whose prompt, scene, own prompt and own scene (when enhanced), lyrics or file name contains it, ignoring case.
     """
     normalized_filter = media_filter.strip().lower()
     if normalized_filter not in {"all", "image", "video", "audio", NO_PROJECT_FILTER}:
@@ -289,6 +307,9 @@ def filter_and_sort_assets(assets: list[GalleryAsset], *, media_filter: str, sor
         filtered = [asset for asset in filtered if asset_project(asset.id) == project]
     if starred:
         filtered = [asset for asset in filtered if asset.starred]
+    needle = query.strip().casefold()
+    if needle:
+        filtered = [asset for asset in filtered if _matches_query(asset, needle)]
     return sorted(filtered, key=lambda asset: asset.modified_at, reverse=normalized_sort == "newest")
 
 

@@ -78,4 +78,29 @@ describe('modeLine', () => {
     expect(modeLine({ ...base, project: 'Night Bus' })).toContain('Night Bus');
     expect(modeLine(base)).not.toContain('Night Bus');
   });
+
+  it('is the view and how to select with a mouse and no search, and nothing with a finger', () => {
+    expect(modeLine(base)).toBe('All media · Click files to add or remove');
+    expect(modeLine({ ...base, query: '', count: 4 }, false)).toBe('All media · Click files to add or remove');
+    expect(modeLine(base, true)).toBeUndefined();
+    expect(modeLine({ ...base, query: '   ', count: 4 }, true)).toBeUndefined();
+  });
+
+  it('states the search and its match count after the kind, then the how-to, with a mouse', () => {
+    expect(modeLine({ ...base, query: 'lighthouse', count: 2 })).toBe('All media · “lighthouse” · 2 files · Click files to add or remove');
+    expect(modeLine({ project: 'Night Bus', starred: true, filter: 'image', query: 'lighthouse', count: 1 })).toBe(
+      'Night Bus · Starred · Images · “lighthouse” · 1 file · Click files to add or remove'
+    );
+  });
+
+  it('shows the line with a finger only while a search is set, without the how-to', () => {
+    expect(modeLine({ ...base, query: 'lighthouse', count: 2 }, true)).toBe('All media · “lighthouse” · 2 files');
+    expect(modeLine({ ...base, query: 'lighthouse', count: 0 }, true)).toBe('All media · “lighthouse” · 0 files');
+  });
+
+  it('cuts a long search at 24 characters so the count stays in view', () => {
+    const line = modeLine({ ...base, query: 'a lighthouse on a rocky headland at dusk', count: 12 }, true);
+
+    expect(line).toBe('All media · “a lighthouse on a rocky…” · 12 files');
+  });
 });

@@ -7,7 +7,7 @@ import os
 import sqlite3
 import time
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1662,6 +1662,82 @@ def test_the_starred_filter_combines_with_the_media_filter_and_the_project(tmp_p
     assert ids(starred=True, media_filter="image", project="A") == {"A/one.png"}
     assert ids(starred=True, media_filter="no_project") == {"B.png"}
     assert ids() == {"A/one.png", "A/two.png", "A/clip.mp4", "B.png"}
+
+
+def _searchable_tree(root: Path) -> None:
+    """A lighthouse prompt, an enhanced file the user wrote as 'a tower', a name that says harbour, and a file with nothing to match."""
+    config = {"schema": "zvisiongenerator.config.v1", "workflow": "txt2img", "model": "zit", "seed": 1, "steps": 8}
+    (root / "A").mkdir()
+    _make_png_with_config(root / "A" / "one.png", {**config, "prompt": "A Lighthouse at dusk"})
+    _make_png_with_config(root / "A" / "two.png", {**config, "prompt": "A tall stone beacon above the sea", "prompt_input": "a tower on a cliff"})
+    _make_plain_png(root / "harbour_morning.png")
+    _make_plain_png(root / "other.png")
+    (root / "A" / "lighthouse.mp4").write_bytes(b"\x00" * 8)
+
+
+def _search_ids(assets: list[GalleryAsset], query: str, **options) -> set[str]:
+    return {asset.id for asset in filter_and_sort_assets(assets, media_filter=options.pop("media_filter", "all"), sort_order="newest", query=query, **options)}
+
+
+def test_a_search_matches_the_prompt_the_own_prompt_of_an_enhanced_file_and_the_file_name(tmp_path):
+    _searchable_tree(tmp_path)
+    assets = list_gallery_assets(str(tmp_path))
+
+    assert _search_ids(assets, "dusk") == {"A/one.png"}
+    assert _search_ids(assets, "beacon") == {"A/two.png"}
+    assert _search_ids(assets, "tower on a cliff") == {"A/two.png"}
+    assert _search_ids(assets, "harbour") == {"harbour_morning.png"}
+    assert _search_ids(assets, "lighthouse") == {"A/one.png", "A/lighthouse.mp4"}
+
+
+def test_a_search_matches_the_scene_and_the_own_scene_of_a_video(tmp_path):
+    _make_plain_png(tmp_path / "plain.png")
+    base = list_gallery_assets(str(tmp_path))[0]
+    scene_only = replace(base, id="scene_only.mp4", name="scene_only.mp4", prompt="", scene="A lighthouse at dusk", scene_input="a tower by the sea")
+    with_action = replace(base, id="with_action.mp4", name="with_action.mp4", prompt="The camera pans left.", scene="A quiet harbour")
+    assets = [scene_only, with_action]
+
+    assert _search_ids(assets, "lighthouse") == {"scene_only.mp4"}
+    assert _search_ids(assets, "TOWER BY") == {"scene_only.mp4"}
+    assert _search_ids(assets, "harbour") == {"with_action.mp4"}
+    assert _search_ids(assets, "camera pans") == {"with_action.mp4"}
+
+
+def test_a_search_ignores_case_and_surrounding_spaces(tmp_path):
+    _searchable_tree(tmp_path)
+    assets = list_gallery_assets(str(tmp_path))
+
+    assert _search_ids(assets, "  LIGHTHOUSE ") == _search_ids(assets, "lighthouse") == {"A/one.png", "A/lighthouse.mp4"}
+    assert _search_ids(assets, "HARBOUR") == {"harbour_morning.png"}
+
+
+def test_an_empty_or_blank_search_keeps_every_file(tmp_path):
+    _searchable_tree(tmp_path)
+    assets = list_gallery_assets(str(tmp_path))
+    everything = {asset.id for asset in filter_and_sort_assets(assets, media_filter="all", sort_order="newest")}
+
+    assert len(everything) == 5
+    assert _search_ids(assets, "") == _search_ids(assets, "   ") == everything
+
+
+def test_a_search_with_no_match_is_empty(tmp_path):
+    _searchable_tree(tmp_path)
+
+    assert _search_ids(list_gallery_assets(str(tmp_path)), "submarine") == set()
+
+
+def test_a_search_combines_with_the_media_filter_the_star_and_the_project(tmp_path):
+    _searchable_tree(tmp_path)
+    _star("A/lighthouse.mp4", "harbour_morning.png")
+    assets = list_gallery_assets(str(tmp_path))
+
+    assert _search_ids(assets, "lighthouse", media_filter="video") == {"A/lighthouse.mp4"}
+    assert _search_ids(assets, "lighthouse", media_filter="image") == {"A/one.png"}
+    assert _search_ids(assets, "lighthouse", starred=True) == {"A/lighthouse.mp4"}
+    assert _search_ids(assets, "harbour", starred=True) == {"harbour_morning.png"}
+    assert _search_ids(assets, "harbour", project="A") == set()
+    assert _search_ids(assets, "lighthouse", project="A") == {"A/one.png", "A/lighthouse.mp4"}
+    assert _search_ids(assets, "harbour", media_filter="no_project") == {"harbour_morning.png"}
 
 
 def test_a_move_keeps_the_star_under_the_new_id(tmp_path):

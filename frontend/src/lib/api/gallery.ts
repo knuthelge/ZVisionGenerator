@@ -1,28 +1,31 @@
 import { api } from './client';
 import type { DeleteResult, GalleryAsset, GalleryPage, HdrLook, JobContext, JobDownloadPlan, MoveResult, UpscaleFactor, UpscaleMethod } from '$lib/types';
 
-/** One page of the Gallery; `project` narrows it to that project's files (null or absent lists everything) and `starred` to the starred ones. */
+/** One page of the Gallery; `project` narrows it to that project's files (null or absent lists everything), `starred` to the starred ones and `query` to the files whose prompt or name contains it. */
 export function getGallery(
   page: number = 1,
   filter?: string,
   sortOrder?: string,
   project?: string | null,
-  starred: boolean = false
+  starred: boolean = false,
+  query: string = ''
 ): Promise<GalleryPage> {
   const params = new URLSearchParams({ page: String(page) });
   if (filter && filter !== 'all') params.set('filter', filter);
   if (sortOrder) params.set('sort_order', sortOrder);
   if (project) params.set('project', project);
   if (starred) params.set('starred', 'true');
+  if (query) params.set('q', query);
   return api.get<GalleryPage>(`/api/gallery?${params}`);
 }
 
-/** The IDs of every file a view matches (the same filter, project and starred narrowing as `getGallery`), not just one page. */
-export function getGalleryIds(filter?: string, project?: string | null, starred: boolean = false): Promise<string[]> {
+/** The IDs of every file a view matches (the same filter, project, starred and search narrowing as `getGallery`), not just one page. */
+export function getGalleryIds(filter?: string, project?: string | null, starred: boolean = false, query: string = ''): Promise<string[]> {
   const params = new URLSearchParams();
   if (filter && filter !== 'all') params.set('filter', filter);
   if (project) params.set('project', project);
   if (starred) params.set('starred', 'true');
+  if (query) params.set('q', query);
   return api.get<{ ids: string[] }>(`/api/gallery/ids?${params}`).then((reply) => reply.ids);
 }
 

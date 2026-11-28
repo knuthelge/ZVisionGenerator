@@ -2,22 +2,24 @@ import type { GalleryAsset, MovedAsset, RemovedAsset } from '$lib/types';
 import { getGallery } from '$lib/api/gallery';
 import { keepLoadedTail } from '$lib/state/pageMerge';
 import { inProject, projectPick } from '$lib/state/projectPick.svelte';
-import { filterAdmits, viewAdmits, type MediaFilter } from '$lib/state/galleryFilter';
+import { filterAdmits, matchesQuery, viewAdmits, type MediaFilter } from '$lib/state/galleryFilter';
 import { applyMovesToView } from '$lib/state/viewMoves';
 
 export type { MediaFilter };
 export type SortOrder = 'newest' | 'oldest';
 
-/** What a Gallery view shows: the media it keeps, the order it runs in and whether it keeps starred files only. */
+/** What a Gallery view shows: the media it keeps, the order it runs in, whether it keeps starred files only and the search it applies. */
 export interface GalleryQuery {
   filter: MediaFilter;
   sort: SortOrder;
   /** The ★ toggle. */
   starred: boolean;
+  /** The text a file's prompt or name must contain; empty for no search. */
+  query: string;
 }
 
 /** The whole Gallery, newest first: the Workspace strip, the stage's history and the Gallery page's first view. */
-export const DEFAULT_QUERY: GalleryQuery = { filter: 'all', sort: 'newest', starred: false };
+export const DEFAULT_QUERY: GalleryQuery = { filter: 'all', sort: 'newest', starred: false, query: '' };
 
 /** The loaded pages of one query, as the Gallery page shows them. */
 export interface GalleryView {
@@ -29,14 +31,15 @@ export interface GalleryView {
   totalCount: number | null;
 }
 
+/** The key a query's list is stored under. The search comes last, as it may hold the separator itself. */
 export function queryKey(query: GalleryQuery): string {
-  return `${query.filter}|${query.sort}|${query.starred ? 1 : 0}`;
+  return `${query.filter}|${query.sort}|${query.starred ? 1 : 0}|${query.query}`;
 }
 
 /** The query a key stands for: the inverse of `queryKey`. */
 export function parseQueryKey(key: string): GalleryQuery {
-  const [filter, sort, starred] = key.split('|');
-  return { filter: filter as MediaFilter, sort: sort as SortOrder, starred: starred === '1' };
+  const [filter, sort, starred, ...search] = key.split('|');
+  return { filter: filter as MediaFilter, sort: sort as SortOrder, starred: starred === '1', query: search.join('|') };
 }
 
 const DEFAULT_KEY = queryKey(DEFAULT_QUERY);
@@ -126,9 +129,9 @@ export const galleryStore = {
 
   /**
    * Put a finished job's outputs at the front of every newest-first list whose filter admits them (a starred list
-   * admits only starred files, so a new output does not join one). Outputs from
-   * another project than the pick are left out. An oldest-first list would need its last page for them, so it is
-   * dropped and its next visit reloads it.
+   * admits only starred files, and a searched list only the files that match its search, so a new output does not join
+   * either unless it fits). Outputs from another project than the pick are left out. An oldest-first list would need
+   * its last page for them, so it is dropped and its next visit reloads it.
    */
   mergeOutputs(assets: GalleryAsset[]): void {
     const pick = projectPick.current;
@@ -137,10 +140,10 @@ export const galleryStore = {
     const newestFirst = [...scoped].reverse();
     const next: Record<string, GalleryView> = {};
     for (const key of new Set([DEFAULT_KEY, ...Object.keys(_views)])) {
-      const { filter, sort, starred } = parseQueryKey(key);
+      const { filter, sort, starred, query } = parseQueryKey(key);
       if (sort !== 'newest') continue;
       const view = _views[key] ?? EMPTY_VIEW;
-      const incoming = newestFirst.filter((asset) => viewAdmits(filter, starred, asset));
+      const incoming = newestFirst.filter((asset) => viewAdmits(filter, starred, asset, query));
       const incomingIds = new Set(incoming.map((asset) => asset.id));
       const added = incoming.filter((asset) => !view.assets.some((item) => item.id === asset.id)).length;
       next[key] = {
@@ -164,8 +167,8 @@ export const galleryStore = {
     if (!inProject(asset, pick)) return;
     for (const key of Object.keys(_views)) {
       const view = _views[key];
-      const { filter, sort, starred } = parseQueryKey(key);
-      if (!viewAdmits(filter, starred, asset) || view.assets.some((item) => item.id === asset.id)) continue;
+      const { filter, sort, starred, query } = parseQueryKey(key);
+      if (!viewAdmits(filter, starred, asset, query) || view.assets.some((item) => item.id === asset.id)) continue;
       const totalCount = view.totalCount === null ? null : view.totalCount + 1;
       if (sort === 'newest') {
         _views[key] = { ...view, assets: [asset, ...view.assets], totalCount };
@@ -188,7 +191,8 @@ export const galleryStore = {
 
   /**
    * Take deleted assets out of every list, and out of each list's count. A list drops the count of every removed file
-   * its view admits (media filter and, in a starred list, the star), whether or not it had loaded that file.
+   * its view admits (media filter and, in a starred list, the star), whether or not it had loaded that file. A searched
+   * list cannot tell from a removed file's facts whether it matched, so it drops the count of the files it had loaded.
    */
   removeAssets(removed: readonly RemovedAsset[]): void {
     if (removed.length === 0) return;
@@ -196,10 +200,10 @@ export const galleryStore = {
     _recent = _recent.filter((asset) => !removedIds.has(asset.id));
     for (const key of Object.keys(_views)) {
       const view = _views[key];
-      const { filter, starred } = parseQueryKey(key);
+      const { filter, starred, query } = parseQueryKey(key);
       const assets = view.assets.filter((asset) => !removedIds.has(asset.id));
       // A list is shorter by every removed asset its view admits, whether or not it had loaded it yet.
-      const gone = removed.filter((asset) => viewAdmits(filter, starred, asset)).length;
+      const gone = query.trim() === '' ? removed.filter((asset) => viewAdmits(filter, starred, asset)).length : view.assets.length - assets.length;
       if (gone === 0 && assets.length === view.assets.length) continue;
       _views[key] = { ...view, assets, totalCount: view.totalCount === null ? null : Math.max(0, view.totalCount - gone) };
     }
@@ -212,9 +216,9 @@ export const galleryStore = {
     // A file moved out of every project now belongs to the Not in a project list, at a place only its next load knows.
     const joinsUnsorted = moves.some((move) => move.asset.project === null);
     for (const key of Object.keys(_views)) {
-      const { filter, starred } = parseQueryKey(key);
+      const { filter, starred, query } = parseQueryKey(key);
       if (filter === 'no_project' && joinsUnsorted) delete _views[key];
-      else _views[key] = applyMovesToView(_views[key], filter, moves, pick, starred);
+      else _views[key] = applyMovesToView(_views[key], filter, moves, pick, starred, query);
     }
     // The recent list ignores the pick, so a moved file stays in it under its new ID.
     const byOldId = new Map(moves.map((move) => [move.from, move.asset]));
@@ -243,7 +247,7 @@ export const galleryStore = {
           delete _views[key];
           continue;
         }
-        const counted = loaded || (known?.starred === true && filterAdmits(query.filter, known));
+        const counted = loaded || (known?.starred === true && filterAdmits(query.filter, known) && matchesQuery(known, query.query));
         _views[key] = {
           ...view,
           assets: view.assets.filter((asset) => asset.id !== id),

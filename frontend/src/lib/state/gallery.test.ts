@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GalleryAsset, GalleryPage } from '$lib/types';
-import type { GalleryQuery } from './gallery.svelte';
+import { parseQueryKey, queryKey, type GalleryQuery } from './gallery.svelte';
 
 const getGallery = vi.fn<(page?: number, filter?: string, sort?: string, project?: string | null) => Promise<GalleryPage>>();
 vi.mock('$lib/api/gallery', () => ({
@@ -131,7 +131,7 @@ describe('galleryStore paging', () => {
 });
 
 describe('galleryStore views', () => {
-  const videos = { filter: 'video' as const, sort: 'newest' as const, starred: false };
+  const videos = { filter: 'video' as const, sort: 'newest' as const, starred: false, query: '' };
 
   it('keeps one list per query, empty until the page commits it', () => {
     expect(store.view(videos).assets).toEqual([]);
@@ -155,8 +155,8 @@ describe('galleryStore views', () => {
   });
 
   it('puts new outputs at the front of every newest-first list whose filter admits them', () => {
-    const images = { filter: 'image' as const, sort: 'newest' as const, starred: false };
-    const oldest = { filter: 'all' as const, sort: 'oldest' as const, starred: false };
+    const images = { filter: 'image' as const, sort: 'newest' as const, starred: false, query: '' };
+    const oldest = { filter: 'all' as const, sort: 'oldest' as const, starred: false, query: '' };
     store.setView(videos, { assets: [asset(3, 'video')], page: 1, totalPages: 1, totalCount: 1 });
     store.setView(images, { assets: [asset(4)], page: 1, totalPages: 1, totalCount: 1 });
     store.setView(oldest, { assets: [asset(4), asset(3, 'video')], page: 1, totalPages: 1, totalCount: 2 });
@@ -174,8 +174,8 @@ describe('galleryStore views', () => {
 
 describe('galleryStore audio filter', () => {
   it('keeps new audio only in the audio list and the whole list, never in the image list', () => {
-    const audio = { filter: 'audio' as const, sort: 'newest' as const, starred: false };
-    const images = { filter: 'image' as const, sort: 'newest' as const, starred: false };
+    const audio = { filter: 'audio' as const, sort: 'newest' as const, starred: false, query: '' };
+    const images = { filter: 'image' as const, sort: 'newest' as const, starred: false, query: '' };
     store.setView(audio, { assets: [asset(3, 'audio')], page: 1, totalPages: 1, totalCount: 1 });
     store.setView(images, { assets: [asset(4)], page: 1, totalPages: 1, totalCount: 1 });
 
@@ -267,7 +267,7 @@ describe('galleryStore project scope', () => {
 
   it('leaves out outputs from another project, and admits all with All files', () => {
     pickProject('A');
-    store.setView({ filter: 'all', sort: 'newest', starred: false }, view([asset(5, 'image', 'A')]));
+    store.setView({ filter: 'all', sort: 'newest', starred: false, query: '' }, view([asset(5, 'image', 'A')]));
     store.mergeOutputs([asset(1, 'image', 'B'), asset(2, 'image', 'A'), asset(3, 'image', null)]);
     expect(ids(store)).toEqual(['a2', 'a5']);
     expect(store.totalCount).toBe(2);
@@ -278,7 +278,7 @@ describe('galleryStore project scope', () => {
   });
 
   it('replaces a moved asset in place with All files, keeping the count', () => {
-    store.setView({ filter: 'all', sort: 'newest', starred: false }, view([asset(1), asset(2), asset(3)], 9));
+    store.setView({ filter: 'all', sort: 'newest', starred: false, query: '' }, view([asset(1), asset(2), asset(3)], 9));
     store.applyMoves([{ from: 'a2', from_path: '/o/a2', asset: { ...asset(2), id: 'B/a2', project: 'B' } }]);
     expect(ids(store)).toEqual(['a1', 'B/a2', 'a3']);
     expect(store.totalCount).toBe(9);
@@ -286,9 +286,9 @@ describe('galleryStore project scope', () => {
 
   it('removes a file moved out of the picked project and lowers every count that admits it', () => {
     pickProject('A');
-    const videos = { filter: 'video' as const, sort: 'newest' as const, starred: false };
-    const images = { filter: 'image' as const, sort: 'newest' as const, starred: false };
-    store.setView({ filter: 'all', sort: 'newest', starred: false }, view([asset(1, 'image', 'A'), asset(2, 'video', 'A'), asset(3, 'image', 'A')], 8));
+    const videos = { filter: 'video' as const, sort: 'newest' as const, starred: false, query: '' };
+    const images = { filter: 'image' as const, sort: 'newest' as const, starred: false, query: '' };
+    store.setView({ filter: 'all', sort: 'newest', starred: false, query: '' }, view([asset(1, 'image', 'A'), asset(2, 'video', 'A'), asset(3, 'image', 'A')], 8));
     store.setView(videos, view([asset(2, 'video', 'A')], 3));
     store.setView(images, view([asset(1, 'image', 'A'), asset(3, 'image', 'A')], 5));
 
@@ -303,7 +303,7 @@ describe('galleryStore project scope', () => {
 
   it('keeps a file moved into the picked project under its new ID, and counts one it never loaded', () => {
     pickProject('A');
-    store.setView({ filter: 'all', sort: 'newest', starred: false }, view([asset(1, 'image', 'A'), asset(2, 'image', 'A')], 6));
+    store.setView({ filter: 'all', sort: 'newest', starred: false, query: '' }, view([asset(1, 'image', 'A'), asset(2, 'image', 'A')], 6));
     store.applyMoves([
       { from: 'a2', from_path: '/o/a2', asset: { ...asset(2), id: 'A/a2', project: 'A' } },
       { from: 'a9', from_path: '/o/a9', asset: { ...asset(9), id: 'B/a9', project: 'B' } },
@@ -327,7 +327,7 @@ describe('galleryStore project scope', () => {
 });
 
 describe('galleryStore Not in a project list', () => {
-  const unsorted = { filter: 'no_project' as const, sort: 'newest' as const, starred: false };
+  const unsorted = { filter: 'no_project' as const, sort: 'newest' as const, starred: false, query: '' };
   const view = (assets: GalleryAsset[], totalCount: number | null = assets.length) => ({ assets, page: 1, totalPages: 1, totalCount });
 
   it('takes new outputs only when they sit in no project', () => {
@@ -363,7 +363,7 @@ describe('galleryStore Not in a project list', () => {
 
   it('is dropped, to load again, when a file moves out of every project', () => {
     store.setView(unsorted, view([asset(1)], 1));
-    store.setView({ filter: 'all', sort: 'newest', starred: false }, view([asset(1), { ...asset(2), id: 'B/a2', project: 'B' }], 2));
+    store.setView({ filter: 'all', sort: 'newest', starred: false, query: '' }, view([asset(1), { ...asset(2), id: 'B/a2', project: 'B' }], 2));
     store.applyMoves([{ from: 'B/a2', from_path: '/o/B/a2', asset: asset(2) }]);
     expect(store.view(unsorted).totalCount).toBeNull();
     expect(ids(store)).toEqual(['a1', 'a2']);
@@ -371,9 +371,9 @@ describe('galleryStore Not in a project list', () => {
 });
 
 describe('galleryStore starred lists', () => {
-  const starredAll = { filter: 'all' as const, sort: 'newest' as const, starred: true };
-  const starredImages = { filter: 'image' as const, sort: 'newest' as const, starred: true };
-  const plain = { filter: 'all' as const, sort: 'newest' as const, starred: false };
+  const starredAll = { filter: 'all' as const, sort: 'newest' as const, starred: true, query: '' };
+  const starredImages = { filter: 'image' as const, sort: 'newest' as const, starred: true, query: '' };
+  const plain = { filter: 'all' as const, sort: 'newest' as const, starred: false, query: '' };
   const star = (id: number, media_type: 'image' | 'video' | 'audio' = 'image', project: string | null = null, starred = true): GalleryAsset => ({ ...asset(id, media_type, project), starred });
   const view = (assets: GalleryAsset[], totalCount: number | null = assets.length) => ({ assets, page: 1, totalPages: 1, totalCount });
 
@@ -469,11 +469,11 @@ describe('galleryStore starred lists', () => {
 });
 
 describe('galleryStore adjusted copies and replaced files', () => {
-  const newest = { filter: 'all' as const, sort: 'newest' as const, starred: false };
-  const oldest = { filter: 'all' as const, sort: 'oldest' as const, starred: false };
-  const images = { filter: 'image' as const, sort: 'newest' as const, starred: false };
-  const videos = { filter: 'video' as const, sort: 'newest' as const, starred: false };
-  const starred = { filter: 'all' as const, sort: 'newest' as const, starred: true };
+  const newest = { filter: 'all' as const, sort: 'newest' as const, starred: false, query: '' };
+  const oldest = { filter: 'all' as const, sort: 'oldest' as const, starred: false, query: '' };
+  const images = { filter: 'image' as const, sort: 'newest' as const, starred: false, query: '' };
+  const videos = { filter: 'video' as const, sort: 'newest' as const, starred: false, query: '' };
+  const starred = { filter: 'all' as const, sort: 'newest' as const, starred: true, query: '' };
   const view = (assets: GalleryAsset[], totalCount: number | null = assets.length) => ({ assets, page: 1, totalPages: 1, totalCount });
   const idsOf = (query: GalleryQuery): string[] => store.view(query).assets.map((item) => item.id);
 
@@ -564,5 +564,73 @@ describe('galleryStore adjusted copies and replaced files', () => {
       store.replaceAsset({ ...asset(2), url: 'x' } as GalleryAsset);
       expect(store.view(newest).assets.map((item) => item.url)).toEqual([undefined, 'x']);
     });
+  });
+});
+
+describe('galleryStore searched lists', () => {
+  const found = (id: number, prompt: string, media_type: 'image' | 'video' | 'audio' = 'image'): GalleryAsset => ({ ...asset(id, media_type), prompt, filename: `f${id}.png` });
+  const all = { filter: 'all' as const, sort: 'newest' as const, starred: false, query: '' };
+  const lighthouse = { ...all, query: 'lighthouse' };
+  const harbour = { ...all, query: 'harbour' };
+
+  it('keeps one list per search, and reads a search that holds the key separator back whole', () => {
+    store.setView(lighthouse, { assets: [found(1, 'A lighthouse')], page: 1, totalPages: 1, totalCount: 1 });
+    expect(store.view(lighthouse).assets.map((item) => item.id)).toEqual(['a1']);
+    expect(store.view(all).assets).toEqual([]);
+    expect(store.view(harbour).assets).toEqual([]);
+
+    expect(parseQueryKey(queryKey({ ...all, query: 'a|b | c' }))).toEqual({ ...all, query: 'a|b | c' });
+    expect(parseQueryKey(queryKey({ filter: 'video', sort: 'oldest', starred: true, query: '' }))).toEqual({ filter: 'video', sort: 'oldest', starred: true, query: '' });
+    expect(queryKey(lighthouse)).not.toBe(queryKey(all));
+  });
+
+  it('merges a new output into the lists whose search it matches, and leaves the others as they were', () => {
+    store.setView(all, { assets: [found(1, 'A harbour')], page: 1, totalPages: 1, totalCount: 1 });
+    store.setView(lighthouse, { assets: [found(2, 'A lighthouse')], page: 1, totalPages: 1, totalCount: 1 });
+    store.setView(harbour, { assets: [found(1, 'A harbour')], page: 1, totalPages: 1, totalCount: 1 });
+    const before = store.view(harbour);
+
+    store.mergeOutputs([found(9, 'A LIGHTHOUSE at night')]);
+
+    expect(store.view(all).assets.map((item) => item.id)).toEqual(['a9', 'a1']);
+    expect(store.view(lighthouse).assets.map((item) => item.id)).toEqual(['a9', 'a2']);
+    expect(store.view(lighthouse).totalCount).toBe(2);
+    expect(store.view(harbour).assets).toEqual(before.assets);
+    expect(store.view(harbour).totalCount).toBe(1);
+  });
+
+  it('matches a new output by the prompt the user wrote and by its file name', () => {
+    store.setView(lighthouse, { assets: [], page: 1, totalPages: 1, totalCount: 0 });
+    const own = { ...found(3, 'A tall stone beacon'), enhance: { prompt_input: 'my lighthouse' } } as unknown as GalleryAsset;
+    const named = { ...found(4, 'Something else'), filename: 'lighthouse_4.png' };
+
+    store.mergeOutputs([own, named, found(5, 'A cat')]);
+
+    expect(store.view(lighthouse).assets.map((item) => item.id)).toEqual(['a4', 'a3']);
+    expect(store.view(lighthouse).totalCount).toBe(2);
+  });
+
+  it('adds a copy only to the searched lists it matches', () => {
+    store.setView(lighthouse, { assets: [found(1, 'A lighthouse')], page: 1, totalPages: 1, totalCount: 1 });
+    store.setView(harbour, { assets: [], page: 1, totalPages: 1, totalCount: 0 });
+
+    store.addCopy(found(2, 'A lighthouse, adjusted'), 'a1');
+
+    expect(store.view(lighthouse).assets.map((item) => item.id)).toEqual(['a2', 'a1']);
+    expect(store.view(harbour).assets).toEqual([]);
+    expect(store.view(harbour).totalCount).toBe(0);
+  });
+
+  it('lowers a searched list count by the files it had loaded, and a plain list by every file it admits', () => {
+    store.setView(all, { assets: [found(1, 'A lighthouse'), found(2, 'A harbour')], page: 1, totalPages: 2, totalCount: 5 });
+    store.setView(lighthouse, { assets: [found(1, 'A lighthouse')], page: 1, totalPages: 2, totalCount: 3 });
+    store.setView(harbour, { assets: [found(2, 'A harbour')], page: 1, totalPages: 1, totalCount: 1 });
+
+    store.removeAssets([found(1, 'A lighthouse'), found(7, 'elsewhere')]);
+
+    expect(store.view(all).totalCount).toBe(3);
+    expect(store.view(lighthouse).totalCount).toBe(2);
+    expect(store.view(lighthouse).assets).toEqual([]);
+    expect(store.view(harbour).totalCount).toBe(1);
   });
 });

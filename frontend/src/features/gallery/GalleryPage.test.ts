@@ -14,7 +14,7 @@ import type { DeleteResult, GalleryAsset, JobContext, GalleryPage as GalleryPage
 
 const galleryApiMocks = vi.hoisted(() => ({
   getGallery: vi.fn<() => Promise<GalleryPageResponse>>(),
-  getGalleryIds: vi.fn<(filter?: string, project?: string | null, starred?: boolean) => Promise<string[]>>(),
+  getGalleryIds: vi.fn<(filter?: string, project?: string | null, starred?: boolean, query?: string) => Promise<string[]>>(),
   deleteAssets: vi.fn<(ids: string[]) => Promise<DeleteResult>>(),
   downloadAssets: vi.fn<(ids: readonly string[]) => void>(),
   setStarred: vi.fn<(id: string, starred: boolean) => Promise<{ id: string; starred: boolean }>>(),
@@ -124,6 +124,7 @@ class MockIntersectionObserver {
 }
 
 function makeAsset(overrides: Partial<GalleryAsset> = {}): GalleryAsset {
+  const prompt = overrides.prompt ?? 'A calm shoreline at dusk';
   return {
     id: 'nested/asset.png',
     url: '/media/asset.png',
@@ -132,13 +133,23 @@ function makeAsset(overrides: Partial<GalleryAsset> = {}): GalleryAsset {
     created_at: '2026-04-24T12:00:00Z',
     project: null,
     workflow: 'txt2img',
-    prompt: 'A calm shoreline at dusk',
+    prompt,
     model: 'zit',
     reuse_workspace_url: '#/workspace?workflow=txt2img&prompt=A%20calm%20shoreline%20at%20dusk',
     has_reusable_config: true,
     media_type: 'image',
     ...overrides,
   };
+}
+
+/** The Gallery search field. */
+function searchInput(): HTMLInputElement | null {
+  return document.querySelector<HTMLInputElement>('input[aria-label="Search the Gallery"]');
+}
+
+/** What the search field offers to search, with the count of files in the view. */
+function searchPlaceholder(): string {
+  return searchInput()?.placeholder ?? '';
 }
 
 /** The open asset viewer, which is where the active asset's details now live. */
@@ -361,7 +372,7 @@ describe('GalleryPage Select mode', () => {
     press('a', { ctrlKey: true });
     await settle();
 
-    expect(galleryApiMocks.getGalleryIds).toHaveBeenCalledWith('all', null, false);
+    expect(galleryApiMocks.getGalleryIds).toHaveBeenCalledWith('all', null, false, '');
     expect(bulkButton('Done')).not.toBeNull();
     expect(status()).toBe('30 selected');
   });
@@ -549,7 +560,7 @@ describe('GalleryPage Select mode', () => {
     click(bulkButton('Select all')!);
     await settle();
 
-    expect(galleryApiMocks.getGalleryIds).toHaveBeenCalledWith('image', 'Night Bus', true);
+    expect(galleryApiMocks.getGalleryIds).toHaveBeenCalledWith('image', 'Night Bus', true, '');
   });
 
   it('reports a Select all that fails and leaves the selection as it was', async () => {
@@ -621,22 +632,22 @@ describe('GalleryPage regressions', () => {
     const sortSelect = target.querySelector('[role="combobox"][aria-label="Sort gallery files"]') as HTMLButtonElement | null;
     expect(filterSelect).not.toBeNull();
     expect(sortSelect).not.toBeNull();
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(1, 1, 'all', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(1, 1, 'all', 'newest', null, false, '');
 
     pickOption(filterSelect!, 'video');
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 1, 'video', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 1, 'video', 'newest', null, false, '');
     expect(filterSelect!.dataset.value).toBe('video');
 
     pickOption(sortSelect!, 'oldest');
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 1, 'video', 'oldest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 1, 'video', 'oldest', null, false, '');
     expect(sortSelect!.dataset.value).toBe('oldest');
 
     MockIntersectionObserver.instances.at(-1)?.trigger(true);
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(4, 2, 'video', 'oldest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(4, 2, 'video', 'oldest', null, false, '');
     expect(target.textContent).toContain('video-2.mp4');
   });
 
@@ -961,7 +972,7 @@ describe('GalleryPage regressions', () => {
     await settle();
     expect(getViewer()).toBeNull();
     expect(galleryApiMocks.getGallery).toHaveBeenCalledTimes(3);
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'all', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'all', 'newest', null, false, '');
     vi.restoreAllMocks();
   });
 
@@ -1005,8 +1016,8 @@ describe('GalleryPage regressions', () => {
     await settle();
     for (let step = 0; step < 4; step += 1) await press('ArrowRight');
 
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 1, 'all', 'newest', null, false);
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 2, 'all', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 1, 'all', 'newest', null, false, '');
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 2, 'all', 'newest', null, false, '');
     expect(Array.from(document.querySelectorAll('[data-film-index]')).map((el) => el.getAttribute('aria-label'))).toEqual(
       ['b', 'c', 'd', 'e', 'f', 'g'].map((name) => `Show ${name}.png`)
     );
@@ -1034,7 +1045,7 @@ describe('GalleryPage regressions', () => {
     clearButton!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 1, 'all', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 1, 'all', 'newest', null, false, '');
     expect(filterSelect!.dataset.value).toBe('all');
   });
 
@@ -1159,7 +1170,7 @@ describe('GalleryPage request ownership (F07)', () => {
     expect(target.textContent).toContain('current.mp4');
     expect(target.textContent).not.toContain('stale request failed');
     expect(target.textContent).not.toContain('stale.png');
-    expect(target.textContent).toContain('Browsing 1 loaded file of 1');
+    expect(searchPlaceholder()).toBe('Search 1 file');
   });
 
   it('invalidates an in-flight old pagination request and permits pagination for the new query', async () => {
@@ -1196,7 +1207,7 @@ describe('GalleryPage request ownership (F07)', () => {
     newPage.resolve({ assets: [pagedAsset], page: 2, total_pages: 2, total_count: 2 });
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(2, 'video', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(2, 'video', 'newest', null, false, '');
     expect(target.textContent).toContain('video-page-2.mp4');
   });
 
@@ -1277,7 +1288,7 @@ describe('GalleryPage bulk deletion settlement (F06)', () => {
     expect(target.textContent).not.toContain('a.png');
     expect(target.textContent).not.toContain('b.png');
     expect(target.textContent).toContain('c.png');
-    expect(target.textContent).toContain('Browsing 1 loaded file of 1');
+    expect(searchPlaceholder()).toBe('Search 1 file');
     expect(getViewer()?.textContent).toContain('c.png');
     expect(toastMocks.addToast).toHaveBeenCalledWith(expect.stringContaining('2'), 'success');
     // No file failed: the gallery is back to browsing, with focus on Select.
@@ -1471,13 +1482,13 @@ describe('GalleryPage replacement and mutation authority (REQ-4 through REQ-7)',
     pickOption(filter, 'video');
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 1, 'video', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 1, 'video', 'newest', null, false, '');
     expect(getViewer()).toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
 
     pickOption(sort, 'oldest');
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 1, 'video', 'oldest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 1, 'video', 'oldest', null, false, '');
 
     // The empty filtered view exposes the clear-filter path, which must use the
     // same reset and retain the selected sort order.
@@ -1485,7 +1496,7 @@ describe('GalleryPage replacement and mutation authority (REQ-4 through REQ-7)',
     await settle();
     queryButtonByName(target, 'Show all media')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(5, 1, 'all', 'oldest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(5, 1, 'all', 'oldest', null, false, '');
   });
 
   it('prevents a stale sort response from resurrecting a successful deletion and refills page one', async () => {
@@ -1508,11 +1519,11 @@ describe('GalleryPage replacement and mutation authority (REQ-4 through REQ-7)',
     const sort = target.querySelector('[role="combobox"][aria-label="Sort gallery files"]') as HTMLButtonElement;
     pickOption(sort, 'oldest');
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 1, 'all', 'oldest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 1, 'all', 'oldest', null, false, '');
 
     deleteRequest.resolve({ deleted: [removed(deleted)], failed: [] });
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 1, 'all', 'oldest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 1, 'all', 'oldest', null, false, '');
 
     staleSort.resolve({ assets: [deleted], page: 1, total_pages: 1, total_count: 2 });
     refill.resolve({ assets: [deleted, survivor], page: 1, total_pages: 1, total_count: 2 });
@@ -1520,7 +1531,7 @@ describe('GalleryPage replacement and mutation authority (REQ-4 through REQ-7)',
 
     expect(target.textContent).not.toContain('deleted.png');
     expect(target.textContent).toContain('survivor.png');
-    expect(target.textContent).toContain('Browsing 1 loaded file of 1');
+    expect(searchPlaceholder()).toBe('Search 1 file');
   });
 
   it('keeps a deleted asset removed and warns when the refresh after the delete fails', async () => {
@@ -1657,12 +1668,12 @@ describe('GalleryPage replacement and mutation authority (REQ-4 through REQ-7)',
     await settle();
     MockIntersectionObserver.instances.at(-1)?.trigger(true);
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 2, 'all', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 2, 'all', 'newest', null, false, '');
     expect(target.textContent).toContain('page-two.png');
 
     deleteAssetFromCard(target, deleted);
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 1, 'all', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 1, 'all', 'newest', null, false, '');
 
     // A callback held by a now-disconnected observer must not skip to page 3
     // while the authoritative page-one refill is unresolved.
@@ -1674,7 +1685,7 @@ describe('GalleryPage replacement and mutation authority (REQ-4 through REQ-7)',
     await settle();
     MockIntersectionObserver.instances.at(-1)?.trigger(true);
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(4, 2, 'all', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(4, 2, 'all', 'newest', null, false, '');
 
     resumedPageTwo.resolve({ assets: [pageThree], page: 2, total_pages: 2, total_count: 2 });
     await settle();
@@ -1857,7 +1868,6 @@ describe('GalleryPage memory', () => {
 
 describe('GalleryPage with a project picked', () => {
   const reply = (assets: GalleryAsset[]) => ({ assets, page: 1, total_pages: 1, total_count: assets.length });
-  const subtitle = () => target.querySelector('.ui-page-sub')?.textContent ?? '';
   const tiles = () => Array.from(target.querySelectorAll('button[aria-label^="View "]:not([aria-label$=" fullscreen"])')).map((b) => b.getAttribute('aria-label'));
 
   it('asks for the picked project on the first page and on later pages', async () => {
@@ -1871,24 +1881,26 @@ describe('GalleryPage with a project picked', () => {
     MockIntersectionObserver.instances.at(-1)?.trigger(true);
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(1, 1, 'all', 'newest', 'Night Bus', false);
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 2, 'all', 'newest', 'Night Bus', false);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(1, 1, 'all', 'newest', 'Night Bus', false, '');
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(2, 2, 'all', 'newest', 'Night Bus', false, '');
     expect(tiles()).toEqual(['View a.png', 'View b.png']);
   });
 
-  it('leads the subtitle with the project name, and keeps the plain text with All files', async () => {
-    galleryApiMocks.getGallery.mockResolvedValue(reply([makeAsset()]));
+  it('counts the files of the picked project in the search field, and of All files again after it', async () => {
+    galleryApiMocks.getGallery.mockResolvedValueOnce(reply([makeAsset()]));
     mountPage();
     await settle();
-    expect(subtitle()).toBe('Browsing 1 loaded file of 1, newest first.');
+    expect(searchPlaceholder()).toBe('Search 1 file');
 
+    galleryApiMocks.getGallery.mockResolvedValueOnce(reply([makeAsset({ id: 'Night Bus/a.png' }), makeAsset({ id: 'Night Bus/b.png' })]));
     projectsStore.choose('Night Bus');
     await settle();
-    expect(subtitle()).toBe('Night Bus · Browsing 1 loaded file of 1, newest first.');
+    expect(searchPlaceholder()).toBe('Search 2 files');
 
+    galleryApiMocks.getGallery.mockResolvedValueOnce(reply([makeAsset()]));
     projectsStore.choose(null);
     await settle();
-    expect(subtitle()).toBe('Browsing 1 loaded file of 1, newest first.');
+    expect(searchPlaceholder()).toBe('Search 1 file');
   });
 
   it('replaces the view on a pick change: new project, selection cleared, viewer closed, back at the top, filter and sort kept', async () => {
@@ -1911,7 +1923,7 @@ describe('GalleryPage with a project picked', () => {
     projectsStore.choose('Night Bus');
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'video', 'oldest', 'Night Bus', false);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'video', 'oldest', 'Night Bus', false, '');
     expect(tiles()).toEqual(['View theirs.mp4']);
     // The selection and the mode went with the old view.
     expect(bulkButton('Done')).toBeNull();
@@ -1932,7 +1944,7 @@ describe('GalleryPage with a project picked', () => {
     await settle();
 
     expect(galleryApiMocks.getGallery).toHaveBeenCalledTimes(1);
-    expect(galleryApiMocks.getGallery).toHaveBeenCalledWith(1, 'all', 'newest', 'Night Bus', false);
+    expect(galleryApiMocks.getGallery).toHaveBeenCalledWith(1, 'all', 'newest', 'Night Bus', false, '');
   });
 
   it('drops a response still in flight from the old project, for a query other than the default one', async () => {
@@ -1956,7 +1968,7 @@ describe('GalleryPage with a project picked', () => {
     await settle();
 
     expect(tiles()).toEqual(['View fresh.mp4']);
-    expect(galleryStore.view({ filter: 'video', sort: 'newest', starred: false }).assets.map((asset) => asset.id)).toEqual(['Night Bus/fresh.mp4']);
+    expect(galleryStore.view({ filter: 'video', sort: 'newest', starred: false, query: '' }).assets.map((asset) => asset.id)).toEqual(['Night Bus/fresh.mp4']);
   });
 
   it('opens at the top with the new project when the pick changed while the page was away', async () => {
@@ -2024,7 +2036,7 @@ describe('GalleryPage Not in a project', () => {
     pickOption(filterBox(), 'no_project');
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'no_project', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'no_project', 'newest', null, false, '');
     expect(filterBox().dataset.value).toBe('no_project');
   });
 
@@ -2047,7 +2059,7 @@ describe('GalleryPage Not in a project', () => {
     projectsStore.choose('Night Bus');
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'all', 'newest', 'Night Bus', false);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'all', 'newest', 'Night Bus', false, '');
     expect(filterBox().dataset.value).toBe('all');
   });
 
@@ -2076,7 +2088,7 @@ describe('GalleryPage with audio', () => {
     pickOption(filterSelect, 'audio');
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'audio', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'audio', 'newest', null, false, '');
     expect(filterSelect.dataset.value).toBe('audio');
   });
 
@@ -2335,7 +2347,7 @@ describe('GalleryPage Move', () => {
 
     expect(galleryApiMocks.moveAssets).toHaveBeenCalledWith(['Night Bus/a.png'], null);
     expect(tileIds()).toEqual(['Night Bus/b.png']);
-    expect(target.querySelector('.ui-page-sub')?.textContent).toContain('Browsing 1 loaded file of 1');
+    expect(searchPlaceholder()).toBe('Search 1 file');
     expect(galleryApiMocks.getGallery).toHaveBeenCalledTimes(2);
     expect(lastToastTone()).toBe('success');
   });
@@ -2366,7 +2378,7 @@ describe('GalleryPage Move', () => {
     projectsStore.choose('Night Bus');
     await settle();
     expect(tileIds()).toEqual(['Night Bus/a.png', 'Night Bus/z.png']);
-    expect(target.querySelector('.ui-page-sub')?.textContent).toContain('Browsing 2 loaded files of 2');
+    expect(searchPlaceholder()).toBe('Search 2 files');
   });
 
   it('points the draft slots that held the file at its new path', async () => {
@@ -2741,7 +2753,7 @@ describe('GalleryPage stars', () => {
     starToggle().click();
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'all', 'newest', null, true);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'all', 'newest', null, true, '');
     expect(starToggle().getAttribute('aria-pressed')).toBe('true');
     expect(tileNames()).toEqual(['a.png']);
   });
@@ -2755,15 +2767,15 @@ describe('GalleryPage stars', () => {
     await settle();
     starToggle().click();
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'video', 'newest', null, true);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'video', 'newest', null, true, '');
 
     pickOption(filterSelect(), 'image');
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'image', 'newest', null, true);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'image', 'newest', null, true, '');
 
     projectsStore.choose('Night Bus');
     await settle();
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'image', 'newest', 'Night Bus', true);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'image', 'newest', 'Night Bus', true, '');
     expect(starToggle().getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -2779,7 +2791,7 @@ describe('GalleryPage stars', () => {
     MockIntersectionObserver.instances.at(-1)?.trigger(true);
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 2, 'all', 'newest', null, true);
+    expect(galleryApiMocks.getGallery).toHaveBeenNthCalledWith(3, 2, 'all', 'newest', null, true, '');
   });
 
   it('remembers the toggle across visits', async () => {
@@ -2793,7 +2805,7 @@ describe('GalleryPage stars', () => {
     mountPage();
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'all', 'newest', null, true);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'all', 'newest', null, true, '');
     expect(starToggle().getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -2814,7 +2826,7 @@ describe('GalleryPage stars', () => {
     queryButtonByName(target, 'Show all')!.click();
     await settle();
 
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'image', 'newest', null, false);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'image', 'newest', null, false, '');
     expect(starToggle().getAttribute('aria-pressed')).toBe('false');
     expect(filterSelect().dataset.value).toBe('image');
     expect(tileNames()).toEqual(['a.png']);
@@ -2848,7 +2860,7 @@ describe('GalleryPage stars', () => {
 
     expect(galleryApiMocks.setStarred).toHaveBeenCalledWith('a.png', false);
     expect(tileNames()).toEqual(['b.png']);
-    expect(target.querySelector('.ui-page-sub')?.textContent).toContain('of 1');
+    expect(searchPlaceholder()).toBe('Search 1 file');
   });
 
   it('stars the focused tile with S, in and out of Select mode, and ignores a held S', async () => {
@@ -2951,14 +2963,14 @@ describe('GalleryPage stars', () => {
     expect(galleryApiMocks.setStarred).toHaveBeenLastCalledWith('b.png', false);
     expect(title()).toBe('c.png');
     expect(document.querySelector('.vb-name small')?.textContent).toContain('1 of 1');
-    expect(target.querySelector('.ui-page-sub')?.textContent).toContain('of 1');
+    expect(searchPlaceholder()).toBe('Search 1 file');
     // The page reloads once the viewer closes, so the list is the server's again.
     expect(galleryApiMocks.getGallery).not.toHaveBeenCalled();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await settle();
     expect(getViewer()).toBeNull();
     expect(galleryApiMocks.getGallery).toHaveBeenCalledTimes(1);
-    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'all', 'newest', null, true);
+    expect(galleryApiMocks.getGallery).toHaveBeenLastCalledWith(1, 'all', 'newest', null, true, '');
   });
 });
 
@@ -3354,5 +3366,374 @@ describe('GalleryPage adjust', () => {
     await settle();
     expect(shown()).not.toBe('b_adjusted.png');
     expect(order()).not.toContain('b_adjusted.png');
+  });
+});
+
+describe('GalleryPage search', () => {
+  const lighthouse = makeAsset({ id: 'one.png', filename: 'one.png', prompt: 'A lighthouse at dusk' });
+  const harbour = makeAsset({ id: 'two.png', filename: 'two.png', prompt: 'A harbour at dawn' });
+  const reply = (assets: GalleryAsset[], total = assets.length) => ({ assets, page: 1, total_pages: 1, total_count: total });
+  const field = () => searchInput()!;
+  const count = () => target.querySelector('.gs-count')?.textContent ?? '';
+  const clearButton = () => target.querySelector<HTMLButtonElement>('button[aria-label="Clear search"]');
+  const modeLineText = () => target.querySelector('.ui-page-sub')?.textContent ?? '';
+  const tileNames = () => Array.from(target.querySelectorAll('.asset-tile')).map((tile) => tile.getAttribute('data-asset-id'));
+  const lastQuery = () => galleryApiMocks.getGallery.mock.lastCall as unknown as [number, string, string, string | null, boolean, string];
+  /** Type into the field the way a keyboard does: the value changes and an input event follows. */
+  function type(text: string): void {
+    field().value = text;
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  }
+  function pressKey(key: string, from: EventTarget = field(), init: KeyboardEventInit = {}): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+    from.dispatchEvent(event);
+    flushSync();
+    return event;
+  }
+  /** Wait out the pause after typing, and the request that follows. */
+  const pause = () => settle(300);
+
+  async function mountGallery(): Promise<void> {
+    galleryApiMocks.getGallery.mockResolvedValue(reply([lighthouse, harbour]));
+    mountPage();
+    await settle();
+  }
+
+  /** Search for *text*, answered with *matches*. */
+  async function search(text: string, matches: GalleryAsset[]): Promise<void> {
+    galleryApiMocks.getGallery.mockResolvedValue(reply(matches));
+    type(text);
+    await pause();
+  }
+
+  it('puts a field on the line under the title, with the count of files in its placeholder and a / hint with a mouse', async () => {
+    await mountGallery();
+
+    expect(target.querySelector('[role="search"]')).not.toBeNull();
+    expect(field().placeholder).toBe('Search 2 files');
+    expect(field().getAttribute('aria-keyshortcuts')).toBe('/');
+    expect(target.querySelector('.ui-kbd')?.textContent).toBe('/');
+    expect(clearButton()).toBeNull();
+    expect(count()).toBe('');
+  });
+
+  it('shows no / hint on a touch screen', async () => {
+    layoutState.mode = 'compact';
+    layoutState.coarse = true;
+    await mountGallery();
+
+    expect(target.querySelector('.ui-kbd')).toBeNull();
+  });
+
+  it('keeps the files on screen while a search loads, with no placeholders in between', async () => {
+    await mountGallery();
+    let answer!: (value: ReturnType<typeof reply>) => void;
+    galleryApiMocks.getGallery.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+
+    type('lighthouse');
+    await pause();
+
+    expect(target.querySelector('[data-testid="gallery-placeholders"]')).toBeNull();
+    expect(tileNames()).toEqual(['one.png', 'two.png']);
+
+    answer(reply([lighthouse]));
+    await settle();
+
+    expect(tileNames()).toEqual(['one.png']);
+  });
+
+  it('says 1 file in the placeholder for a single file', async () => {
+    galleryApiMocks.getGallery.mockResolvedValue(reply([lighthouse]));
+    mountPage();
+    await settle();
+
+    expect(field().placeholder).toBe('Search 1 file');
+  });
+
+  it('searches once typing pauses, with the text trimmed, and shows the matches, their count and a clear button', async () => {
+    await mountGallery();
+    galleryApiMocks.getGallery.mockClear();
+
+    await search('  Lighthouse ', [lighthouse]);
+
+    expect(galleryApiMocks.getGallery).toHaveBeenCalledTimes(1);
+    expect(lastQuery()).toEqual([1, 'all', 'newest', null, false, 'Lighthouse']);
+    expect(tileNames()).toEqual(['one.png']);
+    expect(count()).toBe('1 file');
+    expect(field().value).toBe('  Lighthouse ');
+    expect(clearButton()).not.toBeNull();
+    expect(target.querySelector('.ui-kbd')).toBeNull();
+    expect(target.querySelector('#gallery-pagination')?.textContent).toContain('All assets loaded');
+  });
+
+  it('waits for the pause: keys typed in quick succession make one request', async () => {
+    await mountGallery();
+    galleryApiMocks.getGallery.mockClear();
+    galleryApiMocks.getGallery.mockResolvedValue(reply([lighthouse]));
+
+    type('l');
+    type('li');
+    type('lig');
+    expect(galleryApiMocks.getGallery).not.toHaveBeenCalled();
+    await pause();
+
+    expect(galleryApiMocks.getGallery).toHaveBeenCalledTimes(1);
+    expect(lastQuery()[5]).toBe('lig');
+  });
+
+  it('searches at once on Enter, and keeps focus in the field', async () => {
+    await mountGallery();
+    galleryApiMocks.getGallery.mockClear();
+    galleryApiMocks.getGallery.mockResolvedValue(reply([lighthouse]));
+    field().focus();
+
+    type('lighthouse');
+    pressKey('Enter');
+    await settle();
+
+    expect(lastQuery()[5]).toBe('lighthouse');
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('keeps the count of the last search while the next one is on its way', async () => {
+    await mountGallery();
+    await search('lighthouse', [lighthouse]);
+    const next = deferred<GalleryPageResponse>();
+    galleryApiMocks.getGallery.mockReturnValue(next.promise);
+
+    type('harbour');
+    await pause();
+    expect(count()).toBe('1 file');
+
+    next.resolve(reply([harbour, harbour, harbour].map((asset, index) => ({ ...asset, id: `h${index}.png` })), 3));
+    await settle();
+    expect(count()).toBe('3 files');
+  });
+
+  it('shows no count while the files on screen are no search result, until the first matches arrive', async () => {
+    await mountGallery();
+    const first = deferred<GalleryPageResponse>();
+    galleryApiMocks.getGallery.mockReturnValue(first.promise);
+
+    type('lighthouse');
+    await pause();
+    expect(count()).toBe('');
+
+    first.resolve(reply([lighthouse]));
+    await settle();
+    expect(count()).toBe('1 file');
+    expect(tileNames()).toEqual(['one.png']);
+  });
+
+  it('starts the matches of a changed search at the top', async () => {
+    await mountGallery();
+    const region = target.querySelector('#gallery-scroll-region') as HTMLElement;
+    region.scrollTop = 400;
+    expect(region.scrollTop).toBe(400);
+
+    await search('lighthouse', [lighthouse]);
+    expect(region.scrollTop).toBe(0);
+  });
+
+  it('combines the search with the kind filter, the star toggle and the sort', async () => {
+    await mountGallery();
+    await search('lighthouse', [lighthouse]);
+
+    pickOption(target.querySelector('[role="combobox"][aria-label="Filter gallery media"]') as HTMLButtonElement, 'image');
+    await settle();
+    expect(lastQuery()).toEqual([1, 'image', 'newest', null, false, 'lighthouse']);
+
+    target.querySelector<HTMLButtonElement>('button[aria-label="Starred"]')!.click();
+    await settle();
+    expect(lastQuery()).toEqual([1, 'image', 'newest', null, true, 'lighthouse']);
+
+    pickOption(target.querySelector('[role="combobox"][aria-label="Sort gallery files"]') as HTMLButtonElement, 'oldest');
+    await settle();
+    expect(lastQuery()).toEqual([1, 'image', 'oldest', null, true, 'lighthouse']);
+    expect(field().value).toBe('lighthouse');
+  });
+
+  it('keeps the search when another project is picked', async () => {
+    await mountGallery();
+    await search('lighthouse', [lighthouse]);
+
+    projectsStore.choose('Night Bus');
+    await settle();
+
+    expect(lastQuery()).toEqual([1, 'all', 'newest', 'Night Bus', false, 'lighthouse']);
+    expect(field().value).toBe('lighthouse');
+  });
+
+  it('asks for the next page of a search with the same text', async () => {
+    galleryApiMocks.getGallery.mockResolvedValue({ assets: [lighthouse], page: 1, total_pages: 2, total_count: 2 });
+    mountPage();
+    await settle();
+    type('light');
+    await pause();
+    galleryApiMocks.getGallery.mockResolvedValue({ assets: [harbour], page: 2, total_pages: 2, total_count: 2 });
+
+    MockIntersectionObserver.instances.at(-1)?.trigger(true);
+    await settle();
+
+    expect(lastQuery()).toEqual([2, 'all', 'newest', null, false, 'light']);
+  });
+
+  it('clears with the button: the whole view comes back, the field is empty and keeps focus', async () => {
+    await mountGallery();
+    await search('lighthouse', [lighthouse]);
+    galleryApiMocks.getGallery.mockResolvedValue(reply([lighthouse, harbour]));
+
+    clearButton()!.click();
+    await settle();
+
+    expect(field().value).toBe('');
+    expect(lastQuery()[5]).toBe('');
+    expect(tileNames()).toEqual(['one.png', 'two.png']);
+    expect(document.activeElement).toBe(field());
+    expect(field().placeholder).toBe('Search 2 files');
+  });
+
+  it('clears on Esc in the field, and a second Esc leaves the field', async () => {
+    await mountGallery();
+    await search('lighthouse', [lighthouse]);
+    galleryApiMocks.getGallery.mockResolvedValue(reply([lighthouse, harbour]));
+    field().focus();
+
+    const first = pressKey('Escape');
+    await settle();
+    expect(first.defaultPrevented).toBe(true);
+    expect(field().value).toBe('');
+    expect(lastQuery()[5]).toBe('');
+    expect(document.activeElement).toBe(field());
+
+    pressKey('Escape');
+    expect(document.activeElement).not.toBe(field());
+  });
+
+  it('focuses the field on / and selects its text, but not while another text field has focus', async () => {
+    await mountGallery();
+    await search('lighthouse', [lighthouse]);
+
+    const slash = pressKey('/', document.body);
+    expect(slash.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(field());
+    expect([field().selectionStart, field().selectionEnd]).toEqual([0, 'lighthouse'.length]);
+
+    field().blur();
+    const other = document.createElement('textarea');
+    document.body.append(other);
+    other.focus();
+    const typed = pressKey('/', other);
+    expect(typed.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+
+  it('shows what no file matches and clears from its button', async () => {
+    await mountGallery();
+    await search('harbour', []);
+
+    expect(target.textContent).toContain('No files match “harbour”');
+    expect(count()).toBe('0 files');
+    const clear = queryButtonByName(target, 'Clear search')!;
+    expect(clear).not.toBeNull();
+    expect(queryButtonByName(target, 'Open Workspace')).toBeNull();
+
+    galleryApiMocks.getGallery.mockResolvedValue(reply([lighthouse, harbour]));
+    clear.click();
+    await settle();
+
+    expect(field().value).toBe('');
+    expect(tileNames()).toEqual(['one.png', 'two.png']);
+  });
+
+  it('brings the search back when the Gallery is opened again', async () => {
+    await mountGallery();
+    await search('lighthouse', [lighthouse]);
+    await page.unmount();
+    galleryApiMocks.getGallery.mockClear();
+
+    mountPage();
+    await settle();
+
+    expect(field().value).toBe('lighthouse');
+    expect(lastQuery()).toEqual([1, 'all', 'newest', null, false, 'lighthouse']);
+    expect(tileNames()).toEqual(['one.png']);
+  });
+
+  describe('in Select mode', () => {
+    it('replaces the field with the search stated after the kind, with the count and, with a mouse, the how-to', async () => {
+      await mountGallery();
+      await search('lighthouse', [lighthouse]);
+
+      await enterSelectMode();
+
+      expect(searchInput()).toBeNull();
+      expect(modeLineText()).toBe('All media · “lighthouse” · 1 file · Click files to add or remove');
+    });
+
+    it('states the search with a finger too, but without the how-to', async () => {
+      layoutState.mode = 'compact';
+      layoutState.coarse = true;
+      await mountGallery();
+      await search('lighthouse', [lighthouse]);
+
+      await enterSelectMode();
+
+      expect(searchInput()).toBeNull();
+      expect(modeLineText()).toBe('All media · “lighthouse” · 1 file');
+    });
+
+    it('shows no line with a finger and no search, as before', async () => {
+      layoutState.mode = 'compact';
+      layoutState.coarse = true;
+      await mountGallery();
+
+      await enterSelectMode();
+
+      expect(searchInput()).toBeNull();
+      expect(target.querySelector('.ui-page-sub')).toBeNull();
+    });
+
+    it('brings the field back with the search still set when the mode ends', async () => {
+      await mountGallery();
+      await search('lighthouse', [lighthouse]);
+      await enterSelectMode();
+      galleryApiMocks.getGallery.mockClear();
+
+      bulkButton('Done')!.click();
+      await settle();
+
+      expect(field().value).toBe('lighthouse');
+      expect(count()).toBe('1 file');
+      expect(galleryApiMocks.getGallery).not.toHaveBeenCalled();
+    });
+
+    it('drops text still waiting out the pause, so the search stated is the one that runs', async () => {
+      await mountGallery();
+      await search('lighthouse', [lighthouse]);
+      galleryApiMocks.getGallery.mockClear();
+
+      type('harbour');
+      await enterSelectMode();
+      await pause();
+
+      expect(galleryApiMocks.getGallery).not.toHaveBeenCalled();
+      expect(modeLineText()).toContain('“lighthouse”');
+    });
+
+    it('selects every match with Select all by sending the search with the other narrowing', async () => {
+      await mountGallery();
+      await search('lighthouse', [lighthouse]);
+      await enterSelectMode();
+      galleryApiMocks.getGalleryIds.mockResolvedValue(['one.png', 'far/away.png']);
+
+      bulkButton('Select all')!.click();
+      await settle();
+
+      expect(galleryApiMocks.getGalleryIds).toHaveBeenCalledWith('all', null, false, 'lighthouse');
+      expect(target.querySelector('.mode-count')?.textContent).toBe('2 selected');
+    });
   });
 });

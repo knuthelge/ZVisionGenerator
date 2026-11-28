@@ -61,6 +61,7 @@ A held key moves the handle without asking; the point is set when the key lifts.
 
 | Key | Action |
 |---|---|
+| <kbd>/</kbd> | Go to the [search field](gallery.md#search); ++esc++ in it clears the search |
 | Arrow keys | Move between files |
 | ++alt+3++ | Focus the first file |
 | ++enter++ | Open the viewer, also in Select mode |

@@ -1,5 +1,6 @@
 import type { MediaFilter } from '$lib/state/galleryFilter';
 import type { GalleryAsset } from '$lib/types';
+import { fileCount, quotedQuery } from './search';
 
 /** What a click on a tile's media does in Select mode: toggle the tile, or add the range from the anchor. */
 export type TileClickIntent = 'toggle' | 'range';
@@ -73,15 +74,22 @@ const MEDIA_LABELS: Record<MediaFilter, string> = {
 };
 
 /**
- * The Select mode's description line for a mouse: the view being selected from, then how to select. It carries no count, which
- * the header shows. A finger's header has the count in its place and no line.
+ * The Select mode's description line: the view being selected from, the search when one is set with how many files match,
+ * then, for a mouse, how to select. A finger's header has no line unless a search is set, and then it has no how-to.
+ *
+ * @param view The view selected from; `count` is the number of files it holds, shown only with a search.
+ * @param coarse Whether the pointer is a finger.
+ * @returns The line, or undefined when there is none.
  */
-export function modeLine(view: { project: string | null; starred: boolean; filter: MediaFilter }): string {
+export function modeLine(view: { project: string | null; starred: boolean; filter: MediaFilter; query?: string; count?: number }, coarse: boolean = false): string | undefined {
+  const searching = (view.query ?? '').trim() !== '';
+  if (coarse && !searching) return undefined;
   const parts = [
     ...(view.project === null ? [] : [view.project]),
     ...(view.starred ? ['Starred'] : []),
     MEDIA_LABELS[view.filter],
-    'Click files to add or remove',
+    ...(searching ? [quotedQuery(view.query!), fileCount(view.count ?? 0)] : []),
+    ...(coarse ? [] : ['Click files to add or remove']),
   ];
   return parts.join(' · ');
 }

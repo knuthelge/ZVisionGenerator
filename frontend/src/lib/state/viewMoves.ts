@@ -12,29 +12,31 @@ import type { GalleryAsset, MovedAsset } from '$lib/types';
  * @param filter The media filter of the list.
  * @param pick The project the list is scoped to, or null for All files.
  * @param starred Whether the list shows starred files only.
+ * @param query The search the list was made with; empty for none.
  */
-export function applyMovesToView(view: GalleryView, filter: MediaFilter, moves: readonly MovedAsset[], pick: string | null, starred: boolean): GalleryView {
+export function applyMovesToView(view: GalleryView, filter: MediaFilter, moves: readonly MovedAsset[], pick: string | null, starred: boolean, query: string = ''): GalleryView {
   const byOldId = new Map(moves.map((move) => [move.from, move.asset]));
   // A move never changes a file's media, so a media filter knows whether it counted the file. Not in a project is about
   // the project, which the move changed: it counts what it loaded.
   const loaded = new Set(view.assets.map((asset) => asset.id));
-  const counted = ({ from, asset }: MovedAsset): boolean => (filter === 'no_project' ? loaded.has(from) : viewAdmits(filter, starred, asset));
-  const leaving = moves.filter((move) => counted(move) && !belongsToView(move.asset, filter, pick, starred));
+  const counted = ({ from, asset }: MovedAsset): boolean => (filter === 'no_project' ? loaded.has(from) : viewAdmits(filter, starred, asset, query));
+  const leaving = moves.filter((move) => counted(move) && !belongsToView(move.asset, filter, pick, starred, query));
   const assets = view.assets.flatMap((asset) => {
     const moved = byOldId.get(asset.id);
     if (!moved) return [asset];
-    return belongsToView(moved, filter, pick, starred) ? [moved] : [];
+    return belongsToView(moved, filter, pick, starred, query) ? [moved] : [];
   });
   if (leaving.length === 0 && assets.every((asset, index) => asset === view.assets[index])) return view;
   return { ...view, assets, totalCount: view.totalCount === null ? null : Math.max(0, view.totalCount - leaving.length) };
 }
 
-/** Whether a list scoped to *pick* with this filter, starred only or not, shows an asset. */
+/** Whether a list scoped to *pick* with this filter, starred only or not, and this search shows an asset. */
 export function belongsToView(
-  asset: Pick<GalleryAsset, 'media_type' | 'project' | 'starred'>,
+  asset: Pick<GalleryAsset, 'media_type' | 'project' | 'starred'> & Partial<Pick<GalleryAsset, 'prompt' | 'filename' | 'enhance'>>,
   filter: MediaFilter,
   pick: string | null,
-  starred: boolean
+  starred: boolean,
+  query: string = ''
 ): boolean {
-  return inProject(asset, pick) && viewAdmits(filter, starred, asset);
+  return inProject(asset, pick) && viewAdmits(filter, starred, asset, query);
 }

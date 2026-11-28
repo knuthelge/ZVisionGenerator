@@ -8,6 +8,10 @@ The **Gallery** (++g++ ++g++) shows every image, video and audio file in your ou
 
 Filter by kind and sort by date; with **All files** picked, the filter also offers **Not in a project**. The **★** toggle beside the filter shows only [starred](#stars) files and combines with the filter and the project. More files load as you scroll, and coming back to the Gallery restores your place.
 
+### Search { #search }
+
+The field under the title finds files by their prompt, scene, lyrics or file name; for an enhanced file it also looks at the words you typed. It combines with the kind filter, the **★** toggle and the project. <kbd>/</kbd> jumps to the field, and ++esc++ in it clears the search.
+
 Each tile's **⋯** opens the [file panel](#the-file-panel), with the same actions as the viewer. Right-click a tile with a mouse, or press and hold it on a touch screen, for the same panel. A long name is cut in the middle, with the full name as its tooltip. Transparent images show over a checkerboard, which is only a display aid; the file holds real transparency.
 
 ### The file panel { #the-file-panel }
@@ -31,7 +35,9 @@ The Gallery shows the files of the picked [project](../concepts/projects.md). Ch
 
 **Select** in the header, or a tile's checkbox, turns on Select mode. Outside it a click on a tile opens the viewer; inside it a click or tap picks the tile, and Shift-click picks a run. **Done** or ++esc++ ends it. The keys are in [Keyboard shortcuts](shortcuts.md#gallery).
 
-**Select all** picks every file the filter, the **★** toggle and the project match, not only the loaded tiles. **Download**, **Move** and **Delete** act on the picked files, and a file that fails stays picked so you can try again. **Download** saves one uncompressed zip with the folders kept.
+In Select mode the search can't be changed; leave the mode to search for something else.
+
+**Select all** picks every file the filter, the **★** toggle, the search and the project match, not only the loaded tiles. **Download**, **Move** and **Delete** act on the picked files, and a file that fails stays picked so you can try again. **Download** saves one uncompressed zip with the folders kept.
 
 On a touch screen the actions are in a bar at the foot.
 

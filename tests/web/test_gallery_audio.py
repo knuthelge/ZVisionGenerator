@@ -217,6 +217,18 @@ class TestAssetJson:
         assert (song["model"], song["model_label"]) == ("yue2", "YuE2 3B")
         assert (talk["model"], talk["model_label"]) == ("qwen3_tts", "Qwen3-TTS 1.7B")
 
+    def test_a_search_matches_the_lyrics_of_a_song(self, tmp_path):
+        _take(tmp_path, "song.flac", _SONG)
+        _take(tmp_path, "rain.flac", _SOUND)
+        assets = list_gallery_assets(str(tmp_path))
+
+        def ids(query: str) -> set[str]:
+            return {asset.name for asset in filter_and_sort_assets(assets, media_filter="all", sort_order="newest", query=query)}
+
+        assert ids("HELLO there") == {"song.flac"}
+        assert ids("synth-pop") == {"song.flac"}
+        assert ids("roof") == {"rain.flac"}
+
     def test_a_song_carries_its_facts_and_the_settings_to_reuse(self, tmp_path):
         _take(tmp_path, "song.flac", _SONG, seconds=2.0, rate=48000)
 

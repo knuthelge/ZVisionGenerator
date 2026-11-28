@@ -31,6 +31,8 @@
   import { hasOpenModal, isCommandKey, isPlainKey, isTyping } from '$lib/keyboard';
   import { gridColumns, moveInGrid } from './gridNav';
   import { modeLine, rangeIds, selectionProject, tileClickIntent, withAdded, withToggled } from './selection';
+  import GallerySearch from './GallerySearch.svelte';
+  import { SEARCH_DEBOUNCE_MS } from './search';
   import { layout } from '$lib/state/layoutMode.svelte';
   import { canScrollToward, OWN_DRAG, pan, rubberBand, type PanEnd, type PanMove, type PanStart } from '$lib/actions/pan';
   import { pagePullCommits, pagePullReady, pullDistance, pullProgress } from '$lib/actions/pagePull';
@@ -51,9 +53,13 @@
   let mediaFilter = $state<MediaFilter>('all');
   let sortOrder = $state<SortOrder>('newest');
   let starredOnly = $state(false);
+  // The search the view runs, trimmed, and what the field shows: they differ while a keystroke waits out the pause.
+  let searchQuery = $state('');
+  let searchText = $state('');
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
   // The list is the gallery store's view of the last query that loaded: shared with the Workspace strip, and kept
   // across visits. A view whose replacement failed keeps showing the previous one.
-  let shownQuery = $state<GalleryQuery>({ filter: 'all', sort: 'newest', starred: false });
+  let shownQuery = $state<GalleryQuery>({ filter: 'all', sort: 'newest', starred: false, query: '' });
   const view = $derived(galleryStore.view(shownQuery));
   const assets = $derived(view.assets);
   const page = $derived(view.page);
@@ -86,7 +92,10 @@
   const hasMore = $derived(page < totalPages);
   const emptyState = $derived(assets.length === 0 && !loading && !error);
   const starredEmptyState = $derived(emptyState && starredOnly);
+  const searchEmptyState = $derived(emptyState && shownQuery.query !== '');
   const filteredEmptyState = $derived(emptyState && !starredOnly && mediaFilter !== 'all');
+  // The files the view holds without a search, for the field's placeholder: the count of the unsearched list of the same filter, sort and star, once it is loaded.
+  const unsearchedTotal = $derived(galleryStore.view({ ...shownQuery, query: '' }).totalCount);
   // Not in a project lists the files no project holds; it is offered with All files only, since a project's files are all in it.
   const mediaOptions = $derived([
     { value: 'all', label: 'All media' },
@@ -97,16 +106,18 @@
   ]);
   /** Whether the view shown keeps a moved file. */
   function inView(asset: GalleryAsset): boolean {
-    return belongsToView(asset, mediaFilter, projectPick.current, starredOnly);
+    return belongsToView(asset, mediaFilter, projectPick.current, starredOnly, searchQuery);
   }
   const emptyTitle = $derived(
-    starredEmptyState ? 'No starred files'
+    searchEmptyState ? `No files match “${shownQuery.query}”`
+      : starredEmptyState ? 'No starred files'
       : filteredEmptyState ? 'No matching files'
       : projectPick.current !== null ? `Nothing in ${projectPick.current} yet`
       : 'No generated files yet'
   );
   const emptyBody = $derived(
-    starredEmptyState ? 'Star a file from its ⋯ menu or the viewer.'
+    searchEmptyState ? 'The search looks at prompts, scenes, lyrics and file names.'
+      : starredEmptyState ? 'Star a file from its ⋯ menu or the viewer.'
       : filteredEmptyState ? (mediaFilter === 'no_project' ? 'Every file is in a project.' : `No ${mediaFilter} files match the current gallery filter.`)
       : projectPick.current !== null ? 'New work saves here. To add existing files, switch to All files and use Move to project.'
       : 'Generated outputs appear here after a job completes.'
@@ -136,23 +147,26 @@
       mediaFilter = visit.filter === 'no_project' && projectPick.current !== null ? 'all' : visit.filter;
       sortOrder = visit.sort;
       starredOnly = visit.starred;
-      shownQuery = { filter: mediaFilter, sort: visit.sort, starred: starredOnly };
+      searchQuery = visit.query;
+      searchText = visit.query;
+      shownQuery = { filter: mediaFilter, sort: visit.sort, starred: starredOnly, query: searchQuery };
     }
     // The store may already hold this view: from the last visit, or the strip's list on the first one.
-    const known = galleryStore.view({ filter: mediaFilter, sort: sortOrder, starred: starredOnly }).assets.length > 0;
+    const known = galleryStore.view({ filter: mediaFilter, sort: sortOrder, starred: starredOnly, query: searchQuery }).assets.length > 0;
     if (known) {
       loading = false;
       void tick().then(() => { if (scrollRegion && visit) scrollRegion.scrollTop = visit.scrollTop; });
     }
 
     _viewGeneration += 1;
-    void loadPageOne(mediaFilter, sortOrder, starredOnly, _viewGeneration, _mutationRevision, false, known);
+    void loadPageOne(mediaFilter, sortOrder, starredOnly, searchQuery, _viewGeneration, _mutationRevision, false, known);
     document.addEventListener('keydown', handleGridKeydown);
 
     return () => {
       document.removeEventListener('keydown', handleGridKeydown);
+      clearTimeout(searchTimer);
       if (error || loading) galleryMemory.forget();
-      else galleryMemory.set({ filter: mediaFilter, sort: sortOrder, starred: starredOnly, scrollTop });
+      else galleryMemory.set({ filter: mediaFilter, sort: sortOrder, starred: starredOnly, query: searchQuery, scrollTop });
       // Invalidate every request still awaiting a response after unmount.
       _viewGeneration += 1;
       _mutationRevision += 1;
@@ -178,13 +192,15 @@
     mutationRevision: number,
     filter: string,
     sort: string,
-    starred: boolean
+    starred: boolean,
+    query: string
   ): boolean {
     return viewGeneration === _viewGeneration
       && mutationRevision === _mutationRevision
       && filter === mediaFilter
       && sort === sortOrder
-      && starred === starredOnly;
+      && starred === starredOnly
+      && query === searchQuery;
   }
 
   function clearActiveAsset(): void {
@@ -198,35 +214,40 @@
     filter: MediaFilter,
     sort: SortOrder,
     starred: boolean,
+    query: string,
     viewGeneration: number,
     mutationRevision: number,
     preserveLocalOnError = false,
-    keepLoaded = false
+    keepLoaded = false,
+    keepShown = false
   ): Promise<void> {
     const pageOneRequestRevision = ++_pageOneRequestRevision;
     _refillAfterViewer = false;
     _pagesShifted = false;
     pageOnePending = true;
-    if (!preserveLocalOnError && !keepLoaded) loading = true;
+    // keepShown leaves the current files up until the answer replaces them; keepLoaded also keeps the pages after page one.
+    if (!preserveLocalOnError && !keepLoaded && !keepShown) loading = true;
     loadingMore = false;
     // Preserve local assets during a mutation refill, but never let an error
     // from an invalidated replacement request keep hiding those assets.
     error = null;
     try {
-      const result = await getGallery(1, filter, sort, projectPick.current, starred);
-      if (!requestIsCurrent(viewGeneration, mutationRevision, filter, sort, starred)) return;
+      const result = await getGallery(1, filter, sort, projectPick.current, starred, query);
+      if (!requestIsCurrent(viewGeneration, mutationRevision, filter, sort, starred, query)) return;
       const returnedDeletedAssets = result.assets.filter((asset) => _successfullyDeletedIds.has(asset.id));
       const pageOne = result.assets.filter((asset) => !_successfullyDeletedIds.has(asset.id));
       // A remembered view keeps the pages loaded after page one, so the grid stays where it was scrolled.
       const merged = keepLoaded ? keepLoadedTail(pageOne, assets) : pageOne;
-      const staleDeletedCount = returnedDeletedAssets.filter((asset) => viewAdmits(filter, starred, asset)).length;
-      galleryStore.setView({ filter, sort, starred }, {
+      const staleDeletedCount = returnedDeletedAssets.filter((asset) => viewAdmits(filter, starred, asset, query)).length;
+      galleryStore.setView({ filter, sort, starred, query }, {
         assets: merged,
         page: merged.length > pageOne.length ? page : result.page,
         totalPages: result.total_pages,
         totalCount: Math.max(0, result.total_count - staleDeletedCount),
       });
-      shownQuery = { filter, sort, starred };
+      shownQuery = { filter, sort, starred, query };
+      // The matches of a changed search start at the top, not where the list they replaced was scrolled.
+      if (keepShown && scrollRegion) scrollRegion.scrollTop = 0;
 
       if (selectedAsset) {
         const refreshedActive = viewerAssets.find((asset) => asset.id === selectedAsset!.id) ?? null;
@@ -237,7 +258,7 @@
         }
       }
     } catch (e) {
-      if (!requestIsCurrent(viewGeneration, mutationRevision, filter, sort, starred)) return;
+      if (!requestIsCurrent(viewGeneration, mutationRevision, filter, sort, starred, query)) return;
       if (preserveLocalOnError) {
         addToast('Gallery refresh failed; deleted files remain removed. Change the view to retry.', 'warning');
       } else {
@@ -247,7 +268,7 @@
       if (pageOneRequestRevision === _pageOneRequestRevision) {
         pageOnePending = false;
       }
-      if (requestIsCurrent(viewGeneration, mutationRevision, filter, sort, starred)) {
+      if (requestIsCurrent(viewGeneration, mutationRevision, filter, sort, starred, query)) {
         loading = false;
       }
     }
@@ -263,18 +284,19 @@
     const requestedFilter = mediaFilter;
     const requestedSort = sortOrder;
     const requestedStarred = starredOnly;
+    const requestedSearch = searchQuery;
     loadingMore = true;
     try {
-      const result = await getGallery(requestedPage, requestedFilter, requestedSort, projectPick.current, requestedStarred);
-      if (!requestIsCurrent(viewGeneration, mutationRevision, requestedFilter, requestedSort, requestedStarred)) return;
+      const result = await getGallery(requestedPage, requestedFilter, requestedSort, projectPick.current, requestedStarred, requestedSearch);
+      if (!requestIsCurrent(viewGeneration, mutationRevision, requestedFilter, requestedSort, requestedStarred, requestedSearch)) return;
       // Page one can reset pagination depth without changing the query. Do not
       // append a response that would leave a gap in the current page sequence.
       if (expectedPage !== page + 1) return;
       const returnedDeletedAssets = result.assets.filter((asset) => _successfullyDeletedIds.has(asset.id));
       const loadedIds = new Set(assets.map((asset) => asset.id));
       if (rereadLastPage) _pagesShifted = false;
-      const staleDeletedCount = returnedDeletedAssets.filter((asset) => viewAdmits(requestedFilter, requestedStarred, asset)).length;
-      galleryStore.setView({ filter: requestedFilter, sort: requestedSort, starred: requestedStarred }, {
+      const staleDeletedCount = returnedDeletedAssets.filter((asset) => viewAdmits(requestedFilter, requestedStarred, asset, requestedSearch)).length;
+      galleryStore.setView({ filter: requestedFilter, sort: requestedSort, starred: requestedStarred, query: requestedSearch }, {
         assets: [...assets, ...result.assets.filter((asset) => !_successfullyDeletedIds.has(asset.id) && !loadedIds.has(asset.id))],
         page: result.page,
         totalPages: result.total_pages,
@@ -283,7 +305,7 @@
     } catch {
       // ignore load-more errors silently
     } finally {
-      if (requestIsCurrent(viewGeneration, mutationRevision, requestedFilter, requestedSort, requestedStarred)) {
+      if (requestIsCurrent(viewGeneration, mutationRevision, requestedFilter, requestedSort, requestedStarred, requestedSearch)) {
         loadingMore = false;
       }
     }
@@ -292,16 +314,41 @@
   function beginReplacementView(
     filter: MediaFilter,
     sort: 'newest' | 'oldest',
-    starred: boolean
+    starred: boolean,
+    query: string = searchQuery,
+    keepShown = false
   ): void {
     mediaFilter = filter;
     sortOrder = sort;
     starredOnly = starred;
+    searchQuery = query;
     // A view change leaves Select mode: the selection belongs to the view it was made in.
     leaveSelectMode();
     clearActiveAsset();
     _viewGeneration += 1;
-    void loadPageOne(filter, sort, starred, _viewGeneration, _mutationRevision);
+    void loadPageOne(filter, sort, starred, query, _viewGeneration, _mutationRevision, false, false, keepShown);
+  }
+
+  /** Run the search the field holds now, unless the view already runs it. */
+  function commitSearch(): void {
+    clearTimeout(searchTimer);
+    const next = searchText.trim();
+    if (next === searchQuery) return;
+    // The files on screen stay until the matches arrive, so the grid does not blink to placeholders between searches.
+    beginReplacementView(mediaFilter, sortOrder, starredOnly, next, true);
+  }
+
+  /** The field's text changed: the search runs once typing pauses. */
+  function onSearchInput(value: string): void {
+    searchText = value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(commitSearch, SEARCH_DEBOUNCE_MS);
+  }
+
+  /** Drop the search and show the whole view again. */
+  function clearSearch(): void {
+    searchText = '';
+    commitSearch();
   }
 
   // A new pick replaces the view like a filter change does (selection cleared, viewer closed, responses from the old
@@ -349,6 +396,10 @@
   }
 
   function enterSelectMode(): void {
+    // Select mode locks the search the view runs: text still waiting out the pause is dropped, and the field shows the
+    // running search when the mode ends.
+    clearTimeout(searchTimer);
+    searchText = searchQuery;
     selectMode = true;
   }
 
@@ -410,7 +461,7 @@
     selectingAll = true;
     const viewGeneration = _viewGeneration;
     try {
-      const ids = await getGalleryIds(mediaFilter, projectPick.current, starredOnly);
+      const ids = await getGalleryIds(mediaFilter, projectPick.current, starredOnly, searchQuery);
       if (viewGeneration !== _viewGeneration || !selectMode) return;
       selected = new Set(ids.filter((id) => !_successfullyDeletedIds.has(id)));
       anchorId = null;
@@ -644,7 +695,7 @@
 
   function refillAfterMutation(): void {
     _refillAfterViewer = false;
-    void loadPageOne(mediaFilter, sortOrder, starredOnly, _viewGeneration, _mutationRevision, true);
+    void loadPageOne(mediaFilter, sortOrder, starredOnly, searchQuery, _viewGeneration, _mutationRevision, true);
   }
 
   function selectAsset(asset: GalleryAsset): void {
@@ -865,12 +916,22 @@
   }
 </script>
 
+{#snippet searchField()}
+  <GallerySearch
+    value={searchText}
+    total={unsearchedTotal}
+    matches={shownQuery.query !== '' ? totalCount : null}
+    oninput={onSearchInput}
+    onsubmit={commitSearch}
+    onclear={clearSearch}
+  />
+{/snippet}
+
 <div id="gallery-view" class="flex min-h-0 flex-1 flex-col bg-bg-base">
   <PageHeader
     title="Gallery"
-    description={selectMode
-      ? (layout.coarse ? undefined : modeLine({ project: projectPick.current, starred: starredOnly, filter: mediaFilter }))
-      : `${projectPick.current === null ? '' : `${projectPick.current} · `}Browsing ${assets.length} loaded file${assets.length !== 1 ? 's' : ''} of ${totalCount}, ${sortOrder === 'newest' ? 'newest' : 'oldest'} first.`}
+    description={selectMode ? modeLine({ project: projectPick.current, starred: starredOnly, filter: mediaFilter, query: shownQuery.query, count: totalCount }, layout.coarse) : undefined}
+    sub={selectMode ? undefined : searchField}
   >
     {#snippet actions()}
       {#if !selectMode}
@@ -961,7 +1022,9 @@
         <EmptyState title={emptyTitle} class="min-h-96 justify-center">
           <p>{emptyBody}</p>
           {#snippet actions()}
-            {#if starredEmptyState}
+            {#if searchEmptyState}
+              <Button onclick={clearSearch}>Clear search</Button>
+            {:else if starredEmptyState}
               <Button onclick={showAllStarred}>Show all</Button>
             {:else if filteredEmptyState}
               <Button onclick={clearMediaFilter}>Show all media</Button>
