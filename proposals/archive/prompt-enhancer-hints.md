@@ -1,6 +1,6 @@
 # Prompt enhancer: model hints, worked examples and a local judge
 
-**Status:** Proposed (2026-10-22). Split out of [prompt enhancer v3](archive/prompt-enhancer-v3.md), which shipped everything else.
+**Status:** Rejected (2026-11-28). No per-family evidence that hints or examples help, and a small local model's scores would be unvalidated; the bench's `sheet` and checks stay the way to judge rewrites. Split out of [prompt enhancer v3](prompt-enhancer-v3.md), which shipped everything else.
 
 Three independent items, each measured on the enhancer bench (`make enhance-bench`) before it ships:
 
@@ -19,7 +19,7 @@ Three independent items, each measured on the enhancer bench (`make enhance-benc
 - `resolve_enhance_ceiling` in `utils/prompt_enhance.py` reads `enhance_max_words` from `model_presets` / `video_model_presets` per family (set for `flux1` in `config.yaml`). A hints key can be read the same way, so hints live in config next to the model, not in code.
 - `prompt_enhance_caption.py` builds its example from `_EXAMPLE_HEAD`, `_EXAMPLE_TAIL` and a per-style `_EXAMPLE` (photo and art), so the pattern exists.
 - Every system message is built by one helper, `_system_message(intro, rules, output_line)`, so a hint or an example is one more argument, not a change in three builders.
-- [prompt-enhancer-v2](archive/prompt-enhancer-v2.md) rejected per-model hints "for now" (item 4); v3 reopened them and left them here.
+- [prompt-enhancer-v2](prompt-enhancer-v2.md) rejected per-model hints "for now" (item 4); v3 reopened them and left them here.
 - The bench already has `run`, `rescore`, `compare` and `sheet` (`bench/enhance/`), with 63 cases and stored baselines, so each item has a before-and-after measure.
 
 ## Proposed change

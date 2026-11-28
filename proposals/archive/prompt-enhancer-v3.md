@@ -1,6 +1,6 @@
 # Prompt enhancer v3: a test bench, sharper rules, better options
 
-**Status:** Done (2026-10-22, v0.13.0). Phases 1 and 2 and phase 3's option set and popover shipped. Per-model hints, worked examples and the bench's local judge moved to [Prompt enhancer: model hints, worked examples and a local judge](../prompt-enhancer-hints.md).
+**Status:** Done (2026-10-22, v0.13.0). Phases 1 and 2 and phase 3's option set and popover shipped. Per-model hints, worked examples and the bench's local judge moved to [Prompt enhancer: model hints, worked examples and a local judge](prompt-enhancer-hints.md).
 
 Three phases, each shippable on its own:
 
@@ -95,7 +95,7 @@ The scoring functions are pure and get unit tests with canned outputs (`tests/te
 
 ### Shipped (step 1, 2026-10-19)
 
-Step 1 is done (`592935d`, `9241510`): 63 cases, the runner, the checks, `rescore` (recompute checks from stored outputs, no model) and `compare`, under `make enhance-bench`. Step 3 (the picture sheet, `sheet`) shipped with phase 3; step 2 (the local judge) moved to [the hints proposal](../prompt-enhancer-hints.md).
+Step 1 is done (`592935d`, `9241510`): 63 cases, the runner, the checks, `rescore` (recompute checks from stored outputs, no model) and `compare`, under `make enhance-bench`. Step 3 (the picture sheet, `sheet`) shipped with phase 3; step 2 (the local judge) moved to [the hints proposal](prompt-enhancer-hints.md).
 
 - **Decisions.** The length check stays strict (the planner's own range); the per-Length median ratio in the report shows how far off each choice is. Only one platform's baseline is needed: the bench is a harness for comparing changes, not a portable score.
 - **Tuned on the first runs.** `keep` matches word stems, up to two words apart, with `a|b` alternatives; `count` allows adjectives before the noun; the caption format check covers structure only, since a design caption moves its lettering lines into text elements.
@@ -202,7 +202,7 @@ What it showed, as input to phase 2:
 
 ### Agreed design (2026-10-19), shipped 2026-10-20
 
-Settled in a present-and-feedback review, section by section, then a clickable mockup (five rounds; the last one is the design below). Shipped in `a463979` (options, realism core) and `7d2e2e4` (the popover), with review fixes in `aaf0056`. Model hints and worked examples (items 5 and 6 above) and the bench's local judge (phase 1, step 2) are not part of it; they moved to [the hints proposal](../prompt-enhancer-hints.md).
+Settled in a present-and-feedback review, section by section, then a clickable mockup (five rounds; the last one is the design below). Shipped in `a463979` (options, realism core) and `7d2e2e4` (the popover), with review fixes in `aaf0056`. Model hints and worked examples (items 5 and 6 above) and the bench's local judge (phase 1, step 2) are not part of it; they moved to [the hints proposal](prompt-enhancer-hints.md).
 
 - **Realism core, measured.** The first version listed "pores, fine lines, wear, dust" as examples; the bench's picture sheet showed it aged people and dirtied scenes. The shipped version names the look to avoid (airbrushed, waxy) and forbids making people older, dirtier or more worn than written.
 - **Changed after review.** An image run does not enhance a prompt-file entry that sets only video options (with a warning); `enhance: true` still gives the general rewrite.
@@ -286,4 +286,4 @@ Enhancer [Fast | Smart]                [ Enhance prompt ]
 
 ## Open questions
 
-- Whether a hint may name the target model, or only describe the prose it wants. Moved to [the hints proposal](../prompt-enhancer-hints.md).
+- Whether a hint may name the target model, or only describe the prose it wants. Moved to [the hints proposal](prompt-enhancer-hints.md).

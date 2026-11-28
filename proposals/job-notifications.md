@@ -10,7 +10,7 @@ A job takes minutes, so the tab is usually in the background when it finishes. T
 
 - `WorkspacePage.svelte` handles completion, failure, loss and cancellation (`handleJobComplete` and friends) by reacting the mascot, refreshing history and adding a toast. The job store exposes lifecycle callbacks (`onComplete`, `onFailed`, `onCancelled`, `onLost` in `lib/state/job.svelte.ts`) and keeps the job across pages (`activeJobStorage.ts`).
 - The job state has `currentStep`, `totalSteps` and an ETA for the title to use.
-- `Notification` is not used anywhere in the SPA. The index page has no manifest and a static favicon.
+- `Notification` is not used anywhere in the SPA. The index page links a web app manifest and a static favicon.
 - The Web Notifications API needs a secure context. `http://127.0.0.1:8080` and `http://localhost` count as secure; `http://192.168.x.y:8080`, the address used from another machine with `ziv ui --host local`, does not, so `Notification` is undefined there in Chrome and Safari. Any design that depends on notifications alone would not work in the remote case that needs it most.
 
 ## Proposed change
@@ -55,7 +55,7 @@ A short chime on completion and a lower one on failure, off by default, toggled 
 - **Notifications only.** Simplest, but unavailable over plain http from another machine. Rejected as the sole channel.
 - **Serve the UI over https** so notifications work on the LAN. Self-signed certificates need a browser exception on every device and a `--tls` option in `ziv ui`. Not rejected, but a separate decision; see open questions.
 - **Server-side notifications** (a desktop notification on the machine running `ziv ui`, or a webhook). Useful for unattended batches, but a different feature.
-- **App badge** (`navigator.setAppBadge`). Only works for an installed web app; it belongs with [Phone layout](archive/phone-layout.md), which adds the manifest.
+- **App badge** (`navigator.setAppBadge`). Only works for an installed web app; the manifest exists now, but it is a separate change.
 
 ## Open questions
 

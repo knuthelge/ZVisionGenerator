@@ -24,7 +24,7 @@ On a 32 GB M5 Mac, through the app's own backends, CLI and Web UI; tempo and key
 - The Sound shell (`TrackType: SFX`) made no difference in 6 of 6 pairs and is dropped.
 - English against Auto language was split 1-1, with no change.
 
-The Safari audio player fix has been verified on a Mac. The MiniMax Music 3 follow-up is its own proposal, [minimax-music3.md](../minimax-music3.md).
+The Safari audio player fix has been verified on a Mac. The MiniMax Music 3 follow-up is its own proposal, [minimax-music3.md](minimax-music3.md).
 
 
 ## Scope

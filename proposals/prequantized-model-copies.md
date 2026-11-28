@@ -47,7 +47,7 @@ Sizes are from the Hugging Face API at the pinned revisions (2026-10-27). Prepar
 | `klein4b` | 16 GB | same | `mflux-community/flux2-klein-4b-mflux-q4` 4.6 GB (its q8 lists 17.1 GB, larger than the source; check) | ~11 GB at q4 |
 | `krea2` | 36 GB | same | `mflux-community/krea-2-turbo-mflux-q8` 22.2 GB, `-q4` 15.8 GB | 14–20 GB |
 | `ideo` | 28 GB (Instant bf16 + FP8 components) | builds an FP8 folder (~19 GB) in seconds | only the base model, not Instant | ~9 GB |
-| `moss` (after M2) | — | — | `mflux-community/moss-image-sft-mflux-q8` 14.0 GB, `-q4` 7.5 GB | for [moss-image.md](moss-image.md) M2 |
+| `moss` (after M2) | — | — | `mflux-community/moss-image-sft-mflux-q8` 14.0 GB, `-q4` 7.5 GB | for [moss-image.md](archive/moss-image.md) M2 |
 | `ltx-4`, `ltx-8`, `ltx25-4` | already MLX q4/q8 packs (`dgrauet`, `MarceloFSO`) + `mlx-community` Gemma 3 | nothing | — | nothing |
 | `h3` | 107 GB: INT8 transformer 37.8 (`water1234`, personal), FL2VA components 68 incl. ~50 GB bf16 text-encoder shards | `h3@mlx-te4`, ~15 GB | `mlx-community/Qwen3-VL-32B-Instruct-4bit`, same scheme and shapes | ~35 GB; see Spike first |
 | SeedVR2 | 7B fp16 16.5 GB, deleted after the copy | int8 copy, 9.3 GB | — | ~7 GB once |
@@ -107,7 +107,7 @@ Phases 1–2 host about 95 GB (phase 3 hosts nothing).
 | Platform | What | Format |
 |---|---|---|
 | Windows/Linux | Enhancer | transformers `save_pretrained` with bitsandbytes NF4 (the `BitsAndBytesConfig` the loader uses today), text model only |
-| Windows/Linux | LTX transformer and text encoder | the existing prepared-copy shards (NF4 packed as `Linear4bit` saves itself, 8-bit weights as [cuda-q8-int8.md](cuda-q8-int8.md) settles them) with their manifest |
+| Windows/Linux | LTX transformer and text encoder | the existing prepared-copy shards (NF4 packed as `Linear4bit` saves itself, 8-bit weights as [cuda-q8-int8.md](archive/cuda-q8-int8.md) settles them) with their manifest |
 | macOS | Image models | `mflux-community`'s `mflux-save` output (MLX affine, group 64) |
 
 No new format, and no torchao: torchao would add a dependency and a second load path to save bytes we already save.

@@ -1,15 +1,15 @@
 # Preselect a video model that fits the machine
 
-**Status:** Proposed (2026-11-11)
+**Status:** Proposed (2026-11-28: memory figures updated)
 
 ## Problem
 
-The Web UI preselects `ltx-8` as the video model on every machine (`ui.default_models.video` in `config.yaml`). `ltx-8` needs about 27 GB of system memory on Windows and Linux and a Mac with 32 GB or more. On a 16 GB Mac or a PC with 16 GB of RAM, a first-time user who presses Generate on Video starts a large download and then a job that the memory check refuses, or a machine that crawls. The docs can say "switch to `ltx-4` first", but most newcomers won't read that before pressing Generate. Both first-time-user tests of the docs overhaul hit this as their first video.
+The Web UI preselects `ltx-8` as the video model on every machine (`ui.default_models.video` in `config.yaml`). `ltx-8` needs about 24 GB of system memory on Windows and Linux and a Mac with 32 GB or more. On a PC with less, a first-time user who presses Generate on Video confirms a large download and then gets a job the memory check refuses. The docs can say "switch to `ltx-4` first", but most newcomers won't read that before pressing Generate. Both first-time-user tests of the docs overhaul hit this as their first video.
 
 ## Evidence
 
 - The first-run dialog already picks an image model by memory: `recommended_first_run_model` in `web/first_run.py` takes `first_run.large_model` when the machine has at least `first_run.min_memory_gb` (unified memory on Apple Silicon, VRAM on CUDA), otherwise `first_run.small_model`. Video has no equivalent.
-- The memory figures in the docs: `ltx-4` about 20 GB of system memory on Windows and Linux, `ltx-8` about 27 GB, and a Mac with 32 GB or more for `ltx-8`.
+- The memory figures in the docs (`docs/reference/models.md`, `docs/concepts/memory.md`): `ltx-4` about 20 GB of system memory on Windows and Linux, `ltx-8` about 24 GB, and a Mac with 32 GB or more for `ltx-8`. On a Mac with 24 GB or less `ltx-4` saves nothing, and a PC with 16 GB is refused on `ltx-4` too, so the switch changes the outcome only on PCs with about 20 to 24 GB of system memory.
 - `ziv-video` uses `ui.default_models.video` only when extending a clip whose model isn't available locally, so the CLI barely depends on this default.
 
 ## Proposed change
@@ -26,5 +26,5 @@ A video default the user saved on the Config page always wins.
 
 ## Open questions
 
-- The threshold for `ltx-8` on Windows and Linux (27 GB measured on one machine) and on a Mac (32 GB).
+- The threshold for `ltx-8` on Windows and Linux (about 24 GB in the docs) and on a Mac (32 GB).
 - Whether `ltx25-4` should be the small pick instead of `ltx-4`.

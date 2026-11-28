@@ -154,7 +154,7 @@ Drag across an audio lane and choose what to make:
 | Audio | How the range is used |
 |---|---|
 | **Sound** (Stable Audio) | Takes the range's length directly. |
-| **Speech** (Higgs) | Starts at the range's start and runs as long as the reading takes. |
+| **Speech** (Qwen3-TTS) | Starts at the range's start and runs as long as the reading takes. |
 | **Music** (YuE2) | Starts at the range's start and runs as long as the song is. Its length follows the lyrics and section tags, not seconds. |
 
 Speech and music that run past the range can be trimmed where you want them to end. Audio lanes follow the same rule as video lanes: new audio that would overlap something on its lane goes on a new audio lane, and nothing is replaced. Since speech and music only know their length once they are made, that check happens when they land.
@@ -163,13 +163,13 @@ Speech and music that run past the range can be trimmed where you want them to e
 
 Audio on the timeline shows markers that ranges snap to, with nothing to place by hand:
 
-- **Songs made in the app** carry YuE2's score. YuE2 writes a score before it makes the audio: tempo, bars, chords, the vocal melody, and the sections of the lyrics (intro, verse, chorus). Stretched to the take's real length, it gives:
+- **Songs made in the app** could carry YuE2's score, which the app doesn't save today (`backends/audio/yue2.py` drops it and the recorded settings have no field for it). YuE2 writes a score before it makes the audio: tempo, bars, chords, the vocal melody, and the sections of the lyrics (intro, verse, chorus). Stretched to the take's real length, it gives:
   - section starts;
   - bars and beats;
   - lyric lines.
 
   In a test with two takes, the section starts from the score landed within half a second of where they were heard, most within a tenth. The audio runs 2–3% faster than the score's written tempo, which the stretch corrects.
-- **Speech, and songs brought in from outside,** get word and line markers from [speech recognition](speech-recognition.md). It is reliable on speech, and rougher on singing over music.
+- **Speech, and songs brought in from outside,** would need word and line markers from speech recognition, which [Fill in what a voice recording says](speech-recognition.md) does not cover (it only transcribes voice recordings). It is reliable on speech, and rougher on singing over music.
 
 The same markers show under the waveform when the take is opened in the gallery's viewer.
 
@@ -239,7 +239,7 @@ Moving a clip that follows the audio takes it out of sync with that audio. The c
 | Image at a point | Image jobs, with up to four references on Klein |
 | Clip in a range | Video jobs with a first frame, a last frame, an audio track with a start in seconds, and a length (LTX and H3) |
 | Continue | Extend, including continuing with an audio track. It writes the whole clip plus the new part as one file, and needs 24 fps on H3. |
-| Sound, speech, music on a lane | Audio jobs: Stable Audio with a length, Higgs, YuE2 |
+| Sound, speech, music on a lane | Audio jobs: Stable Audio with a length, Qwen3-TTS, YuE2 |
 | Takes | Gallery assets. Every output carries its settings, including its first and last frame, references and audio track with start and end, so a retake can be built from it. |
 | Queue | The existing job queue. It is held in memory, and finished jobs are dropped from its list after a while, which is why the timeline file keeps track of its own slots. |
 

@@ -43,7 +43,7 @@ When a job reaches a terminal state, `WebRunner` appends one JSON line to `<ZIV 
 
 - **Keep more jobs in memory.** No restart survival and no bound on memory for settings and outputs. Rejected.
 - **Store full event histories per job.** Up to 200 events a job, most of them step ticks; the summary line is what the drawer shows, and the outputs already embed the settings. Rejected.
-- **A page instead of a drawer.** A page would need a nav slot, which [Merge the admin pages](../admin-page-merge.md) is trying to free; the drawer is reachable from anywhere, which matters for "the job failed while I was on the Prompts page".
+- **A page instead of a drawer.** A page would need a nav slot, which [Merge the admin pages](admin-page-merge.md) is trying to free; the drawer is reachable from anywhere, which matters for "the job failed while I was on the Prompts page".
 
 ## Open questions
 

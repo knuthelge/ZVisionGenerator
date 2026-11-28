@@ -1,6 +1,6 @@
 # More accurate q8 weights on Windows and Linux
 
-**Status:** Proposed (2026-11-04)
+**Status:** Rejected (2026-11-28). FP8 e4m3 is the common format for these models; INT8 would mean a new storage format, a custom hook, rebuilt q8 copies, a memory recalibration and broken converted LTX folders, for a visual gain nobody has seen.
 
 ## Problem
 
@@ -83,4 +83,4 @@ On the 10 GB GPU, through the GPU queue, before building:
 
 ## Related
 
-[Download pre-quantized copies instead of building them](prequantized-model-copies.md) would publish `q8` copies. If both go ahead, this one goes first, so the published copies use the new format.
+[Download pre-quantized copies instead of building them](../prequantized-model-copies.md) would publish `q8` copies. If both go ahead, this one goes first, so the published copies use the new format.

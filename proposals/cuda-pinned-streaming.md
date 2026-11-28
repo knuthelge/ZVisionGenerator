@@ -1,19 +1,19 @@
 # Pin streamed weights once on Windows and Linux
 
-**Status:** Proposed (2026-10-22)
+**Status:** Proposed (2026-11-28: facts checked against diffusers 0.42.0; one A/B first)
 
 ## Problem
 
-On Windows and Linux, unquantized and q8 weights stay in system memory and stream to the GPU block by block (`backends/cuda/block_streaming.py`, `group_offload`). Every call passes `low_cpu_mem_usage=True` to diffusers' group offloading. In diffusers 0.41.0 that option keeps the weights in ordinary (pageable) memory and pins a fresh copy of each block every time it moves to the GPU. So every denoising step copies the whole transformer once in system memory before the GPU copy can start, on top of the transfer itself. diffusers' own docstring says the option "may counteract the benefits of using streams".
+On Windows and Linux, unquantized and q8 weights stay in system memory and stream to the GPU block by block (`backends/cuda/block_streaming.py`, `group_offload`). Every call passes `low_cpu_mem_usage=True` to diffusers' group offloading. In diffusers 0.42.0 (pinned in `pyproject.toml`) that option keeps the weights in ordinary (pageable) memory and pins a fresh copy of each block every time it moves to the GPU. So every denoising step copies the whole transformer once in system memory before the GPU copy can start, on top of the transfer itself. diffusers' own docstring says the option "may counteract the benefits of using streams".
 
 The option has been set since the first CUDA streaming code and was never measured. The NF4 path (`stream_blocks`) already does the opposite: it pins each parameter in place once, with `_pin_parameters`.
 
 ## Evidence
 
-From `diffusers/hooks/group_offloading.py` (0.41.0):
+From `diffusers/hooks/group_offloading.py` (0.42.0):
 
 - `ModuleGroup._init_cpu_param_dict` keeps `tensor.data.cpu()` for each parameter. With `low_cpu_mem_usage=True` that is the parameter's own CPU tensor, unpinned. With `False` it is a separate pinned copy (`.pin_memory()`), so the model sits in memory twice until the first onload swaps `param.data`.
-- `_onload_from_memory` calls `_pinned_memory_tensors`, which runs `tensor.pin_memory()` for every tensor that `is_pinned()` reports as unpinned, on every onload. PyTorch's caching host allocator reuses the pinned buffers, so the per-step cost is a CPU memory copy of each block rather than a new allocation.
+- `_onload_from_memory` calls `_pinned_memory_tensors`, which runs `tensor.pin_memory()` for every tensor that `is_pinned()` reports as unpinned, on every onload. PyTorch's caching host allocator reuses the pinned buffers, so the per-step cost is a CPU memory copy of each block rather than a new allocation. The copy is synchronous on the calling thread, after the side stream is synchronized, so it does not overlap with compute. Buffers are re-pinned the same way.
 - A tensor that is already pinned is used as it is.
 
 This affects every streamed load:
@@ -22,18 +22,19 @@ This affects every streamed load:
 |---|---|
 | `cuda/image/backend.py` `_stream_to_gpu` | Transformer and text encoder, unquantized and q8, every family except Ideogram |
 | `cuda/image/ideogram4.py` `_place` | Transformer, unquantized and q8 |
+| `cuda/image/moss.py` | MOSS-Image transformer, unquantized and q8 |
 | `cuda/video/backend.py` `_place_transformer` | LTX transformer at q8 in low-memory mode (`ltx-8`) |
-| `cuda/video/backend.py` `_place_components`, `_encode_prompt` | Connectors (low memory) and the Gemma text encoder |
+| `cuda/video/backend.py` `_place_components`, `_encode_prompt` | Connectors (low memory) and the FP8 Gemma text encoder, streamed for `ltx-4` and `ltx-8` alike |
 
-The NF4 paths (`ltx-4`, q4 Ideogram) use `stream_blocks` and are not affected.
+The NF4 transformers (`ltx-4`, q4 Ideogram) use `stream_blocks`, which already pins, and are not affected; `ltx-4`'s Gemma is.
 
-How much time this costs is unknown. The copy may already overlap with compute on the side stream, in which case the gain is small.
+How much time this costs is unknown until it is measured.
 
 ## Proposed change
 
 Measure first (below). If it pays off, pin each component's CPU parameters in place before group offloading is applied, so diffusers finds them pinned and skips its per-onload copy:
 
-- In `group_offload`, call the existing `_pin_parameters(module)` before `apply_group_offloading`, and keep `low_cpu_mem_usage=True`. Pinning parameter by parameter in place holds one extra tensor at a time, never a second copy of the model, which `low_cpu_mem_usage=False` would.
+- In `group_offload`, call the existing `_pin_parameters(module)` before `apply_group_offloading`, and keep `low_cpu_mem_usage=True`. Extend it to pin buffers too, which it skips today. Pinning parameter by parameter in place holds one extra tensor at a time, never a second copy of the model, which `low_cpu_mem_usage=False` would.
 - No new setting. `release_memory` already empties PyTorch's host cache after a job; the pinned weights are freed with the model.
 
 ## Trade-off
@@ -44,13 +45,9 @@ Windows may cap how much memory a process can pin. This is unverified.
 
 ## Measurement plan
 
-On the 10 GB GPU and 32 GB machine, the same seed and size per pair, current code against pinning in place, interleaved, three runs each. Each run is in its own systemd user unit.
+One interleaved A/B first, on the 10 GB GPU and 32 GB machine: `zit` q8 at 1024×1024, current code against pinning in place, the same seed, three runs each, through the GPU queue. Record seconds per step, load time, peak RSS and PSI memory pressure.
 
-1. `zit` unquantized and `klein9b` q8 at 1024×1024: seconds per step, load time, peak RSS, PSI memory pressure.
-2. `ideo` unquantized and q8 at 1024×1024: the same, plus whether oomd or swap is triggered with the 18.6 GB transformer pinned.
-3. `ltx-8` t2v at 704×448, 97 frames: seconds per step, and the text-encoder load time per new prompt (Gemma is pinned on every load).
-
-Ship rule: ship when steps get at least 10% faster for one image family or for `ltx-8`, load time grows by less than the time saved over a typical job, and no run swaps or is killed where the current code was not. If only some components gain, pin only those (for example the transformers and not the per-prompt Gemma load).
+Ship rule: ship when steps get at least 10% faster, load time grows by less than the time saved over a typical job, and no run swaps or is killed where the current code was not. Only if `zit` gains, repeat for `ltx-8` t2v at 704×448, 97 frames (seconds per step and the Gemma load per new prompt), and pin only the components that gain.
 
 ## Testing
 

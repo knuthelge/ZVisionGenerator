@@ -1,6 +1,6 @@
 # Variations and sweeps from the Workspace
 
-**Status:** Proposed (2026-10-17)
+**Status:** Rejected (2026-11-28). Batch size (1 to 100) and **Generate with a new seed** already cover variations, and a sweep reloads the model for every value.
 
 ## Problem
 

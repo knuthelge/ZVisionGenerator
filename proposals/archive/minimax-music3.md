@@ -1,6 +1,6 @@
 # MiniMax Music 3 as a second song model
 
-**Status:** Proposed (2026-11-07)
+**Status:** Rejected (2026-11-28). Its sung words are closer to the lyrics than YuE2's, but the same paper's table has it behind YuE2 on seven of eight quality and alignment scores; it needs about 23 GB unoffloaded, its mxfp8 weights (13.9 GB) rule out 16 GB Macs, and the licence adds branding and safeguard duties.
 
 ## What the user gets
 

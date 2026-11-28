@@ -1,6 +1,6 @@
 # MOSS-Image: macOS (Milestone 2)
 
-**Status:** In progress (2026-11-01). Milestone 1 (Windows and Linux) shipped in 0.14.0b1; Milestone 2 (macOS through mflux) is implemented and checked on a 32 GB Mac on `feat/moss-mac`; a full release waits for an mflux release with #939.
+**Status:** Done (2026-11-28). Milestone 1 (Windows and Linux) shipped in 0.14.0b1 and Milestone 2 (macOS through mflux) in 0.14.0b3, both in 0.15.0. Bumping mflux to the first release with #939 (long-prompt NaNs, mflux#920) is a [backlog](../backlog.md) item.
 
 ## Shipped: Milestone 1, Windows and Linux
 
