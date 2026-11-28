@@ -1996,6 +1996,8 @@ export interface JobLogEntry {
   completed_at: number | null;
   duration_secs: number;
   outputs: string[];
+  /** The files the job made that are still in the output folder. */
+  output_assets: GalleryAsset[];
   error: string | null;
   /** How many runs of the job failed; a completed or cancelled job can carry some. */
   failed_runs: number;

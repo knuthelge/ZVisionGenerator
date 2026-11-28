@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JobLogEntry, JobLogPage } from '$lib/types';
 
 import { toasts } from '$lib/state/toasts.svelte';
+import { makeAudioAsset } from '../../test-utils/audio';
 import { mountComponent, settle } from '../../test-utils/mount';
 import { reactiveProps } from '../../test-utils/reactiveProps.svelte';
+import { makeAsset } from '../../test-utils/workspace';
 import JobLogDrawer from './JobLogDrawer.svelte';
 
 function entry(overrides: Partial<JobLogEntry> = {}): JobLogEntry {
@@ -22,6 +24,7 @@ function entry(overrides: Partial<JobLogEntry> = {}): JobLogEntry {
     completed_at: Date.now() / 1000 - 540,
     duration_secs: 50,
     outputs: [],
+    output_assets: [],
     error: null,
     failed_runs: 0,
     ...overrides
@@ -142,6 +145,24 @@ describe('JobLogDrawer', () => {
     (rows()[0].querySelector('button[aria-expanded]') as HTMLButtonElement).click();
     flushSync();
     expect(document.querySelector('[data-testid="job-log-detail"]')?.textContent).toContain('2 runs failed');
+  });
+
+  it('shows no files list on a row without assets', async () => {
+    fetchMock.mockResolvedValue(okResponse(pageOf([entry()])));
+    await openDrawer();
+
+    expect(rows()[0].querySelector('ul[aria-label="Files this job made"]')).toBeNull();
+  });
+
+  it('lists both files of a row with two assets', async () => {
+    const files = [makeAsset({ id: 'out/a.png', filename: 'a.png' }), makeAudioAsset({ id: 'out/b.flac', filename: 'b.flac' })];
+    fetchMock.mockResolvedValue(okResponse(pageOf([entry({ output_assets: files })])));
+    await openDrawer();
+
+    const list = rows()[0].querySelector('ul[aria-label="Files this job made"]');
+    expect(list?.querySelectorAll('li')).toHaveLength(2);
+    expect(list?.querySelector('img')?.getAttribute('alt')).toBe('a.png');
+    expect(list?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('b.flac');
   });
 
   it('reports a failed load and retries it', async () => {

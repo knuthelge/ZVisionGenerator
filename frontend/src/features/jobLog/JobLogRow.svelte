@@ -3,6 +3,7 @@
   import { Icon } from '$lib/components/atoms';
   import { copyText, selectElementText } from '$lib/clipboard';
   import { workflowLabel } from '$lib/state/assetActions';
+  import { kindIcon } from '$lib/state/audioAsset';
   import { addToast } from '$lib/state/toasts.svelte';
   import { hasJobSettings } from '$lib/state/jobSettings';
   import type { JobLogEntry } from '$lib/types';
@@ -95,6 +96,22 @@
       </button>
     {/if}
   </div>
+  {#if entry.output_assets.length > 0}
+    <ul class="row-files" aria-label="Files this job made">
+      {#each entry.output_assets as asset (asset.id)}
+        <li class="row-file">
+          {#if asset.media_type === 'audio'}
+            <span class="row-file-audio" role="img" aria-label={asset.filename}><Icon name={kindIcon(asset)} size={18} /></span>
+          {:else}
+            <img src={asset.thumbnail_url} alt={asset.filename} loading="lazy">
+            {#if asset.media_type === 'video'}
+              <span class="row-file-play" aria-hidden="true"><Icon name="play" size={12} /></span>
+            {/if}
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
   <div class="row-actions" role="group" aria-label="Job actions">
     {#if loadable}
       <button type="button" class="ui-btn ui-btn-sm" title="Copy this job's settings into the form" onclick={() => onloadsettings(entry)}>
@@ -131,6 +148,12 @@
   .row-prompt-empty { color: var(--color-text-muted); }
   .row-meta { display: flex; gap: 8px; margin-top: 2px; font-size: var(--text-meta); color: var(--color-text-muted); }
   .row-meta > span + span::before { content: '\00b7'; margin-right: 8px; }
+  .row-files { display: flex; gap: 6px; margin: 6px 0 0 32px; padding: 0; overflow-x: auto; list-style: none; }
+  .row-file { position: relative; display: grid; flex: none; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: var(--radius-sm); background: var(--color-bg-surface-hover); }
+  .row-file img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .row-file-audio { display: grid; place-items: center; color: var(--color-text-muted); }
+  .row-file-play { position: absolute; right: 2px; bottom: 2px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: color-mix(in srgb, var(--color-bg-base) 78%, transparent); color: var(--color-text-primary); pointer-events: none; }
+  @media (pointer: coarse) { .row-file { width: 48px; height: 48px; } }
   .row-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0 32px; }
   .row-detail { margin: 8px 0 0 32px; padding: 8px 10px; max-height: 12rem; overflow-y: auto; border-radius: var(--radius-sm); background: var(--color-bg-base); font-size: var(--text-ui); }
   .row-error { color: var(--color-text-secondary); font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

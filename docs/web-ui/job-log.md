@@ -6,7 +6,7 @@ The **Job log** is a side panel that lists the jobs that have finished, newest f
 
 ## Each row
 
-A row shows the workflow, the model, the first line of the prompt and how long the job took, with a mark for **Completed**, **Failed**, **Cancelled** or **Some runs failed**. **Show details** expands a row to the failure text and how many runs failed.
+A row shows the workflow, the model, the first line of the prompt, how long the job took and the files it made, with a mark for **Completed**, **Failed**, **Cancelled** or **Some runs failed**. Files moved or deleted since the job are left out. **Show details** expands a row to the failure text and how many runs failed.
 
 **On a phone:** the clock button is at the right end of the top strip; see [Phones, tablets and other computers](devices.md#on-a-phone).
 

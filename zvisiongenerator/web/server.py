@@ -3752,9 +3752,14 @@ def api_list_jobs() -> dict[str, Any]:
 def api_job_log(page: int = Query(1, ge=1), status: Literal["all", "failed", "completed", "cancelled"] = "all") -> dict[str, Any]:
     """Return one newest-first page of the finished-job log, filtered by outcome."""
     try:
-        return job_log.page(status, page, JOB_LOG_PAGE_SIZE)
+        result = job_log.page(status, page, JOB_LOG_PAGE_SIZE)
     except JobLogError as exc:
         raise _job_log_unavailable(exc) from exc
+    web_config = load_web_config()
+    by_id = {asset.id: asset for asset in list_gallery_assets(web_config.output_dir)}
+    for entry in result["entries"]:
+        entry["output_assets"] = [gallery_asset_to_json(by_id[i], web_config) for i in entry["outputs"] if i in by_id]
+    return result
 
 
 @app.delete("/api/jobs/log/{job_id}")
