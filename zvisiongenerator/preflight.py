@@ -38,6 +38,7 @@ from zvisiongenerator.utils.prompt_enhance import (
 )
 from zvisiongenerator.utils.prompt_enhance_caption import enhance_caption
 from zvisiongenerator.utils.prompt_enhance_video import PAIR_FALLBACK_WARNING, PARTS_FALLBACK_WARNING, enhance_video_prompt
+from zvisiongenerator.utils.prompt_idea import IDEA_NONE_WRITTEN_MESSAGE, write_from_idea
 from zvisiongenerator.utils.video_extend import extend_enhance_context
 
 if TYPE_CHECKING:
@@ -134,6 +135,8 @@ def run_preflight(
         args: Job arguments; reads ``runs``, ``seed``, ``no_enhance``, ``enhance``,
             ``enhance_model`` and ``json_prompt_enabled``, and for the rewrite context ``width``,
             ``height``, ``ratio``, ``num_frames``, ``fps``, ``no_audio`` and ``image_path``.
+            ``idea`` makes *prompts_data* hold the idea (one entry); each iteration then gets its own prompt
+            written from it, one after the other, and one that cannot be written is marked failed and never made.
         mode: ``"image"`` or ``"video"``.
         model_family: Generation model family, for the enhanced-prompt word ceiling.
         enhance_by_set: Per-entry prompt-file ``enhance:`` settings aligned with *prompts_data*.
@@ -150,17 +153,20 @@ def run_preflight(
             away and reports a first-use download as the ``downloading`` load phase.
 
     Returns:
-        The job plan; ``cancelled`` is set when the user quit during preflight or the hook ended the job.
+        The job plan; ``cancelled`` is set when the user quit during preflight, the hook ended the job, or (for an idea
+        job) the user skipped every write.
 
     Raises:
-        ValueError: For a bad *mode*, no enhancer configured, or a malformed ``--enhance-model``.
-        RuntimeError: When the enhancer is missing while offline, or fails to load.
+        ValueError: For a bad *mode*, no enhancer configured or a malformed ``--enhance-model``.
+        RuntimeError: When the enhancer is missing while offline, or fails to load; for an idea job, when at least one
+            write failed and none succeeded (raised after the enhancer is closed and its memory released).
     """
     if mode not in _MODES:
         raise ValueError(f"Preflight mode must be one of {', '.join(_MODES)}, got '{mode}'.")
     seed_min, seed_max = seed_range(config)
     disabled = bool(getattr(args, "no_enhance", False))
     override = getattr(args, "enhance", None)
+    idea = bool(getattr(args, "idea", False))
     video = mode == "video"
     iterations = plan_iterations(
         prompts_data,
@@ -184,7 +190,7 @@ def run_preflight(
             session.release()
         else:
             prompt_enhancer_session.release_resident_enhancer()
-        return _finish(JobPlan(iterations), mode=mode, progress_callback=progress_callback)
+        return _finish(JobPlan(iterations, idea=idea), mode=mode, progress_callback=progress_callback)
 
     cli_model = getattr(args, "enhance_model", None)
     reference = prompt_enhancer_session.plan_job_enhancer(
@@ -201,11 +207,15 @@ def run_preflight(
     if ensure_downloads is None:
         print_enhancer_licence(config, reference)
     elif not ensure_downloads(*reference):
-        return JobPlan(iterations, cancelled=True)
+        return JobPlan(iterations, cancelled=True, idea=idea)
     pause = _make_pause(control, mode=mode, total_iterations=total_iterations, progress_callback=progress_callback)
     caption = mode == "image" and getattr(args, "enhance_format", None) == "json"
     family = video_family_on_platform(config, model_family) if video and model_family else None
-    rewrite = _make_rewriter(config, mode=mode, model_family=model_family, context=_job_context(args, mode=mode, family=family), caption=caption)
+    context = _job_context(args, mode=mode, family=family)
+    if idea:
+        rewrite = _make_idea_writer(config, mode=mode, model_family=model_family, context=context)
+    else:
+        rewrite = _make_rewriter(config, mode=mode, model_family=model_family, context=context, caption=caption)
 
     def _on_phase(phase: str) -> None:
         print_enhancer_phase(phase)
@@ -215,18 +225,33 @@ def run_preflight(
         if prompt_enhancer_session.runs_on_cpu(enhancer):
             _on_phase("cpu")
         if control is not None:
-            print("Commands: [n] skip rewrite  [q] quit  [p] pause\n")
-        planned, cancelled = _rewrite_all(enhancer, iterations, positions, rewrite=rewrite, control=control, pause=pause, mode=mode, progress_callback=progress_callback)
+            print(f"Commands: [n] skip {'prompt' if idea else 'rewrite'}  [q] quit  [p] pause\n")
+        planned, cancelled = _rewrite_all(
+            enhancer,
+            iterations,
+            positions,
+            rewrite=rewrite,
+            control=control,
+            pause=pause,
+            mode=mode,
+            progress_callback=progress_callback,
+            idea=idea,
+        )
     used = EnhancerUsed(*reference, tier=enhancer_tier(config, platform_key=sys.platform, model=join_huggingface_revision(*reference)), format="json" if caption else "text")
     # Reached only on the normal paths (success or quit); on an exception close() already freed the enhancer.
     (release_memory or release_enhancer_memory)()
     if not cancelled:
         cancelled = _boundary(control, pause) == "quit"
+    if not cancelled and idea and _all_skipped(planned):
+        cancelled = True  # the user skipped every write: that is a stop, not a failure
     if cancelled:
         print("\n⏹ Quitting batch...")
         emit_progress(progress_callback, "batch_cancelled", mode=mode, completed_iterations=0, total_iterations=total_iterations)
-        return JobPlan(planned, cancelled=True, enhancer=used)
-    return _finish(JobPlan(planned, enhancer=used), mode=mode, progress_callback=progress_callback)
+        return JobPlan(planned, cancelled=True, enhancer=used, idea=idea)
+    plan = JobPlan(planned, enhancer=used, idea=idea)
+    if idea and not plan.has_rewrites:
+        raise RuntimeError(IDEA_NONE_WRITTEN_MESSAGE)
+    return _finish(plan, mode=mode, progress_callback=progress_callback)
 
 
 def print_enhancer_licence(config: dict[str, Any], reference: tuple[str, str | None]) -> None:
@@ -246,8 +271,12 @@ def _rewrite_all(
     pause: Callable[[], str | None],
     mode: str,
     progress_callback: ProgressCallback | None,
+    idea: bool = False,
 ) -> tuple[tuple[IterationPlan, ...], bool]:
-    """Rewrite the iterations at *positions*; return the updated iterations and whether the user quit."""
+    """Rewrite the iterations at *positions*; return the updated iterations and whether the user quit.
+
+    An *idea* job writes each prompt from the idea (it has no prompt to fall back on).
+    """
     planned = list(iterations)
     total = len(positions)
     for index, position in enumerate(positions, start=1):
@@ -255,7 +284,7 @@ def _rewrite_all(
         if action == "quit":
             return tuple(planned), True
         emit_progress(progress_callback, "prompts_enhancing", mode=mode, index=index, total=total)
-        print(f"Enhancing prompt {index}/{total}...")
+        print(f"{'Writing' if idea else 'Enhancing'} prompt {index}/{total}...")
         if action == "skip":
             planned[position] = replace(planned[position], enhance_status=EnhanceStatus.SKIPPED)
             continue
@@ -271,7 +300,10 @@ def _rewrite_all(
                 return tuple(planned), True
             continue
         planned[position] = replace(planned[position], enhance_status=EnhanceStatus.FAILED)
-        warnings.warn(f"Prompt enhancement failed ({message}); using the original prompt.", stacklevel=2)
+        if idea:
+            warnings.warn(f"Could not write prompt {index}/{total} ({message}); that item won't be made.", stacklevel=2)
+        else:
+            warnings.warn(f"Prompt enhancement failed ({message}); using the original prompt.", stacklevel=2)
         emit_progress(progress_callback, "prompt_enhance_failed", mode=mode, index=index, total=total, message=message)
     return tuple(planned), False
 
@@ -358,6 +390,41 @@ def _make_rewriter(
     return _rewrite
 
 
+def _make_idea_writer(
+    config: dict[str, Any], *, mode: str, model_family: str | None, context: EnhanceContext
+) -> Callable[[PromptEnhancer, IterationPlan, Callable[[], bool] | None], tuple[IterationPlan, str | None]]:
+    """Bind the job's word ceiling, context and enhancer options into a single-iteration write from the idea.
+
+    The writer issues no warnings of its own (``write_from_idea`` does) and never falls back to the idea.
+    Each iteration writes with its own seed: its drawn seed, spaced by its run index (``write_from_idea`` uses a seed and
+    the next one for its two attempts), so a fixed ``--seed`` still gives every iteration a different prompt.
+    """
+    ceiling = resolve_enhance_ceiling(config, family=model_family, mode=mode)
+    options = enhance_options(config)
+
+    def _write(enhancer: PromptEnhancer, iteration: IterationPlan, cancelled: Callable[[], bool] | None) -> tuple[IterationPlan, str | None]:
+        """Return the iteration with its written prompt, or the unchanged one plus the failure message (never the exception)."""
+        try:
+            result = write_from_idea(
+                enhancer,
+                iteration.resolved_prompt,
+                iteration.enhance,
+                mode=mode,
+                seed=iteration.seed + 2 * iteration.run_index,
+                ceiling=ceiling,
+                context=context,
+                length_cfg=options["length"],
+                temperature=options["temperature"],
+                max_tokens=options["max_new_tokens"],
+                cancelled=cancelled,
+            )
+        except Exception as exc:  # noqa: BLE001 - a failed write is reported per item; the idea is never used as the prompt
+            return iteration, str(exc) or type(exc).__name__
+        return replace(iteration, enhanced_prompt=result.prompt, enhanced_scene=result.scene or None, enhance_status=EnhanceStatus.ENHANCED), None
+
+    return _write
+
+
 def _stop_tracker(control: SkipSignal | None) -> tuple[Callable[[], bool] | None, Callable[[], bool]]:
     """Return the LLM ``cancelled`` callback and a reader for whether it ever stopped the rewrite."""
     if control is None:
@@ -404,13 +471,18 @@ def _make_pause(control: SkipSignal | None, *, mode: str, total_iterations: int,
     return _pause
 
 
+def _all_skipped(iterations: tuple[IterationPlan, ...]) -> bool:
+    """Return whether no rewrite was written and none failed, i.e. the user skipped every one."""
+    return not any(iteration.enhance_status in (EnhanceStatus.ENHANCED, EnhanceStatus.FAILED) for iteration in iterations)
+
+
 def _finish(plan: JobPlan, *, mode: str, progress_callback: ProgressCallback | None) -> JobPlan:
-    """Report the rewrite summary and emit ``preflight_finished``; return *plan* unchanged."""
+    """Report the rewrite summary (worded for an idea job when ``plan.idea``) and emit ``preflight_finished``; return *plan* unchanged."""
     counts = {status: sum(1 for iteration in plan.iterations if iteration.enhance_status is status) for status in EnhanceStatus}
     requested = sum(1 for iteration in plan.iterations if iteration.enhance is not None)
     enhanced, failed, skipped = counts[EnhanceStatus.ENHANCED], counts[EnhanceStatus.FAILED], counts[EnhanceStatus.SKIPPED]
     if requested:
-        print(f"Enhanced {enhanced} of {requested} prompts ({failed} failed, {skipped} skipped).")
+        print(f"{'Wrote' if plan.idea else 'Enhanced'} {enhanced} of {requested} prompts ({failed} failed, {skipped} skipped).")
     emit_progress(progress_callback, "preflight_finished", mode=mode, total_iterations=len(plan.iterations), enhanced=enhanced, failed=failed, skipped=skipped)
     return plan
 

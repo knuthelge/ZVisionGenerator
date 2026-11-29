@@ -5,10 +5,12 @@ from __future__ import annotations
 import random
 from typing import Any
 
+from zvisiongenerator.core.job_plan import EnhanceStatus, IterationPlan
 from zvisiongenerator.core.progress_events import ProgressCallback, emit_progress
 from zvisiongenerator.utils.interactive import SkipSignal
+from zvisiongenerator.utils.prompt_idea import IDEA_FAILED_ITEM, IDEA_SKIPPED_ITEM
 
-__all__ = ["announce_repeat", "pause_until_resumed", "seed_range"]
+__all__ = ["announce_repeat", "pause_until_resumed", "seed_range", "unwritten_outcome"]
 
 
 def seed_range(config: dict[str, Any]) -> tuple[int, int]:
@@ -49,3 +51,10 @@ def announce_repeat(
     emit_progress(progress_callback, "generation_repeat", mode=mode, completed_iterations=completed_iterations, total_iterations=total_iterations)
     print("\n🔁 Repeating prompt with new seed...\n")
     return seed
+
+
+def unwritten_outcome(iteration: IterationPlan) -> tuple[str, str]:
+    """Return the ``generation_finished`` status and message of an idea iteration that has no prompt: ``failed`` for a failed rewrite, else ``skipped``."""
+    if iteration.enhance_status is EnhanceStatus.FAILED:
+        return "failed", IDEA_FAILED_ITEM
+    return "skipped", IDEA_SKIPPED_ITEM

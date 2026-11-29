@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from zvisiongenerator.utils.enhance_record import is_idea_record
+
 
 def apply_planned_enhancement(
     request: Any,
@@ -15,7 +17,8 @@ def apply_planned_enhancement(
     """Use the request's preflight rewrite as the resolved prompt; no-op when the iteration was not enhanced.
 
     The enhanced text is also stored as ``artifacts.metadata["enhanced_prompt"]`` (the embedded
-    config records it) and reported through ``request.on_prompt_enhanced``. No LLM runs here.
+    config records it) and reported through ``request.on_prompt_enhanced``. No LLM runs here. A prompt written from an
+    idea (an idea ``request.enhance_record``) prints as ``Written prompt:``.
 
     Args:
         request: The generation request; ``enhanced_prompt`` and ``on_prompt_enhanced`` are read from it.
@@ -32,6 +35,7 @@ def apply_planned_enhancement(
     artifacts.metadata["enhanced_prompt"] = text
     if extra_metadata:
         artifacts.metadata.update(extra_metadata)
-    print(f"Enhanced prompt:\n{' '.join(shown.split())}\n")
+    label = "Written prompt" if is_idea_record(getattr(request, "enhance_record", None)) else "Enhanced prompt"
+    print(f"{label}:\n{' '.join(shown.split())}\n")
     if request.on_prompt_enhanced is not None:
         request.on_prompt_enhanced(shown)

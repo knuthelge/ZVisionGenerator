@@ -26,7 +26,7 @@ from zvisiongenerator.core.progress_events import run_workflow_with_progress as 
 from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.core.workflow import GenerationWorkflow
-from zvisiongenerator.job_controls import announce_repeat, pause_until_resumed, seed_range
+from zvisiongenerator.job_controls import announce_repeat, pause_until_resumed, seed_range, unwritten_outcome
 from zvisiongenerator.review import REVIEW_PROMPT, await_review_decision, review_enabled
 from zvisiongenerator.utils.enhance_record import planned_enhance_record
 from zvisiongenerator.utils.filename import generate_filename, unique_output_path
@@ -243,6 +243,33 @@ def run_video_batch(
                 eta_str = f"  ETA: {eta:.0f}s" if eta is not None else ""
                 print(f"\n[{ran_iterations}/{total_iterations}] Run {run_idx + 1}/{args.runs} | Set: {set_name} | Prompt {prompt_idx + 1}/{len(prompts)}{eta_str}")
 
+                if not plan.has_prompt(planned):
+                    status, message = unwritten_outcome(planned)
+                    _emit_generation_finished(
+                        progress_callback,
+                        event_context={
+                            "mode": "video",
+                            "run_index": run_idx,
+                            "total_runs": args.runs,
+                            "ran_iterations": ran_iterations,
+                            "total_iterations": total_iterations,
+                            "set_name": set_name,
+                            "prompt_index": prompt_idx,
+                            "total_prompts": len(prompts),
+                            "prompt": prompt,
+                            "seed": seed,
+                        },
+                        status=status,
+                        message=message,
+                    )
+                    print(f"  {message}")
+                    if status == "failed":
+                        failed_generations += 1
+                    else:
+                        skipped_generations += 1
+                    completed_iterations += 1
+                    continue
+
                 attempt = 0
                 while True:
                     # Honour Pause and Quit queued before this attempt (e.g. during the model load); Next and Repeat
@@ -341,7 +368,7 @@ def run_video_batch(
                         enhanced_scene=planned.enhanced_scene,
                         scene_input=getattr(args, "scene_input", None),
                         prompt_input=getattr(args, "prompt_input", None),
-                        enhance_record=planned_enhance_record(planned, plan.enhancer, mode="video") or getattr(args, "enhance_record", None),
+                        enhance_record=planned_enhance_record(planned, plan.enhancer, mode="video", idea=plan.idea) or getattr(args, "enhance_record", None),
                         extend=extend,
                         part_lines=tuple(getattr(args, "part_lines", None) or ()) if chained else (),
                         on_prompt_enhanced=_make_prompt_enhanced_callback(

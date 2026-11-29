@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
-from tests._factories import _make_args, _make_plan
+from tests._factories import _make_args, _make_plan, make_idea_plan
 
 from zvisiongenerator.core.image_types import ImageGenerationRequest, ImageWorkingArtifacts
 from zvisiongenerator.core.job_plan import EnhanceStatus, JobPlan
@@ -20,6 +20,7 @@ from zvisiongenerator.image_runner import run_batch
 from zvisiongenerator.utils.image_model_detect import ImageModelInfo
 from zvisiongenerator.utils.interactive import SkipSignal
 from zvisiongenerator.utils.prompt_enhance import EnhanceSettings
+from zvisiongenerator.utils.prompt_idea import IDEA_FAILED_ITEM, IDEA_SKIPPED_ITEM
 from zvisiongenerator.utils.provenance import build_image_config_payload
 
 _MODEL_INFO = ImageModelInfo(family="zimage", is_distilled=False, size=None)
@@ -890,3 +891,60 @@ class TestReviewBeforeUpscale:
                 plan=_make_plan(_prompts(), _make_args(upscale=2, review=True), config=_CONFIG),
                 skip_signal=SkipSignal(),
             )
+
+
+class TestIdeaJobItemsWithoutAPrompt:
+    """An Idea job generates nothing for an iteration whose prompt failed or was skipped, and reports it."""
+
+    _CONTEXT_KEYS = {"type", "mode", "run_index", "total_runs", "ran_iterations", "total_iterations", "set_name", "prompt_index", "total_prompts", "prompt", "seed"}
+
+    @staticmethod
+    def _run_idea(statuses):
+        requests = []
+
+        def _stage(request, artifacts):
+            requests.append(request)
+            return StageOutcome.success
+
+        prompts = {"set1": [("an idea", None)] * len(statuses)}
+        args = _make_args()
+        events: list[dict] = []
+        plan = make_idea_plan(prompts, args, statuses, config=_CONFIG)
+        with patch("zvisiongenerator.image_runner.build_workflow", return_value=GenerationWorkflow(name="t", stages=[_stage])):
+            run_batch(MagicMock(), MagicMock(spec=[]), prompts, _CONFIG, args, model_info=_MODEL_INFO, plan=plan, progress_callback=events.append)
+        return requests, events
+
+    def test_only_the_written_iteration_is_generated(self):
+        requests, events = self._run_idea([EnhanceStatus.ENHANCED, EnhanceStatus.FAILED, EnhanceStatus.SKIPPED])
+        assert [request.enhanced_prompt for request in requests] == ["Written 1"]
+        finished = [event for event in events if event["type"] == "generation_finished"]
+        assert [event["status"] for event in finished] == ["success", "failed", "skipped"]
+        assert [event.get("message") for event in finished[1:]] == [IDEA_FAILED_ITEM, IDEA_SKIPPED_ITEM]
+
+    def test_an_item_without_a_prompt_carries_only_the_iteration_context(self):
+        _requests, events = self._run_idea([EnhanceStatus.FAILED, EnhanceStatus.SKIPPED])
+        finished = [event for event in events if event["type"] == "generation_finished"]
+        assert [set(event) - {"status", "message"} for event in finished] == [self._CONTEXT_KEYS] * 2
+        assert [event["ran_iterations"] for event in finished] == [1, 2]
+
+    def test_the_batch_moves_on_and_counts_the_items(self):
+        _requests, events = self._run_idea([EnhanceStatus.FAILED, EnhanceStatus.ENHANCED, EnhanceStatus.SKIPPED])
+        assert events[-1]["type"] == "batch_completed"
+        assert events[-1]["completed_iterations"] == 3
+
+    def test_a_job_where_every_item_failed_is_a_failed_batch(self):
+        _requests, events = self._run_idea([EnhanceStatus.FAILED, EnhanceStatus.FAILED])
+        assert events[-1]["type"] == "batch_failed"
+
+    def test_the_saved_files_record_the_idea_task(self):
+        requests, _events = self._run_idea([EnhanceStatus.ENHANCED])
+        assert requests[0].enhance_record["task"] == "idea"
+
+    def test_a_job_that_is_not_an_idea_generates_every_iteration(self):
+        prompts = {"set1": [("a cat", None)] * 2}
+        args = _make_args()
+        plan = replace(make_idea_plan(prompts, args, [EnhanceStatus.ENHANCED, EnhanceStatus.FAILED], config=_CONFIG), idea=False)
+        stage = MagicMock(return_value=StageOutcome.success)
+        with patch("zvisiongenerator.image_runner.build_workflow", return_value=GenerationWorkflow(name="t", stages=[stage])):
+            run_batch(MagicMock(), MagicMock(spec=[]), prompts, _CONFIG, args, model_info=_MODEL_INFO, plan=plan)
+        assert stage.call_count == 2

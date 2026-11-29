@@ -28,7 +28,7 @@ from zvisiongenerator.core.progress_events import make_step_progress_callback as
 from zvisiongenerator.core.progress_events import run_workflow_with_progress as _run_workflow_with_progress
 from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.image_review import make_image_review
-from zvisiongenerator.job_controls import announce_repeat, pause_until_resumed, seed_range
+from zvisiongenerator.job_controls import announce_repeat, pause_until_resumed, seed_range, unwritten_outcome
 from zvisiongenerator.matte_room import MatteRoom
 from zvisiongenerator.review import ReviewOutcome, review_enabled
 from zvisiongenerator.utils.model_metadata import model_display_name
@@ -92,10 +92,12 @@ def _job_prompts(
         extend: Whether the job is an Extend, which puts the Extend instruction in front of the text.
 
     Returns:
-        The distinct prompts; an iteration whose entry *prompts_data* lacks is left out.
+        The distinct prompts; an iteration whose entry *prompts_data* lacks, or an idea iteration with no written prompt, is left out.
     """
     job_prompts: dict[JobPrompt, None] = {}
     for it in plan.iterations:
+        if not plan.has_prompt(it):
+            continue
         text = conditioning_prompt(generation_prompt(it.prompt, it.resolved_prompt, it.enhanced_prompt), transparent=transparent, extend=extend)
         try:
             negative = generation_negative(prompts_data[it.set_name][it.prompt_index][1], supports_negative=supports_negative)
@@ -293,6 +295,31 @@ def run_batch(
                         eta_secs=_eta,
                     )
 
+                    if not plan.has_prompt(planned):
+                        status, message = unwritten_outcome(planned)
+                        _emit_generation_finished(
+                            progress_callback,
+                            event_context={
+                                "mode": "image",
+                                "run_index": run_idx,
+                                "total_runs": args.runs,
+                                "ran_iterations": ran_iterations,
+                                "total_iterations": total_iterations,
+                                "set_name": set_name,
+                                "prompt_index": prompt_idx,
+                                "total_prompts": len(prompts),
+                                "prompt": prompt,
+                                "seed": seed,
+                            },
+                            status=status,
+                            message=message,
+                        )
+                        print(f"\n{message}")
+                        if status == "failed":
+                            failed_generations += 1
+                        completed_iterations += 1
+                        continue
+
                     # Build a lightweight request just for display info
                     # (the real request is built below with seed etc.)
                     _display_request = ImageGenerationRequest(
@@ -460,7 +487,7 @@ def run_batch(
                             resolved_prompt=planned.resolved_prompt,
                             enhanced_prompt=planned.enhanced_prompt,
                             prompt_input=getattr(args, "prompt_input", None),
-                            enhance_record=planned_enhance_record(planned, plan.enhancer, mode="image") or getattr(args, "enhance_record", None),
+                            enhance_record=planned_enhance_record(planned, plan.enhancer, mode="image", idea=plan.idea) or getattr(args, "enhance_record", None),
                             on_prompt_enhanced=_make_prompt_enhanced_callback(
                                 progress_callback,
                                 mode="image",

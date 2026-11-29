@@ -84,6 +84,18 @@ class TestApplyPlannedEnhancement:
         assert seen == ["A field. A fox sprints."]
         assert capsys.readouterr().out == "Enhanced prompt:\nA field. A fox sprints.\n\n"
 
+    def test_a_prompt_written_from_an_idea_is_labelled_written(self, capsys):
+        request = _image_request(enhanced_prompt="A red fox in deep snow.", enhance_record={"settings": {}, "model": "a/b", "tier": "fast", "format": "text", "task": "idea"})
+        artifacts = ImageWorkingArtifacts()
+        apply_planned_enhancement(request, artifacts)
+        assert artifacts.resolved_prompt == "A red fox in deep snow."
+        assert capsys.readouterr().out == "Written prompt:\nA red fox in deep snow.\n\n"
+
+    def test_an_enhance_record_keeps_the_enhanced_label(self, capsys):
+        request = _image_request(enhance_record={"settings": {}, "model": "a/b", "tier": "fast", "format": "text"})
+        apply_planned_enhancement(request, ImageWorkingArtifacts())
+        assert capsys.readouterr().out.startswith("Enhanced prompt:\n")
+
 
 # ── Stage behaviour ─────────────────────────────────────────────────────────
 

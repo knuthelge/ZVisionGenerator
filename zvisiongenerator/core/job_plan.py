@@ -79,16 +79,22 @@ class JobPlan:
         iterations: One plan per iteration.
         cancelled: The user quit during preflight; generation must not run.
         enhancer: The enhancer that rewrote the job's prompts, or None when none ran.
+        idea: The job's prompts were written from an idea; an iteration without a written prompt has nothing to generate.
     """
 
     iterations: tuple[IterationPlan, ...]
     cancelled: bool = False
     enhancer: EnhancerUsed | None = None
+    idea: bool = False
 
     @property
     def has_rewrites(self) -> bool:
         """Return whether any iteration carries an enhanced prompt."""
         return any(iteration.enhance_status is EnhanceStatus.ENHANCED for iteration in self.iterations)
+
+    def has_prompt(self, iteration: IterationPlan) -> bool:
+        """Return whether *iteration* has a prompt to generate: always, except in an idea job whose rewrite failed or was skipped."""
+        return not self.idea or iteration.enhance_status is EnhanceStatus.ENHANCED
 
     def require_runnable(self, total_iterations: int) -> None:
         """Raise ``ValueError`` unless generation may run *total_iterations* iterations from this plan."""

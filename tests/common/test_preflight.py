@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from argparse import Namespace
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -23,6 +24,7 @@ from zvisiongenerator.utils.interactive import SkipSignal
 from zvisiongenerator.utils.licences import NOTICE_HEADER
 from zvisiongenerator.utils.prompt_enhance import EnhanceSettings, entry_scene, resolve_enhance_ceiling
 from zvisiongenerator.utils.prompt_enhance_video import CONTINUE_NATURALLY
+from zvisiongenerator.utils.prompt_idea import IDEA_NONE_WRITTEN_MESSAGE
 
 
 def _plan(prompts_data, **overrides):
@@ -860,3 +862,191 @@ class TestEnhancerLicenceNotice:
         out = self._notice(monkeypatch, capsys, present=False, args=_args(enhance_model="other/model"))
 
         assert "Test Licence" not in out
+
+
+# ── Idea jobs ───────────────────────────────────────────────────────────────
+
+
+def _take(number: int) -> str:
+    """Return a distinct written prompt."""
+    return f"Take{number} " + " ".join(f"word{number}x{i}" for i in range(24))
+
+
+def _pair(number: int) -> str:
+    return f"SCENE: A snowy field number {number} at dusk, soft light.\nACTION: A red fox runs across it number {number}."
+
+
+def _idea_args(**overrides):
+    return _args(idea=True, **overrides)
+
+
+_IDEA = {"a": [("a fox in the snow", None)]}
+
+
+class TestIdeaPreflight:
+    def test_every_iteration_gets_its_own_written_prompt_and_the_plan_is_an_idea_plan(self):
+        runs = 4
+        texts = [_take(n) for n in range(1, runs + 1)]
+        plan, _events, _release, enhancer = _run(_IDEA, enhancer=_FakeEnhancer([], texts=list(texts)), args=_idea_args(runs=runs))
+        assert plan.idea and len(plan.iterations) == runs
+        assert len(enhancer.calls) == runs
+        assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.ENHANCED] * runs
+        assert [it.enhanced_prompt for it in plan.iterations] == texts
+        assert all(it.enhanced_scene is None for it in plan.iterations)
+
+    def test_a_fixed_seed_still_gives_every_write_its_own_seed(self):
+        plan, _events, _release, enhancer = _run(_IDEA, args=_idea_args(runs=3, seed=7))
+        assert enhancer.calls == [7, 9, 11]
+        assert [it.seed for it in plan.iterations] == [7, 7, 7]
+
+    def test_a_retry_seed_never_meets_the_next_writes_seed(self):
+        # The second write fails twice (seeds 9 and 10); the third still starts at 11.
+        enhancer = _FakeEnhancer([], texts=[_take(1), "", "", _take(3)])
+        with pytest.warns(UserWarning, match=r"Could not write prompt 2/3"):
+            plan, *_ = _run(_IDEA, enhancer=enhancer, args=_idea_args(runs=3, seed=7))
+        assert enhancer.calls == [7, 9, 10, 11]
+        assert [it.seed for it in plan.iterations] == [7, 7, 7]
+
+    def test_a_drawn_seed_is_spaced_by_the_run_index_for_the_write_and_left_alone_for_the_image(self, monkeypatch):
+        draws = iter([1000, 1000, 5000, 1000])
+        monkeypatch.setattr("zvisiongenerator.preflight.random.randint", lambda low, high: next(draws))
+        plan, _events, _release, enhancer = _run(_IDEA, args=_idea_args(runs=4, seed=None))
+        assert [it.seed for it in plan.iterations] == [1000, 1000, 5000, 1000]
+        assert enhancer.calls == [1000, 1002, 5004, 1006]
+
+    def test_a_drawn_seed_is_the_base_of_each_iterations_write_seed(self):
+        plan, _events, _release, enhancer = _run(_IDEA, args=_idea_args(runs=6, seed=None))
+        assert enhancer.calls == [it.seed + 2 * it.run_index for it in plan.iterations]
+
+    def test_a_video_idea_with_a_fixed_seed_also_gives_each_write_its_own_seed(self):
+        enhancer = _FakeEnhancer([], texts=[_pair(1), _pair(2), _pair(3)])
+        plan, *_ = _run(_IDEA, enhancer=enhancer, mode="video", args=_idea_args(runs=3, seed=7))
+        assert enhancer.calls == [7, 9, 11]
+        assert {it.seed for it in plan.iterations} == {7}
+
+    def test_a_failed_write_is_never_replaced_by_the_idea(self):
+        enhancer = _FakeEnhancer([], texts=["", "", _take(2)])
+        with pytest.warns(UserWarning):
+            plan, events, *_ = _run(_IDEA, enhancer=enhancer, args=_idea_args(runs=2))
+        failed = plan.iterations[0]
+        assert failed.enhance_status is EnhanceStatus.FAILED and failed.enhanced_prompt is None and failed.enhanced_scene is None
+        assert [e["index"] for e in events if e["type"] == "prompt_enhance_failed"] == [1]
+
+    def test_the_enhancer_is_closed_and_memory_released_before_the_plan_returns(self):
+        order: list[str] = []
+        plan, _events, release, _enhancer = _run(_IDEA, order=order, args=_idea_args(runs=2))
+        assert order == ["close", "release_memory"]
+        release.assert_called_once()
+        assert plan.has_rewrites
+
+    def test_a_job_where_nothing_was_written_raises_after_the_release(self):
+        order: list[str] = []
+        enhancer = _FakeEnhancer(order, texts=[""] * 4)
+        with pytest.warns(UserWarning), pytest.raises(RuntimeError, match=re.escape(IDEA_NONE_WRITTEN_MESSAGE)):
+            _run(_IDEA, order=order, enhancer=enhancer, args=_idea_args(runs=2))
+        assert order == ["close", "release_memory"]
+
+    def test_a_job_where_every_prompt_was_skipped_is_cancelled_after_the_release_and_never_raises(self):
+        control = SkipSignal()
+        control.queue_action("skip")
+        order: list[str] = []
+        enhancer = _FakeEnhancer(order, during=[lambda: control.queue_action("skip")])
+        plan, events, release, _enhancer = _run(_IDEA, order=order, enhancer=enhancer, args=_idea_args(runs=2), control=control)
+        assert plan.cancelled and not plan.has_rewrites
+        assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.SKIPPED] * 2
+        release.assert_called_once()
+        assert order == ["close", "release_memory", "batch_cancelled"]
+        assert "preflight_finished" not in _types(events)
+
+    def test_a_job_with_a_failed_write_and_the_rest_skipped_still_raises(self):
+        control = SkipSignal()
+        enhancer = _FakeEnhancer([], texts=["", ""], during=[None, None, lambda: control.queue_action("skip")])
+        with pytest.warns(UserWarning), pytest.raises(RuntimeError, match=re.escape(IDEA_NONE_WRITTEN_MESSAGE)):
+            _run(_IDEA, enhancer=enhancer, args=_idea_args(runs=2), control=control)
+
+    def test_next_skips_one_write_and_the_job_goes_on(self):
+        control = SkipSignal()
+        control.queue_action("skip")
+        plan, events, _release, enhancer = _run(_IDEA, enhancer=_FakeEnhancer([]), args=_idea_args(runs=2), control=control)
+        assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.SKIPPED, EnhanceStatus.ENHANCED]
+        assert plan.iterations[0].enhanced_prompt is None
+        assert len(enhancer.calls) == 1
+        assert "prompt_enhance_failed" not in _types(events)
+
+    def test_pause_waits_and_the_job_resumes(self):
+        control = SkipSignal()
+        _resume_on_wait(control)
+        control.queue_action("pause")
+        plan, events, *_ = _run(_IDEA, args=_idea_args(runs=2), control=control)
+        assert _types(events).count("job_paused") == 1 and _types(events).count("job_resumed") == 1
+        assert plan.has_rewrites and not plan.cancelled
+
+    def test_quit_cancels_without_the_none_written_error(self):
+        control = SkipSignal()
+        control.queue_action("quit")
+        order: list[str] = []
+        plan, events, *_ = _run(_IDEA, order=order, args=_idea_args(runs=2), control=control)
+        assert plan.cancelled and not plan.has_rewrites
+        assert "batch_cancelled" in _types(events)
+        assert order == ["close", "release_memory", "batch_cancelled"]
+
+    def test_quit_while_a_prompt_is_being_written_cancels_after_the_release_and_never_raises(self):
+        control = SkipSignal()
+        order: list[str] = []
+        enhancer = _FakeEnhancer(order, during=[lambda: control.queue_action("quit")])
+        plan, events, release, _enhancer = _run(_IDEA, order=order, enhancer=enhancer, args=_idea_args(runs=3), control=control)
+        assert plan.cancelled and not plan.has_rewrites
+        assert [it.enhance_status for it in plan.iterations][0] is EnhanceStatus.SKIPPED
+        release.assert_called_once()
+        assert order == ["close", "release_memory", "batch_cancelled"]
+        assert "prompt_enhance_failed" not in _types(events)
+
+    def test_the_events_have_the_same_keys_as_an_enhance_job(self):
+        _plan, idea_events, *_ = _run(_IDEA, args=_idea_args(runs=2))
+        _plan, enhance_events, *_ = _run(_IDEA, args=_args(runs=2))
+        assert [(e["type"], set(e)) for e in idea_events] == [(e["type"], set(e)) for e in enhance_events]
+
+    def test_an_enhance_job_is_not_an_idea_plan(self):
+        plan, *_ = _run(args=_args(runs=2))
+        assert not plan.idea
+
+
+class TestIdeaVideoPreflight:
+    def test_a_video_idea_writes_a_scene_and_an_action(self):
+        enhancer = _FakeEnhancer([], texts=[_pair(1), _pair(2)])
+        plan, *_ = _run(_IDEA, enhancer=enhancer, mode="video", args=_idea_args(runs=2))
+        assert plan.idea
+        assert [it.enhanced_prompt for it in plan.iterations] == ["A red fox runs across it number 1.", "A red fox runs across it number 2."]
+        assert plan.iterations[0].enhanced_scene == "A snowy field number 1 at dusk, soft light."
+
+
+class TestIdeaCounts:
+    @staticmethod
+    def _finished(events):
+        (event,) = [e for e in events if e["type"] == "preflight_finished"]
+        return event["enhanced"], event["failed"], event["skipped"]
+
+    def test_the_finished_event_counts_every_written_prompt(self):
+        plan, events, *_ = _run(_IDEA, args=_idea_args(runs=2))
+        assert self._finished(events) == (2, 0, 0)
+        assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.ENHANCED] * 2
+
+    def test_the_finished_event_counts_failed_and_skipped_prompts(self):
+        control = SkipSignal()
+        control.queue_action("skip")
+        enhancer = _FakeEnhancer([], texts=["", "", _take(2)])
+        with pytest.warns(UserWarning):
+            plan, events, *_ = _run(_IDEA, enhancer=enhancer, args=_idea_args(runs=3), control=control)
+        assert self._finished(events) == (1, 1, 1)
+        assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.SKIPPED, EnhanceStatus.FAILED, EnhanceStatus.ENHANCED]
+
+    def test_a_failure_warns_and_the_item_is_marked_failed(self):
+        enhancer = _FakeEnhancer([], texts=["", "", _take(2)])
+        with pytest.warns(UserWarning):
+            plan, *_ = _run(_IDEA, enhancer=enhancer, args=_idea_args(runs=2))
+        assert plan.iterations[0].enhance_status is EnhanceStatus.FAILED
+
+    def test_an_enhance_job_counts_every_rewrite_and_is_not_an_idea_plan(self):
+        plan, events, *_ = _run(args=_args(runs=1), control=SkipSignal())
+        assert self._finished(events) == (2, 0, 0)
+        assert not plan.idea and [it.enhance_status for it in plan.iterations] == [EnhanceStatus.ENHANCED] * 2

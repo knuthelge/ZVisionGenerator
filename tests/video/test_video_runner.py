@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests._factories import _make_plan, make_extend_source
+from tests._factories import make_idea_plan
 from tests._factories import _make_mock_video_backend, _make_video_args
 from tests.video._helpers import make_ltx_info
 
@@ -21,6 +22,7 @@ from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.core.video_types import AudioTrack, ExtendCut, ExtendSpec
 from zvisiongenerator.utils.interactive import SkipSignal
 from zvisiongenerator.utils.prompt_enhance import EnhanceSettings
+from zvisiongenerator.utils.prompt_idea import IDEA_FAILED_ITEM, IDEA_SKIPPED_ITEM
 from zvisiongenerator.utils.video_parts import ExtendPart
 from zvisiongenerator import video_runner as _video_runner
 from zvisiongenerator.video_runner import run_video_batch
@@ -1516,3 +1518,55 @@ class TestPartErrors:
 
         assert str(caught.value) == "Part 2 of 3 failed: out of memory"
         assert caught.value.__cause__ is cause
+
+
+class TestIdeaJobItemsWithoutAPrompt:
+    """An Idea job makes no clip for an iteration whose prompt failed or was skipped, and reports it."""
+
+    _CONTEXT_KEYS = {"type", "mode", "run_index", "total_runs", "ran_iterations", "total_iterations", "set_name", "prompt_index", "total_prompts", "prompt", "seed"}
+
+    @staticmethod
+    def _run_idea(statuses, *, idea=True):
+        workflow = MagicMock()
+        workflow.run.return_value = StageOutcome.success
+        args = _make_video_args(runs=1)
+        prompts = {"set1": [("an idea", None)] * len(statuses)}
+        config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
+        events: list[dict[str, object]] = []
+        plan = replace(make_idea_plan(prompts, args, statuses, config=config, scene="A grey castle."), idea=idea)
+        failure = run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), workflow, prompts, config, args, progress_callback=events.append, plan=plan)
+        return workflow, events, failure
+
+    def test_only_the_written_iteration_is_generated(self):
+        workflow, events, _failure = self._run_idea([EnhanceStatus.ENHANCED, EnhanceStatus.FAILED, EnhanceStatus.SKIPPED])
+        assert workflow.run.call_count == 1
+        request = workflow.run.call_args.args[0]
+        assert (request.enhanced_prompt, request.enhanced_scene) == ("Written 1", "A grey castle.")
+        finished = [event for event in events if event["type"] == "generation_finished"]
+        assert [event["status"] for event in finished] == ["success", "failed", "skipped"]
+        assert [event.get("message") for event in finished[1:]] == [IDEA_FAILED_ITEM, IDEA_SKIPPED_ITEM]
+
+    def test_an_item_without_a_prompt_carries_only_the_iteration_context(self):
+        _workflow, events, _failure = self._run_idea([EnhanceStatus.FAILED, EnhanceStatus.SKIPPED])
+        finished = [event for event in events if event["type"] == "generation_finished"]
+        assert [set(event) - {"status", "message"} for event in finished] == [self._CONTEXT_KEYS] * 2
+        assert [event["ran_iterations"] for event in finished] == [1, 2]
+
+    def test_the_batch_moves_on_and_counts_the_items(self):
+        _workflow, events, failure = self._run_idea([EnhanceStatus.FAILED, EnhanceStatus.ENHANCED, EnhanceStatus.SKIPPED])
+        assert failure is None
+        assert events[-1]["type"] == "batch_completed" and events[-1]["completed_iterations"] == 3
+
+    def test_a_job_where_every_item_failed_is_a_failed_batch(self):
+        workflow, events, failure = self._run_idea([EnhanceStatus.FAILED, EnhanceStatus.FAILED])
+        workflow.run.assert_not_called()
+        assert events[-1]["type"] == "batch_failed"
+        assert failure is not None
+
+    def test_the_saved_clip_records_the_idea_task(self):
+        workflow, _events, _failure = self._run_idea([EnhanceStatus.ENHANCED])
+        assert workflow.run.call_args.args[0].enhance_record["task"] == "idea"
+
+    def test_a_job_that_is_not_an_idea_generates_every_iteration(self):
+        workflow, _events, _failure = self._run_idea([EnhanceStatus.ENHANCED, EnhanceStatus.FAILED], idea=False)
+        assert workflow.run.call_count == 2

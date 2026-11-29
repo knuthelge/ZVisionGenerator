@@ -10,6 +10,7 @@ import functools
 import hashlib
 import tempfile
 from argparse import Namespace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -20,10 +21,11 @@ import yaml
 from PIL import Image
 
 from zvisiongenerator.core.image_types import EditWork, ImageGenerationRequest, ImageWorkingArtifacts
-from zvisiongenerator.core.job_plan import JobPlan
+from zvisiongenerator.core.job_plan import EnhancerUsed, EnhanceStatus, JobPlan
 from zvisiongenerator.utils import model_metadata as model_metadata_module
 from zvisiongenerator.core.video_types import ExtendSource
 from zvisiongenerator.preflight import plan_iterations
+from zvisiongenerator.utils.prompt_enhance import EnhanceSettings
 from zvisiongenerator.utils.provenance import build_image_config_payload
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
 from zvisiongenerator.utils.video_probe import VideoProbe
@@ -86,6 +88,16 @@ def _make_plan(prompts_data, args, *, config=None, enhance_by_set=None, scene=No
             scene_by_set=scene_by_set,
         )
     )
+
+
+def make_idea_plan(prompts_data, args, statuses, *, config=None, scene=None) -> JobPlan:
+    """Return an Idea job's plan whose iterations carry *statuses* in order; an ``enhanced`` one holds the prompt ``Written <n>`` (and *scene*)."""
+    plan = _make_plan(prompts_data, args, config=config)
+    iterations = []
+    for number, (iteration, status) in enumerate(zip(plan.iterations, statuses, strict=True), start=1):
+        written = status is EnhanceStatus.ENHANCED
+        iterations.append(replace(iteration, enhance=EnhanceSettings(), enhanced_prompt=f"Written {number}" if written else None, enhanced_scene=scene if written else None, enhance_status=status))
+    return JobPlan(tuple(iterations), enhancer=EnhancerUsed("a/b", None, "fast", "text"), idea=True)
 
 
 def make_edit_payload(

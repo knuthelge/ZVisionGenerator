@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
-from tests._factories import _make_args, _make_plan
+from tests._factories import _make_args, _make_plan, make_idea_plan
 
 from zvisiongenerator.core import JobPrompt
 from zvisiongenerator.core.job_plan import EnhanceStatus, JobPlan
@@ -259,3 +259,21 @@ def test_every_prompt_and_generation_size_a_generation_sends_was_prepared(tmp_pa
         assert all("{" in prompt for prompt, _ in sent if prompt.startswith("a {"))
     if scenario.startswith("references"):
         assert all(call.kwargs["reference_images"] for call in [*backend.text_to_image.call_args_list, *backend.image_to_image.call_args_list])
+
+
+class TestIdeaJobPrompts:
+    def test_only_the_written_prompts_are_listed(self):
+        prompts = {"s": [("an idea", None)] * 3}
+        statuses = [EnhanceStatus.ENHANCED, EnhanceStatus.FAILED, EnhanceStatus.SKIPPED]
+        plan = make_idea_plan(prompts, _make_args(runs=1), statuses)
+        assert _job_prompts(plan, prompts, supports_negative=True) == (JobPrompt("Written 1", None),)
+
+    def test_the_idea_is_never_listed_when_nothing_was_written(self):
+        prompts = {"s": [("an idea", None)] * 2}
+        plan = make_idea_plan(prompts, _make_args(runs=1), [EnhanceStatus.FAILED, EnhanceStatus.SKIPPED])
+        assert _job_prompts(plan, prompts, supports_negative=True) == ()
+
+    def test_a_job_without_an_idea_lists_a_failed_rewrite_by_its_original_prompt(self):
+        prompts = {"s": [("a cat", None)]}
+        plan = replace(make_idea_plan(prompts, _make_args(runs=1), [EnhanceStatus.OFF]), idea=False)
+        assert [p.prompt for p in _job_prompts(plan, prompts, supports_negative=True)] == ["a cat"]
