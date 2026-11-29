@@ -826,6 +826,9 @@ def test_the_plan_is_the_servers_whatever_parts_the_form_carries(new_clip, monke
 
 
 def test_a_too_large_h3_clip_is_made_in_the_servers_plan(new_clip, monkeypatch):
+    import zvisiongenerator.backends as backends_module
+
+    monkeypatch.setattr(backends_module.sys, "platform", "linux")  # macOS carries one frame into an H3 extend, so it needs fewer parts
     monkeypatch.setattr(
         video_clip_module,
         "detect_video_model",

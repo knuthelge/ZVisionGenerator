@@ -1806,8 +1806,11 @@ class TestVideoCliAutoChain:
         assert "No part fits comfortably on this computer, so this runs as one clip." in capsys.readouterr().out
 
     def test_a_too_large_h3_clip_is_the_plan_the_web_ui_makes_and_loads_one_handle(self, monkeypatch, tmp_path):
+        import zvisiongenerator.backends as backends_module
         from zvisiongenerator.backends import video_family_on_platform
         from zvisiongenerator.utils.video_parts import plan_new
+
+        monkeypatch.setattr(backends_module.sys, "platform", "linux")  # macOS carries one frame into an H3 extend, so it needs fewer parts
 
         h3_info = make_ltx_info(family="h3", backend="h3", frame_alignment=17)
         judge = _by_mode_judge(clip=158, extend=124)

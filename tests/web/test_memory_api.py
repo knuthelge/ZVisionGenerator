@@ -905,6 +905,9 @@ def test_an_ltx_off_row_keeps_its_chain_while_the_on_row_is_too_large_too(chain_
 
 
 def test_an_h3_clip_has_a_chain_on_its_one_row_and_keeps_todays_expected_time(chain_model, monkeypatch):
+    import zvisiongenerator.backends as backends_module
+
+    monkeypatch.setattr(backends_module.sys, "platform", "linux")  # macOS carries one frame into an H3 extend, so it needs fewer parts
     chain_model.family = "h3"
     chain_model.clip = VideoClip(steps=8, width=768, height=448, num_frames=481)
     MemoryLimits(new=158, extend=124).install(monkeypatch)
@@ -918,6 +921,9 @@ def test_an_h3_clip_has_a_chain_on_its_one_row_and_keeps_todays_expected_time(ch
 
 @pytest.mark.parametrize(("family", "extend_frames", "limit", "parts", "part_frames"), [("ltx", 480, 97, 7, 72), ("h3", 476, 124, 5, 102)])
 def test_a_too_large_extension_row_carries_the_fewest_extends_that_fit(chain_model, monkeypatch, family, extend_frames, limit, parts, part_frames):
+    import zvisiongenerator.backends as backends_module
+
+    monkeypatch.setattr(backends_module.sys, "platform", "linux")  # macOS carries one frame into an H3 extend, so it needs fewer parts
     MemoryLimits(new=0, extend=limit).install(monkeypatch)
     payload = _extension(chain_model, monkeypatch, family=family, extend_frames=extend_frames)
 
