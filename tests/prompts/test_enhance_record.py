@@ -11,11 +11,13 @@ from zvisiongenerator.core.image_types import ImageGenerationRequest, ImageWorki
 from zvisiongenerator.core.job_plan import EnhancerUsed, EnhanceStatus, IterationPlan
 from zvisiongenerator.core.video_types import VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.utils.enhance_record import (
+    IDEA_TASK,
     build_audio_enhance_record,
     build_enhance_record,
     enhance_record_summary,
     enhance_reuse_param,
     enhancer_tier,
+    is_idea_record,
     parse_enhance_record,
     planned_enhance_record,
 )
@@ -78,6 +80,63 @@ class TestBuild:
         assert planned_enhance_record(enhanced, used, mode="image")["format"] == "json"
         assert planned_enhance_record(failed, used, mode="image") is None
         assert planned_enhance_record(enhanced, None, mode="image") is None
+
+
+class TestIdeaRecord:
+    _USED = EnhancerUsed("org/fast", "r1", tier="fast", format="text")
+
+    @staticmethod
+    def _iteration(enhance=None):
+        enhance = enhance or EnhanceSettings(style="photo")
+        return IterationPlan(
+            run_index=0, set_name="a", prompt_index=0, prompt="a fox", seed=12345678, resolved_prompt="a fox", enhance=enhance, enhanced_prompt="A fox.", enhance_status=EnhanceStatus.ENHANCED
+        )
+
+    def test_an_enhance_record_has_no_task_key(self):
+        record = build_enhance_record(EnhanceSettings(), mode="image", repo="org/fast", revision=None, tier="fast", fmt="text")
+        assert "task" not in record
+        assert "task" not in planned_enhance_record(self._iteration(), self._USED, mode="image")
+
+    @pytest.mark.parametrize("mode", ["image", "video"])
+    def test_a_planned_idea_record_is_plain_text_with_the_idea_task(self, mode):
+        record = planned_enhance_record(self._iteration(), self._USED, mode=mode, idea=True)
+        assert (record["model"], record["tier"], record["format"], record["task"]) == ("org/fast@r1", "fast", "text", IDEA_TASK)
+        assert record["settings"]["style"] == "photo"
+
+    def test_an_idea_record_is_written_only_for_a_written_iteration(self):
+        failed = IterationPlan(run_index=0, set_name="a", prompt_index=0, prompt="a fox", seed=12345678, resolved_prompt="a fox", enhance=EnhanceSettings(), enhance_status=EnhanceStatus.FAILED)
+        assert planned_enhance_record(failed, self._USED, mode="image", idea=True) is None
+        assert planned_enhance_record(self._iteration(), None, mode="image", idea=True) is None
+
+    def test_only_a_record_with_the_idea_task_is_an_idea_record(self):
+        record = planned_enhance_record(self._iteration(), self._USED, mode="image", idea=True)
+        assert is_idea_record(record)
+        assert not is_idea_record(planned_enhance_record(self._iteration(), self._USED, mode="image"))
+        assert not is_idea_record({**record, "task": "style"})
+        assert not is_idea_record(None) and not is_idea_record({})
+
+    @pytest.mark.parametrize("mode", ["image", "video"])
+    def test_parsing_keeps_the_idea_task(self, mode):
+        record = planned_enhance_record(self._iteration(), self._USED, mode=mode, idea=True)
+        assert parse_enhance_record(record, mode=mode) == record
+
+    @pytest.mark.parametrize("task", ["style", "script", "", None, 7])
+    def test_parsing_drops_any_other_task_without_an_error(self, task):
+        raw = {"settings": {"style": "photo"}, "model": "org/fast@r1", "tier": "fast", "format": "text", "task": task}
+        parsed = parse_enhance_record(raw, mode="image")
+        assert "task" not in parsed and parsed["settings"]["style"] == "photo"
+
+    def test_the_summary_says_from_an_idea_with_the_picked_options(self):
+        record = planned_enhance_record(self._iteration(EnhanceSettings(style="film", note="wet")), self._USED, mode="image", idea=True)
+        assert enhance_record_summary(record) == 'Fast · From an idea · Analog film, "wet"'
+
+    def test_the_summary_without_options_never_says_general_rewrite(self):
+        record = planned_enhance_record(self._iteration(EnhanceSettings()), EnhancerUsed("org/smart", None, tier="smart", format="text"), mode="video", idea=True)
+        assert enhance_record_summary(record) == "Smart · From an idea"
+
+    def test_the_idea_line_comes_before_the_audio_task_line(self):
+        record = {"settings": {}, "model": "org/fast", "tier": "custom", "format": "text", "task": IDEA_TASK}
+        assert enhance_record_summary(record) == "Custom model · From an idea"
 
 
 class TestReadBack:
@@ -256,6 +315,16 @@ class TestProvenance:
         payload = build_image_config_payload(request, ImageWorkingArtifacts())
         assert payload["prompt"] == "A red fox curls up in deep snow." and payload["prompt_input"] == "a fox in snow"
 
+    def test_an_idea_image_records_the_written_prompt_and_no_input(self):
+        """SC-6: the file's prompt is the written text, the idea is not saved, and the record names the idea task."""
+        record = {**_RECORD, "task": IDEA_TASK}
+        request = _image_request(prompt="a fox in snow", enhance_record=record)
+        payload = build_image_config_payload(request, ImageWorkingArtifacts(metadata={"enhanced_prompt": "A red fox curls up in deep snow."}))
+        assert payload["prompt"] == "A red fox curls up in deep snow."
+        assert "prompt_input" not in payload and "scene_input" not in payload
+        assert payload["enhance"]["task"] == IDEA_TASK
+        assert recorded_settings(payload).enhance["task"] == IDEA_TASK
+
     def test_plain_image_records_neither(self):
         payload = build_image_config_payload(_image_request(), ImageWorkingArtifacts())
         assert "prompt_input" not in payload and "enhance" not in payload
@@ -265,6 +334,16 @@ class TestProvenance:
         request = VideoGenerationRequest(backend=None, model=None, prompt="a fox runs", enhance_record=record)
         payload = build_video_config_payload(request, VideoWorkingArtifacts(metadata={"enhanced_prompt": "A fox sprints."}))
         assert payload["enhance"] == record
+
+    def test_an_idea_video_records_the_written_scene_and_prompt_and_no_inputs(self):
+        """SC-6 for video: ``scene`` and ``prompt`` are the written texts; no ``scene_input`` or ``prompt_input``."""
+        record = {**_RECORD, "task": IDEA_TASK, "settings": {**_RECORD["settings"], "motion": [], "sound": []}}
+        request = VideoGenerationRequest(backend=None, model=None, prompt="a knight at a castle", scene="", enhance_record=record)
+        artifacts = VideoWorkingArtifacts(metadata={"enhanced_prompt": "A knight rides in.", "enhanced_scene": "A grey castle at dusk."})
+        payload = build_video_config_payload(request, artifacts)
+        assert (payload["prompt"], payload["scene"]) == ("A knight rides in.", "A grey castle at dusk.")
+        assert "prompt_input" not in payload and "scene_input" not in payload
+        assert payload["enhance"]["task"] == IDEA_TASK
 
     def test_record_reads_back(self):
         payload = build_image_config_payload(_image_request(enhance_record=_RECORD), ImageWorkingArtifacts(metadata={"enhanced_prompt": "A fox."}))

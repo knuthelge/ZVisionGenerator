@@ -685,6 +685,15 @@ def test_an_enhanced_image_shows_how_and_reuses_both_texts_and_the_options(tmp_p
     assert json.loads(params["enhance"])["settings"]["style"] == "cinematic"
 
 
+def test_an_idea_image_shows_the_idea_line_and_reuses_as_plain_text(tmp_path, monkeypatch):
+    monkeypatch.setattr("zvisiongenerator.web.gallery._asset_upscale_json", lambda *_args: None)
+    payload, params = _image_reuse(tmp_path, {"enhance": {**_ENHANCE, "task": "idea"}})
+    assert payload["enhance"]["summary"] == "Fast · From an idea · Cinematic, Melancholic, Longer"
+    assert payload["enhance"]["task"] == "idea" and payload["enhance"]["prompt_input"] is None
+    assert params["prompt"] == "A red fox curls up in deep snow."
+    assert not {"enhanced_prompt", "enhance"} & set(params)
+
+
 def test_reusing_an_enhanced_image_keeps_the_custom_palette_and_its_colours(tmp_path, monkeypatch):
     monkeypatch.setattr("zvisiongenerator.web.gallery._asset_upscale_json", lambda *_args: None)
     settings = {"style": "keep", "palette": "custom", "colors": ["#1B3A4B", "#E07A5F"], "shot": "wide", "angle": "low", "details": [], "length": "same"}

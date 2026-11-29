@@ -15,7 +15,7 @@ from zvisiongenerator.core.audio_types import AudioClip, AudioGenerationRequest
 from zvisiongenerator.core.image_types import ImageGenerationRequest, ImageWorkingArtifacts
 from zvisiongenerator.core.video_types import VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.utils.edit_request import parse_extend
-from zvisiongenerator.utils.enhance_record import parse_enhance_record
+from zvisiongenerator.utils.enhance_record import is_idea_record, parse_enhance_record
 from zvisiongenerator.utils.ffmpeg import staging_path
 from zvisiongenerator.utils.paths import collapse_home, display_stem, expand_home
 
@@ -327,7 +327,12 @@ def original_video_workflow(source_config: Mapping[str, Any] | None) -> str | No
 
 
 def _image_prompt_input(request: ImageGenerationRequest, artifacts: ImageWorkingArtifacts) -> str | None:
-    """Return the user's own prompt of an enhanced image: the text sent beside a Web UI rewrite, or the template of a job rewrite."""
+    """Return the user's own prompt of an enhanced image: the text sent beside a Web UI rewrite, or the template of a job rewrite.
+
+    A prompt written from an idea has none: the idea is not saved.
+    """
+    if is_idea_record(request.enhance_record):
+        return None
     if request.prompt_input:
         return request.prompt_input
     return request.prompt if artifacts.metadata.get("enhanced_prompt") else None
@@ -380,14 +385,15 @@ def _video_scene_fields(request: VideoGenerationRequest, artifacts: VideoWorking
     The inputs come from the request when its scene or prompt already holds a rewrite made before the job; otherwise,
     for a rewrite made by the job, they are the scene and prompt as written. A job that rewrote only the action has
     no ``enhanced_scene``: ``scene`` is the user's own and ``scene_input`` repeats it, which tells it from a rewrite
-    of a blank scene (a ``scene`` with no ``scene_input``).
+    of a blank scene (a ``scene`` with no ``scene_input``). A video written from an idea records no inputs: the idea is not saved.
     """
     metadata = artifacts.metadata
     enhanced = bool(metadata.get("enhanced_prompt"))
+    inputs = not is_idea_record(request.enhance_record)
     fields = {
         "scene": metadata.get("enhanced_scene") or metadata.get("scene"),
-        "scene_input": request.scene_input or (request.scene if enhanced else None),
-        "prompt_input": request.prompt_input or (request.prompt if enhanced else None),
+        "scene_input": (request.scene_input or (request.scene if enhanced else None)) if inputs else None,
+        "prompt_input": (request.prompt_input or (request.prompt if enhanced else None)) if inputs else None,
     }
     return {key: text for key, value in fields.items() if (text := optional_text(value)) is not None}
 
