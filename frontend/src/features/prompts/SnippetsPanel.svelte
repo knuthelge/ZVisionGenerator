@@ -12,11 +12,11 @@
   interface Props {
     builder: PromptBuilder;
     drag: PromptDrag;
+    /** The snippet shown open; the page keeps it, so it can follow the snippet's id through a save. */
+    openId?: string | null;
   }
 
-  let { builder, drag }: Props = $props();
-
-  let openId = $state<string | null>(null);
+  let { builder, drag, openId = $bindable(null) }: Props = $props();
 
   const snippetIds = $derived(builder.doc.snippets.map((snippet) => snippet.id));
 

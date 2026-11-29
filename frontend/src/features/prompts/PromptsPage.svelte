@@ -29,6 +29,7 @@
   const builder = new PromptBuilder((document, roll) => previewPromptDocument(document, roll), keepUnsaved);
   const folded = new SvelteSet<string>();
   const drag = new PromptDrag(builder, folded);
+  let openSnippetId = $state<string | null>(null);
 
   let phase = $state<'empty' | 'loading' | 'ready' | 'repair' | 'error'>('empty');
   let loadingPath: string | null = null;
@@ -151,6 +152,14 @@
     browsing = true;
   }
 
+  /** A save renumbers the sets and snippets by their order: what the page holds of them (the folds, the open snippet) follows to the new ids. */
+  function followIds(ids: ReadonlyMap<string, string>): void {
+    const kept = [...folded].flatMap((id) => ids.get(id) ?? []);
+    folded.clear();
+    for (const id of kept) folded.add(id);
+    if (openSnippetId !== null) openSnippetId = ids.get(openSnippetId) ?? null;
+  }
+
   /** Save the document; returns the saved payload, or null when nothing was saved. */
   async function save(force = false): Promise<PromptDocumentSaved | null> {
     const path = builder.path;
@@ -169,7 +178,7 @@
         document: JSON.parse(sent) as PromptDocument,
         ...(force ? { force: true, base_text: builder.baseText } : {}),
       });
-      builder.applySaved(saved, sent);
+      followIds(builder.applySaved(saved, sent));
       clearTimeout(unsavedTimer);
       // Edits typed while saving stay unsaved and are kept for the next visit like any other.
       if (builder.dirty) keepUnsaved();
@@ -299,7 +308,7 @@
     {/if}
     <div class="builder" data-column={layout.compact ? shownColumn : 'all'}>
       <aside class="column column-snippets" aria-label="Snippets">
-        <SnippetsPanel {builder} {drag} />
+        <SnippetsPanel {builder} {drag} bind:openId={openSnippetId} />
       </aside>
       <main class="column column-sets" aria-label="Prompt sets">
         <div class="sets-head">

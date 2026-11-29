@@ -102,6 +102,23 @@ describe('PromptBuilder', () => {
     expect(builder.undo()).toBe(false);
   });
 
+  it('returns the old id of every item with its new one, whether or not edits were made while the save ran', () => {
+    const sent = builder.snapshot();
+    const savedDocument = JSON.parse(sent) as PromptDocument;
+    savedDocument.sets.reverse();
+    const ids = { s0: 's1', 's0.e0': 's1.e0', 's0.e1': 's1.e1', s1: 's0', 's1.e0': 's0.e0', n0: 'n0' };
+    const saved = { path: '/p.yaml', revision: 'r2', raw_text: 'saved', document: savedDocument, ids, option_id_map: {}, warnings: [] };
+    const clean = builder.applySaved(saved, sent);
+    expect(Object.fromEntries(clean)).toEqual(ids);
+
+    // An edit made after the save was sent: the items keep the saved ids, and the new answer maps them again.
+    const sentAgain = builder.snapshot();
+    builder.renameSet('s0', 'renamed meanwhile');
+    const again = builder.applySaved({ ...saved, ids: { s0: 'x0', s1: 'x1', n0: 'n0' } }, sentAgain);
+    expect(again.get('s0')).toBe('x0');
+    expect(again.get('s1')).toBe('x1');
+  });
+
   it('gives items brought back by undo during a save fresh ids, so none collide', () => {
     builder.deleteEntry('s0.e0');
     const sent = builder.snapshot();

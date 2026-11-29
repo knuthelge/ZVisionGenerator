@@ -135,8 +135,10 @@ export class PromptBuilder {
    * kept instead: items that were saved move to the saved file's positional ids, and items that were not (added
    * meanwhile, or brought back by undo) get fresh ids, so no old position is reused. The document stays unsaved.
    * Either way undo restarts, since older snapshots use the old ids.
+   *
+   * Returns each id the document had before the save, mapped to the id it has now, for whoever else holds ids of items (a fold, an open snippet).
    */
-  applySaved(saved: PromptDocumentSaved, sent: string): void {
+  applySaved(saved: PromptDocumentSaved, sent: string): ReadonlyMap<string, string> {
     const moved = new Map<string, string>();
     const remap = (id: string): string => {
       if (!moved.has(id)) moved.set(id, saved.ids[id] ?? newId());
@@ -144,7 +146,8 @@ export class PromptBuilder {
     };
     this.revision = saved.revision;
     this.baseText = saved.raw_text;
-    if (snapshot(this.doc) === sent) {
+    const unchanged = snapshot(this.doc) === sent;
+    if (unchanged) {
       this.doc = saved.document;
       this.dirty = false;
       this.editingKey = null;
@@ -162,6 +165,7 @@ export class PromptBuilder {
     this.rolled = null;
     this.#history.clear();
     this.refreshPreview(0);
+    return unchanged ? new Map(Object.entries(saved.ids)) : moved;
   }
 
   /** Record an undo step, then apply `change`. */

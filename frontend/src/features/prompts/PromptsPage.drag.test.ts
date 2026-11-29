@@ -2,7 +2,7 @@ import { flushSync, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { draft } from '$lib/state/draft.svelte';
 import { router } from '$lib/state/router.svelte';
-import type { PromptDocument, PromptDocumentLoad, PromptDocumentPreview } from '$lib/types';
+import type { PromptDocument, PromptDocumentLoad, PromptDocumentPreview, PromptDocumentSaved } from '$lib/types';
 import { firePointer } from '../../test-utils/pointer';
 
 const api = vi.hoisted(() => ({
@@ -1096,5 +1096,77 @@ describe('PromptsPage: dragging a snippet', () => {
     expect(dragging()).toBe(false);
     expect(ghosts()).toHaveLength(0);
     expect(api.savePromptDocument).not.toHaveBeenCalled();
+  });
+});
+
+/** What the server answers to a save: the document with every id replaced by its position in the file, and the map from the old ids to the new. */
+function savedByPosition(document: PromptDocument): PromptDocumentSaved {
+  const ids: Record<string, string> = {};
+  const renumbered: PromptDocument = {
+    snippets: document.snippets.map((snippet, at) => {
+      ids[snippet.id] = `n${at}`;
+      return { ...snippet, id: `n${at}` };
+    }),
+    sets: document.sets.map((set, at) => {
+      ids[set.id] = `s${at}`;
+      const entries = set.entries.map((entry, index) => {
+        ids[entry.id] = `s${at}.e${index}`;
+        return { ...entry, id: `s${at}.e${index}` };
+      });
+      return { ...set, id: `s${at}`, entries };
+    }),
+  };
+  return { path: PATH, revision: 'r2', raw_text: 'saved', document: renumbered, ids, option_id_map: {}, warnings: [] };
+}
+
+const save = async () => {
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }));
+  await settle();
+};
+
+describe('PromptsPage: what is kept of an item through a save, which numbers the items again by their place', () => {
+  beforeEach(() => {
+    api.savePromptDocument.mockImplementation(async ({ document }: { document: PromptDocument }) => savedByPosition(document));
+  });
+
+  it('keeps a folded set folded, and no other, after the sets were reordered and saved', async () => {
+    await mountPage(wide());
+    layOut();
+    setNamed('beta').querySelector<HTMLButtonElement>('[aria-label="Collapse set"]')!.click();
+    await settle();
+    expect(setNamed('beta').querySelector('[data-set-entries]')).toBeNull();
+
+    dragTo('gamma', 'mouse', 210, 10);
+    await settle();
+    expect(order()).toEqual(['gamma', 'alpha', 'beta', 'delta']);
+    await save();
+
+    expect(api.savePromptDocument).toHaveBeenCalledTimes(1);
+    expect(status()).toBe('Saved');
+    expect(setNamed('beta').querySelector('[data-set-entries]')).toBeNull();
+    expect(setNamed('alpha').querySelector('[data-set-entries]')).not.toBeNull();
+    expect(setNamed('delta').querySelector('[data-set-entries]')).not.toBeNull();
+  });
+
+  it('keeps the same snippet open after the snippets were reordered and saved', async () => {
+    await mountPage(withSnippets());
+    layOutSnippets();
+    snippetRow('b').querySelector<HTMLButtonElement>('[aria-label^="Edit snippet"]')!.click();
+    await settle();
+    const openName = () => target.querySelector<HTMLInputElement>('[aria-label="Snippet name"]')?.value;
+    expect(openName()).toBe('b');
+
+    layOutSnippets();
+    pointer(snippetRow('c'), 'pointerdown', 'mouse', 110);
+    pointer(snippetRow('c'), 'pointermove', 'mouse', 5);
+    pointer(snippetRow('c'), 'pointerup', 'mouse', 5);
+    await settle();
+    expect(snippetRows().map((row) => row.dataset.snippetId)).toEqual(['n2', 'n0', 'n1']);
+    await save();
+
+    expect(api.savePromptDocument).toHaveBeenCalledTimes(1);
+    expect(status()).toBe('Saved');
+    expect(snippetRows().map((row) => row.dataset.snippetId)).toEqual(['n0', 'n1', 'n2']);
+    expect(openName()).toBe('b');
   });
 });
