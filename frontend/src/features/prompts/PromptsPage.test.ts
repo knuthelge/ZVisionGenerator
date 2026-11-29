@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
 vi.mock('$lib/api/promptFiles', () => api);
 vi.mock('$lib/state/toasts.svelte', () => ({ addToast: vi.fn() }));
 
+import { addToast } from '$lib/state/toasts.svelte';
 import PromptsPage from './PromptsPage.svelte';
 import { buttonByText as button, mountComponent, settle } from '../../test-utils/mount';
 
@@ -68,6 +69,7 @@ describe('PromptsPage', () => {
     localStorage.clear();
     draft.reset();
     for (const mock of Object.values(api)) mock.mockReset();
+    vi.mocked(addToast).mockClear();
     api.loadPromptDocument.mockResolvedValue(loaded());
     api.previewPromptDocument.mockResolvedValue(PREVIEW);
     router.replace('prompts', { path: PATH });
@@ -338,5 +340,83 @@ describe('PromptsPage', () => {
     await settle();
 
     expect(target.querySelectorAll('input[aria-label="Set name"]')).toHaveLength(1);
+  });
+
+  describe('renaming and undo give no toast', () => {
+    async function rename(selector: string, name: string): Promise<void> {
+      const input = target.querySelector<HTMLInputElement>(selector)!;
+      input.value = name;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await settle();
+    }
+
+    it('renames a set without a toast', async () => {
+      await mountPage();
+
+      await rename('input[aria-label="Set name"]', 'people');
+
+      expect(target.querySelector<HTMLInputElement>('input[aria-label="Set name"]')?.value).toBe('people');
+      expect(addToast).not.toHaveBeenCalled();
+      expect(await savedDocument()).toMatchObject({ sets: [{ name: 'people' }] });
+    });
+
+    it('puts a refused set name back and says why', async () => {
+      await mountPage();
+
+      await rename('input[aria-label="Set name"]', '  ');
+
+      expect(target.querySelector<HTMLInputElement>('input[aria-label="Set name"]')?.value).toBe('portrait');
+      expect(addToast).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(addToast).mock.calls[0][1]).toBe('error');
+    });
+
+    async function savedDocument(): Promise<PromptDocument> {
+      api.savePromptDocument.mockImplementation(async ({ document }: { document: PromptDocument }) => saved(document));
+      button('Save').click();
+      await settle();
+      return api.savePromptDocument.mock.calls[0][0].document;
+    }
+
+    async function openSnippet(): Promise<void> {
+      target.querySelector<HTMLButtonElement>('button[aria-label^="Edit snippet"]')!.click();
+      await settle();
+    }
+
+    it('renames a used snippet and its references without a toast', async () => {
+      await mountPage();
+      await openSnippet();
+
+      await rename('input[aria-label="Snippet name"]', 'glow');
+
+      expect(target.querySelector<HTMLInputElement>('input[aria-label="Snippet name"]')?.value).toBe('glow');
+      expect(addToast).not.toHaveBeenCalled();
+      const document = await savedDocument();
+      expect(document.snippets.map((snippet) => snippet.name)).toEqual(['glow']);
+      expect(document.sets[0].entries[0].prompt).toEqual({ kind: 'text', text: 'a woman, $glow, {red|blue} dress' });
+    });
+
+    it('puts a refused snippet name back and says why', async () => {
+      await mountPage();
+      await openSnippet();
+
+      await rename('input[aria-label="Snippet name"]', '1 bad');
+
+      expect(target.querySelector<HTMLInputElement>('input[aria-label="Snippet name"]')?.value).toBe('light');
+      expect(addToast).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(addToast).mock.calls[0][1]).toBe('error');
+    });
+
+    it('does nothing on ⌘Z when there is nothing to undo', async () => {
+      await mountPage();
+      const names = () => Array.from(target.querySelectorAll<HTMLInputElement>('input[aria-label="Set name"]')).map((input) => input.value);
+
+      const event = new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      await settle();
+
+      expect(names()).toEqual(['portrait']);
+      expect(target.querySelector('.file-dirty')).toBeNull();
+      expect(addToast).not.toHaveBeenCalled();
+    });
   });
 });

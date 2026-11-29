@@ -234,7 +234,7 @@
     const typing = target?.closest?.('input, textarea, select, [contenteditable="true"]');
     if (isCommandKey(event) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z' && !typing && phase === 'ready') {
       event.preventDefault();
-      if (!builder.undo()) addToast('Nothing to undo.', 'info', { timeout: 2000 });
+      builder.undo();
     }
   }
 

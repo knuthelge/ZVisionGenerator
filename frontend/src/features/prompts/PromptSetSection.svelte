@@ -65,8 +65,6 @@
     if (problem) {
       input.value = set.name;
       addToast(problem, 'error');
-    } else {
-      addToast(`Renamed. New images from this set start with ${name}_`, 'info');
     }
   }
 

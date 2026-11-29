@@ -31,13 +31,10 @@
   function rename(snippet: DocumentSnippet, input: HTMLInputElement): void {
     const name = input.value.trim();
     if (name === snippet.name) return;
-    const from = snippet.name;
     const problem = builder.renameSnippet(snippet.id, name);
     if (problem) {
       input.value = snippet.name;
       addToast(problem, 'error');
-    } else if (uses(snippet) > 0) {
-      addToast(`Renamed $${from} to $${name} everywhere.`, 'info');
     }
   }
 
