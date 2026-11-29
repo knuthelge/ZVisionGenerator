@@ -1968,8 +1968,8 @@ export interface DeleteResult {
 /** How a logged job ended. */
 export type JobLogStatus = 'completed' | 'failed' | 'cancelled';
 
-/** The outcome filters the job log offers. */
-export type JobLogFilter = 'all' | 'failed' | 'completed';
+/** The filters the job log offers: by outcome, or by whether any file the job made is still where it was saved. */
+export type JobLogFilter = 'all' | 'failed' | 'completed' | 'with_files' | 'without_files';
 
 /** A file a logged job made, as a row shows it: just enough for a thumbnail. */
 export interface JobLogFile {

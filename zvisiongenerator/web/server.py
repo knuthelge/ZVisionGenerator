@@ -3754,13 +3754,13 @@ def api_list_jobs() -> dict[str, Any]:
 
 
 @app.get("/api/jobs/log")
-def api_job_log(offset: int = Query(0, ge=0), status: Literal["all", "failed", "completed", "cancelled"] = "all") -> dict[str, Any]:
-    """Return the next newest-first entries of the finished-job log from *offset*, filtered by outcome."""
+def api_job_log(offset: int = Query(0, ge=0), status: Literal["all", "failed", "completed", "cancelled", "with_files", "without_files"] = "all") -> dict[str, Any]:
+    """Return the next newest-first entries of the finished-job log from *offset*, filtered by outcome or by whether their files are still there."""
+    root = _media_output_root()
     try:
-        result = job_log.page(status, offset, JOB_LOG_PAGE_SIZE)
+        result = job_log.page(status, offset, JOB_LOG_PAGE_SIZE, has_files=lambda entry: bool(job_output_files(root, entry.get("outputs") or [])))
     except JobLogError as exc:
         raise _job_log_unavailable(exc) from exc
-    root = _media_output_root()
     for entry in result["entries"]:
         entry["output_assets"] = job_output_files(root, entry.pop("outputs"))
     return result

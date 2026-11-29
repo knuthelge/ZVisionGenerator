@@ -2302,6 +2302,28 @@ class TestJobLogRoutes:
         assert len(ids["all"]) == 5
         assert counted["total_count"] == 3
 
+    def test_file_filters_split_on_files_still_in_the_output_folder(self, path, tmp_path):
+        (tmp_path / "kept.png").write_bytes(b"png")
+        (tmp_path / "also.png").write_bytes(b"png")
+        self._seed(
+            [
+                {**self._entry("none"), "outputs": []},
+                {**self._entry("gone"), "outputs": ["deleted.png"]},
+                {**self._entry("some"), "outputs": ["deleted.png", "kept.png"]},
+                {**self._entry("failed-kept", status="failed"), "outputs": ["also.png"]},
+            ]
+        )
+
+        with TestClient(web_server.app) as client:
+            with_files = client.get("/api/jobs/log", params={"status": "with_files"}).json()
+            without_files = client.get("/api/jobs/log", params={"status": "without_files"}).json()
+
+        assert [entry["job_id"] for entry in with_files["entries"]] == ["failed-kept", "some"]
+        assert [[asset["id"] for asset in entry["output_assets"]] for entry in with_files["entries"]] == [["also.png"], ["kept.png"]]
+        assert with_files["total_count"] == 2
+        assert [entry["job_id"] for entry in without_files["entries"]] == ["gone", "none"]
+        assert without_files["total_count"] == 2
+
     @pytest.mark.parametrize("params", [{"status": "bogus"}, {"offset": -1}, {"offset": "x"}])
     def test_invalid_query_is_422(self, path, params):
         with TestClient(web_server.app) as client:

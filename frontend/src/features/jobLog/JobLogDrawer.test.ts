@@ -121,6 +121,14 @@ describe('JobLogDrawer', () => {
     await settle();
     url = requestedUrls().at(-1)!;
     expect(url.searchParams.get('status')).toBe('completed');
+
+    button('Has files').click();
+    await settle();
+    expect(requestedUrls().at(-1)!.searchParams.get('status')).toBe('with_files');
+
+    button('No files').click();
+    await settle();
+    expect(requestedUrls().at(-1)!.searchParams.get('status')).toBe('without_files');
   });
 
   it('loads the next batch when the end comes near and appends it', async () => {

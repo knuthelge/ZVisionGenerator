@@ -13,12 +13,14 @@ from zvisiongenerator.utils import app_db
 JOB_LOG_PAGE_SIZE = 50
 JOB_LOG_PROMPT_LIMIT = 500
 LOGGED_JOB_TYPES = frozenset({"image", "video", "audio", "upscale", "hdr"})
-JOB_LOG_STATUS_FILTERS = ("all", "failed", "completed", "cancelled")
+JOB_LOG_STATUS_FILTERS = ("all", "failed", "completed", "cancelled", "with_files", "without_files")
+_FILE_FILTERS = frozenset({"with_files", "without_files"})
 
 _VERSION = 1
 _TABLE = f"jobs_entries_v{_VERSION}"
 
 type JobLogEntry = dict[str, Any]
+type HasFiles = Callable[[Mapping[str, Any]], bool]
 
 __all__ = [
     "JOB_LOG_PAGE_SIZE",
@@ -135,21 +137,28 @@ def build_job_log_entry(
     }
 
 
-def matches_status(entry: Mapping[str, Any], status: str) -> bool:
-    """Return whether *entry* belongs under the *status* filter (``failed`` includes partial failures)."""
+def matches_status(entry: Mapping[str, Any], status: str, has_files: HasFiles | None = None) -> bool:
+    """Return whether *entry* belongs under the *status* filter (``failed`` includes partial failures).
+
+    ``with_files`` and ``without_files`` ask *has_files* whether any file the job made is still there.
+    """
     if status == "all":
         return True
+    if status in _FILE_FILTERS:
+        if has_files is None:
+            raise ValueError(f"The {status} filter needs a has_files check.")
+        return has_files(entry) == (status == "with_files")
     if status == "failed":
         failed_runs = entry.get("failed_runs")
         return entry.get("status") == "failed" or (isinstance(failed_runs, int) and failed_runs > 0)
     return entry.get("status") == status
 
 
-def page_entries(entries_oldest_first: list[JobLogEntry], *, status: str, offset: int, page_size: int) -> dict[str, Any]:
+def page_entries(entries_oldest_first: list[JobLogEntry], *, status: str, offset: int, page_size: int, has_files: HasFiles | None = None) -> dict[str, Any]:
     """Filter entries by *status* and return the newest-first slice that starts at *offset* with the matching total."""
     size = max(1, page_size)
     start = max(0, offset)
-    matching = [entry for entry in reversed(entries_oldest_first) if matches_status(entry, status)]
+    matching = [entry for entry in reversed(entries_oldest_first) if matches_status(entry, status, has_files)]
     return {"entries": matching[start : start + size], "total_count": len(matching)}
 
 
@@ -197,11 +206,11 @@ class JobLog:
 
         self._run(write)
 
-    def page(self, status: str, offset: int, page_size: int = JOB_LOG_PAGE_SIZE) -> dict[str, Any]:
-        """Return up to *page_size* newest-first entries matching *status*, starting at *offset*."""
+    def page(self, status: str, offset: int, page_size: int = JOB_LOG_PAGE_SIZE, has_files: HasFiles | None = None) -> dict[str, Any]:
+        """Return up to *page_size* newest-first entries matching *status*, starting at *offset*; see :func:`matches_status`."""
         rows = self._run(lambda conn: conn.execute(f"SELECT entry FROM {_TABLE} ORDER BY seq").fetchall())
         entries = [json.loads(text) for (text,) in rows]
-        return page_entries(entries, status=status, offset=offset, page_size=page_size)
+        return page_entries(entries, status=status, offset=offset, page_size=page_size, has_files=has_files)
 
     def delete(self, job_id: str) -> bool:
         """Remove the entries of *job_id*; return whether there were any."""

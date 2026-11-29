@@ -22,15 +22,19 @@
 
   let { open = $bindable(false), onloadsettings, onviewoutput }: Props = $props();
 
-  const FILTERS: { value: JobLogFilter; label: string }[] = [
+  const FILTERS: { value: JobLogFilter; label: string; title?: string }[] = [
     { value: 'all', label: 'All' },
     { value: 'failed', label: 'Failed' },
-    { value: 'completed', label: 'Completed' }
+    { value: 'completed', label: 'Completed' },
+    { value: 'with_files', label: 'Has files', title: 'Jobs with at least one file still where it was saved' },
+    { value: 'without_files', label: 'No files', title: 'Jobs whose files were all moved or deleted, or that made none' }
   ];
   const EMPTY_TITLES: Record<JobLogFilter, string> = {
     all: 'No finished jobs yet',
     failed: 'No failed jobs',
-    completed: 'No completed jobs'
+    completed: 'No completed jobs',
+    with_files: 'No jobs with files',
+    without_files: 'No jobs without files'
   };
 
   let filter = $state<JobLogFilter>('all');

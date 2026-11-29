@@ -115,7 +115,7 @@ class TestHelpers:
         assert is_loggable("hdr", None) is False
 
     def test_status_filters_constant_lists_the_route_values(self):
-        assert JOB_LOG_STATUS_FILTERS == ("all", "failed", "completed", "cancelled")
+        assert JOB_LOG_STATUS_FILTERS == ("all", "failed", "completed", "cancelled", "with_files", "without_files")
 
     def test_matches_status(self):
         failed = _entry(status="failed")
@@ -127,6 +127,21 @@ class TestHelpers:
         assert [matches_status(e, "completed") for e in (failed, partial_done, partial_cancelled, clean)] == [False, True, False, True]
         assert [matches_status(e, "cancelled") for e in (failed, partial_done, partial_cancelled, clean)] == [False, False, True, False]
         assert all(matches_status(e, "all") for e in (failed, partial_done, partial_cancelled, clean))
+
+    def test_file_filters_ask_has_files(self):
+        kept = _entry("kept")
+        gone = _entry("gone")
+
+        def has_files(entry):
+            return entry["job_id"] == "kept"
+
+        assert [matches_status(e, "with_files", has_files) for e in (kept, gone)] == [True, False]
+        assert [matches_status(e, "without_files", has_files) for e in (kept, gone)] == [False, True]
+
+    @pytest.mark.parametrize("status", ["with_files", "without_files"])
+    def test_file_filters_without_has_files_are_refused(self, status):
+        with pytest.raises(ValueError, match="has_files"):
+            matches_status(_entry(), status)
 
     def test_page_entries_is_newest_first_from_the_offset(self):
         entries = [_entry(f"j{i}") for i in range(5)]

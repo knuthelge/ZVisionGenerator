@@ -10,7 +10,7 @@ A row shows the workflow, the model, the first line of the prompt, how long the 
 
 **On a phone:** the clock button is at the right end of the top strip; see [Phones, tablets and other computers](devices.md#on-a-phone).
 
-**All**, **Failed** and **Completed** narrow the list, and older jobs load as you scroll.
+**All**, **Failed** and **Completed** narrow the list by how jobs ended. **Has files** shows the jobs with at least one file still where it was saved, and **No files** the jobs whose files were all moved or deleted, or that made none. Older jobs load as you scroll.
 
 ## Actions
 
