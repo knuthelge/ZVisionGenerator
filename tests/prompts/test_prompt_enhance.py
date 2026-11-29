@@ -19,6 +19,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     PALETTE_AXIS,
     PHOTO_REALISM,
     PRESERVATION_RULES,
+    QUOTES_CHANGED_WARNING,
     REFERENCES_DROPPED_WARNING,
     SHOT_AXIS,
     SOUND_AXIS,
@@ -55,6 +56,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     references_rule,
     resolve_enhance_ceiling,
     resolve_parts,
+    run_rewrite,
     settings_from_mapping,
     system_message,
     theme_rules,
@@ -64,17 +66,22 @@ from zvisiongenerator.utils.prompt_enhance_video import (
     _KEEP_SCENE_OUT_RULE,
     CONTINUE_NATURALLY,
     SCENE_HEAVY_WARNING,
+    PAIR_REPLY_FORMAT,
+    SCENE_ROLE_RULE,
     EnhancePairResult,
+    PairAttempt,
     PairLengthPlan,
     _extend_pair_rules,
     _extend_rules,
     _pair_workflow_rule,
+    action_role_rule,
     build_extend_messages,
     build_pair_messages,
     enhance_video_prompt,
     parse_scene_action,
     plan_pair_length,
     repeats_source,
+    run_pair_rewrite,
     split_scene_action,
 )
 
@@ -1703,3 +1710,149 @@ class TestVideoReferences:
 
         assert len(enhancer.calls) == 2
         assert result.warning == REFERENCES_DROPPED_WARNING
+
+
+_FAILURE = "custom failure message"
+_MESSAGES = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
+
+
+def _rewrite(outputs: list[str], *, source: str = "a red fox", spans: tuple[str, ...] = (), references: int = 0, **kwargs):
+    enhancer = _FakeEnhancer(outputs)
+    result = run_rewrite(
+        enhancer,
+        _MESSAGES,
+        source=source,
+        spans=spans,
+        references=references,
+        video=False,
+        seed=3,
+        max_tokens=100,
+        temperature=0.5,
+        on_text=None,
+        cancelled=kwargs.pop("cancelled", None),
+        **kwargs,
+    )
+    return result, enhancer
+
+
+class TestRunRewrite:
+    def test_a_clean_first_try_makes_one_call_and_passes_the_sampling_settings(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result, enhancer = _rewrite(["A red fox in the snow."])
+        assert result == ("A red fox in the snow.", None)
+        assert len(enhancer.calls) == 1
+        assert (enhancer.calls[0]["seed"], enhancer.calls[0]["max_tokens"], enhancer.calls[0]["temperature"]) == (3, 100, 0.5)
+
+    def test_an_empty_first_try_retries_with_the_next_seed(self):
+        result, enhancer = _rewrite(["", "A red fox in the snow."])
+        assert result == ("A red fox in the snow.", None)
+        assert [call["seed"] for call in enhancer.calls] == [3, 4]
+
+    def test_an_echo_and_a_refusal_raise_the_given_failure(self):
+        enhancer = _FakeEnhancer(["a red fox", "I cannot do that."])
+        with pytest.raises(RuntimeError, match=_FAILURE):
+            run_rewrite(enhancer, _MESSAGES, source="a red fox", spans=(), references=0, video=False, seed=1, max_tokens=50, temperature=0.7, on_text=None, cancelled=None, failure=_FAILURE)
+        assert len(enhancer.calls) == 2
+
+    def test_the_default_failure_is_the_no_usable_message(self):
+        with pytest.raises(RuntimeError, match="no usable rewrite"):
+            _rewrite(["", ""])
+
+    def test_a_quote_changed_twice_returns_the_problem_without_warning(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result, enhancer = _rewrite(["A sign that says hello.", "A sign that says howdy."], source='a sign "open"', spans=("open",))
+        assert result == ("A sign that says howdy.", QUOTES_CHANGED_WARNING)
+        assert len(enhancer.calls) == 2
+
+    def test_a_flawed_first_try_gives_way_to_a_clean_second_try(self):
+        result, _ = _rewrite(["A sign that says hello.", 'A sign that says "open".'], source='a sign "open"', spans=("open",))
+        assert result == ('A sign that says "open".', None)
+
+    def test_a_dropped_reference_is_flawed_when_no_attempt_keeps_it(self):
+        result, _ = _rewrite(["A fox by a stream.", "A fox by a river."], source="the fox from image 1 by a stream", references=1)
+        assert result[1] == REFERENCES_DROPPED_WARNING
+
+    def test_cancellation_raises(self):
+        with pytest.raises(RuntimeError, match="cancelled"):
+            _rewrite(["A long rewrite that will be cancelled."], cancelled=lambda: True)
+
+
+_PAIR = "SCENE: A castle at dusk.\nACTION: A knight rides in through the gate."
+
+
+def _pair_rewrite(outputs: list[str], *, user_scene: str = "", echo: str = "a knight rides in", previous: str | None = None, spans: tuple[str, ...] = (), **kwargs):
+    enhancer = _FakeEnhancer(outputs)
+    attempt = run_pair_rewrite(
+        enhancer,
+        _MESSAGES,
+        user_scene=user_scene,
+        echo=echo,
+        previous=previous,
+        spans=spans,
+        context=kwargs.pop("context", EnhanceContext()),
+        seed=3,
+        max_tokens=100,
+        temperature=0.5,
+        on_text=kwargs.pop("on_text", None),
+        cancelled=kwargs.pop("cancelled", None),
+        **kwargs,
+    )
+    return attempt, enhancer
+
+
+class TestRunPairRewrite:
+    def test_a_clean_pair_makes_one_call_with_no_problem(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            attempt, enhancer = _pair_rewrite([_PAIR])
+        assert attempt == PairAttempt(scene="A castle at dusk.", action="A knight rides in through the gate.")
+        assert attempt.problem is None and attempt.format_fallback is False
+        assert len(enhancer.calls) == 1
+
+    def test_an_invalid_first_reply_retries_with_the_next_seed(self):
+        attempt, enhancer = _pair_rewrite(["no markers here at all", _PAIR])
+        assert attempt.action == "A knight rides in through the gate."
+        assert [call["seed"] for call in enhancer.calls] == [3, 4]
+
+    def test_a_pair_that_changed_a_quote_twice_is_returned_with_the_problem(self):
+        text = "SCENE: A pub.\nACTION: A man says hello to the barman."
+        attempt, enhancer = _pair_rewrite([text, text], echo='a man says "hi"', spans=("hi",))
+        assert (attempt.scene, attempt.action, attempt.problem) == ("A pub.", "A man says hello to the barman.", QUOTES_CHANGED_WARNING)
+        assert attempt.format_fallback is False and len(enhancer.calls) == 2
+
+    def test_two_replies_without_a_pair_fall_back_to_the_action_text(self):
+        attempt, enhancer = _pair_rewrite(["A knight gallops into the courtyard.", "A knight gallops across the courtyard."])
+        assert attempt == PairAttempt(scene="", action="A knight gallops across the courtyard.", problem=None, format_fallback=True)
+        assert len(enhancer.calls) == 2
+
+    def test_an_unusable_fallback_raises_the_given_failure(self):
+        with pytest.raises(RuntimeError, match=_FAILURE):
+            _pair_rewrite(["", ""], failure=_FAILURE)
+
+    def test_the_default_failure_is_the_no_usable_message(self):
+        with pytest.raises(RuntimeError, match="no usable rewrite"):
+            _pair_rewrite(["", ""])
+
+    def test_a_reply_that_repeats_the_previous_prompt_is_not_accepted(self):
+        attempt, enhancer = _pair_rewrite([_PAIR, "SCENE: A castle at dusk.\nACTION: A knight dismounts and bows."], previous="A knight rides in through the gate.")
+        assert attempt.action == "A knight dismounts and bows." and len(enhancer.calls) == 2
+
+    def test_the_final_text_is_reported_once_after_the_stream(self):
+        seen: list[str] = []
+        _pair_rewrite([_PAIR], on_text=seen.append)
+        assert seen[0] == "" and seen[-1] == _PAIR
+
+    def test_cancellation_raises(self):
+        with pytest.raises(RuntimeError, match="cancelled"):
+            _pair_rewrite([_PAIR], cancelled=lambda: True)
+
+
+class TestPairTexts:
+    def test_the_role_lines_and_reply_format_name_both_parts(self):
+        assert SCENE_ROLE_RULE.startswith("SCENE:") and PAIR_REPLY_FORMAT.startswith("Reply with `SCENE:` then `ACTION:`")
+
+    def test_the_action_role_mentions_sound_only_with_audio(self):
+        assert "sound and quoted dialogue" in action_role_rule(EnhanceContext(audio=True))
+        assert "sound" not in action_role_rule(EnhanceContext(audio=False))

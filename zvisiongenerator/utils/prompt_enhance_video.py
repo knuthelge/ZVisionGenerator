@@ -57,6 +57,8 @@ SCENE_HEAVY_RATIO = 0.8
 SCENE_HEAVY_WARNING = "The scene uses most of the word budget; the action may be cut short."
 PARTS_FALLBACK_WARNING = "parts=action needs a scene to keep; with no scene the prompt is split into scene and action (parts=both)."
 PAIR_FALLBACK_WARNING = "The enhancer did not return a scene and an action in the requested format; its rewrite is used as the action and the scene is left as written."
+SCENE_ROLE_RULE = "SCENE: who and where, their look, the style and the camera setup. No events, no camera moves, no quoted speech."
+PAIR_REPLY_FORMAT = "Reply with `SCENE:` then `ACTION:`, each followed by plain prose: no preamble, no headings, no quotes around a part."
 
 # A marker starts a line or follows whitespace, ``*``, ``#`` or ``-`` (so ``**Scene:**`` and ``## Scene:`` both count).
 _MARKER_LEAD = r"(?<![^\s*#\-])[*#\-\s]*"
@@ -174,8 +176,6 @@ def build_pair_messages(scene: str, prompt: str, settings: EnhanceSettings, *, p
     """
     context = context or EnhanceContext()
     shorter = settings.length == "shorter" and not plan.total.clamped
-    action_role = "ACTION: what happens, in time order, with camera moves"
-    action_role += ", sound and quoted dialogue." if context.audio else "."
     rules = [
         *PRESERVATION_RULES,
         *quote_rules(_pair_quotes(scene, prompt, context)),
@@ -183,8 +183,8 @@ def build_pair_messages(scene: str, prompt: str, settings: EnhanceSettings, *, p
         *context_rules(
             "video", replace(context, reference_image=False, references=0 if context.extends else context.references, seconds=None if context.extends else context.seconds), pace=settings.pace
         ),
-        "SCENE: who and where, their look, the style and the camera setup. No events, no camera moves, no quoted speech.",
-        action_role,
+        SCENE_ROLE_RULE,
+        action_role_rule(context),
         *(_extend_pair_rules(context, scene=scene, pace=settings.pace) if context.extends else [_pair_workflow_rule(context)]),
         f"For the SCENE: {STYLE_AXIS.option(settings.style).instruction}",
         f"For the SCENE: {MOOD_AXIS.option(settings.mood).instruction}",
@@ -204,7 +204,7 @@ def build_pair_messages(scene: str, prompt: str, settings: EnhanceSettings, *, p
     system = system_message(
         "You rewrite prompts for a text-to-video model. The user gives a Scene and a Prompt; you write a SCENE and an ACTION.",
         rules,
-        "Reply with `SCENE:` then `ACTION:`, each followed by plain prose: no preamble, no headings, no quotes around a part.",
+        PAIR_REPLY_FORMAT,
     )
     if context.extends and scene.strip():
         user = f"Scene: {scene.strip()}\nWhat happens next: {_extend_user_message(prompt, context)}"
@@ -213,6 +213,11 @@ def build_pair_messages(scene: str, prompt: str, settings: EnhanceSettings, *, p
     else:
         user = f"Scene: {scene.strip() or '(none)'}\nPrompt: {prompt.strip() or '(none)'}"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def action_role_rule(context: EnhanceContext) -> str:
+    """Return the rule that says what the ACTION part holds; sound and quoted dialogue only when the clip has an audio track."""
+    return "ACTION: what happens, in time order, with camera moves" + (", sound and quoted dialogue." if context.audio else ".")
 
 
 def _own_prompt(prompt: str, context: EnhanceContext) -> str:
@@ -520,28 +525,99 @@ def enhance_video_prompt(
     echo = _own_prompt(prompt, context)
     previous = (context.previous or context.extract_from) if extends else None
     spans = _pair_quotes(scene, prompt, context)
+    attempt = run_pair_rewrite(
+        enhancer,
+        messages,
+        user_scene=scene,
+        echo=echo,
+        previous=previous,
+        spans=spans,
+        context=context,
+        seed=seed,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        on_text=on_text,
+        cancelled=cancelled,
+    )
+    if attempt.format_fallback:
+        return EnhancePairResult(scene="", prompt=attempt.action, clamped=plan.total.clamped, warning=_join(warning, PAIR_FALLBACK_WARNING), format_fallback=True)
+    if attempt.problem is not None:
+        warnings.warn(attempt.problem, stacklevel=2)
+        return EnhancePairResult(scene=attempt.scene, prompt=attempt.action, clamped=plan.total.clamped, warning=_join(warning, attempt.problem))
+    return EnhancePairResult(scene=attempt.scene, prompt=attempt.action, clamped=plan.total.clamped, warning=warning)
+
+
+@dataclass(frozen=True)
+class PairAttempt:
+    """The outcome of ``run_pair_rewrite``.
+
+    Attributes:
+        scene: The written scene; ``""`` after a format fallback.
+        action: The written action.
+        problem: The warning for a changed quote or dropped reference, or ``None`` when the pair is clean.
+        format_fallback: Whether no valid pair came out and *action* is the best text of the last reply.
+    """
+
+    scene: str
+    action: str
+    problem: str | None = None
+    format_fallback: bool = False
+
+
+def run_pair_rewrite(
+    enhancer: PromptEnhancer,
+    messages: list[dict[str, str]],
+    *,
+    user_scene: str,
+    echo: str,
+    previous: str | None,
+    spans: tuple[str, ...],
+    context: EnhanceContext,
+    seed: int,
+    max_tokens: int,
+    temperature: float,
+    on_text: Callable[[str], None] | None,
+    cancelled: Callable[[], bool] | None,
+    failure: str = NO_USABLE_MESSAGE,
+) -> PairAttempt:
+    """Generate up to two ``SCENE:``/``ACTION:`` replies (seeds *seed* and *seed* + 1) and return the best pair.
+
+    A reply is valid when it parses to a pair whose action is not an echo of *echo*, a refusal or a repeat of
+    *previous* and whose scene only quotes what the user wrote (see ``_accept_pair``). The first clean pair is
+    returned; with none, the last flawed pair (a changed quote or a dropped ``<Picture N>``) is returned with its
+    problem. With no valid pair, the best action of the last reply is returned as a format fallback. The final text is
+    reported to *on_text*; nothing is warned here, the caller does that.
+
+    Args:
+        user_scene: The user's own scene (``""`` when there is none); quoted text in it is known.
+        echo: The text the action must not echo.
+        previous: The earlier prompt the action must not repeat, if any.
+        spans: Quoted texts the pair must copy exactly.
+        failure: Message of the ``RuntimeError`` raised when even the fallback action is unusable.
+
+    Raises:
+        RuntimeError: When cancelled, or with *failure* when no usable action came out of either attempt.
+    """
     raw = ""
     flawed: tuple[str, tuple[str, str], str] | None = None
     for attempt in range(2):
         raw = generate_raw(enhancer, messages, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=on_text, cancelled=cancelled)
-        pair = _accept_pair(raw, scene, echo, previous=previous)
+        pair = _accept_pair(raw, user_scene, echo, previous=previous)
         if pair is None:
             continue
-        problem = _rewrite_problem(spans, f"{scene}\n{echo}", f"{pair[0]}\n{pair[1]}", context)
+        problem = _rewrite_problem(spans, f"{user_scene}\n{echo}", f"{pair[0]}\n{pair[1]}", context)
         if problem is None:
             _report(on_text, clean_output(raw))
-            return EnhancePairResult(scene=pair[0], prompt=pair[1], clamped=plan.total.clamped, warning=warning)
+            return PairAttempt(scene=pair[0], action=pair[1])
         flawed = (raw, pair, problem)
     if flawed is not None:
         _report(on_text, clean_output(flawed[0]))
-        warnings.warn(flawed[2], stacklevel=2)
-        scene_out, action_out = flawed[1]
-        return EnhancePairResult(scene=scene_out, prompt=action_out, clamped=plan.total.clamped, warning=_join(warning, flawed[2]))
+        return PairAttempt(scene=flawed[1][0], action=flawed[1][1], problem=flawed[2])
     _report(on_text, clean_output(raw))
     action = _fallback_action(raw)
     if is_unusable(action, echo) or _repeats(action, previous):
-        raise RuntimeError(NO_USABLE_MESSAGE)
-    return EnhancePairResult(scene="", prompt=action, clamped=plan.total.clamped, warning=_join(warning, PAIR_FALLBACK_WARNING), format_fallback=True)
+        raise RuntimeError(failure)
+    return PairAttempt(scene="", action=action, format_fallback=True)
 
 
 def _rewrite_problem(spans: tuple[str, ...], source: str, output: str, context: EnhanceContext) -> str | None:

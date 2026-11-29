@@ -1293,25 +1293,74 @@ def enhance_prompt(
     plan = plan_length(word_count(prompt), settings.length, ceiling=ceiling, length_cfg=length_cfg)
     messages = build_messages(prompt, settings, mode=mode, plan=plan, context=context)
     spans = enforced_quotes(prompt, mode=mode, context=context or EnhanceContext())
-    references = context.references if context is not None else 0
+    output, problem = run_rewrite(
+        enhancer,
+        messages,
+        source=prompt,
+        spans=spans,
+        references=context.references if context is not None else 0,
+        video=mode == "video",
+        seed=seed,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        on_text=on_text,
+        cancelled=cancelled,
+    )
+    if problem is not None:
+        warnings.warn(problem, stacklevel=2)
+    return _final(EnhanceResult(prompt=output, clamped=plan.clamped, warning=problem), on_text)
+
+
+def run_rewrite(
+    enhancer: PromptEnhancer,
+    messages: list[dict[str, str]],
+    *,
+    source: str,
+    spans: tuple[str, ...],
+    references: int,
+    video: bool,
+    seed: int,
+    max_tokens: int,
+    temperature: float,
+    on_text: Callable[[str], None] | None,
+    cancelled: Callable[[], bool] | None,
+    failure: str = NO_USABLE_MESSAGE,
+) -> tuple[str, str | None]:
+    """Generate up to two cleaned attempts (seeds *seed* and *seed* + 1) and return the best one with its problem.
+
+    An attempt is unusable when it is empty, an echo of *source* or a refusal. A usable attempt is flawed when it
+    changed a quoted text of *spans* (``QUOTES_CHANGED_WARNING``) or dropped an "image N" that *source* names
+    (``REFERENCES_DROPPED_WARNING``). The first clean attempt is returned with no problem; otherwise the last flawed
+    attempt is returned with its warning text. Nothing is warned or reported as final text here; the caller does that.
+
+    Args:
+        source: The text an attempt must not echo and whose "image N" references it must keep.
+        references: Number of reference images ("image N" can name 1 to *references*).
+        video: Whether the output is for a video (picture references are judged as ``<Picture N>``).
+        failure: Message of the ``RuntimeError`` raised when no attempt is usable.
+
+    Returns:
+        The text and its problem (``None`` when clean).
+
+    Raises:
+        RuntimeError: When cancelled, or with *failure* when both attempts are unusable.
+    """
     flawed: tuple[str, str] | None = None
     for attempt in range(2):
         raw = generate_raw(enhancer, messages, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=on_text, cancelled=cancelled)
         output = clean_output(raw)
-        if is_unusable(output, prompt):
+        if is_unusable(output, source):
             continue
         if missing_quotes(spans, output):
             problem = QUOTES_CHANGED_WARNING
-        elif drops_reference(prompt, output, references, video=mode == "video"):
+        elif drops_reference(source, output, references, video=video):
             problem = REFERENCES_DROPPED_WARNING
         else:
-            return _final(EnhanceResult(prompt=output, clamped=plan.clamped), on_text)
+            return output, None
         flawed = (output, problem)
     if flawed is None:
-        raise RuntimeError(NO_USABLE_MESSAGE)
-    output, problem = flawed
-    warnings.warn(problem, stacklevel=2)
-    return _final(EnhanceResult(prompt=output, clamped=plan.clamped, warning=problem), on_text)
+        raise RuntimeError(failure)
+    return flawed
 
 
 def _final(result: EnhanceResult, on_text: Callable[[str], None] | None) -> EnhanceResult:
