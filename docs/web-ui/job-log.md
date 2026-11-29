@@ -14,7 +14,7 @@ A row shows the workflow, the model, the first line of the prompt, how long the 
 
 ## Actions
 
-- **Load settings** opens the Workspace with the settings that job used, with the model's defaults around them. It is not offered for an upscale.
+- **Load settings** opens the Workspace with the settings that job used, with the model's defaults around them; a job made from an idea comes back in **Idea** mode with its idea and options. It is not offered for an upscale.
 - **Copy error** copies the failure text of a job that has one.
 - **Delete** removes one entry, and **Clear log** removes the whole log, after asking, under **All** only.
 

@@ -32,7 +32,7 @@ Two kinds of component exist, and the difference decides how a change is made:
 
 `web/recent_prompts.py` is the `recent_prompts` component: one row per distinct mode, format, prompt, scene and negative prompt in `recent_prompts_entries_v1`, newest by `seq`. It is separate from the job log on purpose: the log writes a job only after it ended, truncates the prompt, and its Delete and Clear would otherwise remove recents.
 
-- **What is recorded.** `_generate_from_form` calls `_remember_prompt` after `POST /api/generate` accepted a job. `recent_prompt_entry` (pure) builds the entry for an inline submit and returns nothing for a prompt file or a blank prompt. A refused submit never reaches it. The text recorded is what the form sent.
+- **What is recorded.** `_generate_from_form` calls `_remember_prompt` after `POST /api/generate` accepted a job. `recent_prompt_entry` (pure) builds the entry for a typed prompt and returns nothing for an idea, a prompt file or a blank prompt. A refused submit never reaches it. The text recorded is what the form sent.
 - **Modes.** `image`, `video`, and for audio the kind (`music`, `speech`, `sound`), each with a list of its own. A song keeps its lyrics in `scene`.
 - **Dedupe.** The key is `(mode, format, prompt, scene, negative_prompt)`. Recording an existing one gives the row a new highest `seq` and the new `used_at`. Nothing is capped or trimmed.
 - **Failures never reach the submit.** `_remember_prompt` only emits a `UserWarning`. The routes (`GET` and `DELETE /api/recent-prompts`, `mode` required) turn a storage failure or a newer schema (`RecentPromptsError`) into a 500.

@@ -96,7 +96,7 @@ What each one does is in [Use a frame of a video](../guides/video.md#a-frame-of-
 
 **Details** shows how the file was made. The fields are in [Output files](../reference/data-folder.md#output-files).
 
-- **Your prompt** below the band is what you typed.
+- **Your prompt** below the band is what you typed. A file whose prompt was written from an idea has none, and its enhancer line reads *From an idea*.
 - **Size** is the size of the file itself, so it changes after an adjusted crop.
 - **Made from** lists the files it started from.
 - **More settings** lists every other recorded value, including settings this version has no name for.
@@ -117,6 +117,7 @@ An audio file without this app's settings, such as one you copied into the outpu
 
 - Post-processing, the upscale settings and **Strength** come back too. For an image upscaled in the viewer, only **Transparent** does.
 - For an enhanced prompt, **Prompt** gets what you typed, **Enhanced** gets the rewrite, and the enhance options come back too.
+- For a prompt written from an idea, the Workspace opens in **Prompt** mode with the written prompt in the box; see [What is recorded](../concepts/prompt-enhancer.md#what-is-recorded).
 - For a video, Scene and Action are filled. A video that was itself an extension comes back with its source.
 - An adjusted copy comes back with its original's settings and size. The adjustment isn't part of them.
 - An edit comes back on the **Edit** kind with the same image, prompt and settings. The paint isn't saved, so the Workspace says *Paint the area again*.

@@ -48,6 +48,8 @@ When you pick no Length, **Same** applies. Length is a target, not a guarantee: 
 
 ## What it keeps and knows
 
+This is what **Enhance** promises, for a prompt you wrote. An idea is written differently; see [Writing from an idea](#writing-from-an-idea).
+
 The enhancer keeps your subject and every detail you describe. It adds only things that can be seen, no smells or story, and never adds new people, animals or major objects.
 
 - **Quoted text is copied exactly.** Text in quotes, such as a sign's `"OPEN 24 HOURS"` or a line of dialogue, stays word for word. If a rewrite changes it, the enhancer tries once more; if that also fails, the rewrite is used with a note (*A quoted text was changed in the rewrite*) so you can fix it.
@@ -94,6 +96,18 @@ Action only needs a scene: with a blank one, both parts are written, and the sce
 
 **Smart** writes noticeably better captions than Fast.
 
+## Writing from an idea { #writing-from-an-idea }
+
+**Idea** (`--idea`) uses the same enhancer and the same options, but starts from what you'd like to see, not from a prompt to rewrite. Each image or clip in a job gets its own prompt, written from the idea before the model loads. The steps are in [Start from an idea](../guides/better-results.md#start-from-an-idea).
+
+- **It invents within the idea.** What the idea leaves open is filled in, differently for every item: an image's subject details, setting, composition and light, or a clip's who and where and what happens. What the idea says stays.
+- **A start image or references fix the subjects.** The prompts then vary the rest. For an image that is style, mood, light and detail with a start image, and composition, pose, light, mood and detail around the references. For a clip it is the action, the camera move and the moment.
+- **Options are guidance.** Style, Mood, Theme, Shot, Angle, Palette, Focus on, Length, Direction and, for video, Camera, Pace, Describe and Sound apply to every prompt. A choice left at Keep (*Left to the idea* in the panel) adds nothing, so the idea decides. Length counts from the idea's own length, or about 50 words when it is shorter. For a clip, one writing gives the scene and the action together, so there is no **Rewrite** choice.
+- **Prompts are in English,** whatever language the idea is in. Quoted text, names and "image 1" are copied as you wrote them.
+- **An item with no prompt isn't made.** A prompt that can't be written after two tries is never replaced by the idea itself. The other items go on; if none is written, the job fails before the model loads (see [Troubleshooting](../reference/troubleshooting.md#idea-prompt-not-written)). **Skip** while the prompts are written leaves the current item unmade too; if you skip every one and none failed, the job ends as stopped, not failed.
+
+Idea isn't offered for Ideogram 4 JSON captions.
+
 ## Enhancing every prompt in a job or file { #enhance-every-prompt }
 
 A rewrite can be made by hand, for one prompt, or as part of a job, for every prompt in it. A job rewrites each prompt after its random choices are picked, and works with inline prompts and prompt files. The [Workspace](../web-ui/workspace.md) describes the Enhance controls; the steps for a batch are in [Run batches from prompt files](../guides/batches.md#enhance-a-whole-batch).
@@ -115,9 +129,11 @@ An entry with an [`enhance:` key](prompt-syntax.md#the-enhance-key) is enhanced 
 
 The enhanced prompt is what's stored in the image or video, so the Gallery shows and reuses the prompt that was actually used. The file also keeps your own prompt and how it was enhanced: the options, the enhancer model and Text or JSON. **Reuse settings** brings both back.
 
+A prompt written from an idea is stored the same way, without the idea: the file's own prompt is the written text, and **Details** reads *Fast · From an idea* (or *Smart*), followed by the options you picked. **Reuse settings** brings back that prompt as plain text, in **Prompt** mode. The idea itself isn't saved with the file or in **Recent prompts**; **Load settings** on the job in the [Job log](../web-ui/job-log.md) brings back the idea and its options.
+
 The command line prints the rewrite while prompts are enhanced and again before each image or clip.
 
 ## Where you set it
 
 - **Web UI:** the ✨ **Enhance** button in the prompt box and **Enhance each image when generating** (see [Workspace](../web-ui/workspace.md)); **Prompt enhancer model** on the [Config page](../web-ui/config.md).
-- **Command line:** `--enhance [SPEC]`, `--enhance-note`, `--enhance-model` and `--enhance-format`, as in `ziv-image -m klein9b --prompt "a fox in snow" --enhance style=photo,mood=serene` (see [the spec](../cli/reference.md#the-spec)).
+- **Command line:** `--enhance [SPEC]`, `--enhance-note`, `--enhance-model` and `--enhance-format`, as in `ziv-image -m klein9b --prompt "a fox in snow" --enhance style=photo,mood=serene` (see [the spec](../cli/reference.md#the-spec)). For an idea, `--idea TEXT` with the same options.

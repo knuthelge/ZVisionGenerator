@@ -27,6 +27,16 @@ The Discover routes serve the curated list ([The curated LoRA list](curated-lora
 - **Installed LoRAs** carry their trigger, its source and, for a Hugging Face download, the facts it kept, so the Installed tab describes a file offline. Deleting a LoRA also deletes its source row, and is refused with a 409 while a job runs or is queued, because the job may be loading the file. See [LoRA sources](app-database.md#lora-sources).
 - The memory answer counts a LoRA that is still downloading at the size its download expects.
 
+## Idea jobs
+
+`POST /api/generate` with `prompt_source=idea` on an image or video workflow reads `prompt` as the idea, and `_apply_idea_submission` takes the place of `_apply_enhance_submission`: it sets `args.idea`, the validated enhance settings and the Fast or Smart choice. The generate form for the other sources is untouched.
+
+- **The server enforces what the client hides.** `_refuse_idea_conflicts` and `_apply_idea_submission` answer 422 for a workflow without the `prompt_idea` control (`IDEA_CONTROL` in `web/workspace_contract.py`: txt2img, img2img, txt2vid and img2vid), a blank idea, a scene, a JSON caption, auto-enhance, a JSON caption format or `parts` in the settings, so a stale or hand-made form can't give the idea a second meaning.
+- **The contract carries the wording.** The workspace payload's `prompt_enhancer.idea` (`utils/prompt_idea.idea_contract`) holds the descriptions the Idea options panel shows for Keep and Length, so the client doesn't build them.
+- **Nothing is remembered.** `recent_prompt_entry` returns nothing for an idea, and the job's recorded settings keep `prompt_source=idea`, which is how Load settings and the job card know it.
+
+`tests/web/test_web_prompt_idea.py` pins the parsed args, each refusal and the missing recent prompt.
+
 ## Video upscale jobs
 
 `POST /api/upscale` on a gallery video queues an `upscale` job whose context carries `media_type: "video"` and `upscale_method` (`seedvr2` or `ltx`), the platform's `video_file_upscale_method()`. `upscale_api.plan_video_upscale` (SeedVR2) or `plan_ltx_video_upscale` (macOS, LTX-2.3) builds the request, and the matching `WebRunner` method downloads, loads and runs it. The runner builds the result in a hidden `.ziv-tmp-upscale-*` folder beside the source, which the gallery and `/media` never list, and moves it into place at the end, so a quit or a failure leaves nothing. The result embeds the source's config with `workflow: "upscale"` and a `source` block that follows back to the original.

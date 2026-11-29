@@ -60,7 +60,7 @@ Undo goes back to the last save. Unsaved changes are kept in the browser, so lea
 
 ## Save a Workspace prompt
 
-**Save** in the Workspace prompt box's tools row appends the prompt you are looking at to a prompt file. It shows when the prompt source is **Inline**.
+**Save** in the Workspace prompt box's tools row appends the prompt you are looking at to a prompt file. It shows when the prompt source is **Prompt**.
 
 - **What is saved:** the text in the box. In the **Prompt** tab that's your own text; in the **Enhanced** tab it's the rewrite. Video also saves the scene, and the negative prompt is saved when it's shown.
 - **Where it goes:** the end of the set named `prompts`, added at the end of the file when missing. You choose the file, or make a new one.

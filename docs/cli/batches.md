@@ -98,7 +98,7 @@ Every flag is in the [command reference](reference.md#ziv-image).
 | Flag | Does | In the Web UI |
 |---|---|---|
 | `-p` | The prompt file; `prompts.yaml` when left out | **Prompt source** → **Prompt file** |
-| `--prompt` | One prompt, instead of the file | **Prompt source** → **Inline** |
+| `--prompt` | One prompt, instead of the file | **Prompt source** → **Prompt** |
 | `--scene` | `ziv-video`: a scene for entries that have none | **Default scene** |
 | `-r` | How many times to run the whole file | **Batch size** |
 | `--seed` | The seed, used for every run | **Seed** |

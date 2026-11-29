@@ -41,6 +41,7 @@ The server only answers requests addressed to an IP address, `localhost`, the `-
 | `-q`, `--quantize` | none | Quantization: `4` or `8`. A family that has none refuses it |
 | `--prompt` | none | Inline prompt; overrides `--prompts-file`. Can't be empty or combined with `--json-prompt` |
 | `--json-prompt` | none | A structured JSON caption (Ideogram 4), sent as is: must be a JSON object, skips `{a\|b}` choices, overrides `--prompts-file`. Can't be combined with `--prompt`. Other families warn and take it as a plain prompt |
+| `--idea TEXT` | none | Write a new prompt for every image from TEXT with the prompt enhancer before the model loads; `-r` sets how many. Guide it with `--enhance SPEC` and `--enhance-note`, and pick the enhancer with `--enhance-model`; with none of them the prompts are written with no guidance. Overrides `--prompts-file`. Can't be empty or combined with `--prompt`, `--json-prompt`, `--no-enhance`, `--enhance-format json` or `parts=` in the spec. See [Start from an idea](../guides/better-results.md#start-from-an-idea) |
 | `-p`, `--prompts-file` | `prompts.yaml` | YAML prompt file |
 | `-r`, `--runs` | `1` | How many times to run every prompt; at least 1. Each run picks `{a\|b}` choices again and, without `--seed`, uses a new seed |
 | `-s`, `--size` | `m` | Size preset: `xs`, `s`, `m`, `l`, `xl`. The default is [`generation.default_size`](../reference/configuration.md#generation) |
@@ -86,6 +87,7 @@ With `--upscale`, a preset size that doesn't divide evenly by the factor drifts 
 | `-m`, `--model` | *(required)* | `ltx-4`, `ltx-8`, `ltx25-4`, `h3`, a converted LTX model, a local path, or a supported LTX or MiniMax H3 repo. With `--extend`, defaults to the source's model |
 | `--prompt` | none | The action: what happens. Overrides `--prompts-file`. May be empty with `--scene` or `--extend` |
 | `--scene` | none | Who and where, the look and the camera. Sent before the prompt. Fills prompt-file entries without a `scene:`. With `--extend`, defaults to the source's scene |
+| `--idea TEXT` | none | Write a new scene and action for every clip from TEXT with the prompt enhancer before the model loads; `-r` sets how many. Guide it with `--enhance SPEC` and `--enhance-note`, and pick the enhancer with `--enhance-model`. Overrides `--prompts-file`. Can't be empty or combined with `--prompt`, `--scene`, `--extend`, `--part-line`, `--no-enhance` or `parts=` in the spec. See [Start from an idea](../guides/better-results.md#start-from-an-idea) |
 | `-p`, `--prompts-file` | `prompts.yaml` | YAML prompt file |
 | `-r`, `--runs` | `1` | How many times to run every prompt; at least 1 |
 | `--image` | none | First frame, for image-to-video; the file must exist |

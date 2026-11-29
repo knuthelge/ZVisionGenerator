@@ -145,6 +145,14 @@ ziv-image -m klein4b --prompt "a fox in snow" --enhance-note "in a storm, at nig
 
 `--enhance` rewrites the prompt into a fuller one before the model loads; `style=photo,mood=serene` steers it, and without a value you get a general rewrite. `--enhance-note` is your own direction in words. The values `--enhance` takes are in [the enhance spec](reference.md#the-spec).
 
+### Write a prompt for every image from an idea
+
+```bash
+ziv-image -m klein4b --idea "cosy cabins in the snow at dusk" -r 6 --enhance style=film
+```
+
+You get six images, each from its own prompt that the enhancer writes from the idea before the model loads. `-r` sets how many, and `--enhance` and `--enhance-note` guide every prompt: a value you leave out is left to the idea. `--enhance-model smart` picks the larger enhancer. With `--image` or `--reference`, the subjects come from the images and the prompts vary the rest. The command prints each prompt as it is written and again before each image, and an image whose prompt can't be written isn't made. `--idea` overrides `-p`, and the flags it refuses are listed in the [command reference](reference.md#ziv-image). See [Start from an idea](../guides/better-results.md#start-from-an-idea).
+
 ### Make several different images
 
 ```bash
@@ -177,7 +185,8 @@ Every flag, with its default and limits, is in the [command reference](reference
 |---|---|---|
 | `-m` | The model, by name or alias | **Model** |
 | `-q 4`, `-q 8` | Run the model quantized | **Quant** |
-| `--prompt` | One prompt, typed in the command | **Prompt** (**Inline**) |
+| `--prompt` | One prompt, typed in the command | **Prompt source** → **Prompt** |
+| `--idea` | An idea the enhancer writes a prompt from for every image | **Prompt source** → **Idea** |
 | `--json-prompt` | One structured JSON caption, sent as it is | **JSON caption** |
 | `-p` | A prompt file | **Prompt source** → **Prompt file** |
 | `-r` | How many times to run each prompt | **Batch size** |
@@ -201,5 +210,5 @@ Every flag, with its default and limits, is in the [command reference](reference
 | `--sharpen`, `--contrast`, `--saturation` | Finishing passes, with an optional amount | **Sharpen**, **Contrast**, **Saturation** |
 | `--transparent` | Cut out the background | **Transparent** |
 | `-o` | The output folder; with `--edit`, the picture's own folder when left out | **Output folder** (Config page) |
-| `--enhance`, `--enhance-note`, `--no-enhance` | Rewrite the prompt first | ✨ **Enhance**, **Direction** |
+| `--enhance`, `--enhance-note`, `--no-enhance` | Rewrite the prompt first; with `--idea`, guide the prompts | ✨ **Enhance**, **Direction**; **Options** in Idea mode |
 | `--enhance-model`, `--enhance-format` | The enhancer model, and text or JSON | **Prompt enhancer model** (Config page), **Write as** |

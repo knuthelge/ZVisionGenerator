@@ -102,7 +102,7 @@ An HDR copy of a video is `<name>_hdr.mp4` beside the original (a repeat gives `
 
 Audio takes are lossless FLAC files named after their kind, such as `music_2026-10-04_14-03-22.flac`, `speech_…` and `sound_…`. A take keeps its settings inside the file for **Reuse settings**, but not the speaker's consent. A take made from a recording records the recording and its transcript, and one made in a saved voice shows the voice by name while that voice exists.
 
-Every file records the settings it was made with: prompt and negative prompt, scene, model, seed, steps, guidance, scheduler, size, LoRAs, start image and strength, references, quant, generation time, upscale method and its settings, the sharpen, contrast and saturation amounts, and whether the background was removed. An enhanced prompt also keeps your own prompt and the enhance options. The Web UI viewer shows them under **Details**, and **Reuse settings** loads them.
+Every file records the settings it was made with: prompt and negative prompt, scene, model, seed, steps, guidance, scheduler, size, LoRAs, start image and strength, references, quant, generation time, upscale method and its settings, the sharpen, contrast and saturation amounts, and whether the background was removed. An enhanced prompt also keeps your own prompt and the enhance options; a prompt written from an idea keeps the options, not the idea. The Web UI viewer shows them under **Details**, and **Reuse settings** loads them.
 
 Paths inside your home folder, such as LoRAs, models, start images and references, are recorded as `~/…`, so a shared file doesn't show your user name. The prompt is stored as written.
 

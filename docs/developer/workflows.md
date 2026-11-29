@@ -11,6 +11,19 @@ Every image and video job runs in two phases, and only one model is resident at 
 
 `JobPlan.iterations` holds one `IterationPlan` per iteration in run, set, prompt order, the order the runners loop in. Each carries the seed, the resolved and enhanced prompts and an `enhance_status` (`off`, `enhanced`, `failed`, `skipped`). Video iterations also carry a scene and an enhanced scene, and a video rewrite returns the scene and the action together. `EnhanceSettings.parts` picks what a video rewrite writes (`both` or `action`; auto means `action` when extending a clip that has a scene). A rewrite that keeps the scene stores no `enhanced_scene`, and the saved `scene` is the user's own. No workflow stage calls the LLM: `enhance_prompt_stage` only applies the planned rewrite.
 
+### Idea jobs
+
+With `args.idea` set (`--idea`, or the Web UI's `prompt_source=idea`), preflight writes every iteration's prompt from the idea with `utils/prompt_idea.write_from_idea` instead of rewriting a prompt. `args.enhance` must be set, and `no_enhance` or a JSON caption is a `ValueError`. The rules that differ from an Enhance job:
+
+- **No fallback.** A failed write leaves the iteration `failed` with no enhanced prompt. Enhance falls back to the user's own prompt, but an idea is not a prompt, so there is nothing to fall back to. A write stopped by the user is `skipped`.
+- **Independent writes.** Each write has its own seed and sees no other prompt: showing the writer its earlier prompts made it copy them.
+- **`JobPlan.idea` and `JobPlan.has_prompt`.** `has_prompt(iteration)` is true for every iteration of a plan that isn't an idea, and for an `enhanced` one of an idea plan. Both runners finish an iteration without a prompt right after `prompt_started` with `generation_finished` (`failed` or `skipped`, from `job_controls.unwritten_outcome`), generate nothing and carry on; `_job_prompts` leaves it out, so the idea is never encoded as a prompt.
+- **None written.** After the enhancer is released, a plan with no `enhanced` iteration raises `RuntimeError(IDEA_NONE_WRITTEN_MESSAGE)`, so the job fails before the generation model loads.
+- **The record.** `planned_enhance_record(idea=True)` stamps `task: "idea"` on the enhance record, and provenance saves the written text as the file's prompt with no `prompt_input` or `scene_input`, because the template is the idea, which is never stored.
+- **Events are unchanged.** There is no `idea` key. Web clients detect an Idea job from `settings.prompt_source` (`isIdeaSettings` in `frontend/src/lib/state/jobSettings.ts`) and word its progress themselves.
+
+`tests/common/test_preflight.py` pins the order (write, close, release, then return or raise), `tests/image/test_runner_outcome.py` and `tests/video/test_video_runner.py` the skipped items, and `tests/prompts/test_prompt_idea.py` the writer. The retry loops are shared with Enhance through `utils/prompt_enhance.run_rewrite` and `utils/prompt_enhance_video.run_pair_rewrite`; `tests/prompts/test_prompt_enhance.py` pins that Enhance output is unchanged.
+
 ### Controls
 
 Entry points own the control signal: `image_cli.main` and `video_cli.main` create the `SkipSignal` and its key listener before preflight and stop it after the batch, and Web UI jobs pass theirs to both phases. `run_video_batch` mirrors `run_batch` through the shared helpers in `job_controls.py`. During preflight there is a control boundary before each rewrite and a final one after the enhancer is released: `skip` skips the next rewrite, `pause` waits, `quit` cancels and `repeat` is dropped. A rewrite stopped by the user is `skipped`, never `failed`. On Quit, preflight releases the enhancer and memory before it emits `batch_cancelled`.

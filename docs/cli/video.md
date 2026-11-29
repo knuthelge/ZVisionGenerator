@@ -124,6 +124,14 @@ ziv-video -m ltx-8 --no-low-memory --prompt "A rainy street at night, neon signs
 
 `--lora` works as for images: `name:weight`, comma-separated; see [LoRAs](../concepts/loras.md). `--low-memory` is on for LTX and frees each part of the model once it has run; `--no-low-memory` keeps every part loaded, which needs more memory. `ziv-video` warns when a clip may not fit in memory and carries on. See [Fit a clip in memory](../guides/video.md#fit-a-clip-in-memory).
 
+## Make several clips from an idea
+
+```bash
+ziv-video -m ltx-4 --idea "a fox running through deep snow" -r 4 --enhance camera=tracking
+```
+
+You get four clips, each from its own scene and action that the enhancer writes from the idea before the model loads. `-r` sets how many, and `--enhance` and `--enhance-note` guide every prompt. With `--image`, the first frame fixes who and where and the prompts vary the action, the camera move and the moment. A clip whose prompt can't be written isn't made. `--idea` overrides `-p` and can't be combined with `--scene`, `--extend` or `--part-line`; the full list is in the [command reference](reference.md#ziv-video). See [Start from an idea](../guides/better-results.md#start-from-an-idea).
+
 ## Run a prompt file
 
 ```bash
@@ -155,6 +163,7 @@ Every flag, with its default and limits, is in the [command reference](reference
 | `-m` | The model | **Model** |
 | `--scene` | Who and where, the look, the camera | **Scene** |
 | `--prompt` | What happens | **Action** |
+| `--idea` | An idea the enhancer writes a scene and action from for every clip | **Prompt source** → **Idea** |
 | `-p` | A prompt file | **Prompt source** → **Prompt file** |
 | `-r` | How many times to run each prompt | **Batch size** |
 | `--ratio`, `--size` | Shape and resolution | **Ratio**, **Resolution** |

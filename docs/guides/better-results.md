@@ -1,6 +1,6 @@
 # Get better results
 
-Seven habits that improve what you make, from the prompt you type to the setup you keep. The examples are images.
+Eight habits that improve what you make, from the prompt you type to the setup you keep. The examples are images.
 
 To keep experiments separate from finished work, pick a [project](../concepts/projects.md) before you generate: each project keeps its own files apart from the rest.
 
@@ -33,6 +33,20 @@ A short idea is a fine start. The [prompt enhancer](../concepts/prompt-enhancer.
 Read the rewrite and edit it: it is plain text. Enhance again for a different one; each press starts from your own text, never from the rewrite. **✕** after the **Enhanced** tab scratches the rewrite, so **Generate** sends your text again.
 
 With a **Batch size** above 1, turn on **Enhance each image when generating**: every image gets its own rewrite as the job runs.
+
+## Start from an idea { #start-from-an-idea }
+
+When you want many different pictures of one thing, give the enhancer an idea instead of a prompt. Every image in the job gets its own prompt, written from the idea before the model loads, so a batch explores the idea instead of repeating one prompt. It works on the Image and Video tabs, for a new image or clip, with or without a start image or references.
+
+1. Set **Prompt source** to **Idea**.
+2. Write the idea, for example `cosy cabins in the snow at dusk`.
+3. Set **Batch size** to how many images you want.
+4. Optionally open **Options** to guide the prompts.
+5. Click **Generate**.
+
+**Options** guide every prompt: pick a **Style**, **Shot** or **Palette** to fix it for all the images, or leave a choice at **Keep** and the idea decides. What the enhancer invents, what it leaves alone, what happens when a prompt can't be written and what a file keeps are in [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
+
+To run an idea again, use **Load settings** on its job in the [Job log](../web-ui/job-log.md).
 
 ## Generate small, then upscale
 
@@ -84,6 +98,7 @@ Every setting above is also a flag, except presets:
 
 ```bash
 ziv-image -m klein4b --prompt "a fox in snow" --enhance style=photo,mood=serene
+ziv-image -m klein4b -r 6 --idea "cosy cabins in the snow at dusk" --enhance style=film
 ziv-image -m klein4b --size s --upscale 2 --review --prompt "A lighthouse in a storm, long exposure"
 ```
 

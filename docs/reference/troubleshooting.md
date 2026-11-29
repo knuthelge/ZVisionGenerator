@@ -14,7 +14,7 @@ A message that names a file, a setting or a model, or that says "use X instead",
 - [Video](#video): a clip can't be extended, upscaled or made HDR, a first frame is needed, a part of a long video failed, ffmpeg failed on a clip.
 - [Audio](#audio): a bracketed word is refused, the model made no sound, the peak was scaled.
 - [Prompts and prompt files](#prompts-and-prompt-files): the prompt file isn't found, can't be read or names an undefined snippet, a set is skipped.
-- [Prompt enhancer](#prompt-enhancer): the rewrite failed or the original prompt was used, Smart changed to Fast, the enhancer is slow or won't load.
+- [Prompt enhancer](#prompt-enhancer): the rewrite failed or the original prompt was used, no prompt could be written from an idea, an idea is refused, Smart changed to Fast, the enhancer is slow or won't load.
 - [Models, LoRAs and conversion](#models-loras-and-conversion): a model isn't found or can't be detected, a LoRA does nothing, a converted model looks wrong.
 - [Web UI messages](#web-ui-messages): a picture is missing, the Workspace won't load, the live connection was lost, a file can't be played, a file can't be deleted, an upscale isn't offered.
 - [Configuration file](#configuration-file): every command fails with a message about `config.yaml`.
@@ -502,6 +502,30 @@ Smart was picked on a machine without enough memory, so the job used Fast instea
 ### "The prompt enhancer runs on the CPU. …"
 
 Windows and Linux. No usable NVIDIA GPU was found, so the enhancer runs on the CPU. It works, but each prompt can take a few minutes. When the message mentions the driver, install NVIDIA driver 580 or newer. See ["CUDA is not available"](#cuda-is-not-available).
+
+### "The enhancer could not write a prompt from the idea …" { #idea-prompt-not-written }
+
+For one image or clip of an [idea](../guides/better-results.md#start-from-an-idea), the enhancer's two tries gave nothing usable: an empty answer, a copy of the idea or a refusal. The job card says which image or clip. Run it again, or change the idea or its options. What happens to that item is in [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
+
+### "Not made: no prompt could be written for it from the idea." { #idea-not-made }
+
+The note on an image or clip whose prompt couldn't be written; the cause is the one above. When you skip a rewrite yourself, the note is *Not made: its prompt was skipped.* and nothing is wrong.
+
+### "No prompt could be written from the idea. Try again, or change the idea or its options." { #idea-none-written }
+
+The enhancer wrote no prompt for any image or clip. Run it again, or change the idea or its options.
+
+### "--idea cannot be combined with …" { #idea-refused }
+
+`ziv-image` and `ziv-video` refuse `--idea` with a flag that gives the prompt itself or turns the enhancer off, before anything loads. The message names the flags: `--prompt`, `--json-prompt` and `--no-enhance`, and for video also `--scene`, `--extend` and `--part-line`. Keep one of them or the other. Three more refusals read:
+
+- `--idea must not be empty`: give the idea as text.
+- `--idea writes plain text prompts, so --enhance-format json cannot be combined with it.`: leave `--enhance-format` out; an idea writes text, not an Ideogram 4 JSON caption.
+- `--idea has no scene to keep, so parts= does not apply to its --enhance SPEC.`: leave `parts=` out of the spec.
+
+### "Write an idea first." { #idea-blank }
+
+**Idea** is chosen and the box is empty, so **Generate** has nothing to write from. Type the idea.
 
 ### "Invalid enhancer model '…'. Use REPO or REPO@REVISION."
 

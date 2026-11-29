@@ -48,7 +48,7 @@ What a preset keeps and leaves alone, and where the files live, is in [Save a se
 
 ### Prompt source
 
-**Prompt source** chooses between **Inline**, the prompt you type, and **Prompt file**, prompts from a YAML file on the machine running the server. With a prompt file, **Prompts…** chooses which sets and prompts run, and **Edit** opens the file on the [Prompts](prompts.md) page. See [Run batches from prompt files](../guides/batches.md#pick-a-prompt-set-and-run-it).
+**Prompt source** chooses between **Prompt**, the prompt you type, **Idea**, an idea the enhancer writes a prompt from for every image or clip (see [Idea mode](#idea-mode)), and **Prompt file**, prompts from a YAML file on the machine running the server. **Idea** is on the Image and Video tabs, for a new image or clip, and isn't offered on **Extend** or **Edit**. With a prompt file, **Prompts…** chooses which sets and prompts run, and **Edit** opens the file on the [Prompts](prompts.md) page. See [Run batches from prompt files](../guides/batches.md#pick-a-prompt-set-and-run-it).
 
 ### The prompt box
 
@@ -68,7 +68,14 @@ With the JSON box on, or with **Enhance each image when generating** on, the hea
 - **JSON caption** swaps the prompt for a structured caption in a **Prompt (JSON)** box, and hides **Enhance** and **Save** while it is on.
 - **Clear** empties your text, the Enhanced text and its versions (with JSON on, the JSON prompt), and a video's Scene and Action together. **Undo** in the line under the box brings it back until your next edit or run there.
 - **Triggers** puts a trigger word of a LoRA in use into the prompt. See [LoRAs](../concepts/loras.md#trigger-words).
-- **Save** appends the prompt to a prompt file, with **Inline** only. See [Save a Workspace prompt](prompts.md#save-a-workspace-prompt).
+- **Save** appends the prompt to a prompt file, with **Prompt** only. See [Save a Workspace prompt](prompts.md#save-a-workspace-prompt).
+
+### Idea mode { #idea-mode }
+
+With **Idea** chosen, the box takes an idea instead of a prompt. The steps are in [Start from an idea](../guides/better-results.md#start-from-an-idea), and how an idea differs from **Enhance** is in [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
+
+- **The box keeps its own text.** Switching between **Prompt** and **Idea** keeps both, and **Clear** in Idea mode empties only the idea.
+- **Options** (✨) opens **Idea options**, a popover (a sheet on a tablet or phone) with the choices of [the Enhance panel](#the-enhance-panel) and the **Enhancer** choice of **Fast** or **Smart**.
 
 ### The Enhance panel
 
@@ -85,7 +92,7 @@ The 🕘 button lists the prompts you generated in the current mode, newest firs
 - **Pick a row** to bring the prompt back: the prompt, a video's scene and the negative prompt go into their boxes, and any Enhanced text and its versions are dropped. Settings, model and tab don't change. JSON rows are greyed out, with the reason, on a model that takes no JSON captions.
 - **Clear recents** removes the prompts of the list you are in, after asking. Every other list stays.
 
-Recents are kept in the app database on the server, not in the browser, so they are the same on every device you open the Web UI from. Prompts that come from a prompt file are not recorded, and neither are refused or blank submits.
+Recents are kept in the app database on the server, not in the browser, so they are the same on every device you open the Web UI from. Prompts that come from a prompt file are not recorded, and neither are ideas, refused or blank submits.
 
 ## Settings
 
@@ -226,7 +233,7 @@ The **live preview** shows the current image taking shape after every step, so y
 Keys are in [Keyboard shortcuts](shortcuts.md#workspace); the same controls work in a terminal, see [Pause, skip or stop a run](../guides/batches.md#keys-during-a-run). On a phone, see [Workspace on a phone](devices.md#workspace-on-a-phone).
 
 - **Video:** **Skip** and **Cancel** act on the video being made. Nothing is saved for it unless it was on its final step, in which case it is saved first. A video made in parts keeps the parts that finished, with **Skip** as with **Cancel**; see [While it makes parts](../guides/video.md#while-it-makes-parts). On a Mac, MiniMax H3 text to video can't stop in the middle of a clip, so **Skip** and **Cancel** take effect when the clip finishes, and the clip is kept.
-- **While prompts are rewritten:** a job with **Enhance each image when generating** rewrites every prompt before the model loads. **Skip** skips the current rewrite, and that image uses your own prompt. **Cancel** stops the job before the model loads.
+- **While prompts are rewritten:** a job with **Enhance each image when generating** rewrites every prompt before the model loads. **Skip** skips the current rewrite, and that image uses your own prompt. **Cancel** stops the job before the model loads. A job from an idea writes its prompts the same way; see [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea) for what **Skip** does there.
 - **Review before upscaling:** with [review](../concepts/upscaling.md#review-before-upscaling) on, the job waits for you to **Approve** or **Discard** the small render. A **Review** badge on the **Workspace** button shows it from the other pages.
 - **Cancelling a download:** **Cancel** stops a download at once. Finished files are kept and the file in progress starts over next time. A job that only waits for a download started from the [Models](models.md) page is cancelled, and the download keeps going.
 - **Lost connection:** the job keeps running, and the controls come back when the page reconnects. See [Troubleshooting](../reference/troubleshooting.md#web-ui-messages).
