@@ -514,3 +514,38 @@ describe('cliCommand for an edit', () => {
     expect(cliCommand({ mode: 'image', workflow: 'txt2img', prompt: 'a fox', edit_source_path: '/in/a.png' }).command).toBe("ziv image --prompt 'a fox'");
   });
 });
+
+describe('cliCommand for an idea job', () => {
+  const options = { style: 'film', mood: 'keep', theme: 'keep', shot: 'keep', angle: 'keep', palette: 'keep', details: [], length: 'same', note: 'cosy and warm' };
+  const idea = { mode: 'image', prompt_source: 'idea', prompt: 'cosy cabins in the snow', enhance_settings: JSON.stringify(options) };
+
+  it('gives --idea with the options and the direction in place of --prompt', () => {
+    expect(cliCommand(idea).command).toBe("ziv image --idea 'cosy cabins in the snow' --enhance style=film,mood=keep,theme=keep,shot=keep,angle=keep,palette=keep,details=,length=same --enhance-note 'cosy and warm'");
+    expect(cliCommand(idea).command).not.toContain('--prompt');
+  });
+
+  it('keeps the enhancer choice and the batch', () => {
+    const { command } = cliCommand({ ...idea, runs: '5', enhance_model: 'smart', enhance_settings: JSON.stringify({ style: 'film' }) });
+    expect(command).toBe("ziv image --idea 'cosy cabins in the snow' --runs 5 --enhance style=film --enhance-model smart");
+  });
+
+  it('leaves --enhance out when no option is set', () => {
+    expect(cliCommand({ mode: 'image', prompt_source: 'idea', prompt: 'a fox' }).command).toBe("ziv image --idea 'a fox'");
+  });
+
+  it('gives a video idea its options and no --prompt', () => {
+    const video = { mode: 'video', prompt_source: 'idea', prompt: 'a fox runs', auto_chain: 'true', enhance_settings: JSON.stringify({ style: 'film', camera: 'orbit', pace: 'keep', motion: ['action'] }) };
+    const { command } = cliCommand(video);
+    expect(command).toBe("ziv video --idea 'a fox runs' --auto-chain --enhance style=film,camera=orbit,pace=keep,motion=action");
+    expect(command).not.toContain('--prompt');
+  });
+
+  it('asks for an idea when it is blank', () => {
+    expect(() => cliCommand({ mode: 'image', prompt_source: 'idea', prompt: '  ' })).toThrow('Write an idea first.');
+    expect(() => cliCommand({ mode: 'video', prompt_source: 'idea', prompt: '' })).toThrow('Write an idea first.');
+  });
+
+  it('leaves an Enhance job as it was', () => {
+    expect(cliCommand({ mode: 'image', prompt_source: 'inline', prompt: 'a', enhance_auto: 'true', enhance_settings: JSON.stringify({ style: 'film' }) }).command).toBe('ziv image --prompt a --enhance style=film');
+  });
+});

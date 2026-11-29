@@ -1,8 +1,8 @@
 import type { ChainPlan } from './videoParts';
 
-/** Whether the Parts group shows (and its boxes are sent): a video's Scene and Action boxes, typed, in a job Auto chain makes in parts. */
-export function partsShown(caps: { showScene: boolean; showPromptInline: boolean; promptFileMode: boolean }, plan: Pick<ChainPlan, 'chaining'>): boolean {
-  return caps.showScene && caps.showPromptInline && !caps.promptFileMode && plan.chaining;
+/** Whether the Parts group shows (and its boxes are sent): a video's Scene and Action boxes, typed, in a job Auto chain makes in parts. An idea has neither. */
+export function partsShown(caps: { showScene: boolean; showPromptInline: boolean; promptFileMode: boolean; ideaMode?: boolean }, plan: Pick<ChainPlan, 'chaining'>): boolean {
+  return caps.showScene && caps.showPromptInline && !caps.promptFileMode && !caps.ideaMode && plan.chaining;
 }
 
 const QUOTE_MARKS = /["“”]/;

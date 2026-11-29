@@ -66,6 +66,11 @@ export function first(settings: JobSettings, key: string): string | undefined {
   return values(settings, key)[0];
 }
 
+/** Whether a job wrote its prompts from an idea: its `prompt_source` is `idea` (the `prompt` field then holds the idea, which Load settings puts in the idea box). */
+export function isIdeaSettings(settings: JobSettings | undefined | null): boolean {
+  return settings != null && first(settings, 'prompt_source') === 'idea';
+}
+
 /** A checkbox sent with a hidden "false" fallback is on when any other value came with it. */
 export function checked(settings: JobSettings, key: string): boolean {
   return values(settings, key).some((value) => value !== 'false');
@@ -140,6 +145,9 @@ export function jobSettingsPrefill(settings: JobSettings, rememberedParts?: Enha
     // A blank LoRA list is kept: the job ran without LoRAs, so loading it clears them.
     if (value !== undefined && (value !== '' || key === 'lora')) params[key] = value;
   }
+  // An idea job's `prompt` is its idea: it fills the idea box (below), never the prompt a reuse of the text would fill.
+  const isIdea = isIdeaSettings(settings);
+  if (isIdea) delete params.prompt;
   // An edit asked for its painted area (`edit_painted`); the mask itself is never recorded, so it has to be painted again.
   if (first(settings, 'edit_painted') === 'true') params.edit_repaint = 'true';
   // The references the job ran with, in prompt order; none named clears them, as the job had none. A video job's go to the Video tab's list.
@@ -164,8 +172,8 @@ export function jobSettingsPrefill(settings: JobSettings, rememberedParts?: Enha
   const hasEnhanced = enhancedPrompt.trim() !== '' || enhancedScene.trim() !== '';
   const patch: Partial<DraftState> = {
     promptSource,
-    // Without recorded inputs the submitted text is what ran (an Enhanced override included), so it becomes the text.
-    prompt: ownPrompt,
+    // Without recorded inputs the submitted text is what ran (an Enhanced override included), so it becomes the text; an idea job's is the idea.
+    ...(isIdea ? { idea: ownPrompt } : { prompt: ownPrompt }),
     enhancedPrompt,
     enhancedScene,
     enhancedFrom: hasEnhanced ? { prompt: ownPrompt, scene: ownScene, mode: workflowMode(workflow), ...enhanceRecord(first(settings, 'enhance_record'), workflow) } : null,

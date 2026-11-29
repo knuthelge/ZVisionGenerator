@@ -23,7 +23,7 @@
   import RecentPromptsMenu from './RecentPromptsMenu.svelte';
   import SavePromptMenu from './SavePromptMenu.svelte';
   import { promptToSave } from './savePrompt';
-  import { PROMPT_SOURCE_LABELS, workspaceCapabilities } from './capabilities';
+  import { promptSourceOptions, workspaceCapabilities } from './capabilities';
   import type { ImagesView } from './imagesView';
   import AudioCompose from './AudioCompose.svelte';
   import type { AudioView } from './audioView';
@@ -63,9 +63,13 @@
   const showParts = $derived(partsShown(caps, plan));
   // Edit has no prompt file: its prompt is typed.
   const promptFileMode = $derived(caps.promptFileMode);
-  const jsonMode = $derived(caps.showPromptInline && caps.supportsJsonPrompt && s.jsonPromptEnabled);
-  /** A box with one view only: JSON on, or Enhance each image on. It has a "Prompt" heading and no tabs or marks. */
-  const singleView = $derived(caps.showPromptInline && caps.showEnhance && (jsonMode || s.enhanceAuto));
+  /** The prompt is an idea: one box with its own text (`idea`), written into a prompt per image or clip. Your prompt and the Enhanced text stay in the draft, untouched and not sent. */
+  const ideaMode = $derived(caps.ideaMode);
+  /** What the main box shows and edits: the idea in Idea mode, your prompt otherwise. */
+  const boxText = $derived(ideaMode ? s.idea : s.prompt);
+  const jsonMode = $derived(!ideaMode && caps.showPromptInline && caps.supportsJsonPrompt && s.jsonPromptEnabled);
+  /** A box with one view only: an idea, JSON on, or Enhance each image on. It has a heading ("Idea" or "Prompt") and no tabs or marks. */
+  const singleView = $derived(caps.showPromptInline && (ideaMode || (caps.showEnhance && (jsonMode || s.enhanceAuto))));
   const showTabs = $derived(caps.showPromptInline && caps.showEnhance && !singleView);
   const enhancedUsed = $derived(anyEnhancedUsed(s));
   const staleReason = $derived(enhancedStaleReason(s));
@@ -97,7 +101,7 @@
   let recentsReturn = $state<HTMLElement | null>(null);
 
   /** Video workflows write a Scene beside the Prompt; the tabs then switch the pair. Images keep one prompt box. */
-  const pairMode = $derived(caps.showScene && !promptFileMode && caps.showPromptInline);
+  const pairMode = $derived(caps.showScene && !promptFileMode && caps.showPromptInline && !ideaMode);
   const showingEnhanced = $derived(showTabs && activeTab === 'enhanced');
   const enhancedValue = $derived(enhancing ? streamingText : s.enhancedPrompt);
   const enhancedSceneValue = $derived(enhancing ? streamingScene : s.enhancedScene);
@@ -107,8 +111,10 @@
   /** Where the shown version sits among the last five, or "– of N" after Scratch; only in the Enhanced view and while nothing is enhancing. */
   const stepper = $derived(rewriteStepper(s, enhancing));
   // A video needs a scene or an action; Enhanced text in either box stands in for both.
-  const textMissing = $derived(!enhancedUsed && !canSubmitText(s));
+  const textMissing = $derived(!enhancedUsed && !canSubmitText(s, ideaMode));
 
+  const IDEA_PLACEHOLDER_IMAGE = "What you'd like to see, e.g. cosy cabins in the snow at dusk";
+  const IDEA_PLACEHOLDER_VIDEO = "What you'd like to see happen, e.g. a fox running through deep snow";
   const SCENE_PLACEHOLDER = 'Who and where, look, style, camera. Kept for extensions.';
   const IMAGE_SCENE_PLACEHOLDER = 'What the image shows: who and where, look, style, camera.';
   const LEGACY_SCENE_PLACEHOLDER = 'Move the scene description here from the prompt (who, where, look). Then change the prompt to what happens next.';
@@ -119,7 +125,8 @@
   // A track is the clip's sound, so the box asks for who speaks or sings instead of what is heard.
   const heard = $derived(caps.audioTrackInEffect ? 'who speaks or sings' : 'sound, dialogue');
   const promptPlaceholder = $derived(
-    extending ? 'What happens next…'
+    ideaMode ? (caps.isImageMode ? IDEA_PLACEHOLDER_IMAGE : IDEA_PLACEHOLDER_VIDEO)
+      : extending ? 'What happens next…'
       : fromImage ? `What happens from the image: motion, camera moves, ${heard}.`
       : caps.showScene ? `What happens: action, camera moves, ${heard}.`
       : caps.isEdit ? editPlaceholder(currentEditFacts())
@@ -175,17 +182,19 @@
   /** The id of the Undo on the help line, which a finger is given the focus on. */
   const UNDO_ID = 'ws-prompt-clear-undo';
   /** The words the Clear names: the one box, or a video's scene and action together. */
-  const clearWhat = $derived(jsonMode ? 'JSON prompt' : pairMode ? 'scene and action' : 'prompt');
-  /** The box holds something to clear: your text, an Enhanced text or its versions; with JSON on, the JSON prompt. */
+  const clearWhat = $derived(ideaMode ? 'idea' : jsonMode ? 'JSON prompt' : pairMode ? 'scene and action' : 'prompt');
+  /** The box holds something to clear: your text, an Enhanced text or its versions; with JSON on, the JSON prompt; an idea, the idea alone. */
   const holdsText = $derived(
-    jsonMode
+    ideaMode
+      ? s.idea !== ''
+      : jsonMode
       ? s.jsonPrompt !== ''
       : s.prompt !== '' || (pairMode && s.scene !== '') || s.enhancedPrompt !== '' || s.enhancedScene !== '' || s.enhancedHistory.length > 0
   );
 
-  /** Empty the box: your text, the Enhanced text and every version (the JSON prompt, with JSON on). Undo puts them back. */
+  /** Empty the box: your text, the Enhanced text and every version (the JSON prompt, with JSON on; an idea, the idea alone). Undo puts them back. */
   function clearPrompt(): void {
-    const patch: Partial<DraftState> = jsonMode ? { jsonPrompt: '' } : { prompt: '', ...(pairMode ? { scene: '' } : {}), ...clearRewritesPatch() };
+    const patch: Partial<DraftState> = ideaMode ? { idea: '' } : jsonMode ? { jsonPrompt: '' } : { prompt: '', ...(pairMode ? { scene: '' } : {}), ...clearRewritesPatch() };
     const view = activeTab;
     clearMessages();
     cleared.clear(patch, view);
@@ -209,7 +218,7 @@
 
   function onPromptInput(value: string): void {
     clearMessages();
-    draft.update('prompt', value);
+    draft.update(ideaMode ? 'idea' : 'prompt', value);
   }
 
   function onSceneInput(value: string): void {
@@ -249,9 +258,12 @@
 
   /** Bring a recent prompt back: its text into the boxes this workflow has, and no Enhanced text or versions left over from the previous one. */
   function pickRecent(entry: RecentPrompt): void {
-    const patch: Partial<DraftState> = clearRewritesPatch();
-    // Where there is no JSON prompt (an edit), a JSON caption is the text like any other.
-    if (entry.format === 'json' && caps.supportsJsonPrompt) {
+    // An idea takes the text only: its box is one, and your prompt and its Enhanced text stay where they are.
+    const patch: Partial<DraftState> = ideaMode ? {} : clearRewritesPatch();
+    if (ideaMode) {
+      patch.idea = entry.prompt || entry.scene;
+    } else if (entry.format === 'json' && caps.supportsJsonPrompt) {
+      // Where there is no JSON prompt (an edit), a JSON caption is the text like any other.
       patch.jsonPromptEnabled = true;
       patch.jsonPrompt = entry.prompt;
     } else {
@@ -308,6 +320,7 @@
 
   // ⌘E / Ctrl+E enhances the prompt, even while typing in it.
   $effect(() => {
+    // An idea's Options panel has no run, so no enhancer is bound there and the shortcut does nothing.
     if (!enhancer) return;
     const target = enhancer;
     function handleKeydown(event: KeyboardEvent): void {
@@ -323,7 +336,7 @@
 
 {#snippet header()}
   {#if singleView}
-    <TextBoxHeader heading="Prompt" bare={pairMode} mineId="ws-tab-prompt" enhancedId="ws-tab-enhanced" mineControls="ws-prompt" enhancedControls="ws-enhanced-prompt" />
+    <TextBoxHeader heading={ideaMode ? 'Idea' : 'Prompt'} bare={pairMode} mineId="ws-tab-prompt" enhancedId="ws-tab-enhanced" mineControls="ws-prompt" enhancedControls="ws-enhanced-prompt" />
   {:else if showTabs}
     <TextBoxHeader
       bind:view={activeTab}
@@ -376,7 +389,7 @@
       oninput={(e) => draft.update('jsonPrompt', e.currentTarget.value)}
     ></textarea>
   {:else}
-    {#if !pairMode}<label for="ws-prompt" class="sr-only">Prompt</label>{/if}
+    {#if !pairMode}<label for="ws-prompt" class="sr-only">{ideaMode ? 'Idea' : 'Prompt'}</label>{/if}
     <textarea
       id="ws-prompt"
       name="prompt"
@@ -391,8 +404,8 @@
       hidden={showingEnhanced}
       oninvalid={showPromptForValidation}
       onkeydown={onPromptKeydown}
-      value={s.prompt}
-      use:autogrow={[s.prompt, showingEnhanced]}
+      value={boxText}
+      use:autogrow={[boxText, showingEnhanced]}
       oninput={(e) => onPromptInput(e.currentTarget.value)}
     ></textarea>
     {#if showTabs}
@@ -416,7 +429,9 @@
 
 {#snippet toolsRow()}
   <PromptTools onclear={holdsText && !enhancing ? clearPrompt : undefined} {clearWhat}>
-    {#if caps.showEnhance && caps.enhancer && !jsonMode}
+    {#if ideaMode && caps.enhancer}
+      <PromptEnhancer contract={caps.enhancer} variant="idea" {busy} track={caps.audioTrackInEffect} maxWords={caps.enhanceMaxWords} />
+    {:else if caps.showEnhance && caps.enhancer && !jsonMode}
       <PromptEnhancer
         bind:this={enhancer}
         bind:enhancing
@@ -441,7 +456,7 @@
         onfail={() => { activeTab = 'mine'; }}
       />
     {/if}
-    {#if caps.supportsJsonPrompt}
+    {#if caps.supportsJsonPrompt && !ideaMode}
       <button
         type="button"
         id="ws-json-prompt-toggle"
@@ -466,8 +481,8 @@
         title="Recent prompts (Alt+↑ in an empty prompt)"
         onclick={() => { recentsReturn = null; recentsOpen = !recentsOpen; }}
       ><Icon name="history" size={14} /></button>
-      <RecentPromptsMenu open={recentsOpen} anchor={recentsButton} returnFocus={recentsReturn ?? recentsButton} mode={caps.isImageMode ? 'image' : 'video'} jsonCapable={caps.supportsJsonPrompt} onpick={pickRecent} onclose={() => { recentsOpen = false; }} />
-      {#if !jsonMode}
+      <RecentPromptsMenu open={recentsOpen} anchor={recentsButton} returnFocus={recentsReturn ?? recentsButton} mode={caps.isImageMode ? 'image' : 'video'} jsonCapable={caps.supportsJsonPrompt && !ideaMode} onpick={pickRecent} onclose={() => { recentsOpen = false; }} />
+      {#if !jsonMode && !ideaMode}
         <SavePromptMenu selection={saveSelection} workspaceFile={s.promptFilePath} enhancedView={showingEnhanced} />
       {/if}
     {/snippet}
@@ -489,15 +504,15 @@
         <Segmented
           size="sm"
           label="Prompt source"
-          value={s.promptSource}
-          options={context.prompt_sources.map((source) => ({ value: source, label: PROMPT_SOURCE_LABELS[source] }))}
+          value={caps.promptSource}
+          options={promptSourceOptions(context, caps)}
           onchange={(source: PromptSource) => draft.update('promptSource', source)}
         />
       {/if}
     </div>
   {/if}
   <!-- The source the form submits: once, with or without the head that holds the switch. -->
-  {#if caps.showPromptSource}<input type="hidden" name="prompt_source" value={s.promptSource}>{/if}
+  {#if caps.showPromptSource}<input type="hidden" name="prompt_source" value={caps.promptSource}>{/if}
 
   {#if caps.isAudio}
     <AudioCompose view={audio} enhancer={context.prompt_enhancer ?? null} vocabulary={context.audio_settings} {busy} {jobsActive} />

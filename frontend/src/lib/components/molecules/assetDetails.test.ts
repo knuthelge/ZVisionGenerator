@@ -136,6 +136,20 @@ describe('the texts below the card', () => {
     expect(same.texts).toEqual([]);
   });
 
+  it('marks a prompt the enhancer wrote from an idea, which records no own text of the user', () => {
+    const idea = { summary: 'Fast · From an idea · Cinematic', tier: 'fast', model: 'm', format: 'text', settings: {}, task: 'idea', prompt_input: null, scene_input: null } as const;
+    const sections = assetDetailSections(image({ prompt: 'Cosy cabins under snow at dusk.' }, { enhance: idea }));
+    expect(sections.card).toMatchObject({ enhance: 'Fast · From an idea · Cinematic', enhanceKind: 'idea' });
+    expect(sections.card.lead.map((block) => block.text)).toEqual(['Cosy cabins under snow at dusk.']);
+    expect(sections.texts).toEqual([]);
+  });
+
+  it('marks a rewrite of the user\'s text, and a file with no record, as enhanced', () => {
+    const enhance = { summary: 'Fast', tier: 'fast', model: 'm', format: 'text', settings: {}, prompt_input: 'a knight', scene_input: null } as const;
+    expect(assetDetailSections(image({ prompt: 'A knight.' }, { enhance })).card.enhanceKind).toBe('enhanced');
+    expect(assetDetailSections(image({ prompt: 'A knight.' })).card.enhanceKind).toBe('enhanced');
+  });
+
   it('lists a video\'s part texts below the card, after its own scene and prompt', () => {
     const enhance = { summary: 'Fast', tier: 'fast', model: 'm', format: 'text', settings: {}, prompt_input: 'knight', scene_input: 'castle' } as const;
     const asset = clip({ scene: 'A cosy bookshop.', prompt: 'The camera drifts.', negative_prompt: 'blur', part_lines: ['Dust floats.', 'An ear flicks.'] }, { enhance });

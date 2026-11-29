@@ -15,6 +15,7 @@ import {
   submittedCaption,
   enhancedPartUsed,
   hasAudio,
+  ideaSettingsPayload,
   enhancedStaleReason,
   rememberedParts,
   runParts,
@@ -508,5 +509,41 @@ describe('shot, angle and palette', () => {
     const reused = reusedEnhance(JSON.stringify({ settings, model: 'owner/llm', format: 'text' }), 'txt2img');
     expect(reused?.settings).toMatchObject(settings);
     expect(reused?.record.settings).toEqual(settings);
+  });
+});
+
+describe('Idea mode', () => {
+  const idea = (overrides: Partial<DraftState> = {}) => state({ promptSource: 'idea', ...overrides });
+
+  it('needs a non-blank idea to run, whatever the scene holds', () => {
+    expect(canSubmitText(idea({ workflow: 'txt2vid', scene: 'A castle.', idea: '' }), true)).toBe(false);
+    expect(canSubmitText(idea({ workflow: 'txt2vid', scene: 'A castle.', idea: '  ' }), true)).toBe(false);
+    expect(canSubmitText(idea({ workflow: 'txt2vid', scene: '', idea: 'cosy cabins' }), true)).toBe(true);
+    expect(canSubmitText(idea({ workflow: 'txt2img', idea: '' }), true)).toBe(false);
+    // A written prompt does not stand in for the idea.
+    expect(canSubmitText(idea({ workflow: 'txt2img', prompt: 'a fox', idea: '' }), true)).toBe(false);
+    // Without the flag the text rules are the ones of Prompt mode.
+    expect(canSubmitText(state({ workflow: 'txt2vid', scene: 'A castle.', prompt: '' }))).toBe(true);
+  });
+
+  it('never sends Enhanced text, however much the draft holds', () => {
+    const held = idea({ workflow: 'txt2vid', prompt: 'cosy cabins', scene: 'A castle.', enhancedPrompt: 'A knight rides in.', enhancedScene: 'A castle at dusk.' });
+    expect(enhancedPartUsed(held, 'scene')).toBe(false);
+    expect(enhancedPartUsed(held, 'action')).toBe(false);
+    expect(anyEnhancedUsed(held)).toBe(false);
+    expect(submittedPair(held)).toEqual({ scene: 'A castle.', prompt: 'cosy cabins' });
+    expect(submittedPrompt(idea({ enhancedPrompt: 'A fox in snow.', prompt: 'cosy cabins' }))).toBe('cosy cabins');
+    expect(submittedCaption(idea({ enhancedPrompt: '{"a":1}' }))).toBeNull();
+  });
+
+  it('sends the options without the Rewrite choice', () => {
+    const settings: EnhanceSettings = { ...SETTINGS, style: 'photo', motion: ['action'], parts: 'action', partsByWorkflow: { txt2vid: 'both' }, note: 'at dusk' };
+    expect(ideaSettingsPayload(settings, 'video')).toMatchObject({ style: 'photo', camera: 'keep', pace: 'keep', motion: ['action'], note: 'at dusk' });
+    expect(ideaSettingsPayload(settings, 'video')).not.toHaveProperty('parts');
+    expect(ideaSettingsPayload(settings, 'video')).not.toHaveProperty('partsByWorkflow');
+    expect(settingsPayload(settings, 'video')).toHaveProperty('parts', 'action');
+    expect(ideaSettingsPayload(settings, 'image')).not.toHaveProperty('motion');
+    expect(ideaSettingsPayload({ ...settings, sound: ['music'] }, 'video', true)).toMatchObject({ sound: ['music'] });
+    expect(ideaSettingsPayload({ ...settings, sound: ['music'] }, 'video', false)).not.toHaveProperty('sound');
   });
 });

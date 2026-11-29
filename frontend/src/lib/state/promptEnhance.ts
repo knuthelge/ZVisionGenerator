@@ -185,6 +185,12 @@ export function settingsPayload(settings: EnhanceSettings, mode: WorkflowMode, a
   return audio ? { ...video, sound } : video;
 }
 
+/** Settings as sent for an idea: `settingsPayload` without `parts`, as an idea writes one prompt (video: a scene and an action) and has nothing to split. */
+export function ideaSettingsPayload(settings: EnhanceSettings, mode: WorkflowMode, audio = false): Partial<EnhanceSettings> {
+  const { parts: _parts, ...rest } = settings;
+  return settingsPayload(rest, mode, audio);
+}
+
 /**
  * The job facts an on-demand enhancement needs: frame shape, clip length, audio, reference image, references and last frame.
  *
@@ -238,8 +244,13 @@ export function enhanceContext(
   };
 }
 
-/** Whether there is text to run: a scene or a prompt for video, a prompt for images. An extension may run with neither (it continues naturally). */
-export function canSubmitText(state: DraftState): boolean {
+/**
+ * Whether there is text to run: a scene or a prompt for video, a prompt for images. An extension may run with neither (it continues naturally).
+ *
+ * @param idea The prompt source in effect is Idea: the idea must not be blank, whatever the prompt or the scene hold.
+ */
+export function canSubmitText(state: DraftState, idea = false): boolean {
+  if (idea) return state.idea.trim() !== '';
   if (state.workflow === 'extend') return true;
   if (state.prompt.trim() !== '') return true;
   return workflowMode(state.workflow) === 'video' && state.scene.trim() !== '';
@@ -256,7 +267,7 @@ export function enhancedSourceFor(state: DraftState): EnhancedSource {
   return source;
 }
 
-/** Whether Generate sends the Enhanced text of one part: its Enhanced box has text, and the text is inline with no JSON caption and no enhancing at job time. */
+/** Whether Generate sends the Enhanced text of one part: its Enhanced box has text, and the text is inline (never an idea or a file) with no JSON caption and no enhancing at job time. */
 export function enhancedPartUsed(state: DraftState, part: 'scene' | 'action'): boolean {
   if (state.promptSource !== 'inline' || state.jsonPromptEnabled || state.enhanceAuto) return false;
   if (part === 'action') return state.enhancedPrompt.trim() !== '';

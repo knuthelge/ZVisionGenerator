@@ -100,6 +100,7 @@ export const FIELD_SCOPE: Record<keyof DraftState, Scope> = {
 
   promptSource: 'text',
   prompt: 'text',
+  idea: 'text',
   scene: 'text',
   partLines: 'text',
   jsonPromptEnabled: 'text',

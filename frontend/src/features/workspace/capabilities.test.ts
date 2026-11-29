@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { AUDIO_MODELS, withAudio } from '../../test-utils/audio';
-import { makeContext, makeImageDefaults } from '../../test-utils/workspace';
+import { makeContext, makeImageDefaults, withEnhancer, withIdea, withVideoEnhancer } from '../../test-utils/workspace';
 import type { AudioModelOption, DraftState, VideoModelDefaults, WorkspaceContext } from '$lib/types';
-import { workspaceCapabilities } from './capabilities';
+import { promptSourceOptions, PROMPT_SOURCE_LABELS, workspaceCapabilities } from './capabilities';
 import { stepsSpec, SPEC } from './settingsSpec';
 
 const VIDEO_CONTROLS = ['workflow', 'model', 'runs', 'frame_count', 'steps', 'seed', 'audio', 'low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'];
@@ -425,5 +425,66 @@ describe('workspaceCapabilities for Auto chain', () => {
     const withExtend: WorkspaceContext = { ...image, workflow_contract: { ...image.workflow_contract, values: [...image.workflow_contract.values, 'extend'] } };
 
     expect(workspaceCapabilities(withExtend, { workflow: 'txt2img', model: image.current_image_model, referenceImagePaths: [] } as unknown as DraftState).showAutoChain).toBe(false);
+  });
+});
+
+describe('workspaceCapabilities for the Idea prompt source', () => {
+  const stateOf = (workflow: DraftState['workflow'], promptSource: DraftState['promptSource']): DraftState => ({ ...makeDraft(), workflow, promptSource });
+  /** A draft with the fields the capabilities read. */
+  function makeDraft(): DraftState {
+    return { model: 'zit', referenceImagePaths: [] } as unknown as DraftState;
+  }
+  const ideaContext = () => withIdea(withVideoEnhancer(makeContext()));
+
+  it('names the sources Prompt, Idea and Prompt file', () => {
+    expect(PROMPT_SOURCE_LABELS).toEqual({ inline: 'Prompt', idea: 'Idea', file: 'Prompt file' });
+  });
+
+  it('offers Idea on the four workflows that list it when an enhancer model is configured', () => {
+    const context = ideaContext();
+    for (const workflow of ['txt2img', 'img2img', 'txt2vid', 'img2vid'] as const) {
+      const caps = workspaceCapabilities(context, stateOf(workflow, 'idea'));
+      expect([workflow, caps.showIdea, caps.promptSource, caps.ideaMode]).toEqual([workflow, true, 'idea', true]);
+      expect(promptSourceOptions(context, caps).map((option) => option.value)).toEqual(['inline', 'idea', 'file']);
+    }
+  });
+
+  it('reads the stored Prompt and Prompt file sources as they are', () => {
+    const context = ideaContext();
+    expect(workspaceCapabilities(context, stateOf('txt2img', 'inline'))).toMatchObject({ promptSource: 'inline', ideaMode: false, promptFileMode: false });
+    expect(workspaceCapabilities(context, stateOf('txt2img', 'file'))).toMatchObject({ promptSource: 'file', ideaMode: false, promptFileMode: true });
+  });
+
+  it('reads a stored Idea as Prompt on Extend, which lists no Idea control, without changing the draft', () => {
+    const context = ideaContext();
+    const draft = stateOf('extend', 'idea');
+    const caps = workspaceCapabilities(context, draft);
+    expect([caps.showIdea, caps.promptSource, caps.ideaMode]).toEqual([false, 'inline', false]);
+    expect(promptSourceOptions(context, caps).map((option) => option.value)).toEqual(['inline', 'file']);
+    expect(draft.promptSource).toBe('idea');
+    // Back on a workflow that offers Idea, the stored choice shows again.
+    expect(workspaceCapabilities(context, stateOf('txt2vid', draft.promptSource))).toMatchObject({ promptSource: 'idea', ideaMode: true });
+  });
+
+  it('reads a stored Idea as Prompt, and leaves Idea out of the options, when no enhancer model is configured', () => {
+    for (const noModel of [null, 'removed'] as const) {
+      const context = ideaContext();
+      if (noModel === null) context.prompt_enhancer = { ...context.prompt_enhancer!, model: null };
+      else delete context.prompt_enhancer;
+      const caps = workspaceCapabilities(context, stateOf('txt2img', 'idea'));
+      expect([caps.showIdea, caps.promptSource, caps.ideaMode]).toEqual([false, 'inline', false]);
+      expect(promptSourceOptions(context, caps).map((option) => option.value)).toEqual(['inline', 'file']);
+    }
+  });
+
+  it('reads a stored Idea as Prompt on a workflow that lists no Idea control', () => {
+    const context = withEnhancer(makeContext());
+    context.prompt_sources = ['inline', 'idea', 'file'];
+    const caps = workspaceCapabilities(context, stateOf('txt2img', 'idea'));
+    expect([caps.showIdea, caps.promptSource]).toEqual([false, 'inline']);
+  });
+
+  it('has no options without a context', () => {
+    expect(promptSourceOptions(null, { showIdea: true })).toEqual([]);
   });
 });

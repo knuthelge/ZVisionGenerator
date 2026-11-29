@@ -7,6 +7,7 @@ import { clearActiveJobId, readActiveJobId, writeActiveJobId } from './activeJob
 import { downloadFromEvent, downloadStopFromEvent, initialPhase, trackJobEvent } from './jobPhases';
 import { downloadLine, partLabel } from './downloadProgress';
 import { GENERIC_FAILURE_MESSAGE, isSteppedStage } from './jobView';
+import { isIdeaSettings } from './jobSettings';
 
 let _job = $state<ActiveJobState | null>(null);
 // Generation jobs waiting behind the active one, oldest first (from the server; shared by every tab).
@@ -129,7 +130,8 @@ function chainProgress(job: ActiveJobState, { part = 0, n_parts: parts = 0 }: { 
   return { videoPart: { part: kind === 'finished' ? Math.max(part, job.videoPart?.part ?? 0) : part, parts, finished } };
 }
 
-function statusMessageForEvent(type: string | undefined, event: Record<string, unknown> | null | undefined): string {
+/** @param idea The job writes its prompts from an idea: the rewrite lines say "write" and a failed one says its item won't be made. */
+function statusMessageForEvent(type: string | undefined, event: Record<string, unknown> | null | undefined, idea = false): string {
   if (type === 'model_loading') {
     const model = eventFieldString(event, 'model');
     const phase = eventFieldString(event, 'phase');
@@ -162,12 +164,14 @@ function statusMessageForEvent(type: string | undefined, event: Record<string, u
     return 'Loading prompt enhancer...';
   }
   if (type === 'prompt_enhanced') {
-    return 'Prompt enhanced.';
+    return idea ? 'Prompt written.' : 'Prompt enhanced.';
   }
   if (type === 'prompts_enhancing') {
+    if (idea) return `Writing prompt ${eventFieldNumber(event, 'index')} of ${eventFieldNumber(event, 'total')}...`;
     return `Enhancing prompt ${eventFieldNumber(event, 'index')} of ${eventFieldNumber(event, 'total')}...`;
   }
   if (type === 'prompt_enhance_failed') {
+    if (idea) return `Could not write prompt ${eventFieldNumber(event, 'index')} of ${eventFieldNumber(event, 'total')}; that ${eventFieldString(event, 'mode') === 'video' ? 'clip' : 'image'} won't be made.`;
     return `Could not enhance prompt ${eventFieldNumber(event, 'index')} of ${eventFieldNumber(event, 'total')}; it uses the original prompt.`;
   }
   if (type === 'workflow_stage_started') {
@@ -280,7 +284,7 @@ function makeJobStateFromSnapshot(snapshot: JobSnapshot): ActiveJobState {
   const batchLabel = lastEvent?.type === 'batch_completed' && totalIterations > 0
     ? `${completedIterations} / ${totalIterations} iterations`
     : '';
-  const statusMessage = statusMessageForEvent(typeof lastEvent?.type === 'string' ? lastEvent.type : undefined, lastEvent);
+  const statusMessage = statusMessageForEvent(typeof lastEvent?.type === 'string' ? lastEvent.type : undefined, lastEvent, isIdeaSettings(snapshot.settings));
   const download = lastEvent?.type === 'model_downloading' ? downloadFromEvent(lastEvent) : null;
   return {
     job_id: snapshot.job_id ?? snapshot.id,
@@ -367,7 +371,7 @@ function connectSnapshot(snapshot: JobSnapshot): true {
 function applyStatusEvent(type: string, event: SSEEvent): void {
   if (!_job) return;
   const data = event as unknown as Record<string, unknown>;
-  const msg = statusMessageForEvent(type, data);
+  const msg = statusMessageForEvent(type, data, isIdeaSettings(_job.settings));
   _job = {
     ..._job,
     ...promptProgress(data),

@@ -19,6 +19,7 @@
     effectiveTier,
     enhanceContext,
     enhanceSettingsKey,
+    ideaSettingsPayload,
     isDefaultEnhanceSettings,
     DEFAULT_ENHANCE_SETTINGS,
     enhancedSourceFor,
@@ -37,8 +38,11 @@
 
   interface Props {
     contract: PromptEnhancerContract;
-    /** `inline`: options popover with an Enhance prompt button. `file`: options and the each-image toggle only. */
-    variant: 'inline' | 'file';
+    /**
+     * `inline`: options popover with an Enhance prompt button. `file`: options and the each-image toggle only.
+     * `idea`: the options an idea is written with (Options button; no run, no each-image toggle, no Rewrite or Write as), posted with the job.
+     */
+    variant: 'inline' | 'file' | 'idea';
     /** A job is being submitted. */
     busy: boolean;
     /** A job is running or queued; the enhancer would need its memory. */
@@ -102,6 +106,7 @@
   const requestMode = $derived<'image' | 'video'>(mode === 'video' ? 'video' : 'image');
   const settings = $derived(effectiveEnhanceSettings(draft.state, contract));
   // A blank Scene means both parts, whatever is remembered; the file variant has no single scene to wait for.
+  const idea = $derived(variant === 'idea');
   const rewriteBlocked = $derived(variant === 'inline' && actionOnlyBlocked(draft.state));
   const rewriteParts = $derived<EnhanceParts>(variant === 'inline' ? runParts(draft.state, settings.parts) : (settings.parts ?? 'both'));
   const runSettings = $derived<EnhanceSettings>(mode === 'video' ? { ...settings, parts: rewriteParts } : settings);
@@ -159,7 +164,11 @@
   }
 
   // The run row is empty (auto-enhance on, no Smart choice) for the inline variant; no footer is drawn then.
-  const hasFoot = $derived(Boolean(contract.smart) || variant === 'file' || (variant === 'inline' && !draft.state.enhanceAuto));
+  // An idea has no run row: its foot holds the Enhancer choice and the first-use download hint, when either applies.
+  const hasFoot = $derived(
+    idea ? Boolean(contract.smart) || downloadSize !== null || fastUndownloaded
+      : Boolean(contract.smart) || variant === 'file' || (variant === 'inline' && !draft.state.enhanceAuto)
+  );
 
   const changed = $derived(!isDefaultEnhanceSettings(settings, contract.matrix.defaults));
 
@@ -312,36 +321,48 @@
 
 <button
   type="button"
-  id={variant === 'inline' ? 'ws-enhance-toggle' : 'ws-enhance-toggle-file'}
+  id={variant === 'inline' ? 'ws-enhance-toggle' : variant === 'idea' ? 'ws-enhance-toggle-idea' : 'ws-enhance-toggle-file'}
   bind:this={toggleEl}
   class="ui-btn ui-btn-sm"
   aria-haspopup="dialog"
   aria-expanded={panelOpen}
   aria-controls="ws-enhance-panel"
-  aria-label={stale ? 'Enhance (out of date)' : undefined}
+  aria-label={idea ? 'Idea options' : stale ? 'Enhance (out of date)' : undefined}
   onclick={() => { panelOpen = !panelOpen; }}
 >
-  {#if stale}<Icon name="alert" size={13} class="ui-icon-warn" />{:else}<Icon name="sparkle" size={13} />{/if}Enhance{draft.state.enhanceAuto ? ' · each image' : ''}<Icon name="chevdown" size={12} />
+  {#if stale && !idea}<Icon name="alert" size={13} class="ui-icon-warn" />{:else}<Icon name="sparkle" size={13} />{/if}{idea ? 'Options' : `Enhance${draft.state.enhanceAuto ? ' · each image' : ''}`}<Icon name="chevdown" size={12} />
 </button>
 
 {#snippet body(titled: boolean)}
   <div class="enhance-head">
-    {#if titled}<h2 class="enhance-heading">Enhance</h2>{/if}
+    {#if titled}<h2 class="enhance-heading">{idea ? 'Idea options' : 'Enhance'}</h2>{/if}
     <button type="button" class="enhance-reset ui-btn ui-btn-sm ui-btn-quiet" disabled={!changed || enhancing} onclick={resetSettings}>Reset</button>
   </div>
-  <EnhanceOptions axes={contract.matrix.axes} {settings} {mode} {audio} disabled={enhancing} idPrefix={`ws-enhance-${variant}`} output={outputRows} onchange={updateSettings} />
+  <EnhanceOptions
+    axes={contract.matrix.axes}
+    {settings}
+    {mode}
+    {audio}
+    disabled={enhancing}
+    idPrefix={`ws-enhance-${variant}`}
+    output={idea ? undefined : outputRows}
+    descriptions={idea ? contract.idea?.descriptions : undefined}
+    onchange={updateSettings}
+  />
   {#if contract.smart === null && contract.model}
     <p class="ui-help enhance-pad" title="Set on the Config page">Enhancer: <span class="font-mono break-all">{contract.model}</span></p>
   {/if}
-  <div class="enhance-pad">
-    <Toggle
-      id={`ws-enhance-auto-${variant}`}
-      checked={draft.state.enhanceAuto}
-      disabled={busy || !available}
-      label="Enhance each image when generating"
-      onchange={(e) => draft.update('enhanceAuto', (e.currentTarget as HTMLInputElement).checked)}
-    />
-  </div>
+  {#if !idea}
+    <div class="enhance-pad">
+      <Toggle
+        id={`ws-enhance-auto-${variant}`}
+        checked={draft.state.enhanceAuto}
+        disabled={busy || !available}
+        label="Enhance each image when generating"
+        onchange={(e) => draft.update('enhanceAuto', (e.currentTarget as HTMLInputElement).checked)}
+      />
+    </div>
+  {/if}
 {/snippet}
 
 <!-- The Enhancer choice and the run button stay in view while the options scroll. -->
@@ -376,6 +397,13 @@
         <p class="ui-help enhance-hint">First use downloads the model.</p>
       {/if}
     {/if}
+    {#if idea}
+      {#if downloadSize}
+        <p class="ui-help enhance-hint">First use downloads ≈{downloadSize}.</p>
+      {:else if fastUndownloaded}
+        <p class="ui-help enhance-hint">First use downloads the model.</p>
+      {/if}
+    {/if}
     {#if variant === 'file'}
       <p class="ui-help enhance-hint">Off: entries with their own <span class="font-mono">enhance:</span> setting (✨) are still enhanced.</p>
     {/if}
@@ -384,7 +412,7 @@
 
 {#if layout.compact}
   <!-- A phone: the options as a sheet, like every menu there; the run row is the sheet's footer. -->
-  <Sheet bind:open={panelOpen} title="Prompt enhancer" footer={hasFoot ? foot : undefined}>
+  <Sheet bind:open={panelOpen} title={idea ? 'Idea options' : 'Prompt enhancer'} footer={hasFoot ? foot : undefined}>
     <div id="ws-enhance-panel" class="enhance-sheet">{@render body(false)}</div>
   </Sheet>
 {:else if panelOpen}
@@ -393,7 +421,7 @@
     id="ws-enhance-panel"
     class="enhance-popover ui-overlay"
     role="dialog"
-    aria-label="Prompt enhancer"
+    aria-label={idea ? 'Idea options' : 'Prompt enhancer'}
   >
     <div class="enhance-body">{@render body(true)}</div>
     {#if hasFoot}
@@ -402,6 +430,11 @@
   </div>
 {/if}
 
+<!-- An idea posts its options with the job: the enhancer's settings (no Rewrite) and the Smart choice. -->
+{#if idea}
+  <input type="hidden" name="enhance_settings" value={JSON.stringify(ideaSettingsPayload(settings, mode, audio))} />
+  {#if tier === 'smart'}<input type="hidden" name="enhance_model" value="smart" />{/if}
+{/if}
 {#if draft.state.enhanceAuto && ((variant === 'inline' && draft.state.promptSource === 'inline') || (variant === 'file' && draft.state.promptSource === 'file'))}
   <input type="hidden" name="enhance_auto" value="true" />
   <input type="hidden" name="enhance_settings" value={JSON.stringify(settingsPayload(runSettings, mode, audio))} />

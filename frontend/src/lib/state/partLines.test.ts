@@ -14,6 +14,7 @@ describe('partsShown', () => {
     expect(partsShown({ ...CAPS, promptFileMode: true }, { chaining: true })).toBe(false);
     expect(partsShown({ ...CAPS, showScene: false }, { chaining: true })).toBe(false);
     expect(partsShown({ ...CAPS, showPromptInline: false }, { chaining: true })).toBe(false);
+    expect(partsShown({ ...CAPS, ideaMode: true }, { chaining: true })).toBe(false);
   });
 });
 

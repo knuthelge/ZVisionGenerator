@@ -1,7 +1,7 @@
 import type { ExtendSourceInfo, JobSettings } from '$lib/types';
 import { CUSTOM_PALETTE } from './promptEnhance';
 import { DEFAULT_SPEECH_DELIVERY, DELIVERY_FIELDS } from './audioDraft';
-import { checked, first, numberOrNull, values } from './jobSettings';
+import { checked, first, isIdeaSettings, numberOrNull, values } from './jobSettings';
 
 /** A submitted setting the CLI cannot express exactly; the copied command differs from the Web job there. */
 export type CliCaveat =
@@ -150,15 +150,17 @@ export function cliCommand(settings: JobSettings, options: CliCommandOptions = {
 
   // Prompt: inline text, a structured JSON caption (sent only in caption mode, even when blank), or a prompts file.
   // A video's scene may stand in for a blank inline prompt; in prompt-file mode it is the default scene for entries without one.
+  // An idea job writes a prompt for every image or clip from its idea (the `prompt` field): `--idea` takes it in place of `--prompt`. The server refuses a scene, part lines, a JSON caption and auto-enhance with one, so its settings hold none.
+  const isIdea = isIdeaSettings(settings);
   const isJson = settings.json_prompt !== undefined;
   const isFile = !isJson && first(settings, 'prompt_source') === 'file';
   const scene = isVideo && !isJson ? text(settings, 'scene') : undefined;
   const [promptFlag, promptValue] = isJson ? ['--json-prompt', text(settings, 'json_prompt')]
     : isFile ? ['--prompts-file', text(settings, 'prompts_file')]
-    : ['--prompt', text(settings, 'prompt')];
+    : [isIdea ? '--idea' : '--prompt', text(settings, 'prompt')];
   // An extension may continue with neither: the source's scene carries it.
-  if (promptValue === undefined && (isFile || (scene === undefined && !isExtend))) {
-    throw new Error(isJson ? 'Write a JSON caption first.' : isFile ? 'Choose a prompts file first.' : isVideo ? 'Write a scene or an action first.' : 'Write a prompt first.');
+  if (promptValue === undefined && (isFile || isIdea || (scene === undefined && !isExtend))) {
+    throw new Error(isJson ? 'Write a JSON caption first.' : isFile ? 'Choose a prompts file first.' : isIdea ? 'Write an idea first.' : isVideo ? 'Write a scene or an action first.' : 'Write a prompt first.');
   }
   if (promptValue !== undefined) args.push(promptFlag, promptValue);
   else if (isExtend && !isFile && options.extendSource?.legacy) args.push('--prompt', '');
@@ -258,6 +260,12 @@ export function cliCommand(settings: JobSettings, options: CliCommandOptions = {
     const { spec, note } = enhanceSpec(first(settings, 'enhance_settings'), isVideo, isExtend);
     args.push('--enhance');
     if (spec) args.push(spec);
+    if (note) args.push('--enhance-note', note);
+  }
+  // An idea always writes its prompts, so `--enhance` is only spelled out for its options (the CLI takes none as the defaults); it never takes `--enhance-format`.
+  if (isIdea) {
+    const { spec, note } = enhanceSpec(first(settings, 'enhance_settings'), isVideo, false);
+    if (spec) args.push('--enhance', spec);
     if (note) args.push('--enhance-note', note);
   }
   // The enhancer and format are sent only when the job enhances (auto-enhance or prompt-file entries) and differ from the defaults.

@@ -75,7 +75,7 @@
           <button type="button" class="dp-more" aria-expanded={expanded} aria-controls={LEAD_ID} onclick={() => { expanded = !expanded; }}>{expanded ? 'Show less' : 'Show all'}</button>
         {/if}
       {/if}
-      {#if card.enhance !== null}<p class="dp-enh" data-testid="viewer-enhance"><Icon name="sparkle" size={13} /><span><span class="sr-only">Enhanced with: </span>{card.enhance}</span></p>{/if}
+      {#if card.enhance !== null}<p class="dp-enh" data-testid="viewer-enhance"><Icon name="sparkle" size={13} /><span><span class="sr-only">{card.enhanceKind === 'idea' ? 'Prompt written by the enhancer: ' : 'Enhanced with: '}</span>{card.enhance}</span></p>{/if}
     </div>
   {/if}
   {#if card.rows.length > 0}

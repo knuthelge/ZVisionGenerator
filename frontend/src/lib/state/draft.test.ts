@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { legacySource, sceneSource, sourceInfo } from './extend.fixtures';
 import { anyEnhancedUsed, enhancedStaleReason, rememberedParts } from './promptEnhance';
 import { presetDiffers } from './presets';
+import { jobSettingsPrefill } from './jobSettings';
 import { downloadStore } from './downloads.svelte';
 import { changedSettings, draft, extendStepFor, fitDimensions, maxStepsFor, offeredSizes, settingDefaultsFor, snapDimension, stepOptionsFor, videoTimingFor } from './draft.svelte';
 import { heldUploads } from './heldUploads.svelte';
@@ -841,6 +842,49 @@ describe('draft store – prompt enhancer fields', () => {
     expect(draft.state.enhancedFrom).toBeNull();
   });
 
+  describe('Idea mode', () => {
+    const ideaContext = () => makeContext({ prompt_sources: ['inline', 'idea', 'file'] });
+    const inIdeaMode = (ctx: WorkspaceContext) => {
+      draft.hydrateFromContext(ctx, null);
+      draft.patch({ promptSource: 'idea', idea: 'cosy cabins in the snow', enhancedPrompt: 'Old enhanced text.', enhancedFrom: { prompt: 'old', scene: '', mode: 'image' } });
+    };
+
+    it('puts an exact Reuse back to Prompt mode with the written prompt and no Enhanced text', () => {
+      const ctx = ideaContext();
+      inIdeaMode(ctx);
+      draft.loadFromUrl({ workflow: 'txt2img', prompt: 'Cosy cabins under snow at dusk.' }, ctx, { exact: true });
+      expect(draft.state).toMatchObject({ promptSource: 'inline', prompt: 'Cosy cabins under snow at dusk.', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null });
+      expect(anyEnhancedUsed(draft.state)).toBe(false);
+    });
+
+    it('loads the settings of an idea job into the idea box, and leaves no prompt behind', () => {
+      const ctx = ideaContext();
+      draft.hydrateFromContext(ctx, null);
+      draft.patch({ prompt: 'a red fox', enhancedPrompt: 'A red fox in snow.' });
+      const { params, patch } = jobSettingsPrefill({ mode: 'image', workflow: 'txt2img', prompt_source: 'idea', prompt: 'cosy cabins in the snow', runs: '2' });
+      draft.loadFromUrl({ ...params, reuse: 'true' }, ctx, { exact: true });
+      draft.patch(patch);
+      expect(draft.state).toMatchObject({ promptSource: 'idea', idea: 'cosy cabins in the snow', prompt: '', enhancedPrompt: '', runs: 2 });
+    });
+
+    it('loads the settings of a written job into the prompt, with no idea', () => {
+      const ctx = ideaContext();
+      draft.hydrateFromContext(ctx, null);
+      draft.patch({ idea: 'cosy cabins' });
+      const { params, patch } = jobSettingsPrefill({ mode: 'image', workflow: 'txt2img', prompt_source: 'inline', prompt: 'a red fox' });
+      draft.loadFromUrl({ ...params, reuse: 'true' }, ctx, { exact: true });
+      draft.patch(patch);
+      expect(draft.state).toMatchObject({ promptSource: 'inline', prompt: 'a red fox' });
+    });
+
+    it('keeps Idea mode and the idea for a Use as start image', () => {
+      const ctx = ideaContext();
+      inIdeaMode(ctx);
+      draft.loadFromUrl({ workflow: 'img2img', image_path: '/in/a.png', use_as: 'start' }, ctx, { exact: true });
+      expect(draft.state).toMatchObject({ workflow: 'img2img', promptSource: 'idea', idea: 'cosy cabins in the snow' });
+    });
+  });
+
   describe('reusing a video scene and prompt', () => {
     beforeEach(() => draft.update('workflow', 'txt2vid'));
 
@@ -1061,6 +1105,19 @@ describe('draft store – prompt enhancer fields', () => {
       expect(draft.state).toMatchObject({ prompt: '', scene: '' });
       draft.setTab('image');
       expect(draft.state).toMatchObject({ prompt: 'old prompt', scene: 'old scene' });
+    });
+
+    it('keeps an idea per tab and kind, apart from the prompt', () => {
+      const ctx = textContext();
+      draft.hydrateFromContext(ctx, null);
+      draft.patch({ prompt: 'a fox in snow', idea: 'cosy cabins' });
+      openTab('txt2vid', ctx);
+      expect(draft.state).toMatchObject({ prompt: '', idea: '' });
+      draft.patch({ idea: 'a knight rides in' });
+      openTab('txt2img', ctx);
+      expect(draft.state).toMatchObject({ prompt: 'a fox in snow', idea: 'cosy cabins' });
+      openTab('txt2vid', ctx);
+      expect(draft.state).toMatchObject({ prompt: '', idea: 'a knight rides in' });
     });
 
     it('a stored draft without the audio settings opens them on Auto and at their defaults', () => {
@@ -2201,14 +2258,14 @@ describe('applyPreset', () => {
 
   /** A distinctive value for each draft key that is not a preset key. */
   const MARKED: Partial<DraftState> = {
-    workflow: 'img2img', promptSource: 'file', prompt: 'a prompt', scene: 'a scene', partLines: ['one', '', 'three'], jsonPromptEnabled: true, jsonPrompt: '{"a":1}', negativePrompt: 'blurry',
+    workflow: 'img2img', promptSource: 'file', prompt: 'a prompt', idea: 'an idea', scene: 'a scene', partLines: ['one', '', 'three'], jsonPromptEnabled: true, jsonPrompt: '{"a":1}', negativePrompt: 'blurry',
     promptFilePath: '/prompts/set.yaml', promptFileOptionIds: ['one', 'two'], promptFileLoaded: { path: '/prompts/set.yaml', count: 2 },
     seed: 42, referenceImagePath: '/refs/ref.png', referenceImageUpload: 'start.png', firstFramePath: '/refs/first.png', firstFrameUpload: 'first.png',
     referenceImagePaths: ['/refs/a.png', '/refs/b.png'], videoReferencePaths: ['/refs/v1.png'], extendReferencePaths: ['/refs/e1.png'], missingReferencePaths: ['/refs/b.png'], endImagePath: '/refs/end.png', endImageUpload: 'end.png', audioTrackPath: '/audio/song.mp3', audioTrackUpload: 'memo.m4a', audioTrackStart: 90,
     extendAudioTrackPath: '/audio/other.mp3', extendAudioTrackUpload: 'extend.m4a', extendAudioTrackStart: 12, frameCount: 33, fps: 30, audio: true, lowMemory: true, autoChain: true,
     historyCollapsed: true, sidebarCollapsed: true, lastGeneratedAt: '2026-01-01T00:00:00Z',
     enhancedPrompt: '{"caption":"x"}', enhancedScene: 'enhanced scene', enhancedFrom: { prompt: 'a prompt', scene: 'a scene', mode: 'image' },
-    savedText: { video: { prompt: 'an action', scene: 'a video scene', partLines: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null } },
+    savedText: { video: { prompt: 'an action', idea: '', scene: 'a video scene', partLines: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null } },
     savedSettings: { video: { steps: 9 } },
     enhancedHistory: [{ prompt: 'plain rewrite', scene: '', from: { prompt: 'a prompt', scene: 'a scene', mode: 'image' } }, { prompt: '{"caption":"x"}', scene: '', from: { prompt: 'a prompt', scene: 'a scene', mode: 'image' } }],
     enhancedScratched: 1,

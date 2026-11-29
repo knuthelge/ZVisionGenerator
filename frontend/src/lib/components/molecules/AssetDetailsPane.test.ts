@@ -147,6 +147,15 @@ describe('AssetDetailsPane', () => {
     expect(section('viewer-enhance')!.textContent).toMatch(/^\s*Enhanced with.*Fast · Cinematic/);
   });
 
+  it('names the sparkle line for a prompt written from an idea, not "Enhanced"', () => {
+    const enhance = { summary: 'Fast · From an idea', tier: 'fast', model: 'm', format: 'text', task: 'idea', settings: {}, prompt_input: null, scene_input: null } as const;
+    mountPane(asset({ enhance }));
+
+    const line = section('viewer-enhance')!.textContent ?? '';
+    expect(line).toMatch(/^\s*Prompt written by the enhancer.*Fast · From an idea/);
+    expect(line).not.toContain('Enhanced');
+  });
+
   it('shows a file without settings as a kind and the size, with no lead, texts or settings', () => {
     const bare = asset({ recorded: {}, seed: null, model_label: null });
     mountPane(bare);

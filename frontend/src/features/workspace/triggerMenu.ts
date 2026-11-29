@@ -14,10 +14,11 @@ export interface TriggerModes {
   file: boolean;
 }
 
-export function triggerModes(caps: Pick<WorkspaceCapabilities, 'showScene' | 'showPromptInline' | 'supportsJsonPrompt' | 'promptFileMode'>, state: Pick<DraftState, 'jsonPromptEnabled'>): TriggerModes {
+export function triggerModes(caps: Pick<WorkspaceCapabilities, 'showScene' | 'showPromptInline' | 'supportsJsonPrompt' | 'promptFileMode'> & { ideaMode?: boolean }, state: Pick<DraftState, 'jsonPromptEnabled'>): TriggerModes {
+  // An idea is one box: no Scene and no JSON caption.
   return {
-    pair: caps.showScene && !caps.promptFileMode && caps.showPromptInline,
-    json: caps.showPromptInline && caps.supportsJsonPrompt && state.jsonPromptEnabled,
+    pair: caps.showScene && !caps.promptFileMode && caps.showPromptInline && !caps.ideaMode,
+    json: caps.showPromptInline && caps.supportsJsonPrompt && state.jsonPromptEnabled && !caps.ideaMode,
     file: caps.promptFileMode,
   };
 }

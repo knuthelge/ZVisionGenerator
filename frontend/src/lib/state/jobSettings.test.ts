@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import settingsCases from '../../../../tests/fixtures/audio_settings_cases.json';
-import { hasJobSettings, jobSettingsPrefill, outputSettingsPatch } from './jobSettings';
+import { hasJobSettings, isIdeaSettings, jobSettingsPrefill, outputSettingsPatch } from './jobSettings';
 import type { JobSettings } from '$lib/types';
 
 describe('jobSettingsPrefill', () => {
@@ -361,5 +361,34 @@ describe('outputSettingsPatch', () => {
     expect(outputSettingsPatch({ ...FINISHING }, true)).toEqual({
       postprocessSharpenEnabled: true, postprocessSharpenAmount: 0.6, postprocessContrastEnabled: true, postprocessContrastAmount: 1.1, postprocessSaturationEnabled: false,
     });
+  });
+});
+
+describe('an idea job', () => {
+  const OPTIONS = { style: 'photo', mood: 'keep', theme: 'keep', shot: 'keep', angle: 'keep', palette: 'keep', colors: [], details: [], length: 'longer', note: 'at dusk' };
+  const IDEA_JOB = { mode: 'image', workflow: 'txt2img', model: 'zit', prompt_source: 'idea', prompt: 'cosy cabins in the snow', runs: '4', enhance_settings: JSON.stringify(OPTIONS), enhance_model: 'smart' };
+
+  it('is told apart by its prompt source', () => {
+    expect(isIdeaSettings(IDEA_JOB)).toBe(true);
+    expect(isIdeaSettings({ ...IDEA_JOB, prompt_source: ['idea'] })).toBe(true);
+    expect(isIdeaSettings({ ...IDEA_JOB, prompt_source: 'inline' })).toBe(false);
+    expect(isIdeaSettings({ prompt: 'a fox' })).toBe(false);
+    expect(isIdeaSettings(undefined)).toBe(false);
+  });
+
+  it('restores Idea mode, the idea and its options, with no Enhanced text and no prompt', () => {
+    const { params, patch } = jobSettingsPrefill(IDEA_JOB);
+    expect(patch).toMatchObject({ promptSource: 'idea', idea: 'cosy cabins in the snow', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhanceAuto: false, enhanceModel: 'smart', runs: 4 });
+    expect(patch).not.toHaveProperty('prompt');
+    expect(params).not.toHaveProperty('prompt');
+    expect(patch.enhanceSettings).toMatchObject({ style: 'photo', length: 'longer', note: 'at dusk' });
+  });
+
+  it('restores a video idea into the video options, with no scene', () => {
+    const job = { ...IDEA_JOB, mode: 'video', workflow: 'txt2vid', enhance_settings: JSON.stringify({ ...OPTIONS, camera: 'orbit', pace: 'keep', motion: ['action'] }) };
+    const { patch } = jobSettingsPrefill(job);
+    expect(patch).toMatchObject({ promptSource: 'idea', idea: 'cosy cabins in the snow', scene: '', enhancedFrom: null });
+    expect(patch.enhanceSettingsVideo).toMatchObject({ style: 'photo', camera: 'orbit', motion: ['action'] });
+    expect(patch).not.toHaveProperty('enhanceSettings');
   });
 });

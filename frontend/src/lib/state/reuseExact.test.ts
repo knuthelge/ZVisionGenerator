@@ -95,7 +95,7 @@ describe('an exact prefill', () => {
     editedImageForm();
     draft.patch({
       audioStyle: 'calm', speechText: 'say it', voiceMode: 'recording', voicePath: '/voices/me.wav', extendSourcePath: '/clips/a.mp4', firstFramePath: '/in/first.png',
-      savedText: { video: { prompt: 'an action', scene: 'a scene', partLines: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null } },
+      savedText: { video: { prompt: 'an action', idea: '', scene: 'a scene', partLines: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null } },
     });
     const before = { ...draft.state };
 

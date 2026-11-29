@@ -102,7 +102,8 @@ export type ExtendSide = 'top' | 'right' | 'bottom' | 'left';
 /** What an Edit marks: paint (a mask, or nothing for a whole-picture edit) or an extension. Only one is sent. */
 export type EditMode = 'paint' | 'extend';
 
-export type PromptSource = 'inline' | 'file';
+/** Where the prompt comes from: typed text, an idea the enhancer writes a prompt from for every image or clip, or a prompts file. */
+export type PromptSource = 'inline' | 'idea' | 'file';
 
 export interface ReuseState {
   requested_workflow: Workflow | AudioWorkflow;
@@ -832,7 +833,14 @@ export interface PromptEnhancerContract {
   video_audio?: boolean;
   /** The larger Smart enhancer; null when a custom model is configured (then there is no Fast/Smart choice). */
   smart?: SmartEnhancerContract | null;
+  /** Idea mode's wording for the options panel: what each option group says in place of the Enhance descriptions (`keep`, `length`). */
+  idea?: IdeaEnhancerContract;
   error: string | null;
+}
+
+/** The Idea options panel's descriptions: axis key, then option slug, then the text that replaces the option's description. */
+export interface IdeaEnhancerContract {
+  descriptions: Record<string, Record<string, string>>;
 }
 
 export interface SmartEnhancerContract {
@@ -870,6 +878,8 @@ export interface EnhanceRecord {
   /** The enhancer that wrote it, ``REPO[@REVISION]``; the server works out Fast, Smart or custom from it. */
   model: string;
   format: EnhanceFormat;
+  /** What the record was written for; `idea` marks a prompt the enhancer wrote from an idea. Absent for an Enhance rewrite. */
+  task?: string;
 }
 
 /** One rewrite kept in the history of the current text: the Enhanced pair and the source and record it was made with. */
@@ -1266,6 +1276,8 @@ export interface WritableConfigSchema {
 /** The text a tab keeps for itself: what is typed, and the Enhanced text made from it. Each tab and kind (New image, Edit, New video, Extend, Audio) holds one. */
 export interface TabText {
   prompt: string;
+  /** The idea typed in Idea mode, kept apart from `prompt` so switching the prompt source loses neither. */
+  idea: string;
   scene: string;
   /** The text of each part of a video made in parts (Auto chain), as typed: one box per part, sent only while the Parts group shows. */
   partLines: string[];
@@ -1284,6 +1296,8 @@ export interface DraftState {
   promptSource: PromptSource;
   /** The prompt of the open tab. Each tab and kind keeps its own (`savedText`): Edit's is what to change, never sent with New's Enhanced text. */
   prompt: string;
+  /** The idea of the open tab (Idea prompt source): its own text, kept in step with `prompt` per tab and kind, sent as the job's `prompt` while Idea is in effect. */
+  idea: string;
   /** Video scene (who and where, look, camera); the default scene in prompt-file mode. Image workflows ignore it. */
   scene: string;
   /** The text of each part of a video made in parts (Auto chain); one box per part under Action. Each tab and kind keeps its own (`savedText`). */

@@ -30,10 +30,12 @@
     idPrefix?: string;
     /** Rows shown first in the Output section (Rewrite, Write as), above Length. */
     output?: Snippet;
+    /** Wording that replaces option descriptions: axis key, then option slug, then the text (Idea's "Left to the idea"). An option with no entry keeps its own. */
+    descriptions?: Record<string, Record<string, string>>;
     onchange: (settings: S) => void;
   }
 
-  let { axes, settings, mode, audio = false, disabled = false, idPrefix = 'enhance', output, onchange }: Props = $props();
+  let { axes, settings, mode, audio = false, disabled = false, idPrefix = 'enhance', output, descriptions, onchange }: Props = $props();
 
   /** Matches the server's limit on a direction. */
   const NOTE_MAX_CHARS = 300;
@@ -53,7 +55,9 @@
   function axisFor(key: string): EnhanceAxis | undefined {
     const axis = axes.find((candidate) => candidate.key === key) as EnhanceAxis | undefined;
     if (!axis || (axis.video_only && !video) || (axis.audio_only && !audio)) return undefined;
-    return axis;
+    const replaced = descriptions?.[key];
+    if (!replaced) return axis;
+    return { ...axis, options: axis.options.map((option) => (replaced[option.slug] === undefined ? option : { ...option, description: replaced[option.slug] })) };
   }
 
   /** Report *settings* with one axis changed. */

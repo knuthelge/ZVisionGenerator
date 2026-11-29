@@ -3,7 +3,7 @@
   import type { IconName } from '$lib/components/atoms/Icon.svelte';
   import { formatClock } from '$lib/state/clock';
   import { promptText } from '$lib/state/jobCaption';
-  import { activeDownload, downloadRowKey, downloadView, isActive, isFileJob, isVideo, jobPhase, phaseRows, positionLabel, readySummary, type PhaseRow, type PhaseRowStatus } from '$lib/state/jobView';
+  import { activeDownload, downloadRowKey, downloadView, enhanceBadgeLabels, isActive, isFileJob, isVideo, jobPhase, phaseRows, positionLabel, readySummary, type PhaseRow, type PhaseRowStatus } from '$lib/state/jobView';
   import type { ActiveJobState } from '$lib/types';
   import JobInputs from './JobInputs.svelte';
 
@@ -28,6 +28,7 @@
   const setupRows = $derived(rows.slice(0, -1));
   const ready = $derived(readySummary(job));
   const download = $derived(activeDownload(job));
+  const badges = $derived(enhanceBadgeLabels(job));
   // An upscale or an HDR copy leads with its source file; its recorded prompt, when it has one, is labelled as the source's.
   const upscale = $derived(isFileJob(job));
   const shownPrompt = $derived(upscale ? (job.enhancedPrompt || job.prompt) : promptText(job));
@@ -55,7 +56,7 @@
          can never be the part that scrolls out of view. -->
     <div class="job-item" data-s="done" data-testid="phase-row" data-phase="ready" class:warned={ready.warn}>
       <span class="ico"><Icon name={ready.warn ? 'alert' : 'check'} size={14} /></span>
-      <span class="label scroll" data-scrolls><b>Ready</b>{#if ready.warn}<span class="sep warn">enhancer failed, original prompt used</span>{/if}{#each ready.parts as part (part)}<span class="sep">{part}</span>{/each}</span>
+      <span class="label scroll" data-scrolls><b>Ready</b>{#if ready.warn}<span class="sep warn">{ready.warn}</span>{/if}{#each ready.parts as part (part)}<span class="sep">{part}</span>{/each}</span>
       <span class="dur">{ready.secs !== undefined ? formatClock(ready.secs) : ''}</span>
     </div>
   {:else}
@@ -80,8 +81,8 @@
     {#if !upscale}<JobInputs inputs={job.inputs ?? []} />{/if}
     {#if job.enhanceStatus === 'enhanced' || job.enhanceStatus === 'skipped' || job.notices?.length || (isVideo(job) && active)}
       <div class="badges">
-        {#if job.enhanceStatus === 'enhanced'}<Badge variant="info"><Icon name="sparkle" size={12} />Enhanced</Badge>{/if}
-        {#if job.enhanceStatus === 'skipped'}<Badge>Not enhanced</Badge>{/if}
+        {#if job.enhanceStatus === 'enhanced'}<Badge variant="info"><Icon name="sparkle" size={12} />{badges.enhanced}</Badge>{/if}
+        {#if job.enhanceStatus === 'skipped'}<Badge>{badges.skipped}</Badge>{/if}
         {#each job.notices ?? [] as notice (notice)}<Badge variant="warning"><Icon name="alert" size={12} />{notice}</Badge>{/each}
         {#if isVideo(job) && active}<Badge><Icon name="film" size={12} />No live preview for video</Badge>{/if}
       </div>

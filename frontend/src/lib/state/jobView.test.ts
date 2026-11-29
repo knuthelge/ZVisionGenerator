@@ -4,7 +4,7 @@ import { auroraNote, auroraProgress, MUSIC_PHASES } from '$lib/components/molecu
 import type { ActiveJobState, AudioWorkflow } from '$lib/types';
 import { downloadFromEvent, trackJobEvent } from './jobPhases';
 import {
-  activeDownload, AUDIO_FIELD_LABELS, audioFraction, audioRows, documentTitle, downloadFraction, downloadRowKey, downloadView, etaLabel, failureToastText, finishingLabel, GENERIC_FAILURE_MESSAGE, headline, isFileJob, isHdrJob, isReviewing, isAudioJob, isSteppedStage, isVideo, isVideoUpscale, isVoiceDesignJob, itemActivity, itemFraction, iterations, itemNoun,
+  activeDownload, AUDIO_FIELD_LABELS, enhanceBadgeLabels, audioFraction, audioRows, documentTitle, downloadFraction, downloadRowKey, downloadView, etaLabel, failureToastText, finishingLabel, GENERIC_FAILURE_MESSAGE, headline, isFileJob, isHdrJob, isReviewing, isAudioJob, isSteppedStage, isVideo, isVideoUpscale, isVoiceDesignJob, itemActivity, itemFraction, iterations, itemNoun,
   jobControls, jobTone, livePreviewNote, loadBody, outcome, phaseRows, positionLabel, readySummary, reviewDecisions, reviewFactor, reviewHasSound, reviewLine,
   reviewVideoUrl, stageBars, stepUnit, timeLeft, voiceDesignLine, voiceDesignProgress
 } from './jobView';
@@ -182,8 +182,8 @@ describe('jobView', () => {
 
   it('folds the setup phases into one Ready line, without durations it does not know', () => {
     const marks = { queue: { start: 0, end: 1 }, enhance: { start: 1, end: 23 }, load: { start: 23, end: 37 } };
-    expect(readySummary(job({ enhanceTotal: 3, phaseMarks: marks }))).toEqual({ parts: ['queued 0:01', '3 prompts enhanced 0:22', 'model loaded 0:14'], secs: 37, warn: false });
-    expect(readySummary(job({ enhanceStatus: 'failed' }))).toEqual({ parts: ['queued', 'model loaded'], secs: undefined, warn: true });
+    expect(readySummary(job({ enhanceTotal: 3, phaseMarks: marks }))).toEqual({ parts: ['queued 0:01', '3 prompts enhanced 0:22', 'model loaded 0:14'], secs: 37, warn: null });
+    expect(readySummary(job({ enhanceStatus: 'failed' }))).toEqual({ parts: ['queued', 'model loaded'], secs: undefined, warn: 'enhancer failed, original prompt used' });
   });
 
   it('says where the item sits, or what runs next when paused between items', () => {
@@ -776,5 +776,69 @@ describe('an HDR copy of a video', () => {
   it('labels the recorded prompt as its source\'s and gives no time left', () => {
     expect(positionLabel(hdr())).toBe('Source prompt');
     expect(etaLabel(hdr({ currentStep: 40, remaining: 12 }))).toBe('');
+  });
+});
+
+describe('jobView for an idea job', () => {
+  const idea = { prompt_source: 'idea', prompt: 'cosy cabins' };
+  const writing = (settings?: Record<string, string>, overrides: Partial<ActiveJobState> = {}) => job({ phase: 'enhance', stageName: 'enhancing_prompts', currentStep: 1, totalSteps: 4, enhanceTotal: 4, ...(settings ? { settings } : {}), ...overrides });
+
+  it('labels the phase, and the line, as writing prompts', () => {
+    expect(headline(writing(idea))).toBe('Writing prompt 2 of 4');
+    expect(phaseRows(writing(idea)).find((row) => row.key === 'enhance')?.label).toBe('Write prompts');
+  });
+
+  it('keeps the Enhance wording for any other job', () => {
+    for (const settings of [undefined, { prompt_source: 'inline' }, { prompt_source: 'file' }]) {
+      expect(headline(writing(settings))).toBe('Enhancing prompt 2 of 4');
+      expect(phaseRows(writing(settings)).find((row) => row.key === 'enhance')?.label).toBe('Enhance prompts');
+      expect(headline(writing(settings, { paused: true }))).toBe('Paused while enhancing prompts');
+    }
+  });
+
+  it('waits for the first rewrite with the unchanged enhancer line', () => {
+    expect(headline(job({ phase: 'enhance', settings: idea }))).toBe('Loading the prompt enhancer');
+  });
+
+  it('says it is paused while writing prompts', () => {
+    expect(headline(writing(idea, { paused: true }))).toBe('Paused while writing prompts');
+    expect(headline(writing(idea, { status: 'paused' }))).toBe('Paused while writing prompts');
+  });
+
+  it('says a job that ended while writing prompts failed or stopped there', () => {
+    expect(headline(job({ status: 'failed', phase: 'enhance', settings: idea }))).toBe('Failed while writing prompts');
+    expect(headline(job({ status: 'cancelled', phase: 'enhance', settings: idea }))).toBe('Stopped while writing prompts');
+    expect(headline(job({ status: 'failed', phase: 'enhance' }))).toBe('Failed while enhancing prompts');
+    expect(headline(job({ status: 'cancelled', phase: 'enhance', settings: { prompt_source: 'inline' } }))).toBe('Stopped while enhancing prompts');
+    // Only the prompt-writing phase changes its words.
+    expect(headline(job({ status: 'failed', phase: 'load', settings: idea }))).toBe('Failed while loading the model');
+  });
+
+  it('counts the prompts written in the phase row', () => {
+    const detail = (settings?: Record<string, string>, overrides: Partial<ActiveJobState> = {}) => phaseRows(writing(settings, overrides)).find((row) => row.key === 'enhance')?.detail;
+    expect(detail(idea)).toBe('1 of 4 written');
+    expect(detail()).toBe('1 of 4 rewritten');
+    // Once the phase is done, the row names the number of prompts, as for Enhance.
+    expect(detail(idea, { phase: 'load', stageName: '' })).toBe('4 prompts');
+  });
+
+  it('reports the prompts written in the Ready summary, singular and plural', () => {
+    const marks = { queue: { start: 0, end: 1 }, enhance: { start: 1, end: 23 }, load: { start: 23, end: 37 } };
+    expect(readySummary(job({ enhanceTotal: 3, phaseMarks: marks, settings: idea })).parts).toEqual(['queued 0:01', '3 prompts written 0:22', 'model loaded 0:14']);
+    expect(readySummary(job({ enhanceTotal: 1, phaseMarks: marks, settings: idea })).parts[1]).toBe('1 prompt written 0:22');
+    expect(readySummary(job({ enhanceTotal: 1, phaseMarks: marks })).parts[1]).toBe('1 prompt enhanced 0:22');
+    expect(readySummary(job({ enhanceTotal: 3, phaseMarks: marks, settings: { prompt_source: 'inline' } })).parts[1]).toBe('3 prompts enhanced 0:22');
+  });
+
+  it('words the Ready warning by whether the item can still be made', () => {
+    expect(readySummary(job({ enhanceStatus: 'failed', settings: idea })).warn).toBe('prompt not written, not made');
+    expect(readySummary(job({ enhanceStatus: 'failed', settings: { prompt_source: 'inline' } })).warn).toBe('enhancer failed, original prompt used');
+    expect(readySummary(job({ settings: idea })).warn).toBeNull();
+  });
+
+  it('words the badges by where the prompt came from', () => {
+    expect(enhanceBadgeLabels(job({ settings: idea }))).toEqual({ enhanced: 'From idea', skipped: 'Not written' });
+    expect(enhanceBadgeLabels(job())).toEqual({ enhanced: 'Enhanced', skipped: 'Not enhanced' });
+    expect(enhanceBadgeLabels(job({ settings: { prompt_source: 'inline' } }))).toEqual({ enhanced: 'Enhanced', skipped: 'Not enhanced' });
   });
 });

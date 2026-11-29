@@ -35,6 +35,7 @@ const DEFAULT_DRAFT: DraftState = {
   workflow: 'txt2img',
   promptSource: 'inline',
   prompt: '',
+  idea: '',
   scene: '',
   partLines: [],
   jsonPromptEnabled: false,
@@ -221,11 +222,11 @@ function _withDerivedWorkflow(ctx: WorkspaceContext | null, state: DraftState): 
 
 /** The draft fields that hold a tab's own text: what is typed and the Enhanced text made from it. */
 const TEXT_KEYS = [
-  'prompt', 'scene', 'partLines', 'negativePrompt', 'jsonPromptEnabled', 'jsonPrompt', 'enhancedPrompt', 'enhancedScene', 'enhancedFrom', 'enhancedHistory', 'enhancedScratched',
+  'prompt', 'idea', 'scene', 'partLines', 'negativePrompt', 'jsonPromptEnabled', 'jsonPrompt', 'enhancedPrompt', 'enhancedScene', 'enhancedFrom', 'enhancedHistory', 'enhancedScratched',
 ] as const satisfies readonly (keyof TabText)[];
 
 const EMPTY_TEXT: TabText = {
-  prompt: '', scene: '', partLines: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null,
+  prompt: '', idea: '', scene: '', partLines: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null,
 };
 
 function _textOf(state: DraftState): TabText {

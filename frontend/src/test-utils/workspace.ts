@@ -367,6 +367,16 @@ export function withVideoEnhancer(context: WorkspaceContext): WorkspaceContext {
   return context;
 }
 
+/** Offer the Idea prompt source on the four workflows that list it, as the server's contract does; the prompt enhancer is added apart (`withVideoEnhancer`). */
+export function withIdea(context: WorkspaceContext): WorkspaceContext {
+  for (const workflow of ['txt2img', 'img2img', 'txt2vid', 'img2vid'] as const) {
+    context.workflow_contract.definitions[workflow].visible_controls.push('prompt_idea');
+  }
+  context.prompt_sources = ['inline', 'idea', 'file'];
+  if (context.prompt_enhancer) context.prompt_enhancer.idea = { descriptions: { style: { keep: 'Left to the idea' }, length: { longer: 'About 100 words' } } };
+  return context;
+}
+
 /**
  * A context that can edit: four image models (Flux Lite and Z-Image, which cannot; Klein 9B and Klein 4B, which can). Only FLUX.2 Klein
  * edits, as in the real capabilities.

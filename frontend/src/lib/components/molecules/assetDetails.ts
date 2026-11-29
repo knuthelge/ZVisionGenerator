@@ -39,8 +39,13 @@ export interface GenerationCard {
   lead: TextBlock[];
   /** How the prompt was rewritten, `Fast · Cinematic`, shown under the lead; null when it was not enhanced. */
   enhance: string | null;
+  /** What the line says of the prompt: `enhanced` (the enhancer rewrote the user's text) or `idea` (the enhancer wrote it from an idea, which is not stored). */
+  enhanceKind: EnhanceKind;
   rows: CardRow[];
 }
+
+/** How the enhancer made a recorded prompt. */
+export type EnhanceKind = 'enhanced' | 'idea';
 
 /** A long recorded text: a heading and the words. */
 export interface TextBlock {
@@ -109,7 +114,7 @@ export function assetDetailSections(asset: GalleryAsset, context: DetailContext 
   const shown: Shown = new Set(['schema', 'source.workflow']);
   const base = isAudio ? audioCard(asset, context, shown) : mediaCard(asset, hasSettings, shown);
   const words = hasSettings ? recordedWords(asset, recorded, shown) : NO_WORDS;
-  const card: GenerationCard = { ...base, lead: words.lead, enhance: words.enhance };
+  const card: GenerationCard = { ...base, lead: words.lead, enhance: words.enhance, enhanceKind: words.enhanceKind };
   const madeFrom = hasSettings ? madeFromRows(asset, context.assets ?? [], recorded, shown) : [];
   const file = fileRows(asset, recorded, shown);
   const moreSettings = hasSettings ? moreSettingRows(asset, recorded, context, shown) : [];
@@ -128,7 +133,7 @@ export function assetDetailSections(asset: GalleryAsset, context: DetailContext 
 // --- The Generation card ---
 
 /** What a card has before the words are added. */
-type CardBase = Omit<GenerationCard, 'lead' | 'enhance'>;
+type CardBase = Omit<GenerationCard, 'lead' | 'enhance' | 'enhanceKind'>;
 
 /** The headline of a file without this app's settings. */
 const NO_SETTINGS_HEADLINE = 'No settings recorded';
@@ -266,11 +271,12 @@ interface Words {
   lead: TextBlock[];
   /** How the prompt was enhanced. */
   enhance: string | null;
+  enhanceKind: EnhanceKind;
   /** The texts after: the user's own scene and prompt, the negative prompt, a video's parts, a song's lyrics. */
   below: TextBlock[];
 }
 
-const NO_WORDS: Words = { lead: [], enhance: null, below: [] };
+const NO_WORDS: Words = { lead: [], enhance: null, enhanceKind: 'enhanced', below: [] };
 
 /** Split every long recorded text into the lead, how it was enhanced, and the texts below the card, in reading order. */
 function recordedWords(asset: GalleryAsset, recorded: Recorded, shown: Shown): Words {
@@ -302,20 +308,20 @@ function recordedWords(asset: GalleryAsset, recorded: Recorded, shown: Shown): W
       if (text !== null) tail.push(textBlock(`part-${index + 1}`, `Part ${index + 1}`, text));
     });
   }
-  return { lead: main, enhance: own.summary, below: [...own.blocks, ...tail] };
+  return { lead: main, enhance: own.summary, enhanceKind: own.kind, below: [...own.blocks, ...tail] };
 }
 
 /** How the prompt was enhanced, and the user's own scene and prompt, each only when it differs from the recorded text. */
-function ownWords(asset: GalleryAsset, prompt: string | null, scene: string | null, shown: Shown): { summary: string | null; blocks: TextBlock[] } {
+function ownWords(asset: GalleryAsset, prompt: string | null, scene: string | null, shown: Shown): { summary: string | null; kind: EnhanceKind; blocks: TextBlock[] } {
   const enhance = asset.enhance;
-  if (!enhance) return { summary: null, blocks: [] };
+  if (!enhance) return { summary: null, kind: 'enhanced', blocks: [] };
   for (const key of ['enhance', 'prompt_input', 'scene_input']) shown.add(key);
   const blocks: TextBlock[] = [];
   const ownScene = recordedText(enhance.scene_input);
   if (ownScene !== null && ownScene !== scene) blocks.push(textBlock('scene-input', 'Your scene', ownScene));
   const ownPrompt = recordedText(enhance.prompt_input);
   if (ownPrompt !== null && ownPrompt !== prompt) blocks.push(textBlock('prompt-input', 'Your prompt', ownPrompt));
-  return { summary: enhance.summary, blocks };
+  return { summary: enhance.summary, kind: enhance.task === 'idea' ? 'idea' : 'enhanced', blocks };
 }
 
 function textBlock(id: string, label: string, text: string): TextBlock {

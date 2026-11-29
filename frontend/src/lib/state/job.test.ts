@@ -290,6 +290,67 @@ describe('jobStore reconnect contract', () => {
     expect(jobStore.current).toMatchObject({ currentStep: 0, totalSteps: 0, stageName: '' });
   });
 
+  describe('an idea job', () => {
+    const IDEA = { prompt_source: 'idea', prompt: 'cosy cabins' };
+    const lines = (settings: Record<string, string> | undefined) => {
+      jobStore.clearJob();
+      jobStore.startJob({ job_id: 'wording', workflow: 'txt2img', prompt: 'a fox', model: 'zit', runs: 3, created_at: '', ...(settings ? { settings } : {}) });
+      const source = lastEventSource();
+      const message = (type: string, event: Record<string, unknown>) => {
+        source.emit(type, { type, mode: 'image', index: 2, total: 3, ...event });
+        return jobStore.current?.message;
+      };
+      return {
+        writing: message('prompts_enhancing', {}),
+        failed: message('prompt_enhance_failed', { message: 'boom' }),
+        failedClip: message('prompt_enhance_failed', { mode: 'video', message: 'boom' }),
+        done: message('prompt_enhanced', {}),
+      };
+    };
+
+    it('says it writes prompts, and that a failed item will not be made', () => {
+      expect(lines(IDEA)).toEqual({
+        writing: 'Writing prompt 2 of 3...',
+        failed: "Could not write prompt 2 of 3; that image won't be made.",
+        failedClip: "Could not write prompt 2 of 3; that clip won't be made.",
+        done: 'Prompt written.',
+      });
+    });
+
+    it('keeps the Enhance wording for any other job', () => {
+      const enhance = {
+        writing: 'Enhancing prompt 2 of 3...',
+        failed: 'Could not enhance prompt 2 of 3; it uses the original prompt.',
+        failedClip: 'Could not enhance prompt 2 of 3; it uses the original prompt.',
+        done: 'Prompt enhanced.',
+      };
+      expect(lines(undefined)).toEqual(enhance);
+      expect(lines({ prompt_source: 'inline', prompt: 'a fox' })).toEqual(enhance);
+    });
+
+    it('shows the same stage bar as an Enhance job', () => {
+      lines(IDEA);
+      expect(jobStore.current).toMatchObject({ stageName: 'enhancing_prompts', currentStep: 1, totalSteps: 3 });
+    });
+
+    it('shows the idea line again for a job rebuilt from a snapshot', async () => {
+      const snapshot = (id: string, settings: Record<string, string>) => ({
+        id, job_id: id, workflow: 'txt2img' as const, job_type: 'txt2img', status: 'running' as const,
+        prompt: 'P', model: 'zit', runs: 1, created_at: '', event_count: 4, paused: false, settings,
+        last_event: { type: 'prompts_enhancing', event_id: 4, index: 2, total: 5 },
+      });
+      jobStore.clearJob();
+      await jobStore.reconnectActiveJob({ snapshot: snapshot('idea-restore', IDEA) });
+      expect(jobStore.current?.message).toBe('Writing prompt 2 of 5...');
+      // The events that follow keep the wording: the settings travel with the job.
+      lastEventSource().emit('prompts_enhancing', { type: 'prompts_enhancing', event_id: 5, index: 3, total: 5 });
+      expect(jobStore.current?.message).toBe('Writing prompt 3 of 5...');
+      jobStore.clearJob();
+      await jobStore.reconnectActiveJob({ snapshot: snapshot('enhance-restore', { prompt_source: 'inline' }) });
+      expect(jobStore.current?.message).toBe('Enhancing prompt 2 of 5...');
+    });
+  });
+
   it('takes the per-generation enhance status from prompt_started and clears it when absent', () => {
     jobStore.startJob({ job_id: 'status', workflow: 'txt2img', prompt: 'a fox', model: 'zit', runs: 1, created_at: '' });
     const source = lastEventSource();

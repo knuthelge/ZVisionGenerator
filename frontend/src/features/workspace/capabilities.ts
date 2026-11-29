@@ -5,7 +5,7 @@ import { isAudioWorkflow, workspaceTab } from '$lib/state/workspaceTab';
 import type { AudioWorkflow, DraftState, ImageModelDefaults, PromptEnhancerContract, PromptSource, VideoModelDefaults, WorkspaceContext } from '$lib/types';
 
 /** How the prompt-source switch names each source, on the Compose pane and in the phone's Compose sheet. */
-export const PROMPT_SOURCE_LABELS: Record<PromptSource, string> = { inline: 'Inline', file: 'Prompt file' };
+export const PROMPT_SOURCE_LABELS: Record<PromptSource, string> = { inline: 'Prompt', idea: 'Idea', file: 'Prompt file' };
 
 /** Which workspace controls apply to the current workflow and model. */
 export interface WorkspaceCapabilities {
@@ -40,6 +40,15 @@ export interface WorkspaceCapabilities {
   dimensionMax: number | null;
   dimensionStep: number;
   showPromptSource: boolean;
+  /** Idea is offered as a prompt source: the workflow lists `prompt_idea` and an enhancer model is configured. */
+  showIdea: boolean;
+  /**
+   * The prompt source in effect: the draft's, except that a stored Idea reads as Inline where Idea is not offered (the Extend tab, no enhancer model).
+   * The draft itself is never changed, so a tab that offers Idea again shows it again. The source control, the posted `prompt_source` and `ideaMode` read this.
+   */
+  promptSource: PromptSource;
+  /** The prompt comes from an idea: one box, no Scene or Parts, and the enhancer writes a prompt per image or clip. */
+  ideaMode: boolean;
   showPromptInline: boolean;
   /** The prompts come from a prompts file: the draft's source is File and the workflow offers a prompt source (the Audio tab and Edit take their text from their own boxes, whatever New last chose). */
   promptFileMode: boolean;
@@ -117,6 +126,8 @@ export function workspaceCapabilities(context: WorkspaceContext | null, state: D
   const images = imageSupport(context, state.model, isImageMode ? 'image' : 'video');
   const showRefImage = (visible.has('reference_image') || visible.has('reference_image_path')) && images.start;
   const maxReferences = visible.has('references') ? images.references : 0;
+  const showIdea = visible.has('prompt_idea') && enhancer?.model != null;
+  const promptSource: PromptSource = state.promptSource === 'idea' && !showIdea ? 'inline' : state.promptSource;
   const showImageUpscale = isImageMode && visible.has('image_upscale_enabled') && supportsUpscale;
   const takesLastFrame = (visible.has('end_image') || visible.has('end_image_path')) && images.last;
   // A track set on a model without the capability stays in the draft but is hidden, not sent and not counted.
@@ -147,6 +158,9 @@ export function workspaceCapabilities(context: WorkspaceContext | null, state: D
     dimensionMax: imageDefaults?.dimension_max ?? null,
     dimensionStep: imageDefaults?.dimension_step ?? 16,
     showPromptSource: visible.has('prompt_source') && (context?.prompt_sources.length ?? 0) > 0,
+    showIdea,
+    promptSource,
+    ideaMode: promptSource === 'idea',
     showPromptInline: visible.has('prompt_inline'),
     promptFileMode: state.promptSource === 'file' && visible.has('prompt_source'),
     showScene: visible.has('prompt_scene'),
@@ -189,4 +203,11 @@ export function workspaceCapabilities(context: WorkspaceContext | null, state: D
     showVideoUpscaleFactor: visible.has('video_upscale_factor') && upscaleWithTrack,
     showVideoUpscaleReview: visible.has('video_upscale_enabled') && visible.has('video_upscale_review') && upscaleWithTrack,
   };
+}
+
+/** The options of the prompt-source switch, in the server's order: Idea is left out where it is not offered. */
+export function promptSourceOptions(context: Pick<WorkspaceContext, 'prompt_sources'> | null, caps: Pick<WorkspaceCapabilities, 'showIdea'>): { value: PromptSource; label: string }[] {
+  return (context?.prompt_sources ?? [])
+    .filter((source) => source !== 'idea' || caps.showIdea)
+    .map((source) => ({ value: source, label: PROMPT_SOURCE_LABELS[source] }));
 }

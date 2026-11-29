@@ -116,7 +116,7 @@
   import { framesToSeconds, roundSeconds } from '$lib/state/videoDuration';
   import { fitOutputGrid } from './outputGrid';
   import { randomSeed } from './seed';
-  import { PROMPT_SOURCE_LABELS, workspaceCapabilities } from './capabilities';
+  import { promptSourceOptions, workspaceCapabilities } from './capabilities';
   import { referenceEditor } from './referenceEditor';
   import { acceptsPageShortcut, hasOpenModal, isCommandKey } from '$lib/keyboard';
   import { layout } from '$lib/state/layoutMode.svelte';
@@ -578,6 +578,8 @@
     }
     if (pageCaps.promptFileMode) return { label: 'Prompt file', text: s.promptFilePath ? `${fileName(s.promptFilePath)} · ${s.promptFileOptionIds.length} ${s.promptFileOptionIds.length === 1 ? 'prompt' : 'prompts'}` : 'Choose a prompt file', empty: !s.promptFilePath };
     const video = s.workflow === 'img2vid' || s.workflow === 'txt2vid' || s.workflow === 'extend';
+    // An idea is one text: its own label and placeholder, and never the Enhanced text or a scene.
+    if (pageCaps.ideaMode) return { label: 'Idea', text: s.idea || (video ? "What you'd like to see happen…" : "What you'd like to see…"), empty: !s.idea };
     const enhanced = anyEnhancedUsed(s);
     const text = enhanced ? s.enhancedPrompt || s.enhancedScene : s.prompt || (isEdit ? '' : s.scene);
     const empty = video ? 'What happens in the clip…' : isEdit ? editPlaceholder(currentEditFacts()) : 'Describe what to make…';
@@ -2442,8 +2444,8 @@
             <Segmented
               size="sm"
               label="Prompt source"
-              value={draft.state.promptSource}
-              options={context.prompt_sources.map((source) => ({ value: source, label: PROMPT_SOURCE_LABELS[source] }))}
+              value={pageCaps.promptSource}
+              options={promptSourceOptions(context, pageCaps)}
               onchange={(source: PromptSource) => draft.update('promptSource', source)}
             />
           {/if}

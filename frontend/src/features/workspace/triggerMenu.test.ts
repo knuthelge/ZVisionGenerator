@@ -81,5 +81,7 @@ describe('triggerModes', () => {
     expect(triggerModes(caps, { jsonPromptEnabled: false })).toEqual({ pair: true, json: false, file: false });
     expect(triggerModes({ ...caps, promptFileMode: true }, { jsonPromptEnabled: false })).toEqual({ pair: false, json: false, file: true });
     expect(triggerModes({ ...caps, showScene: false, supportsJsonPrompt: true }, { jsonPromptEnabled: true }).json).toBe(true);
+    // An idea is one box: no Scene, no JSON caption.
+    expect(triggerModes({ ...caps, supportsJsonPrompt: true, ideaMode: true }, { jsonPromptEnabled: true })).toEqual({ pair: false, json: false, file: false });
   });
 });

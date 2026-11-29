@@ -46,6 +46,27 @@ describe('EnhanceOptions', () => {
     expect(target.querySelector('[data-toggle-all="sound"]') !== null).toBe(sound);
   });
 
+  it('replaces option descriptions with the given wording, and keeps those it does not name', async () => {
+    const described: EnhanceAxis[] = [
+      { ...axes[0], options: [{ slug: 'keep', label: 'Keep', description: 'Leave the style alone.', group: null }, { slug: 'photo', label: 'Photo', description: 'Photographic.', group: null }] },
+      axes[1],
+    ];
+    mountOptions(BASE, vi.fn(), { axes: described, idPrefix: 'd', descriptions: { style: { keep: 'Left to the idea' } } });
+    (target.querySelector('#d-style') as HTMLButtonElement).click();
+    flushSync();
+    const text = (slug: string) => document.querySelector(`[role="option"][data-slug="${slug}"] .picker-desc`)?.textContent;
+    expect(text('keep')).toBe('Left to the idea');
+    expect(text('photo')).toBe('Photographic.');
+  });
+
+  it('uses the options\' own descriptions without the override', () => {
+    const described: EnhanceAxis[] = [{ ...axes[0], options: [{ slug: 'keep', label: 'Keep', description: 'Leave the style alone.', group: null }] }, axes[1]];
+    mountOptions(BASE, vi.fn(), { axes: described, idPrefix: 'd' });
+    (target.querySelector('#d-style') as HTMLButtonElement).click();
+    flushSync();
+    expect(document.querySelector('[role="option"][data-slug="keep"] .picker-desc')?.textContent).toBe('Leave the style alone.');
+  });
+
   it('reports a typed direction', () => {
     const onchange = mountOptions({ ...BASE, note: 'at' }, vi.fn(), { idPrefix: 't' });
     const input = target.querySelector('#t-note') as HTMLInputElement;

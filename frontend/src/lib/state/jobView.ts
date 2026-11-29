@@ -4,7 +4,7 @@ import { auroraNote, auroraProgress, MUSIC_PHASES, PHASE_DECODE, PHASE_SONG_TOKE
 import { formatClock } from './clock';
 import { downloadParts, partLabel } from './downloadProgress';
 import { phaseSeconds } from './jobPhases';
-import { checked } from './jobSettings';
+import { checked, isIdeaSettings } from './jobSettings';
 
 
 /** What the job card says about a job, derived from its state. Every function here is pure. */
@@ -106,6 +106,11 @@ const ENDED_PHASE_WORDS: Record<JobPhase, string> = {
   load: 'while loading the model',
   generate: 'while generating',
 };
+
+/** What follows "Failed" or "Stopped" for a job that ended before generating: an idea job writes its prompts, any other enhances them. */
+function endedPhaseWords(job: ActiveJobState, phase: JobPhase): string {
+  return phase === 'enhance' && isIdeaSettings(job.settings) ? 'while writing prompts' : ENDED_PHASE_WORDS[phase];
+}
 
 /** Return the width/height ratio of the job's output, or 1 when the job does not say its size. */
 export function outputAspect(job: ActiveJobState): number {
@@ -385,7 +390,7 @@ export function headline(job: ActiveJobState): string {
   const generating = phase === 'generate';
   const tone = jobTone(job);
   if (tone === 'failed') {
-    if (!generating) return `Failed ${ENDED_PHASE_WORDS[phase]}`;
+    if (!generating) return `Failed ${endedPhaseWords(job, phase)}`;
     return total > 1 ? `Failed on ${noun} ${index + 1} of ${total}` : `The ${noun} failed`;
   }
   if (tone === 'stopped') {
@@ -394,7 +399,7 @@ export function headline(job: ActiveJobState): string {
       if (phase === 'enhance') return 'Stopped while downloading the prompt enhancer';
       return job.download?.role === 'matte' ? 'Stopped while downloading background removal' : 'Stopped while downloading the model';
     }
-    if (!generating) return `Stopped ${ENDED_PHASE_WORDS[phase]}`;
+    if (!generating) return `Stopped ${endedPhaseWords(job, phase)}`;
     const chain = job.videoPart ?? null;
     if (chain && total === 1) return chain.finished >= chain.part ? `Stopped after part ${chain.finished} of ${chain.parts}` : `Stopped in part ${chain.part} of ${chain.parts}`;
     return total > 1 ? `Stopped after ${done} of ${total} ${noun}s` : 'Stopped';
@@ -404,7 +409,7 @@ export function headline(job: ActiveJobState): string {
   if (tone === 'stale') return 'Reconnecting…';
   if (tone === 'paused') {
     if (job.review) return 'Waiting for your review';
-    if (!generating) return phase === 'enhance' ? 'Paused while enhancing prompts' : 'Paused';
+    if (!generating) return phase === 'enhance' ? (isIdeaSettings(job.settings) ? 'Paused while writing prompts' : 'Paused while enhancing prompts') : 'Paused';
     if (total === 1) return 'Paused';
     return job.itemFinished ? `Paused after ${noun} ${index + 1} of ${total}` : `Paused before ${noun} ${index + 1} of ${total}`;
   }
@@ -413,7 +418,8 @@ export function headline(job: ActiveJobState): string {
   if (phase === 'enhance') {
     if (job.download?.role === 'enhancer') return 'Downloading the prompt enhancer';
     const rewrite = enhanceProgress(job);
-    return rewrite ? `Enhancing prompt ${rewrite.current} of ${rewrite.total}` : 'Loading the prompt enhancer';
+    if (!rewrite) return 'Loading the prompt enhancer';
+    return `${isIdeaSettings(job.settings) ? 'Writing' : 'Enhancing'} prompt ${rewrite.current} of ${rewrite.total}`;
   }
   if (phase === 'load') {
     if (job.download?.role === 'matte') return 'Downloading background removal';
@@ -426,6 +432,11 @@ export function headline(job: ActiveJobState): string {
   if (isAudioJob(job)) return total > 1 ? `Take ${index + 1} of ${total}` : 'Making the take';
   const verb = job.stageName === 'upscale' && !job.itemFinished ? 'Upscaling' : 'Generating';
   return total > 1 ? `${verb} ${noun} ${index + 1} of ${total}` : `${verb} ${noun}`;
+}
+
+/** What the Job card's badges say of the prompt: `enhanced` for a rewritten prompt, `skipped` for one that was not (an idea job's are written, or not). */
+export function enhanceBadgeLabels(job: Pick<ActiveJobState, 'settings'>): { enhanced: string; skipped: string } {
+  return isIdeaSettings(job.settings) ? { enhanced: 'From idea', skipped: 'Not written' } : { enhanced: 'Enhanced', skipped: 'Not enhanced' };
 }
 
 /** The rewrite being worked on (1-based) while prompts are enhanced. */
@@ -552,7 +563,7 @@ export function phaseRows(job: ActiveJobState): PhaseRow[] {
     else status = active ? (isPaused(job) ? 'paused' : 'current') : endedStatus;
     rows.push({
       key,
-      label: key === 'queue' ? 'Queued' : key === 'enhance' ? 'Enhance prompts' : key === 'load' ? loadLabel(job) : generateLabel(job),
+      label: key === 'queue' ? 'Queued' : key === 'enhance' ? (isIdeaSettings(job.settings) ? 'Write prompts' : 'Enhance prompts') : key === 'load' ? loadLabel(job) : generateLabel(job),
       detail: rowDetail(job, key, status, total),
       status,
       secs: status === 'pending' || status === 'skipped' || status === 'current' || status === 'paused' ? undefined : phaseSeconds(job.phaseMarks, key),
@@ -583,7 +594,7 @@ function rowDetail(job: ActiveJobState, key: JobPhase, status: PhaseRowStatus, t
   if (key === 'enhance') {
     if (status === 'skipped') return 'Off';
     const rewrite = enhanceProgress(job);
-    if (rewrite && status !== 'done') return `${rewrite.done} of ${rewrite.total} rewritten`;
+    if (rewrite && status !== 'done') return `${rewrite.done} of ${rewrite.total} ${isIdeaSettings(job.settings) ? 'written' : 'rewritten'}`;
     return job.enhanceTotal ? `${job.enhanceTotal} prompt${job.enhanceTotal === 1 ? '' : 's'}` : '';
   }
   if (key === 'load') {
@@ -596,8 +607,8 @@ function rowDetail(job: ActiveJobState, key: JobPhase, status: PhaseRowStatus, t
   return '';
 }
 
-/** The folded "Ready" line once generation runs: each setup phase and how long it took. */
-export function readySummary(job: ActiveJobState): { parts: string[]; secs: number | undefined; warn: boolean } {
+/** The folded "Ready" line once generation runs: each setup phase and how long it took, and `warn`, the warning that goes first when the enhancer failed for this item (null when it did not). */
+export function readySummary(job: ActiveJobState): { parts: string[]; secs: number | undefined; warn: string | null } {
   const parts: string[] = [];
   let secs: number | undefined = 0;
   const add = (phase: JobPhase, label: string): void => {
@@ -607,8 +618,9 @@ export function readySummary(job: ActiveJobState): { parts: string[]; secs: numb
   };
   add('queue', 'queued');
   // The enhancer failing for this image takes the enhancement's place in the line.
-  const warn = job.enhanceStatus === 'failed';
-  if ((job.enhanceTotal ?? 0) > 0 && !warn) add('enhance', `${job.enhanceTotal} prompt${job.enhanceTotal === 1 ? '' : 's'} enhanced`);
+  // An idea has no prompt of its own to fall back on: its item is not made.
+  const warn = job.enhanceStatus === 'failed' ? (isIdeaSettings(job.settings) ? 'prompt not written, not made' : 'enhancer failed, original prompt used') : null;
+  if ((job.enhanceTotal ?? 0) > 0 && warn === null) add('enhance', `${job.enhanceTotal} prompt${job.enhanceTotal === 1 ? '' : 's'} ${isIdeaSettings(job.settings) ? 'written' : 'enhanced'}`);
   if (!isHdrJob(job)) add('load', job.loadQuant ? 'model prepared' : 'model loaded');
   return { parts, secs, warn };
 }
