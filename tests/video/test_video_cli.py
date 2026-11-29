@@ -2015,3 +2015,83 @@ class TestVideoCliAutoChain:
         captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], verdict=_TOO_LARGE, default_frames=481, chain_judge=_by_mode_judge(clip=161, extend=121))
 
         assert not any("--auto-chain" in message for message in captured["warnings"])
+
+
+class TestVideoCliIdea:
+    """``--idea`` writes a prompt per clip: it reaches the preflight as the one prompt, with default or given enhance settings."""
+
+    @staticmethod
+    def _main(monkeypatch, tmp_path, argv):
+        import zvisiongenerator.video_cli as video_cli
+
+        spy = MagicMock(return_value=MagicMock(cancelled=False, has_rewrites=True))
+        monkeypatch.setattr(video_cli, "run_preflight", spy)
+        captured = _run_cli(monkeypatch, tmp_path, ["-m", "ltx-8", *argv], backend=MagicMock())
+        captured["preflight"] = spy
+        return captured
+
+    def test_the_idea_is_the_one_prompt_and_runs_sets_the_count(self, monkeypatch, tmp_path):
+        from zvisiongenerator.utils.prompt_enhance import EnhanceSettings
+
+        captured = self._main(monkeypatch, tmp_path, ["--idea", "a fox in the snow", "-r", "3"])
+
+        assert captured["prompts_data"] == {"prompt": [("a fox in the snow", None)]}
+        assert captured["args"].idea is True and captured["args"].runs == 3
+        assert captured["args"].enhance == EnhanceSettings()
+        assert captured["preflight"].call_args.args[0] == {"prompt": [("a fox in the snow", None)]}
+
+    def test_the_enhance_spec_note_and_model_guide_the_writing(self, monkeypatch, tmp_path):
+        argv = ["--idea", "x", "--enhance", "style=film", "--enhance-note", "at night", "--enhance-model", "smart", "-r", "3"]
+        args = self._main(monkeypatch, tmp_path, argv)["args"]
+
+        assert args.idea is True and args.enhance.style == "film" and args.enhance.note == "at night" and args.enhance_model == "smart"
+
+    def test_the_idea_overrides_a_prompts_file(self, monkeypatch, tmp_path):
+        prompts = tmp_path / "mine.yaml"
+        prompts.write_text("s:\n  - prompt: one\n")
+
+        captured = self._main(monkeypatch, tmp_path, ["--idea", "x", "-p", str(prompts)])
+
+        assert captured["prompts_data"] == {"prompt": [("x", None)]}
+
+    def test_no_idea_leaves_the_enhance_settings_alone(self, monkeypatch, tmp_path):
+        args = self._main(monkeypatch, tmp_path, ["--prompt", "a fox"])["args"]
+
+        assert args.idea is False and args.enhance is None
+
+    @pytest.mark.parametrize(
+        ("extra", "flag"),
+        [
+            (["--prompt", "a fox"], "--prompt"),
+            (["--no-enhance"], "--no-enhance"),
+            (["--scene", "A castle."], "--scene"),
+            (["--extend", "clip.mp4"], "--extend"),
+            (["--part-line", "one"], "--part-line"),
+        ],
+    )
+    def test_a_combination_that_has_no_meaning_is_refused_before_anything_loads(self, monkeypatch, tmp_path, capsys, extra, flag):
+        backend = MagicMock()
+        with pytest.raises(SystemExit, match="2"):
+            _run_cli(monkeypatch, tmp_path, ["-m", "ltx-8", "--idea", "x", *extra], backend=backend)
+
+        assert flag in capsys.readouterr().err
+        backend.load_model.assert_not_called()
+
+    def test_an_empty_idea_is_refused(self, monkeypatch, tmp_path, capsys):
+        with pytest.raises(SystemExit, match="2"):
+            self._main(monkeypatch, tmp_path, ["--idea", "  "])
+
+        assert "--idea must not be empty" in capsys.readouterr().err
+
+    def test_parts_in_the_spec_is_refused(self, monkeypatch, tmp_path, capsys):
+        with pytest.raises(SystemExit, match="2"):
+            self._main(monkeypatch, tmp_path, ["--idea", "x", "--enhance", "parts=action"])
+
+        assert "parts" in capsys.readouterr().err
+
+    def test_an_idea_still_takes_the_memory_check_and_the_model_load(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, ["--idea", "a fox runs"])
+
+        captured["memory"].assert_called()  # the memory estimate for the clip
+        captured["backend"].load_model.assert_called_once()
+        assert captured["plan"] is captured["preflight"].return_value

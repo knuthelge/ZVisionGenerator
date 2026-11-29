@@ -55,7 +55,7 @@ from zvisiongenerator.utils.video_parts import clean_part_lines, is_new_chain
 from zvisiongenerator.utils.video_support import unsupported_video_request
 from zvisiongenerator.utils.video_model_detect import detect_video_model
 from zvisiongenerator.video_runner import run_video_batch
-from zvisiongenerator.enhance_cli import add_enhance_arguments, parse_enhance_args
+from zvisiongenerator.enhance_cli import add_enhance_arguments, add_idea_argument, parse_enhance_args, parse_idea_args
 from zvisiongenerator.workflows import build_video_workflow
 
 if TYPE_CHECKING:
@@ -88,6 +88,7 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
     parser.add_argument("-p", "--prompts-file", type=str, default=None, help=f"Path to YAML prompts file (default: {_DEFAULT_PROMPTS_FILE}).")
     parser.add_argument("-r", "--runs", type=int, default=1, help="Number of batch runs.")
     parser.add_argument("--prompt", type=str, default=None, help="Inline prompt: what happens (overrides --prompts-file). May be empty when --scene or --extend is given.")
+    add_idea_argument(parser, mode="video")
     parser.add_argument(
         "--scene",
         type=str,
@@ -465,6 +466,7 @@ def main(*, prog: str = "ziv-video") -> None:
     if args.review and not stdin_is_interactive():
         parser.error("--review needs an interactive terminal to ask for each decision.")
     parse_enhance_args(parser, args, mode="video")
+    parse_idea_args(parser, args, mode="video")
     _check_extend_options(parser, args)
 
     # Expand ~ in filesystem-only path arguments. Model/LoRA tokens are resolved by shared helpers.
@@ -482,7 +484,7 @@ def main(*, prog: str = "ziv-video") -> None:
     args.extend_source = None
     args.extend_cut = None
     # One inline iteration: no prompt source was given, and there is a scene or a clip to continue (the prompt is then empty).
-    inline_run = args.prompt is None and args.prompts_file is None and (args.scene is not None or args.extend_path is not None)
+    inline_run = args.prompt is None and not args.idea and args.prompts_file is None and (args.scene is not None or args.extend_path is not None)
     args.prompts_file = str(Path(args.prompts_file or _DEFAULT_PROMPTS_FILE).expanduser())
 
     # Load config early so aliases are available for model resolution
@@ -527,7 +529,7 @@ def main(*, prog: str = "ziv-video") -> None:
     # Validate prompt source BEFORE heavy operations (model loading, ffmpeg check)
     if args.prompt is not None and not args.prompt.strip() and args.scene is None and source is None:
         parser.error("--prompt must not be empty")
-    if args.prompt is None and not inline_run:
+    if args.prompt is None and not args.idea and not inline_run:
         prompts_path = Path(args.prompts_file)
         if not prompts_path.is_file():
             parser.error(f"Prompts file not found: {args.prompts_file}. Provide --prompt or a valid --prompts-file.")
@@ -692,8 +694,10 @@ def main(*, prog: str = "ziv-video") -> None:
 
     # Load prompts and run preflight before the model: prompt-file and enhancer errors fail fast, and the enhancer is unloaded first
     enhance_by_set = scene_by_set = None
-    if args.prompt is not None or inline_run:
-        prompts_data: dict[str, list[tuple[str, str | None]]] = {"prompt": [(args.prompt or "", None)]}
+    if args.idea:
+        prompts_data: dict[str, list[tuple[str, str | None]]] = {"prompt": [(args.idea_text, None)]}
+    elif args.prompt is not None or inline_run:
+        prompts_data = {"prompt": [(args.prompt or "", None)]}
     else:
         try:
             inspection = inspect_prompts_file(args.prompts_file)

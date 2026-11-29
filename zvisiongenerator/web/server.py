@@ -224,6 +224,8 @@ from zvisiongenerator.utils.model_files import disk_size_label, huggingface_cach
 from zvisiongenerator.web.workspace_contract import (
     CANONICAL_WORKFLOW_VALUES,
     DEFAULT_PROMPT_SOURCE,
+    IDEA_CONTROL,
+    IDEA_SOURCE,
     PROMPT_FILE_CONTRACT,
     PROMPT_SOURCE_VALUES,
     REFERENCE_FIELD,
@@ -1676,6 +1678,7 @@ def _parse_image_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
     """
     app_config = web_config.app_config
     workflow = _workflow_from_form(optional_text(form, "workflow"), fallback="txt2img")
+    _refuse_idea_conflicts(form, workflow=workflow)
     if workflow == EDIT_WORKFLOW:
         return _parse_edit_job(form, web_config)
     model_name = text_or_default(form, "model", web_config.default_models.image)
@@ -1760,7 +1763,10 @@ def _parse_image_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
     else:
         _prompt_source, prompt, negative_prompt, prompts_data, enhance_by_set, _scene_by_set = _resolve_prompt_submission_with_enhance(form)
         enhance_by_set = image_enhance_entries(enhance_by_set, caption=optional_text(form, "enhance_format") == "json")
-    _apply_enhance_submission(args, form, mode="image", json_caption=args.json_prompt_enabled)
+    if _is_idea_submit(form):
+        _apply_idea_submission(args, form, mode="image")
+    else:
+        _apply_enhance_submission(args, form, mode="image", json_caption=args.json_prompt_enabled)
     args.prompt_input = optional_text(form, "prompt_input")
     args.enhance_record = _enhance_record_from_form(form, mode="image", app_config=app_config)
     first_sigma = _optional_float(form, "first_sigma")
@@ -2030,6 +2036,7 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
     """
     app_config = web_config.app_config
     workflow = _workflow_from_form(optional_text(form, "workflow"), fallback="txt2vid")
+    _refuse_idea_conflicts(form, workflow=workflow)
     extend = workflow == "extend"
     if extend and not supports_video_extend():
         raise ValueError(EXTEND_UNAVAILABLE_MESSAGE)
@@ -2093,7 +2100,10 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
     )
     if review_enabled(args) and not supports_video_upscale_review():
         raise HTTPException(status_code=400, detail="Review before upscaling is not available for video on this platform.")
-    _apply_enhance_submission(args, form, mode="video", json_caption=False)
+    if _is_idea_submit(form):
+        _apply_idea_submission(args, form, mode="video")
+    else:
+        _apply_enhance_submission(args, form, mode="video", json_caption=False)
     args.enhance_record = _enhance_record_from_form(form, mode="video", app_config=app_config)
     if _WORKFLOW_DEFINITIONS[workflow]["requires_reference_image"] and image_path is None:
         raise ValueError("Image to video requires a first frame.")
@@ -2409,14 +2419,64 @@ def _apply_enhance_submission(args: argparse.Namespace, form: Any, *, mode: str,
     args.enhance_format = None if json_caption or mode != "image" else _form_choice(form, "enhance_format", ENHANCE_FORMATS)
     if json_caption or not _checkbox(form, "enhance_auto"):
         return
-    raw = optional_text(form, "enhance_settings")
-    try:
-        data = json.loads(raw) if raw else {}
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"enhance_settings must be a JSON object: {exc}") from exc
+    data = _enhance_settings_data(form)
     settings = settings_from_mapping(data, mode=mode, motion_in_image="warn")
     validate_settings(settings, mode=mode)
     args.enhance = settings
+
+
+def _enhance_settings_data(form: Any) -> Any:
+    """Return the decoded ``enhance_settings`` field (an empty mapping when absent)."""
+    raw = optional_text(form, "enhance_settings")
+    try:
+        return json.loads(raw) if raw else {}
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"enhance_settings must be a JSON object: {exc}") from exc
+
+
+def _is_idea_submit(form: Any) -> bool:
+    """Return whether the form asks for a prompt written from an idea."""
+    return optional_text(form, "prompt_source") == IDEA_SOURCE
+
+
+def _refuse_idea_conflicts(form: Any, *, workflow: str) -> None:
+    """Refuse an Idea submit (``prompt_source=idea``) that cannot be written from an idea; any other submit passes.
+
+    Raises:
+        ValueError: For a workflow without the Idea control, a blank idea, a scene, a JSON caption, auto-enhance or a JSON caption format.
+    """
+    if not _is_idea_submit(form):
+        return
+    if IDEA_CONTROL not in _WORKFLOW_DEFINITIONS[workflow]["visible_controls"]:
+        raise ValueError(f"Idea isn't available for {workflow}.")
+    if not (optional_text(form, "prompt") or "").strip():
+        raise ValueError("Write an idea first.")
+    for field, given in (
+        ("scene", optional_text(form, "scene") is not None),
+        ("json_prompt", optional_text(form, "json_prompt") is not None),
+        ("enhance_auto", _checkbox(form, "enhance_auto")),
+        ("enhance_format=json", optional_text(form, "enhance_format") == "json"),
+    ):
+        if given:
+            raise ValueError(f"{field} can't be combined with an idea.")
+
+
+def _apply_idea_submission(args: argparse.Namespace, form: Any, *, mode: str) -> None:
+    """Set ``args.idea`` and the enhance settings (and the enhancer tier) an Idea submit is written with; the prompt is the idea.
+
+    Raises:
+        ValueError: For ``parts`` in the settings or invalid ``enhance_settings``.
+    """
+    data = _enhance_settings_data(form)
+    if isinstance(data, dict) and data.get("parts") is not None:
+        raise ValueError("Rewrite doesn't apply to an idea.")
+    settings = settings_from_mapping(data, mode=mode, motion_in_image="warn")
+    validate_settings(settings, mode=mode)
+    args.idea = True
+    args.no_enhance = False
+    args.enhance = settings
+    args.enhance_model = _form_choice(form, "enhance_model", ENHANCER_TIERS)
+    args.enhance_format = None
 
 
 def _enhance_record_from_form(form: Any, *, mode: str, app_config: dict[str, Any]) -> dict[str, Any] | None:

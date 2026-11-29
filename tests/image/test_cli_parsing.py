@@ -959,3 +959,91 @@ class TestMemoryJobHandoff:
 
         assert (job.width, job.height) == edit_model_size(3000, 2000, masked=False, extend=("right", 512))
         assert job.reference_megapixels == pytest.approx((1024 * 1024 / 1e6,))
+
+
+class TestIdeaFlag:
+    """``--idea`` writes a prompt per image: it reaches the preflight as the one prompt, with default or given enhance settings."""
+
+    @staticmethod
+    def _run(monkeypatch, *argv):
+        import zvisiongenerator.image_cli as image_cli
+
+        backend = _patch_image_main_dependencies(monkeypatch)
+        preflight = MagicMock(return_value=MagicMock(cancelled=False, has_rewrites=True))
+        monkeypatch.setattr(image_cli, "run_preflight", preflight)
+        monkeypatch.setattr("sys.argv", ["ziv-image", "-m", "model", *argv])
+        main()
+        return backend, preflight
+
+    def test_the_idea_is_the_one_prompt_and_runs_sets_the_count(self, monkeypatch):
+        from zvisiongenerator.utils.prompt_enhance import EnhanceSettings
+
+        _backend, preflight = self._run(monkeypatch, "--idea", "a fox in the snow", "-r", "3")
+
+        prompts_data, _config, args = preflight.call_args.args
+        assert prompts_data == {"prompt": [("a fox in the snow", None)]}
+        assert args.idea is True and args.runs == 3 and args.enhance == EnhanceSettings()
+
+    def test_the_enhance_spec_and_model_guide_the_writing(self, monkeypatch):
+        _backend, preflight = self._run(monkeypatch, "--idea", "x", "--enhance", "style=film", "--enhance-model", "smart", "-r", "3")
+
+        args = preflight.call_args.args[2]
+        assert args.idea is True and args.enhance.style == "film" and args.enhance_model == "smart"
+
+    def test_the_enhance_note_guides_the_writing(self, monkeypatch):
+        _backend, preflight = self._run(monkeypatch, "--idea", "x", "--enhance-note", "at night")
+
+        assert preflight.call_args.args[2].enhance.note == "at night"
+
+    def test_the_idea_overrides_a_prompts_file(self, monkeypatch, tmp_path):
+        prompts = tmp_path / "mine.yaml"
+        prompts.write_text("s:\n  - prompt: one\n")
+
+        _backend, preflight = self._run(monkeypatch, "--idea", "x", "-p", str(prompts))
+
+        assert preflight.call_args.args[0] == {"prompt": [("x", None)]}
+
+    def test_without_an_idea_the_enhance_settings_stay_unset(self, monkeypatch):
+        _backend, preflight = self._run(monkeypatch, "--prompt", "a fox")
+
+        args = preflight.call_args.args[2]
+        assert args.idea is False and args.enhance is None
+
+    @pytest.mark.parametrize(
+        ("extra", "flag"),
+        [
+            (["--prompt", "a fox"], "--prompt"),
+            (["--json-prompt", "{}"], "--json-prompt"),
+            (["--no-enhance"], "--no-enhance"),
+            (["--enhance-format", "json"], "--enhance-format json"),
+        ],
+    )
+    def test_a_combination_that_has_no_meaning_is_refused_before_anything_loads(self, monkeypatch, capsys, extra, flag):
+        with pytest.raises(SystemExit, match="2"):
+            self._run(monkeypatch, "--idea", "x", *extra)
+
+        assert flag in capsys.readouterr().err
+
+    @pytest.mark.parametrize("idea", ["", "   "])
+    def test_an_empty_idea_is_refused(self, monkeypatch, capsys, idea):
+        with pytest.raises(SystemExit, match="2"):
+            self._run(monkeypatch, "--idea", idea)
+
+        assert "--idea must not be empty" in capsys.readouterr().err
+
+    def test_parts_in_the_spec_is_refused(self, monkeypatch, capsys):
+        with pytest.raises(SystemExit, match="2"):
+            self._run(monkeypatch, "--idea", "x", "--enhance", "parts=action")
+
+        assert "parts" in capsys.readouterr().err
+
+    def test_an_idea_still_takes_the_download_memory_and_load_steps(self, monkeypatch):
+        import zvisiongenerator.image_cli as image_cli
+
+        licence = MagicMock()
+        monkeypatch.setattr(image_cli, "print_licence_notice", licence)
+        backend, preflight = self._run(monkeypatch, "--idea", "a fox", "-r", "2")
+
+        licence.assert_called_once()  # the first-use download hook (the model's plan and licence notice)
+        assert backend.load_model.call_args.kwargs["memory_job"] is not None
+        assert image_cli.run_batch.call_args.kwargs["plan"] is preflight.return_value

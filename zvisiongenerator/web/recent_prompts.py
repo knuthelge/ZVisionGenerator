@@ -9,6 +9,7 @@ from typing import Any
 
 from zvisiongenerator.utils import app_db
 from zvisiongenerator.utils.audio_preset import AUDIO_KINDS
+from zvisiongenerator.web.workspace_contract import IDEA_SOURCE
 
 _LIMIT = 50
 
@@ -42,13 +43,13 @@ def recent_prompt_entry(
 ) -> RecentPrompt | None:
     """Build the entry for an accepted submit, or ``None`` when it does not belong in the recents.
 
-    A prompt-file run and a submit whose text and scene are both blank are not remembered. A JSON caption
+    A prompt-file run, an idea and a submit whose text and scene are both blank are not remembered. A JSON caption
     (image mode only) is stored as sent with ``format`` ``"json"``; a plain submit keeps the scene for
     video and the negative prompt for image, and blanks the other. An audio submit is kept under its kind, and a music
     one keeps its lyrics in the scene.
 
     Args:
-        prompt_source: ``"file"`` for a prompt-file run; anything else is an inline prompt.
+        prompt_source: ``"file"`` for a prompt-file run and ``"idea"`` for a prompt written from an idea; anything else is an inline prompt.
         prompt: The submitted prompt (the action, for video).
         json_prompt: The submitted JSON caption text.
         scene: The submitted video scene.
@@ -60,7 +61,7 @@ def recent_prompt_entry(
     Returns:
         The entry with ``format``, ``prompt``, ``scene``, ``negative_prompt``, ``mode`` and ``used_at``.
     """
-    if prompt_source == "file":
+    if prompt_source in ("file", IDEA_SOURCE):
         return None
     negative = (negative_prompt or "").strip()
     caption = (json_prompt or "").strip()

@@ -13,6 +13,7 @@ from zvisiongenerator.backends import accelerator_memory_budget_or_none as memor
 from zvisiongenerator.converters.list_assets import list_loras
 from zvisiongenerator.downloads.presence import target_present_offline
 from zvisiongenerator.backends.prompt_enhancer_session import is_model_downloaded
+from zvisiongenerator.utils.prompt_idea import idea_contract
 from zvisiongenerator.utils.model_metadata import alias_map, model_display_name, model_download_size_label
 from zvisiongenerator.utils.enhancer_models import ENHANCER_TIERS, enhancer_model_id, enhancer_tier_models, smart_unavailable
 from zvisiongenerator.utils.config import configured_enhancer_models, resolve_defaults, resolve_enhancer_model, resolve_video_defaults, video_family
@@ -221,6 +222,7 @@ def build_prompt_enhancer_contract(
         "downloaded": False,
         "download_size_label": model_download_size_label(enhancer_model_id("fast"), sys.platform),
         "default_max_words": resolve_enhance_ceiling(app_config, family=None, mode="image"),
+        "idea": idea_contract(app_config),
         "video_audio": supports_video_audio(),
         "smart": None,
         "error": None,

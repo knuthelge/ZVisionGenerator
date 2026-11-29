@@ -57,6 +57,56 @@ def add_enhance_arguments(parser: argparse.ArgumentParser, *, mode: str) -> None
         )
 
 
+def add_idea_argument(parser: argparse.ArgumentParser, *, mode: str) -> None:
+    """Register ``--idea TEXT`` on *parser* (*mode*: ``image`` or ``video``)."""
+    noun = "image" if mode == "image" else "clip"
+    parser.add_argument(
+        "--idea",
+        dest="idea_text",
+        type=str,
+        default=None,
+        metavar="TEXT",
+        help=(
+            f"Write a new prompt for every {noun} from TEXT with the prompt enhancer before the model loads; -r sets how many. "
+            "Guide it with --enhance SPEC and --enhance-note. Overrides --prompts-file."
+        ),
+    )
+
+
+def parse_idea_args(parser: argparse.ArgumentParser, args: argparse.Namespace, *, mode: str) -> None:
+    """Set ``args.idea`` and its enhance settings from ``--idea``; report refused combinations via *parser*.
+
+    Runs after :func:`parse_enhance_args`. An idea without ``--enhance`` or ``--enhance-note`` is written with the default
+    ``EnhanceSettings``. Refused: an empty TEXT, ``--prompt``, ``--json-prompt``, ``--no-enhance``, ``--enhance-format json``,
+    ``parts=`` in the SPEC and, for video, ``--scene``, ``--extend`` and ``--part-line``.
+    """
+    idea = getattr(args, "idea_text", None)
+    args.idea = idea is not None
+    if idea is None:
+        return
+    if not idea.strip():
+        parser.error("--idea must not be empty")
+    refused = [
+        flag
+        for flag, given in (
+            ("--prompt", getattr(args, "prompt", None) is not None),
+            ("--json-prompt", getattr(args, "json_prompt", None) is not None),
+            ("--no-enhance", bool(getattr(args, "no_enhance", False))),
+            ("--scene", mode == "video" and getattr(args, "scene", None) is not None),
+            ("--extend", mode == "video" and getattr(args, "extend_path", None) is not None),
+            ("--part-line", mode == "video" and bool(getattr(args, "part_lines", None))),
+        )
+        if given
+    ]
+    if refused:
+        parser.error(f"--idea cannot be combined with {', '.join(refused)}.")
+    if getattr(args, "enhance_format", None) == "json":
+        parser.error("--idea writes plain text prompts, so --enhance-format json cannot be combined with it.")
+    if args.enhance is not None and args.enhance.parts is not None:
+        parser.error("--idea has no scene to keep, so parts= does not apply to its --enhance SPEC.")
+    args.enhance = args.enhance or EnhanceSettings()
+
+
 def parse_enhance_args(parser: argparse.ArgumentParser, args: argparse.Namespace, *, mode: str, task: str | None = None) -> None:
     """Replace ``args.enhance`` (raw SPEC plus ``--enhance-note``) with ``EnhanceSettings`` or ``None``; report errors via *parser*.
 

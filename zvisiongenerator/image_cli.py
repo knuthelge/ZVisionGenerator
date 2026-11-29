@@ -15,7 +15,7 @@ from typing import Any
 from zvisiongenerator.backends import accelerator_memory_budget_or_none, get_backend, release_accelerator_memory
 from zvisiongenerator.built_models import ensure_built_model
 from zvisiongenerator.edit_cli import add_edit_arguments, check_edit_source, edit_output_folder, refuse_edit_options
-from zvisiongenerator.enhance_cli import add_enhance_arguments, defer_format_to_entries, parse_enhance_args
+from zvisiongenerator.enhance_cli import add_enhance_arguments, add_idea_argument, defer_format_to_entries, parse_enhance_args, parse_idea_args
 from zvisiongenerator.preflight import run_preflight
 from zvisiongenerator.utils.model_metadata import alias_map, model_display_name
 from zvisiongenerator.utils.app_log import setup_logging
@@ -57,7 +57,7 @@ def _build_parser(*, prog: str = "ziv-image") -> argparse.ArgumentParser:
     )
     parser.add_argument("-m", "--model", type=str, default=None, help="Path to the base model (Hugging Face format).")
     parser.add_argument("-q", "--quantize", type=int, default=None, help="Quantization level (4 or 8) for faster generation at the cost of quality.")
-    parser.add_argument("-p", "--prompts-file", type=str, default="prompts.yaml", help="Path to the YAML file containing prompts. Ignored when --prompt is set.")
+    parser.add_argument("-p", "--prompts-file", type=str, default="prompts.yaml", help="Path to the YAML file containing prompts. Ignored when --prompt or --idea is set.")
     parser.add_argument("-r", "--runs", type=int, default=1, help="Number of runs to execute (each run will generate images for all prompts).")
     parser.add_argument("--ratio", type=str, default=None, choices=["1:1", "16:9", "9:16", "3:2", "2:3"], help="Aspect ratio for generated images (default: 2:3).")
     parser.add_argument("-s", "--size", type=str, default=None, choices=["xs", "s", "m", "l", "xl"], help="Resolution scale: xs, s, m, l, xl. Default: m.")
@@ -73,6 +73,7 @@ def _build_parser(*, prog: str = "ziv-image") -> argparse.ArgumentParser:
         metavar="JSON",
         help="Inline structured JSON caption for a one-off generation (mutually exclusive with --prompt). Skips random-choice {a|b|c} expansion and is passed verbatim; must be a valid JSON object. Overrides --prompts-file.",
     )
+    add_idea_argument(parser, mode="image")
     parser.add_argument("--lora", type=str, default=None, help="Comma-separated LoRAs with optional weights: name1:0.8,name2:0.5. Bare names resolve from ~/.ziv/loras/.")
     parser.add_argument("--steps", type=int, default=None, help="Number of steps for image generation (e.g., 10, 20).")
     parser.add_argument("--guidance", type=float, default=None, help="Guidance scale for image generation (float).")
@@ -238,6 +239,7 @@ def main(*, prog: str = "ziv-image") -> None:
     if isinstance(args.saturation, float) and args.saturation < 0:
         parser.error("--saturation amount must be non-negative")
     parse_enhance_args(parser, args, mode="image")
+    parse_idea_args(parser, args, mode="image")
 
     # Validate that explicit dimensions survive the upscale round-trip
     if args.upscale is not None:
@@ -320,6 +322,8 @@ def main(*, prog: str = "ziv-image") -> None:
         if not isinstance(parsed_json_prompt, dict):
             parser.error(f'--json-prompt must be a JSON object, e.g. \'{{"high_level_description": "..."}}\', got {type(parsed_json_prompt).__name__}')
         prompts_data = {"prompt": [(args.json_prompt, None)]}
+    elif args.idea:
+        prompts_data = {"prompt": [(args.idea_text, None)]}
     elif args.prompt is not None:
         if not args.prompt.strip():
             parser.error("--prompt must not be empty")

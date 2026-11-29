@@ -18,7 +18,11 @@ REFERENCE_FIELD = "reference"
 AUDIO_WORKFLOW_VALUES = AUDIO_KINDS
 """The workflows of the audio mode, one per kind of audio (a workflow is named after its kind); the contract lists those a runnable model makes."""
 CANONICAL_WORKFLOW_VALUES = ("txt2img", "img2img", "edit", "txt2vid", "img2vid", "extend", *AUDIO_WORKFLOW_VALUES)
-PROMPT_SOURCE_VALUES = ("inline", "file")
+IDEA_SOURCE = "idea"
+"""The prompt source that writes a prompt per item from an idea."""
+IDEA_CONTROL = "prompt_idea"
+"""The control a workflow lists when it offers the Idea prompt source."""
+PROMPT_SOURCE_VALUES = ("inline", IDEA_SOURCE, "file")
 DEFAULT_PROMPT_SOURCE = "inline"
 PROMPT_FILE_CONTRACT = {
     "accepted_extensions": [".yaml", ".yml"],
@@ -63,6 +67,7 @@ WORKFLOW_DEFINITIONS: dict[str, dict[str, Any]] = {
             "loras",
             "prompt_source",
             "prompt_inline",
+            IDEA_CONTROL,
             "json_prompt",
             "prompt_enhance",
             "prompt_enhance_auto",
@@ -112,6 +117,7 @@ WORKFLOW_DEFINITIONS: dict[str, dict[str, Any]] = {
             "loras",
             "prompt_source",
             "prompt_inline",
+            IDEA_CONTROL,
             "json_prompt",
             "prompt_enhance",
             "prompt_enhance_auto",
@@ -170,6 +176,7 @@ WORKFLOW_DEFINITIONS: dict[str, dict[str, Any]] = {
             "prompt_source",
             "prompt_scene",
             "prompt_inline",
+            IDEA_CONTROL,
             "prompt_enhance",
             "prompt_enhance_auto",
             "prompt_file_path",
@@ -228,6 +235,7 @@ WORKFLOW_DEFINITIONS: dict[str, dict[str, Any]] = {
             "prompt_source",
             "prompt_scene",
             "prompt_inline",
+            IDEA_CONTROL,
             "prompt_enhance",
             "prompt_enhance_auto",
             "prompt_file_path",
