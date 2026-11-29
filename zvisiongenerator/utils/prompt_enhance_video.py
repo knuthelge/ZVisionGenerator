@@ -58,6 +58,10 @@ SCENE_HEAVY_WARNING = "The scene uses most of the word budget; the action may be
 PARTS_FALLBACK_WARNING = "parts=action needs a scene to keep; with no scene the prompt is split into scene and action (parts=both)."
 PAIR_FALLBACK_WARNING = "The enhancer did not return a scene and an action in the requested format; its rewrite is used as the action and the scene is left as written."
 SCENE_ROLE_RULE = "SCENE: who and where, their look, the style and the camera setup. No events, no camera moves, no quoted speech."
+FIRST_FRAME_PAIR_RULE = (
+    "The first frame is supplied as an image. Keep the SCENE short: the style and what the image does not show, without re-describing what it shows. "
+    "Make the ACTION the motion, camera movement and changes over time."
+)
 PAIR_REPLY_FORMAT = "Reply with `SCENE:` then `ACTION:`, each followed by plain prose: no preamble, no headings, no quotes around a part."
 
 # A marker starts a line or follows whitespace, ``*``, ``#`` or ``-`` (so ``**Scene:**`` and ``## Scene:`` both count).
@@ -351,10 +355,7 @@ def _action_quotes(prompt: str, context: EnhanceContext) -> tuple[str, ...]:
 def _pair_workflow_rule(context: EnhanceContext) -> str:
     """Return the rule on how the user's text maps onto scene and action for this workflow."""
     if context.reference_image:
-        return (
-            "The first frame is supplied as an image. Keep the SCENE short: the style and what the image does not show, without re-describing what it shows. "
-            "Make the ACTION the motion, camera movement and changes over time."
-        )
+        return FIRST_FRAME_PAIR_RULE
     return (
         "Sort the user's text: who, where, look, style and camera setup go in the SCENE; events, camera moves and sound go in the ACTION. "
         "The user may have written everything in the Prompt, or mixed both boxes: split it, keep the Scene's facts, and expand both parts."
@@ -423,17 +424,17 @@ def _quotes_known(scene: str, user_scene: str, prompt: str) -> bool:
     return all(contains_text(known, normalize_text(straight or curly)) for straight, curly in _QUOTED_RE.findall(scene))
 
 
-def _accept_pair(raw: str, user_scene: str, prompt: str, *, previous: str | None = None) -> tuple[str, str] | None:
+def _accept_pair(raw: str, user_scene: str, prompt: str, *, previous: str | None = None, allow_new_quotes: bool = False) -> tuple[str, str] | None:
     """Return the parsed scene and action of *raw* when they pass validation, else None.
 
     An echoed scene is fine; the action must not echo *prompt*, refuse, or repeat *previous* (see ``repeats_source``);
-    the scene may only quote what the user wrote (see ``_quotes_known``).
+    the scene may only quote what the user wrote (see ``_quotes_known``) unless *allow_new_quotes* is set.
     """
     parsed = parse_scene_action(raw)
     if parsed is None:
         return None
     scene, action = parsed
-    if is_unusable(action, prompt) or _repeats(action, previous) or not _quotes_known(scene, user_scene, prompt):
+    if is_unusable(action, prompt) or _repeats(action, previous) or not (allow_new_quotes or _quotes_known(scene, user_scene, prompt)):
         return None
     return parsed
 
@@ -579,11 +580,12 @@ def run_pair_rewrite(
     on_text: Callable[[str], None] | None,
     cancelled: Callable[[], bool] | None,
     failure: str = NO_USABLE_MESSAGE,
+    allow_new_quotes: bool = False,
 ) -> PairAttempt:
     """Generate up to two ``SCENE:``/``ACTION:`` replies (seeds *seed* and *seed* + 1) and return the best pair.
 
     A reply is valid when it parses to a pair whose action is not an echo of *echo*, a refusal or a repeat of
-    *previous* and whose scene only quotes what the user wrote (see ``_accept_pair``). The first clean pair is
+    *previous* and whose scene only quotes what the user wrote (see ``_accept_pair``; *allow_new_quotes* lifts that). The first clean pair is
     returned; with none, the last flawed pair (a changed quote or a dropped ``<Picture N>``) is returned with its
     problem. With no valid pair, the best action of the last reply is returned as a format fallback. The final text is
     reported to *on_text*; nothing is warned here, the caller does that.
@@ -594,6 +596,7 @@ def run_pair_rewrite(
         previous: The earlier prompt the action must not repeat, if any.
         spans: Quoted texts the pair must copy exactly.
         failure: Message of the ``RuntimeError`` raised when even the fallback action is unusable.
+        allow_new_quotes: Accept a scene that quotes text the user never wrote (an idea's writer may invent lettering).
 
     Raises:
         RuntimeError: When cancelled, or with *failure* when no usable action came out of either attempt.
@@ -602,7 +605,7 @@ def run_pair_rewrite(
     flawed: tuple[str, tuple[str, str], str] | None = None
     for attempt in range(2):
         raw = generate_raw(enhancer, messages, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=on_text, cancelled=cancelled)
-        pair = _accept_pair(raw, user_scene, echo, previous=previous)
+        pair = _accept_pair(raw, user_scene, echo, previous=previous, allow_new_quotes=allow_new_quotes)
         if pair is None:
             continue
         problem = _rewrite_problem(spans, f"{user_scene}\n{echo}", f"{pair[0]}\n{pair[1]}", context)
