@@ -11,6 +11,7 @@ from typing import Any
 from zvisiongenerator.utils.audio_settings import MARKS, reading_characters
 from zvisiongenerator.utils.audio_writers import lyric_quotes, parse_fill_answer, parse_song
 from zvisiongenerator.utils.prompt_enhance import EnhanceContext, LengthPlan, plan_length, resolve_parts, word_count
+from zvisiongenerator.utils.prompt_idea import plan_idea_length, plan_idea_pair_length
 from zvisiongenerator.utils.prompt_quotes import lettering_spans, missing_quotes, quoted_texts
 from zvisiongenerator.utils.prompt_enhance_audio import CaptionRules, caption_rules
 from zvisiongenerator.utils.prompt_enhance_video import _kept_scene_action_plan, _pair_word_counts, plan_pair_length, repeats_source
@@ -41,6 +42,12 @@ CHECK_NAMES = (
     "values_valid",
     "fill_tags",
 )
+GROUP_METRICS = ("variety", "near_repeats")
+"""The numbers of one (case, seed) group of idea takes; they sit in the last take's checks and are not part of the case score."""
+IDEA_META_FORBID = ("this time", "unlike the", "previous", "another version")
+"""Phrases that point at the other takes; no idea take may use them, whatever its own ``forbid`` says."""
+NEAR_REPEAT_JACCARD = 0.6
+"""The word-set overlap from which two takes count as near repeats."""
 FIT_TOLERANCE = 0.15
 """How far a fitted script may read from its target time, as a share of it, for the bench to count it as landed (the app itself only warns beyond 25%)."""
 _CAPTION_OBJECTS = (1, 8)
@@ -70,6 +77,10 @@ def length_plan(case: Case, *, ceiling: int, length_cfg: dict[str, Any] | None) 
         return (None, case.task) if case.task in ("lyrics", "script", "fill") else (audio_length_plan(case), "audio")
     if case.mode == "caption":
         return None, "caption"
+    if case.is_idea:
+        if case.media == "video":
+            return plan_idea_pair_length(case.prompt, settings.length, ceiling=ceiling, length_cfg=length_cfg).total, "pair"
+        return plan_idea_length(case.prompt, settings.length, ceiling=ceiling, length_cfg=length_cfg), "prompt"
     if case.mode == "image":
         return plan_length(word_count(case.prompt), settings.length, ceiling=ceiling, length_cfg=length_cfg), "prompt"
     scene, prompt = case.scene.strip(), case.prompt.strip()
@@ -455,6 +466,44 @@ def forbid_clear(output: str, phrases: tuple[str, ...]) -> bool | None:
     return not any(_phrase_found(phrase, output) for phrase in phrases)
 
 
+def case_forbid(case: Case) -> tuple[str, ...]:
+    """Return the phrases *case* forbids: its own, plus ``IDEA_META_FORBID`` for an idea case."""
+    return (*case.forbid, *IDEA_META_FORBID) if case.is_idea else case.forbid
+
+
+def _word_set(text: str) -> frozenset[str]:
+    """Return the lowercased ``\\w+`` words of *text* as a set."""
+    return frozenset(re.findall(r"\w+", text.lower()))
+
+
+def _jaccards(texts: list[str]) -> list[float]:
+    """Return the word-set Jaccard similarity of every pair of *texts* (two empty texts count as identical)."""
+    sets = [_word_set(text) for text in texts]
+    scores = []
+    for at, first in enumerate(sets):
+        for second in sets[at + 1 :]:
+            union = first | second
+            scores.append(len(first & second) / len(union) if union else 1.0)
+    return scores
+
+
+def variety(texts: list[str]) -> float | None:
+    """Return 1 minus the mean pairwise word-set Jaccard similarity of *texts*: 0 for copies, 1 for texts sharing no word; None below two texts."""
+    scores = _jaccards(texts)
+    return round(1 - sum(scores) / len(scores), 3) if scores else None
+
+
+def near_repeats(texts: list[str]) -> float | None:
+    """Return the share of pairs of *texts* whose word-set Jaccard similarity is at least ``NEAR_REPEAT_JACCARD``; None below two texts."""
+    scores = _jaccards(texts)
+    return round(sum(score >= NEAR_REPEAT_JACCARD for score in scores) / len(scores), 3) if scores else None
+
+
+def group_metrics(texts: list[str]) -> dict[str, float | None]:
+    """Return the ``GROUP_METRICS`` of the takes *texts* written for one idea and seed."""
+    return {"variety": variety(texts), "near_repeats": near_repeats(texts)}
+
+
 def no_repeat(case: Case, action: str) -> bool | None:
     """Return whether an extension's action avoids repeating the clip's earlier prompt; None for other cases."""
     previous = case.context.get("previous") or case.context.get("extract_from")
@@ -488,7 +537,7 @@ def score_output(
     in_range, ratio = length_check(words, plan) if words is not None else (None, None)
     if script:
         ratio = fit_ratio(case, output)
-    silent_video = case.mode == "video" and not case.context.get("audio")
+    silent_video = case.media == "video" and not case.context.get("audio")
     return {
         "usable": True,
         "first_try": attempts == 1,
@@ -504,7 +553,7 @@ def score_output(
         else quotes_kept(source, text, lettering_only=silent_video),
         "keep": keep_share(text, case.keep),
         "count": count_kept(text, case.count),
-        "forbid": forbid_clear(text, case.forbid),
+        "forbid": forbid_clear(text, case_forbid(case)),
         "no_repeat": no_repeat(case, output),
         "banned": fill_banned(case, output) if fill else banned_clear(case, output) if case.is_audio and not (lyrics or script) else None,
         "marks_kept": None if fill else marks_kept(source, output) if case.is_audio and not (script and "fit" in case.settings.actions) else None,

@@ -13,9 +13,12 @@ from bench.enhance import __main__ as bench_cli
 from bench.enhance.cases import case_seeds, load_cases, parse_case, select_cases
 from bench.enhance.checks import (
     CHECK_NAMES,
+    GROUP_METRICS,
+    IDEA_META_FORBID,
     audio_format,
     audio_shape_name,
     banned_clear,
+    case_forbid,
     case_score,
     caption_format,
     count_kept,
@@ -24,10 +27,12 @@ from bench.enhance.checks import (
     length_check,
     length_plan,
     marks_kept,
+    near_repeats,
     lyrics_format,
     quotes_kept,
     scope_kept,
     tags_kept,
+    variety,
     fields_filled,
     fill_tags,
     fit_ratio,
@@ -40,11 +45,12 @@ from bench.enhance.checks import (
 )
 from bench.enhance.report import Run, check_rates, compare_runs, load_run
 from bench.enhance.sheet import find_image, prompts_file_text, render_command, sheet_rows
-from bench.enhance.runner import META_FILE, RESULTS_FILE, RecordingEnhancer, rescore_run, run_bench, run_case
+from bench.enhance.runner import META_FILE, RESULTS_FILE, RecordingEnhancer, rescore_run, run_bench, run_case, run_idea_case, take_seed, written_text
 from zvisiongenerator.utils.audio_settings import reading_characters
 from zvisiongenerator.utils.audio_writers import NOTHING_TO_ADD_MESSAGE, SECTIONS_CHANGED_MESSAGE
 from zvisiongenerator.utils.prompt_enhance import DEFAULT_LENGTH_CONFIG, LengthPlan
 from zvisiongenerator.utils.prompt_enhance_audio import AUDIO_AXES, caption_rules
+from zvisiongenerator.utils.prompt_idea import IDEA_PAIR_FALLBACK_WARNING
 from zvisiongenerator.utils.speech_text import strip_marks
 
 _OPTIONS = {"temperature": 0.7, "max_new_tokens": 700, "idle_release_seconds": 0.0, "length": DEFAULT_LENGTH_CONFIG}
@@ -88,7 +94,7 @@ class TestCases:
     def test_shipped_cases_load(self):
         cases = load_cases()
         assert len(cases) >= 50
-        assert {case.mode for case in cases} == {"image", "video", "caption", "audio-sound", "audio-style", "audio-lyrics", "audio-script", "audio-fill"}
+        assert {case.mode for case in cases} == {"image", "video", "caption", "idea-image", "idea-video", "audio-sound", "audio-style", "audio-lyrics", "audio-script", "audio-fill"}
 
     @pytest.mark.parametrize("mode", ["audio-sound", "audio-style", "audio-lyrics", "audio-script", "audio-fill"])
     def test_shipped_audio_modes_have_at_least_four_cases(self, mode):
@@ -877,3 +883,249 @@ class TestFillChecks:
         assert rescore_run(run_dir, (case,), config=_CONFIG, options=_OPTIONS) == 1
         rescored = json.loads((run_dir / RESULTS_FILE).read_text(encoding="utf-8"))
         assert rescored["checks"] == record["checks"]
+
+
+# ── Idea cases ─────────────────────────────────────────────────────────────────
+
+_IDEA_TAKES = [
+    "A red fox curls up in deep fresh snow under soft morning light.",
+    "Snowflakes settle on a sleeping fox beside a frozen pine at dusk.",
+    "A lean fox trots across a white field while pale sun breaks the clouds.",
+    "Frost covers the fox's whiskers as it dozes in a drift near a barn.",
+]
+_PAIR_TAKES = [
+    "SCENE: A busy kitchen with steel counters.\nACTION: The chef flips a pancake high and laughs as it lands.",
+    "SCENE: A cramped diner kitchen at night.\nACTION: The chef tosses a pancake and bows when it lands.",
+    "SCENE: A sunny bakery with flour on every shelf.\nACTION: The chef spins a pancake on one finger and grins.",
+]
+
+
+def _idea_case(**overrides):
+    entry = {"id": "i1", "tags": ["idea"], "mode": "idea-image", "prompt": "a fox in snow", "settings": {}, "context": {"ratio": "3:2"}, "takes": 3}
+    entry.update(overrides)
+    return parse_case(entry)
+
+
+def _idea_enhancer(replies: list[str]) -> RecordingEnhancer:
+    return RecordingEnhancer(_FakeEnhancer(replies))
+
+
+def _system_messages(enhancer: RecordingEnhancer) -> list[str]:
+    return [call["messages"][0]["content"] for call in enhancer.calls]
+
+
+class TestIdeaCases:
+    def test_shipped_idea_cases_are_a_small_tagged_set(self):
+        cases = [case for case in load_cases() if case.is_idea]
+
+        assert 8 <= len(cases) <= 10
+        assert all("idea" in case.tags for case in cases)
+        assert {"txt2img", "img2img", "txt2vid", "img2vid", "quotes", "palette", "long-run"} <= {tag for case in cases for tag in case.tags}
+        assert {case.mode for case in cases} == {"idea-image", "idea-video"}
+        assert max(case.takes for case in cases) == 8 and min(case.takes for case in cases) == 4
+
+    def test_shipped_idea_cases_cover_both_palettes_and_both_start_images(self):
+        cases = {case.id: case for case in load_cases() if case.is_idea}
+
+        assert {case.settings.palette for case in cases.values()} >= {"sunset", "custom"}
+        assert any(case.settings.colors and case.keep for case in cases.values())
+        assert cases["idea-img2img"].context["reference_image"] and cases["idea-img2vid"].context["reference_image"]
+        assert cases["idea-img2vid"].media == "video" and not cases["idea-txt2vid"].context.get("reference_image")
+
+    def test_an_idea_case_defaults_to_four_takes_and_runs_in_its_media(self):
+        image = parse_case({"id": "i", "mode": "idea-image", "prompt": "a fox"})
+        video = parse_case({"id": "v", "mode": "idea-video", "prompt": "a fox runs"})
+
+        assert image.takes == 4 and image.is_idea and image.media == "image"
+        assert video.is_idea and video.media == "video"
+        assert not _case().is_idea
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            {"id": "x", "prompt": "a fox", "takes": 3},
+            {"id": "x", "mode": "idea-image", "prompt": "a fox", "takes": 0},
+            {"id": "x", "mode": "idea-image", "prompt": "a fox", "takes": True},
+            {"id": "x", "mode": "idea-image", "prompt": "a fox", "takes": "3"},
+            {"id": "x", "mode": "idea-image", "prompt": ""},
+            {"id": "x", "mode": "idea-image", "prompt": "a fox", "scene": "snow"},
+            {"id": "x", "mode": "idea-image", "prompt": "a fox", "settings": {"parts": "both"}},
+            {"id": "x", "mode": "idea-video", "prompt": "a fox", "context": {"extends": True, "previous": "a fox runs"}},
+            {"id": "x", "mode": "idea-image", "prompt": "a fox", "settings": {"sound": ["ambient"]}},
+        ],
+    )
+    def test_rejects_a_malformed_idea_case(self, entry):
+        with pytest.raises(ValueError, match="x"):
+            parse_case(entry)
+
+
+class TestIdeaMetrics:
+    def test_variety_is_zero_for_copies_and_one_for_texts_sharing_nothing(self):
+        assert variety(["a b", "a b"]) == 0
+        assert variety(["a", "b"]) == 1
+
+    def test_variety_is_one_minus_the_mean_pairwise_overlap(self):
+        # pairs: {a b}/{a c} = 1/3, {a b}/{b c} = 1/3, {a c}/{b c} = 1/3
+        assert variety(["a b", "a c", "b c"]) == pytest.approx(2 / 3, abs=1e-3)
+
+    def test_the_words_ignore_case_and_punctuation(self):
+        assert variety(["Red fox, in snow!", "red FOX in snow"]) == 0
+
+    def test_near_repeats_counts_pairs_at_the_threshold(self):
+        assert near_repeats(["a b c", "a b c d e"]) == 1  # Jaccard 0.6 counts
+        assert near_repeats(["a b", "a b c d"]) == 0  # 0.5 does not
+        assert near_repeats(["a b c", "a b c d e", "x y z"]) == pytest.approx(1 / 3, abs=1e-3)
+
+    @pytest.mark.parametrize("texts", [[], ["only one"]])
+    def test_a_group_needs_two_texts(self, texts):
+        assert variety(texts) is None and near_repeats(texts) is None
+
+
+class TestIdeaForbid:
+    def test_the_meta_references_are_forbidden_in_every_idea_case(self):
+        assert IDEA_META_FORBID == ("this time", "unlike the", "previous", "another version")
+        assert case_forbid(_idea_case(forbid=["blue"])) == ("blue", *IDEA_META_FORBID)
+        assert case_forbid(_case(forbid=["blue"])) == ("blue",)
+
+    def test_a_take_that_refers_to_another_take_fails_forbid(self):
+        reply = "A fox sleeps in snow, unlike the previous one, under soft light."
+        record = run_case(_idea_enhancer([reply]), _idea_case(), 12345678, config=_CONFIG, options=_OPTIONS, take=1)
+
+        assert record["checks"]["forbid"] is False
+
+    def test_a_clean_take_passes_forbid_without_the_case_listing_anything(self):
+        record = run_case(_idea_enhancer([_IDEA_TAKES[0]]), _idea_case(), 12345678, config=_CONFIG, options=_OPTIONS, take=1)
+
+        assert record["checks"]["forbid"] is True
+        assert record["checks"]["usable"] is True and record["checks"]["first_try"] is True
+        assert record["plan"]["measures"] == "prompt"
+
+    def test_an_ordinary_case_has_no_default_forbid(self):
+        reply = "A red fox curls up in snow, unlike the previous one, under soft light."
+
+        assert run_case(RecordingEnhancer(_FakeEnhancer([reply])), _case(), 12345678, config=_CONFIG, options=_OPTIONS)["checks"]["forbid"] is None
+
+
+class TestIdeaRunner:
+    def test_an_idea_case_writes_takes_lines_in_order(self):
+        enhancer = _idea_enhancer(_IDEA_TAKES)
+        records = run_idea_case(enhancer, _idea_case(), 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert [record["take"] for record in records] == [1, 2, 3]
+        assert [record["output"] for record in records] == _IDEA_TAKES[:3]
+        assert {record["seed"] for record in records} == {12345678}
+        assert {record["mode"] for record in records} == {"idea-image"}
+
+    def test_a_failed_take_does_not_stop_the_next_ones(self):
+        enhancer = _idea_enhancer(["", "", _IDEA_TAKES[1], _IDEA_TAKES[2]])
+        records = run_idea_case(enhancer, _idea_case(takes=2), 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert records[0]["error"] and records[0]["checks"]["usable"] is False
+        assert records[1]["checks"]["usable"] is True
+
+    def test_each_take_has_its_own_seed_from_the_case_seed_and_its_index(self):
+        enhancer = _idea_enhancer(_IDEA_TAKES)
+        records = run_idea_case(enhancer, _idea_case(), 12345678, config=_CONFIG, options=_OPTIONS)
+        seeds = [record["attempts"][0]["seed"] for record in records]
+
+        assert seeds == [take_seed(12345678, take) for take in (1, 2, 3)]
+        assert seeds[0] == 12345678 and len(set(seeds)) == 3
+
+    def test_a_video_idea_records_its_scene_and_action(self):
+        case = _idea_case(mode="idea-video", prompt="a chef flips a pancake", context={"frames": 97, "fps": 24, "audio": True})
+        enhancer = _idea_enhancer(_PAIR_TAKES)
+        records = run_idea_case(enhancer, case, 12345678, config=_CONFIG, options=_OPTIONS)
+        scene = _PAIR_TAKES[0].removeprefix("SCENE: ").split("\nACTION: ")[0]
+
+        assert records[0]["scene"] == scene and records[0]["checks"]["format"] is True
+        assert records[0]["plan"]["measures"] == "pair"
+
+    def test_the_variety_text_of_a_video_is_its_scene_and_action_unless_an_image_fixes_the_scene(self):
+        plain = _idea_case(mode="idea-video", prompt="a chef flips a pancake", context={"frames": 97, "fps": 24})
+        start = _idea_case(mode="idea-video", prompt="a woman on a bridge", context={"frames": 97, "fps": 24, "reference_image": True})
+        image = _idea_case()
+
+        assert written_text(plain, scene="A kitchen.", output="She flips it.") == "A kitchen. She flips it."
+        assert written_text(start, scene="A bridge.", output="She waves.") == "She waves."
+        assert written_text(image, scene="", output="A fox in snow.") == "A fox in snow."
+
+    def test_a_video_format_fallback_fails_the_format_check(self):
+        case = _idea_case(mode="idea-video", prompt="a chef flips a pancake", takes=1, context={"frames": 97, "fps": 24})
+        record = run_idea_case(_idea_enhancer(["The chef flips a pancake high in a busy kitchen."]), case, 12345678, config=_CONFIG, options=_OPTIONS)[0]
+
+        assert record["checks"]["format"] is False and record["scene"] == ""
+        assert record["warnings"] == [IDEA_PAIR_FALLBACK_WARNING]
+
+    def test_the_group_numbers_sit_in_the_last_take_only(self):
+        records = run_idea_case(_idea_enhancer(_IDEA_TAKES), _idea_case(), 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert all(records[at]["checks"][name] is None for at in (0, 1) for name in GROUP_METRICS)
+        assert records[2]["checks"]["variety"] == variety(_IDEA_TAKES[:3])
+        assert records[2]["checks"]["near_repeats"] == near_repeats(_IDEA_TAKES[:3])
+
+    def test_the_group_numbers_are_not_part_of_the_case_score_or_the_check_names(self):
+        assert not set(GROUP_METRICS) & set(CHECK_NAMES)
+        record = run_idea_case(_idea_enhancer(_IDEA_TAKES), _idea_case(takes=2), 12345678, config=_CONFIG, options=_OPTIONS)[1]
+
+        assert case_score({**record["checks"], "variety": 0.0}) == case_score(record["checks"])
+
+    def test_fewer_than_two_usable_takes_have_no_group_numbers(self):
+        records = run_idea_case(_idea_enhancer(["", "", _IDEA_TAKES[0]]), _idea_case(takes=2), 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert records[1]["checks"]["variety"] is None and records[1]["checks"]["near_repeats"] is None
+
+
+class TestIdeaBench:
+    def _bench(self, tmp_path, *, label="run", replies=None, case=None) -> Path:
+        run_bench(
+            (case or _idea_case(),),
+            factory=lambda repo, revision: _FakeEnhancer(replies or _IDEA_TAKES),
+            repo="fake/model",
+            revision=None,
+            model_choice="fast",
+            config=_CONFIG,
+            options=_OPTIONS,
+            seeds=2,
+            out_dir=tmp_path / label,
+            echo=lambda _line: None,
+        )
+        return tmp_path / label
+
+    def test_a_run_writes_takes_lines_per_seed(self, tmp_path):
+        run = load_run(self._bench(tmp_path))
+
+        assert len(run.records) == 2 * 3
+        assert [(record["seed"], record["take"]) for record in run.records] == [(seed, take) for seed in case_seeds("i1", 2) for take in (1, 2, 3)]
+        assert len([record for record in run.records if record["checks"]["variety"] is not None]) == 2
+
+    def test_ordinary_cases_run_as_before_beside_idea_cases(self, tmp_path):
+        run = load_run(self._bench(tmp_path, case=_case(keep=["fox"]), replies=["A red fox curls up in deep fresh snow."]))
+
+        assert len(run.records) == 2 and all("take" not in record and "variety" not in record["checks"] for record in run.records)
+
+    def test_rescore_keeps_the_group_numbers(self, tmp_path):
+        path = self._bench(tmp_path)
+        before = [record["checks"]["variety"] for record in load_run(path).records]
+
+        assert rescore_run(path, (_idea_case(keep=["owl"]),), config=_CONFIG, options=_OPTIONS) == 6
+        after = load_run(path).records
+        assert [record["checks"]["variety"] for record in after] == before
+        assert all(record["checks"]["keep"] == 0.0 for record in after)
+
+    def test_compare_reports_both_metrics_overall_and_per_tag(self, tmp_path):
+        base = self._bench(tmp_path, label="base", replies=["A red fox sleeps in snow.", "A red fox sleeps in snow.", "A red fox sleeps in snow."])
+        new = self._bench(tmp_path, label="new")
+        report = compare_runs(load_run(base), load_run(new))
+
+        section = report.split("## Variety of idea takes")[1].split("\n## ")[0]
+        rows = {line.split("|")[1].strip(): [cell.strip() for cell in line.split("|")[2:-1]] for line in section.splitlines() if line.startswith("| ") and "%" in line}
+        # columns: variety base, variety new, delta, near repeats base, near repeats new, delta, groups
+        assert rows["all"][0] == "0%" and rows["all"][3] == "100%"  # identical takes: no variety, every pair a near repeat
+        assert rows["all"][1] != "0%" and rows["all"][4] != "100%" and rows["all"][2].startswith("+") and rows["all"][5].startswith("-")
+        assert rows["idea"] == rows["all"] and rows["all"][6] == "2/2"
+
+    def test_compare_without_idea_runs_has_no_variety_section(self, tmp_path):
+        _write_run(tmp_path / "base", "A red fox curls up in deep fresh snow.")
+        _write_run(tmp_path / "new", "A red fox sleeps in deep fresh snow.")
+
+        assert "Variety" not in compare_runs(load_run(tmp_path / "base"), load_run(tmp_path / "new"))

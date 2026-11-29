@@ -1,10 +1,12 @@
 # Prompt-enhancer bench cases. See proposals/archive/prompt-enhancer-v3.md (phase 1) and docs/developer/enhancer-bench.md.
 #
-# Each case: id, tags, mode (image | video | caption | audio-sound | audio-style | audio-lyrics | audio-script | audio-fill), prompt, scene (video only), settings (as a prompt file's
+# Each case: id, tags, mode (image | video | caption | idea-image | idea-video | audio-sound | audio-style | audio-lyrics | audio-script | audio-fill), prompt, scene (video only), settings (as a prompt file's
 # enhance: mapping; {} = the defaults), context (ratio, width, height, frames, fps, audio, reference_image, extends,
 # previous, extract_from, new_frames, prompt_is_original), family (for the word ceiling), and optional expectations:
 # keep (phrases that must survive; words match as stems, "a|b" lists alternatives), count ("three cats"),
 # forbid (phrases that must not appear). After editing expectations, `rescore` updates stored runs without a model.
+# Idea cases (idea-image, idea-video) write `takes` prompts (default 4) per seed from the idea in `prompt`, each written on its own with its own seed; the checks
+# run per take and variety and near_repeats per (case, seed). Every idea take also may not use the meta-references of IDEA_META_FORBID.
 # Seeds come from the case id, so renaming a case changes its seeds.
 
 x-market: &market >-
@@ -1075,3 +1077,14 @@ cases:
   - {id: qwen3-fill-meditation, tags: [audio, fill, qwen3, speech], mode: audio-fill, family: qwen3_tts, prompt: a calm 30 second meditation intro, settings: {fields: [vibe, text]}, keep: [breath|breathe]}
   - {id: qwen3-fill-keeps-text, tags: [audio, fill, qwen3, speech, partial], mode: audio-fill, family: qwen3_tts, prompt: read it like a sad confession, settings: {fields: [vibe]}, context: {text: "I never told anyone. Not even you. The door was open."}}
   - {id: qwen3-fill-keeps-vibe-text-empty, tags: [audio, fill, qwen3, speech, partial], mode: audio-fill, family: qwen3_tts, prompt: a short bedtime story about a fox who cannot sleep, settings: {fields: [text]}, keep: [fox]}
+
+  # --- Ideas: prompts written from an idea, several takes per seed (tag idea) ----------------------------------------
+  - {id: idea-fox, tags: [idea, txt2img], mode: idea-image, prompt: a fox in snow, settings: {}, context: {ratio: "3:2"}, keep: [fox, snow]}
+  - {id: idea-night-market, tags: [idea, txt2img], mode: idea-image, prompt: a night market in a rainy city, settings: {length: longer}, context: {ratio: "16:9"}, keep: [market, rain]}
+  - {id: idea-quoted-sign, tags: [idea, txt2img, quotes], mode: idea-image, prompt: 'a diner at night with a neon sign that says "OPEN 24 HOURS"', settings: {}, context: {ratio: "16:9"}, keep: [diner, sign]}
+  - {id: idea-img2img, tags: [idea, img2img], mode: idea-image, prompt: a cozy cabin in the woods, settings: {}, context: {ratio: "1:1", reference_image: true}, keep: [cabin]}
+  - {id: idea-txt2vid, tags: [idea, txt2vid], mode: idea-video, prompt: a chef flips a pancake in a busy kitchen, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: true}, keep: [chef, pancake, kitchen]}
+  - {id: idea-img2vid, tags: [idea, img2vid], mode: idea-video, prompt: a woman in a red coat on a snowy bridge, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: false, reference_image: true}, keep: [woman, bridge]}
+  - {id: idea-palette-named, tags: [idea, txt2img, palette], mode: idea-image, prompt: a quiet harbor at dawn, settings: {palette: sunset}, context: {ratio: "3:2"}, keep: [harbor, "indigo|violet|coral|peach|gold"]}
+  - {id: idea-palette-custom, tags: [idea, txt2img, palette], mode: idea-image, prompt: a lighthouse keeper's kitchen, settings: {palette: custom, colors: ["#D32F2F"]}, context: {ratio: "3:2"}, keep: [lighthouse, red]}
+  - {id: idea-long-run, tags: [idea, txt2img, long-run], mode: idea-image, prompt: a cat on a windowsill, settings: {}, context: {ratio: "1:1"}, takes: 8, keep: [cat, "windowsill|window"]}

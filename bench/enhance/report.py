@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from bench.enhance.checks import CHECK_NAMES, case_score
+from bench.enhance.checks import CHECK_NAMES, GROUP_METRICS, case_score
 from bench.enhance.runner import META_FILE, RESULTS_FILE
 
 _TOP_CHANGED = 10
@@ -115,6 +115,39 @@ def _checks_table(base: Run, new: Run) -> list[str]:
     return lines
 
 
+def group_means(records: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> dict[str, tuple[float | None, int]]:
+    """Return each ``GROUP_METRICS`` number's mean over the (case, seed) groups of idea takes in *records*, with how many groups that was."""
+    means: dict[str, tuple[float | None, int]] = {}
+    for name in GROUP_METRICS:
+        values = [float(record["checks"][name]) for record in records if record["checks"].get(name) is not None]
+        means[name] = (statistics.fmean(values) if values else None, len(values))
+    return means
+
+
+def _variety_table(base: Run, new: Run) -> list[str]:
+    """Return the variety section: both metrics, overall and per tag, over the groups of idea takes; nothing when neither run has any."""
+    base_tags, new_tags = _by_tag(base.records), _by_tag(new.records)
+    rows = [("all", group_means(base.records), group_means(new.records))]
+    rows += [(tag, group_means(base_tags.get(tag, [])), group_means(new_tags.get(tag, []))) for tag in sorted(set(base_tags) | set(new_tags))]
+    rows = [row for row in rows if any(count for _mean, count in (*row[1].values(), *row[2].values()))]
+    if not rows:
+        return []
+    lines = [
+        "",
+        "## Variety of idea takes",
+        "",
+        "Per (case, seed): variety is 1 minus the mean word-set overlap of its takes (higher is more varied); near repeats is the share of pairs overlapping 60% or more (lower is better).",
+        "",
+        f"| Tag | variety {base.label} | variety {new.label} | Δ points | near repeats {base.label} | near repeats {new.label} | Δ points | groups |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for tag, b, n in rows:
+        (bv, bc), (nv, nc) = b["variety"], n["variety"]
+        (br, _), (nr, _) = b["near_repeats"], n["near_repeats"]
+        lines.append(f"| {tag} | {_pct(bv)} | {_pct(nv)} | {_delta(bv, nv)} | {_pct(br)} | {_pct(nr)} | {_delta(br, nr)} | {bc}/{nc} |")
+    return lines
+
+
 def _length_groups(records: tuple[dict[str, Any], ...]) -> dict[str, list[dict[str, Any]]]:
     """Group the records that have a length plan by Length choice and what the plan measures, e.g. ``same / prompt``."""
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -161,7 +194,8 @@ def _speed_table(base: Run, new: Run) -> list[str]:
 def _record_block(label: str, record: dict[str, Any]) -> list[str]:
     checks = record["checks"]
     failed = [name for name in CHECK_NAMES if checks.get(name) is False or (name == "keep" and checks.get(name) not in (None, 1.0))]
-    lines = [f"**{label}** (seed {record['seed']}, score {_pct(case_score(checks))}{', failed: ' + ', '.join(failed) if failed else ''})", ""]
+    take = f", take {record['take']}" if record.get("take") else ""
+    lines = [f"**{label}** (seed {record['seed']}{take}, score {_pct(case_score(checks))}{', failed: ' + ', '.join(failed) if failed else ''})", ""]
     if record["error"]:
         lines.append(f"Error: {record['error']}")
     if record["scene"]:
@@ -191,5 +225,5 @@ def _changed_cases(base: Run, new: Run) -> list[str]:
 
 def compare_runs(base: Run, new: Run) -> str:
     """Return the Markdown report comparing *base* with *new*."""
-    lines = _header(base, new) + _checks_table(base, new) + _length_table(base, new) + _tags_table(base, new) + _speed_table(base, new) + _changed_cases(base, new)
+    lines = _header(base, new) + _checks_table(base, new) + _variety_table(base, new) + _length_table(base, new) + _tags_table(base, new) + _speed_table(base, new) + _changed_cases(base, new)
     return "\n".join(lines) + "\n"

@@ -19,15 +19,18 @@ from zvisiongenerator.utils.prompt_enhance import EnhanceContext, enhance_contex
 from zvisiongenerator.utils.prompt_enhance_audio import enhance_audio_caption
 from zvisiongenerator.utils.prompt_enhance_caption import enhance_caption
 from zvisiongenerator.utils.prompt_enhance_video import enhance_video_prompt
+from zvisiongenerator.utils.prompt_idea import write_from_idea
 
 from bench.enhance.cases import Case, case_seeds
-from bench.enhance.checks import caption_format, failed_checks, length_plan, score_output
+from bench.enhance.checks import GROUP_METRICS, caption_format, failed_checks, group_metrics, length_plan, score_output
 
 if TYPE_CHECKING:
     from zvisiongenerator.core.prompt_enhancer import PromptEnhancer
 
 RESULTS_FILE = "results.jsonl"
 META_FILE = "meta.json"
+TAKE_SEED_STRIDE = 1000
+"""How far apart the seeds of one idea's takes are, so no take's retry seed (its seed plus one) meets another take's seed."""
 
 
 @dataclass
@@ -107,11 +110,35 @@ def _ceiling(case: Case, config: dict[str, Any]) -> int:
     return 0 if case.is_audio else resolve_enhance_ceiling(config, family=case.family, mode=case.media)
 
 
-def run_case(enhancer: RecordingEnhancer, case: Case, seed: int, *, config: dict[str, Any], options: dict[str, Any]) -> dict[str, Any]:
+def take_seed(seed: int, take: int) -> int:
+    """Return the seed of the 1-based *take* of an idea written with the case seed *seed*."""
+    return seed + (take - 1) * TAKE_SEED_STRIDE
+
+
+def written_text(case: Case, *, scene: str, output: str) -> str:
+    """Return the text of one idea take that the variety metrics compare.
+
+    A video whose start image or references fix who and where varies its action only, so only the action counts; any other video counts its scene and action.
+    """
+    context = case_context(case)
+    if case.media == "video" and not (context.reference_image or context.references > 0):
+        return f"{scene} {output}".strip()
+    return output
+
+
+def run_case(
+    enhancer: RecordingEnhancer,
+    case: Case,
+    seed: int,
+    *,
+    config: dict[str, Any],
+    options: dict[str, Any],
+    take: int | None = None,
+) -> dict[str, Any]:
     """Enhance *case* once with *seed* through the entry point preflight uses, and return its scored result record.
 
     An audio case runs through ``enhance_audio_caption`` with the token budget of its family's caption rules; a lyrics case runs the lyrics task with
-    the budget of its length.
+    the budget of its length. An idea case writes one prompt from its idea with ``write_from_idea``, seeded for its 1-based *take*, which the record carries.
     """
     ceiling = _ceiling(case, config)
     shared = dict(
@@ -133,6 +160,11 @@ def run_case(enhancer: RecordingEnhancer, case: Case, seed: int, *, config: dict
             elif case.is_audio:
                 result = enhance_audio_caption(enhancer, case.prompt, case.settings, task=case.task, family=case.family, context=case.audio_context, seed=seed, temperature=options["temperature"])
                 output = result.prompt
+            elif case.is_idea:
+                mode = "video" if case.media == "video" else "image"
+                written = write_from_idea(enhancer, case.prompt, case.settings, mode=mode, **{**shared, "seed": take_seed(seed, take or 1)})
+                output, scene = written.prompt, written.scene
+                format_ok = bool(scene) if mode == "video" else None
             elif case.mode == "video":
                 pair = enhance_video_prompt(enhancer, case.scene, case.prompt, case.settings, **shared)
                 output, scene, format_ok = pair.prompt, pair.scene, not pair.format_fallback
@@ -146,9 +178,14 @@ def run_case(enhancer: RecordingEnhancer, case: Case, seed: int, *, config: dict
     calls = list(enhancer.calls)
     checks, plan_record = _score(case, output=output, scene=scene, error=error, attempts=len(calls), format_ok=format_ok, ceiling=ceiling, options=options, first_raw=calls[0]["raw"] if calls else "")
     first = calls[0]["messages"] if calls else []
+    idea_fields = {}
+    if case.is_idea:
+        idea_fields = {"take": take}
+        checks = {**checks, **dict.fromkeys(GROUP_METRICS)}
     return {
         "case": case.id,
         "seed": seed,
+        **idea_fields,
         "tags": list(case.tags),
         "mode": case.mode,
         "input": {"prompt": case.prompt, "scene": case.scene, "settings": case.raw_settings, "context": case.context},
@@ -179,6 +216,28 @@ def _score(
     return checks, plan_record
 
 
+def run_idea_case(enhancer: RecordingEnhancer, case: Case, seed: int, *, config: dict[str, Any], options: dict[str, Any]) -> list[dict[str, Any]]:
+    """Write ``case.takes`` prompts from the idea of *case* in order, and return one result record per take.
+
+    Each take is written on its own, with its own seed (``take_seed``). The variety numbers of the group sit in the last take's checks.
+    """
+    records = [run_case(enhancer, case, seed, config=config, options=options, take=take) for take in range(1, case.takes + 1)]
+    set_group_metrics(records, case)
+    return records
+
+
+def set_group_metrics(records: list[dict[str, Any]], case: Case) -> None:
+    """Put the variety numbers of one (case, seed) group of take *records* into the last take's checks, and clear them on the others.
+
+    Failed takes are left out; with fewer than two usable takes both numbers are None.
+    """
+    texts = [written_text(case, scene=record["scene"], output=record["output"]) for record in records if record["error"] is None]
+    for record in records:
+        record["checks"].update(dict.fromkeys(GROUP_METRICS))
+    if records:
+        records[-1]["checks"].update(group_metrics(texts))
+
+
 def rescore_record(record: dict[str, Any], case: Case, *, config: dict[str, Any], options: dict[str, Any]) -> dict[str, Any]:
     """Return *record* with its checks recomputed from its stored output and the current *case* expectations; no model runs.
 
@@ -206,6 +265,12 @@ def rescore_run(run_dir: Path, cases: tuple[Case, ...], *, config: dict[str, Any
     by_id = {case.id: case for case in cases}
     records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     rescored = [rescore_record(record, by_id[record["case"]], config=config, options=options) if record["case"] in by_id else record for record in records]
+    groups: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for record in rescored:
+        if record["case"] in by_id and by_id[record["case"]].is_idea:
+            groups.setdefault((record["case"], record["seed"]), []).append(record)
+    for (case_id, _seed), takes in groups.items():
+        set_group_metrics(takes, by_id[case_id])
     path.write_text("".join(json.dumps(record, ensure_ascii=False) + "\n" for record in rescored), encoding="utf-8")
     return sum(record["case"] in by_id for record in records)
 
@@ -235,7 +300,7 @@ def run_bench(
 ) -> Path:
     """Load the enhancer once, run every case with *seeds* seeds, and write ``results.jsonl`` and ``meta.json`` to *out_dir*.
 
-    Results are appended and flushed per case, so a stopped run keeps what it finished.
+    Results are appended and flushed per case and seed (an idea's takes together), so a stopped run keeps what it finished.
 
     Raises:
         FileExistsError: When *out_dir* already holds results.
@@ -268,12 +333,15 @@ def run_bench(
         with results_path.open("a", encoding="utf-8") as handle:
             for index, case in enumerate(cases, start=1):
                 for seed in case_seeds(case.id, seeds):
-                    record = run_case(enhancer, case, seed, config=config, options=options)
-                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                    records = run_idea_case(enhancer, case, seed, config=config, options=options) if case.is_idea else [run_case(enhancer, case, seed, config=config, options=options)]
+                    for record in records:
+                        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                     handle.flush()
-                    seconds = sum(attempt["seconds"] for attempt in record["attempts"])
-                    status = "FAILED" if record["error"] else "ok"
-                    echo(f"[{index}/{len(cases)}] {case.id} seed {seed}: {status} ({seconds:.1f}s, {len(record['attempts'])} call(s))")
+                    for record in records:
+                        seconds = sum(attempt["seconds"] for attempt in record["attempts"])
+                        status = "FAILED" if record["error"] else "ok"
+                        take = f" take {record['take']}" if record.get("take") else ""
+                        echo(f"[{index}/{len(cases)}] {case.id} seed {seed}{take}: {status} ({seconds:.1f}s, {len(record['attempts'])} call(s))")
     finally:
         enhancer.close()
     return results_path

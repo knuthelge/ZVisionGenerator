@@ -26,7 +26,9 @@ from zvisiongenerator.utils.prompt_enhance_audio import AudioEnhanceContext, Aud
 
 CASES_PATH = Path(__file__).with_name("cases.yaml")
 AUDIO_MODES = ("audio-sound", "audio-style", "audio-lyrics", "audio-script", "audio-fill")
-CASE_MODES = ("image", "video", "caption", *AUDIO_MODES)
+IDEA_MODES = ("idea-image", "idea-video")
+CASE_MODES = ("image", "video", "caption", *IDEA_MODES, *AUDIO_MODES)
+DEFAULT_TAKES = 4
 CONTEXT_KEYS = frozenset({"ratio", "width", "height", "frames", "fps", "audio", "reference_image", "extends", "previous", "extract_from", "new_frames", "prompt_is_original"})
 AUDIO_CONTEXT_KEYS = frozenset({"lyrics", "instrumental", "tempo", "key", "seconds", "sound_type"})
 LYRICS_CONTEXT_KEYS = frozenset({"style"})
@@ -36,7 +38,7 @@ _SOUND_TYPES = ("auto", "ambience", "effect", "one-shot")
 # Seeds are at least eight digits and stable per case id, so reordering or adding cases never changes another case's seeds.
 _SEED_FLOOR = 10_000_000
 _SEED_SPAN = 900_000_000
-_CASE_KEYS = frozenset({"id", "tags", "mode", "prompt", "scene", "settings", "context", "family", "keep", "count", "forbid"})
+_CASE_KEYS = frozenset({"id", "tags", "mode", "prompt", "scene", "settings", "context", "family", "keep", "count", "forbid", "takes"})
 
 
 @dataclass(frozen=True)
@@ -56,13 +58,19 @@ class Case:
     count: str | None
     forbid: tuple[str, ...]
     audio_context: AudioEnhanceContext | None = None
+    takes: int = DEFAULT_TAKES
 
     @property
     def media(self) -> str:
         """Return the enhancer mode the case runs in: ``audio``, ``video`` or ``image`` (captions are images)."""
         if self.is_audio:
             return "audio"
-        return "video" if self.mode == "video" else "image"
+        return "video" if self.mode in ("video", "idea-video") else "image"
+
+    @property
+    def is_idea(self) -> bool:
+        """Return whether the case writes prompts from an idea (``takes`` of them per seed) instead of rewriting a prompt."""
+        return self.mode in IDEA_MODES
 
     @property
     def is_audio(self) -> bool:
@@ -132,10 +140,15 @@ def parse_case(entry: Any) -> Case:
     scene = str(entry.get("scene") or "")
     if mode != "video" and scene:
         raise ValueError(f"Case '{case_id}': only video cases take a scene.")
+    takes = _takes(case_id, entry, idea=mode in IDEA_MODES)
+    if mode in IDEA_MODES and not prompt.strip():
+        raise ValueError(f"Case '{case_id}': an idea case needs the idea in its prompt.")
+    if mode in IDEA_MODES and context.get("extends"):
+        raise ValueError(f"Case '{case_id}': an idea can't extend a clip.")
     if not (prompt.strip() or scene.strip() or (mode == "video" and context.get("extends"))):
         raise ValueError(f"Case '{case_id}': needs a prompt or a scene.")
     raw_settings = dict(entry.get("settings") or {})
-    media = "video" if mode == "video" else "image"
+    media = "video" if mode in ("video", "idea-video") else "image"
     audio_context = None
     try:
         if mode == "audio-lyrics":
@@ -156,6 +169,8 @@ def parse_case(entry: Any) -> Case:
         else:
             settings = settings_from_mapping(raw_settings, mode=media)
             validate_settings(settings, mode=media)
+            if mode in IDEA_MODES and settings.parts is not None:
+                raise ValueError("an idea writes the whole prompt; 'parts' does not apply.")
     except ValueError as exc:
         raise ValueError(f"Case '{case_id}': {exc}") from exc
     return Case(
@@ -172,7 +187,24 @@ def parse_case(entry: Any) -> Case:
         count=entry.get("count"),
         forbid=tuple(str(item) for item in entry.get("forbid") or ()),
         audio_context=audio_context,
+        takes=takes,
     )
+
+
+def _takes(case_id: str, entry: dict[str, Any], *, idea: bool) -> int:
+    """Return the prompts an idea case writes per seed (``DEFAULT_TAKES`` when unset).
+
+    Raises:
+        ValueError: When a non-idea case sets ``takes``, or the value is not a positive integer.
+    """
+    if "takes" not in entry:
+        return DEFAULT_TAKES
+    if not idea:
+        raise ValueError(f"Case '{case_id}': only idea cases take 'takes'.")
+    takes = entry["takes"]
+    if isinstance(takes, bool) or not isinstance(takes, int) or takes < 1:
+        raise ValueError(f"Case '{case_id}': takes must be a positive integer.")
+    return takes
 
 
 def _fill_kind(raw_settings: dict[str, Any]) -> str:
