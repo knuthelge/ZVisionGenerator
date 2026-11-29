@@ -170,6 +170,8 @@
   :root {
     --z-viewer: 100;
     --z-sheet: 130;
+    /* An item held in the hand (lib/drag/lift.ts): over the Compose sheet, under menus. */
+    --z-drag: 135;
     --z-drawer: 140;
     /* The painter of Edit: over the sheet it can open from and the drawer, under the dialog that asks before it discards. */
     --z-painter: 145;
@@ -472,6 +474,28 @@
   [data-arrived] { outline: 2px solid transparent; outline-offset: -2px; animation: ui-arrived 900ms var(--ease-soft-out) both; }
   @keyframes ui-arrived { from { outline-color: var(--color-primary-main); } to { outline-color: transparent; } }
   @media (prefers-reduced-motion: reduce) { [data-arrived] { animation: none; } }
+  /* An item held in the hand (lib/drag/lift.ts). The copy lives in <body>, so its own parts are styled here; the page shows a closed
+     hand everywhere, and a transparent shield keeps it over text and buttons. The grip's side is a token, so a copy in <body> inherits
+     it. While an item is held, nothing anchors the scroll to the content that moves aside. */
+  :root { --drag-grip: 24px; }
+  @media (pointer: coarse) {
+    :root { --drag-grip: 44px; }
+  }
+  html[data-drag-active], html[data-drag-active] * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; overflow-anchor: none; }
+  .drag-shield { position: fixed; inset: 0; z-index: calc(var(--z-drag) - 1); }
+  .drag-ghost { position: fixed; z-index: var(--z-drag); margin: 0; overflow: hidden; pointer-events: none; list-style: none; border-radius: var(--radius-md); background: var(--color-bg-surface-hover); box-shadow: 0 0 0 1px var(--color-primary-border), 0 14px 32px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4); }
+  /* Where the item in the hand will land. */
+  .drag-slot { flex: none; box-sizing: border-box; border: 1.5px dashed color-mix(in srgb, var(--color-primary-main) 55%, transparent); border-radius: var(--radius-md); background: var(--color-primary-surface); }
+  /* A dropped item shows a ring that fades (a shadow, so it never fights the focus ring). The time must match LANDED_MS in lib/drag/lift.ts. */
+  [data-landed='true'] { animation: drag-landed 900ms var(--ease-soft-out) both; }
+  @keyframes drag-landed { from { box-shadow: 0 0 0 3px var(--color-primary-main); } to { box-shadow: 0 0 0 3px transparent; } }
+  @media (prefers-reduced-motion: reduce) { [data-landed='true'] { animation: none; } }
+  /* The handle an item is dragged by (the Lyrics sections, the Prompts sets, prompts and snippets): always visible, never scrolls the
+     page under a finger, and the size of --drag-grip. A grip that can be disabled adds its own :disabled and focus rules. */
+  .ui-grip { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--drag-grip); height: var(--drag-grip); border-radius: var(--radius-xs); cursor: grab; font-size: var(--text-ui); line-height: 1; color: var(--color-text-muted); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  @media (hover: hover) { .ui-grip:not(:disabled):hover { background: var(--color-bg-surface-hover); color: var(--color-text-secondary); } }
+  .ui-grip:active:not(:disabled), .drag-ghost .ui-grip { background: var(--color-bg-control-hover); color: var(--color-text-primary); }
+  @media (pointer: coarse) { .ui-grip { font-size: 18px; } }
   /* Full-screen layers (the app, sheets, dialogs, the drawer, the viewer) cover the visible area that
      lib/state/viewport.ts measures, not the layout viewport: above an on-screen keyboard, and in step with a browser
      toolbar that comes and goes. Before the first measure, and without visualViewport, they fill 100dvh. */

@@ -166,11 +166,6 @@ export function moveItem<T>(from: T[], item: T, to: T[], ref: T | null, position
   to.splice(index, 0, item);
 }
 
-/** Drop before or after an element, by which half of it the pointer is over. */
-export function dropPosition(rect: { top: number; height: number }, clientY: number): 'before' | 'after' {
-  return clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-}
-
 let idCounter = 0;
 /** A fresh id for an item that is not in the file yet. */
 export function newId(): string {

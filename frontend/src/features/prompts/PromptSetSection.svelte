@@ -5,27 +5,33 @@
   import { addToast } from '$lib/state/toasts.svelte';
   import type { DocumentSet } from '$lib/types';
   import type { PromptBuilder } from './builder.svelte';
-  import { reorderDrag, type DragDrop } from './dragDrop.svelte';
+  import type { SvelteSet } from 'svelte/reactivity';
+  import { withSlot } from './dragPlaces';
   import PromptEntryCard from './PromptEntryCard.svelte';
+  import { dragGrip } from '$lib/drag/controller.svelte';
+  import type { PromptDrag } from './promptDrag.svelte';
 
   interface Props {
     builder: PromptBuilder;
-    dnd: DragDrop;
+    drag: PromptDrag;
+    /** The sets that are folded: local to the page, and not saved. */
+    folded: SvelteSet<string>;
     set: DocumentSet;
+    /** The set's place in the document, which a slot open among the sets does not shift. */
     index: number;
     ongenerate: (entryId: string) => void;
   }
 
-  let { builder, dnd, set, index, ongenerate }: Props = $props();
+  let { builder, drag, folded, set, index, ongenerate }: Props = $props();
 
-  let collapsed = $state(false);
   let sectionEl = $state<HTMLElement | null>(null);
   let menuAnchor = $state<HTMLButtonElement | null>(null);
   let menuOpen = $state(false);
 
+  const collapsed = $derived(folded.has(set.id));
+  const entryIds = $derived(set.entries.map((entry) => entry.id));
   const activeCount = $derived(set.entries.filter((entry) => entry.active).length);
   const problems = $derived(builder.problemsFor(set.id));
-  const mark = $derived(dnd.markFor('set', set.id));
   const lastIndex = $derived(builder.doc.sets.length - 1);
 
   const menuItems = $derived<ActionMenuEntry[]>([
@@ -65,7 +71,7 @@
   }
 
   function addEntry(): void {
-    collapsed = false;
+    folded.delete(set.id);
     builder.addEntry(set.id);
   }
 </script>
@@ -73,22 +79,22 @@
 <section
   bind:this={sectionEl}
   class="set"
-  class:set-dragging={dnd.dragging?.id === set.id}
-  data-drop={mark}
-  data-dnd-set={set.id}
-  data-dnd-empty={set.entries.length === 0 || collapsed}
+  data-set-id={set.id}
+  data-slide-key="set:{set.id}"
+  data-held={drag.isHeld('set', set.id) ? 'true' : undefined}
+  data-landed={drag.landed === set.id ? 'true' : undefined}
   aria-label="Set {set.name}"
 >
   <header class="set-head">
     <span
-      class="grip"
-      use:reorderDrag={{ dnd, kind: 'set', id: set.id }}
+      class="grip ui-grip"
+      use:dragGrip={{ drag: drag.controller, item: { kind: 'set', id: set.id } }}
       role="button"
       tabindex="-1"
       aria-label="Drag to reorder sets"
       title="Drag to reorder sets"
     >⠿</span>
-    <button type="button" class="caret" class:caret-closed={collapsed} aria-expanded={!collapsed} aria-label={collapsed ? 'Expand set' : 'Collapse set'} onclick={() => { collapsed = !collapsed; }}><Icon name="chevdown" size={14} /></button>
+    <button type="button" class="caret" class:caret-closed={collapsed} aria-expanded={!collapsed} aria-label={collapsed ? 'Expand set' : 'Collapse set'} onclick={() => { if (collapsed) folded.delete(set.id); else folded.add(set.id); }}><Icon name="chevdown" size={14} /></button>
     <input
       class="set-name"
       aria-label="Set name"
@@ -107,30 +113,32 @@
     <p class="set-problem" role="alert">{problems.map((problem) => problem.message).join(' ')}</p>
   {/if}
 
-  {#if !collapsed}
-    <div class="entries">
-      {#each set.entries as entry, entryIndex (entry.id)}
-        <PromptEntryCard {builder} {dnd} {set} {entry} index={entryIndex} {ongenerate} />
+  {#if collapsed}
+    <!-- A folded set shows no entries: a prompt carried over it lands first, so its slot sits under the head. -->
+    {#if drag.slotIn(set.id) !== undefined}
+      <div class="drag-slot" data-testid="drag-slot" data-slide-key="slot" aria-hidden="true" style:height="{drag.list.size}px"></div>
+    {/if}
+  {:else}
+    <div class="entries" data-set-entries>
+      {#each withSlot(entryIds, drag.slotIn(set.id)) as row (row.key)}
+        {#if 'id' in row}
+          <PromptEntryCard {builder} {drag} {set} entry={set.entries[row.index]} index={row.index} {ongenerate} />
+        {:else}
+          <div class="drag-slot" data-testid="drag-slot" data-slide-key="slot" aria-hidden="true" style:height="{drag.list.size}px"></div>
+        {/if}
       {/each}
-      <button type="button" class="ui-btn ui-btn-sm ui-btn-quiet add-entry" onclick={addEntry}>＋ Add prompt</button>
+      <button type="button" class="ui-btn ui-btn-sm ui-btn-quiet add-entry" data-slide-key="add:{set.id}" onclick={addEntry}>＋ Add prompt</button>
     </div>
   {/if}
 </section>
 
 <style>
-  .set { position: relative; overflow: hidden; border-radius: var(--radius-md); background: var(--color-bg-surface); }
-  .set-dragging { opacity: 0.35; }
-  .set[data-drop='before']::before, .set[data-drop='after']::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--color-primary-main); pointer-events: none; z-index: 2; }
-  .set[data-drop='before']::before { top: 0; }
-  .set[data-drop='after']::after { bottom: 0; }
-  .set[data-drop='into'] > .set-head { background: var(--color-primary-subtle); box-shadow: inset 0 0 0 1px var(--color-primary-main); }
-  .set-head { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 6px 0 4px; background: var(--color-bg-raised); }
-  .grip { width: 10px; cursor: grab; font-size: var(--text-ui); line-height: 1; color: var(--color-text-muted); opacity: 0; user-select: none; }
-  @media (hover: hover) { .set-head:hover .grip { opacity: 0.6; } }
-  /* A finger drags by the grip, so it is always there on a touch screen, finger-sized, and never scrolls the page. */
-  .grip { touch-action: none; }
-  @media (hover: none) { .grip { opacity: 0.6; } }
-  @media (pointer: coarse) { .grip { width: 24px; font-size: 16px; text-align: center; } }
+  .set { position: relative; border-radius: var(--radius-md); background: var(--color-bg-surface); }
+  .set[data-held='true'] { display: none; }
+  /* The set does not clip, so the ring of a dropped set shows whole: the head rounds its own corners. */
+  .set-head { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 6px 0 4px; border-radius: var(--radius-md) var(--radius-md) 0 0; background: var(--color-bg-raised); }
+  .set-head:last-child { border-radius: var(--radius-md); }
+  @media (pointer: coarse) { .set-head { min-height: 44px; } }
   .caret { display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-xs); color: var(--color-text-muted); transition: transform 120ms; }
   @media (hover: hover) { .caret:hover { color: var(--color-text-primary); } }
   .caret-closed { transform: rotate(-90deg); }

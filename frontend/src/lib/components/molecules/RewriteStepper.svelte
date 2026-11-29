@@ -11,9 +11,11 @@
     onstep: (index: number) => void;
     /** What the group is called to assistive technology: "Enhanced versions" or "Lyrics versions". */
     label?: string;
+    /** Both buttons are off (the lyrics are being written and cannot be stepped meanwhile). */
+    disabled?: boolean;
   }
 
-  let { index, count, back = count, onstep, label = 'Enhanced versions' }: Props = $props();
+  let { index, count, back = count, onstep, label = 'Enhanced versions', disabled = false }: Props = $props();
 </script>
 
 <div class="rewrite-stepper" role="group" aria-label={label}>
@@ -21,11 +23,11 @@
     type="button"
     class="ui-btn ui-btn-sm ui-btn-icon ui-btn-quiet"
     aria-label={index === null ? `Bring back version ${back}` : 'Previous version'}
-    disabled={index !== null && index <= 1}
+    disabled={disabled || (index !== null && index <= 1)}
     onclick={() => onstep(index === null ? back : index - 1)}
   ><Icon name="chevleft" size={14} /></button>
   <span class="rewrite-count" class:none={index === null} aria-live="polite">{index ?? '–'} of {count}</span>
-  <button type="button" class="ui-btn ui-btn-sm ui-btn-icon ui-btn-quiet" aria-label="Next version" disabled={index === null || index >= count} onclick={() => onstep((index ?? 0) + 1)}><Icon name="chevright" size={14} /></button>
+  <button type="button" class="ui-btn ui-btn-sm ui-btn-icon ui-btn-quiet" aria-label="Next version" disabled={disabled || index === null || index >= count} onclick={() => onstep((index ?? 0) + 1)}><Icon name="chevright" size={14} /></button>
 </div>
 
 <style>

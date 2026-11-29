@@ -2659,7 +2659,8 @@
   .composer-q { font-family: var(--font-mono); font-size: var(--text-ui); font-weight: 500; opacity: 0.85; }
   /* The sheet's body scrolls, so Compose has no height of its own there. */
   .composer-pane { padding: 12px max(12px, env(safe-area-inset-right, 0px)) 12px max(12px, env(safe-area-inset-left, 0px)); }
-  .composer-pane :global(.compose-pane) { max-height: none; overflow: visible; padding: 0; border: 0; }
+  /* The sheet's body scrolls and has no padding, so a sticky head sits at 0. */
+  .composer-pane :global(.compose-pane) { --sticky-top: 0px; max-height: none; overflow: visible; padding: 0; border: 0; }
   /* The end of the sheet's content: the alerts take a row each, then the split Generate fills the width (the chevron stays at its right edge). */
   .composer-end { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
   .composer-end-row { display: flex; }

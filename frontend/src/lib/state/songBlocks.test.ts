@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { musicMode } from './musicMode';
-import { SECTION_NAMES, add, duplicate, hasWords, lineCount, moveDown, moveUp, parseSong, remove, serializeSong, setLead, setTag, setText, tagName, type Song } from './songBlocks';
+import { SECTION_NAMES, add, duplicate, hasWords, lineCount, move, nameLead, parseSong, remove, serializeSong, setLead, setTag, setText, tagName, type Song } from './songBlocks';
 
 interface Case {
   name: string;
@@ -134,28 +134,49 @@ describe('editing blocks', () => {
     expect(setTag(song, 0, '[]')).toBe(song);
   });
 
-  it('moves a block up and down, with the first and last staying put', () => {
-    expect(names(moveUp(song, 1))).toEqual(['Chorus', 'Verse', 'Outro']);
-    expect(names(moveDown(song, 0))).toEqual(['Chorus', 'Verse', 'Outro']);
-    expect(moveUp(song, 0)).toBe(song);
-    expect(moveDown(song, 2)).toBe(song);
-    expect(serializeSong(moveDown(song, 0))).toBe('Words first\n\n[Chorus]\nhey\n\n[Verse]\nla la\nlo lo\n\n[Outro]');
+  it('moves a block one place up or down, with the first and last staying put', () => {
+    expect(names(move(song, 1, 0))).toEqual(['Chorus', 'Verse', 'Outro']);
+    expect(names(move(song, 0, 1))).toEqual(['Chorus', 'Verse', 'Outro']);
+    expect(move(song, 0, -1)).toBe(song);
+    expect(move(song, 2, 3)).toBe(song);
+    expect(serializeSong(move(song, 0, 1))).toBe('Words first\n\n[Chorus]\nhey\n\n[Verse]\nla la\nlo lo\n\n[Outro]');
   });
 
   it('keeps the way the text ends when the last block moves', () => {
     const open = parseSong('[A]\nx\n\n[B]\ny\n');
-    expect(serializeSong(moveUp(open, 1))).toBe('[B]\ny\n\n[A]\nx\n');
+    expect(serializeSong(move(open, 1, 0))).toBe('[B]\ny\n\n[A]\nx\n');
     const tight = parseSong('[A]\nx\n[B]\ny');
-    expect(serializeSong(moveUp(tight, 1))).toBe('[B]\ny\n[A]\nx');
+    expect(serializeSong(move(tight, 1, 0))).toBe('[B]\ny\n[A]\nx');
   });
 
   it('puts a move back with the opposite move, in a song whose gaps are even', () => {
     for (const input of [text, '[A]\nx\n[B]\ny\n[C]', '[A]\n\n[B]\n\n[C]\n', '[Intro]\n\n[Verse]\nla\n\n[Outro]']) {
       const parsed = parseSong(input);
       for (let index = 1; index < parsed.blocks.length; index += 1) {
-        expect(serializeSong(moveDown(moveUp(parsed, index), index - 1))).toBe(lf(input));
+        expect(serializeSong(move(move(parsed, index, index - 1), index - 1, index))).toBe(lf(input));
       }
     }
+  });
+
+  it('moves a block to a final index, the blocks between shifting by one', () => {
+    expect(names(move(song, 0, 2))).toEqual(['Chorus', 'Outro', 'Verse']);
+    expect(names(move(song, 2, 0))).toEqual(['Outro', 'Verse', 'Chorus']);
+    expect(names(move(song, 0, 1))).toEqual(['Chorus', 'Verse', 'Outro']);
+    expect(serializeSong(move(song, 0, 2))).toBe('Words first\n\n[Chorus]\nhey\n\n[Outro]\n\n[Verse]\nla la\nlo lo');
+  });
+
+  it('keeps the way the text ends when the last block moves to the front, and back', () => {
+    const open = parseSong('[A]\nx\n\n[B]\ny\n\n[C]\nz\n');
+    expect(serializeSong(move(open, 2, 0))).toBe('[C]\nz\n\n[A]\nx\n\n[B]\ny\n');
+    expect(serializeSong(move(move(open, 2, 0), 0, 2))).toBe(serializeSong(open));
+  });
+
+  it('returns the same song for no move or an index out of range', () => {
+    expect(move(song, 1, 1)).toBe(song);
+    expect(move(song, -1, 0)).toBe(song);
+    expect(move(song, 0, 3)).toBe(song);
+    expect(move(song, 5, 0)).toBe(song);
+    expect(move(song, 0.5, 1)).toBe(song);
   });
 
   it('copies a block below itself', () => {
@@ -210,7 +231,7 @@ describe('editing blocks', () => {
   it('keeps every line of the text through any run of edits', () => {
     // Each edit moves, copies or removes whole blocks; nothing is cut inside one.
     let current = song;
-    current = moveUp(duplicate(add(current, 1, 'Solo'), 0), 2);
+    current = move(duplicate(add(current, 1, 'Solo'), 0), 2, 1);
     current = remove(current, 0);
     const lines = serializeSong(current).split('\n').filter((line) => line !== '');
     expect(lines).toContain('Words first');
@@ -220,5 +241,168 @@ describe('editing blocks', () => {
 
   it('offers the sections MiniMax knows', () => {
     expect(SECTION_NAMES).toEqual(['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Bridge', 'Solo', 'Instrumental', 'Outro']);
+  });
+});
+
+describe('moving blocks over awkward songs', () => {
+  // Untitled lead words, gaps of different sizes, trailing blank lines, tags with spaces, instrumental blocks anywhere.
+  const SONGS = [
+    'Lead words\n\n[Verse]\nla\n\n\n[Chorus]\nhey\n[Bridge]\nb\n\n[Outro]\n\n\n',
+    '[ Verse 1 ]\nla\n\n[Chorus]\n\n\n[Bridge]\nb',
+    'lead\n\n[A]\na\n[B]\nb',
+    '[A]\n[B]\n[C]',
+    '[Verse]\nla\n',
+    '[Intro]\n\n[Verse]\nla la\nlo\n\n[Outro]',
+    'only lead',
+    '[One]\nsolo',
+  ];
+
+  const blocksOf = (text: string) => parseSong(text).blocks.map((block) => `${block.tag}|${block.text}`);
+  const trailing = (text: string) => text.length - text.replace(/\n+$/, '').length;
+
+  it.each(SONGS)('keeps every block, its words and the way the text ends through any move of %j', (text) => {
+    const original = parseSong(text);
+    const widest = Math.max(1, original.lead.blank, ...original.blocks.map((block) => block.blank));
+    for (let from = 0; from < original.blocks.length; from += 1) {
+      for (let to = 0; to < original.blocks.length; to += 1) {
+        const moved = serializeSong(move(original, from, to));
+        const expected = blocksOf(text);
+        expected.splice(to, 0, ...expected.splice(from, 1));
+        // The text parses back to the same blocks in the new order and the same words before the first tag: nothing fused, lost or split.
+        expect(blocksOf(moved)).toEqual(expected);
+        expect(parseSong(moved).lead.text).toBe(original.lead.text);
+        // The song ends as it did, and no gap is wider than the widest the song had.
+        expect(trailing(moved)).toBe(trailing(text));
+        for (const block of parseSong(moved).blocks) expect(block.blank).toBeLessThanOrEqual(widest);
+        // A move and the same move back keep the words of every block (the gaps may be evened out).
+        expect(blocksOf(serializeSong(move(parseSong(moved), to, from)))).toEqual(blocksOf(text));
+      }
+    }
+  });
+});
+
+describe('nameLead', () => {
+  const WITH_LEAD = [
+    'Lead words\n\n[Verse]\nla\n\n\n[Chorus]\nhey\n[Bridge]\nb\n\n[Outro]\n\n\n',
+    'lead\n[A]\na',
+    'lead\n\n\n[A]\na\n\n',
+    'only lead',
+    'only lead\n\n\n',
+    'two\nlines\n\n[Verse]',
+  ];
+
+  it.each(WITH_LEAD)('puts one tag line above the words of %j and changes nothing else', (text) => {
+    const song = parseSong(text);
+    expect(serializeSong(nameLead(song, 'Verse'))).toBe(`[Verse]\n${text}`);
+  });
+
+  it('makes the words the first block and leaves no untitled words', () => {
+    const named = nameLead(parseSong('la la\n\n[Chorus]\nhey'), 'Verse');
+    expect(named.lead).toEqual({ text: '', blank: 0 });
+    expect(named.blocks.map((block) => `${block.tag}|${block.text}`)).toEqual(['[Verse]|la la', '[Chorus]|hey']);
+    expect(parseSong(serializeSong(named))).toEqual(named);
+  });
+
+  it('keeps the blank lines after the words and the way the text ends', () => {
+    const text = 'la\n\n\n[Chorus]\nhey\n\n\n';
+    const named = serializeSong(nameLead(parseSong(text), 'Verse'));
+    expect(named.endsWith('[Chorus]\nhey\n\n\n')).toBe(true);
+    expect(named.startsWith('[Verse]\nla\n\n\n[Chorus]')).toBe(true);
+  });
+
+  it('comes back as the same song with no words before the first tag, or a name with nothing in it', () => {
+    for (const text of ['', '[Verse]\nla', '[A]\n[B]']) {
+      const song = parseSong(text);
+      expect(nameLead(song, 'Verse')).toBe(song);
+    }
+    const song = parseSong('la\n\n[Verse]\nhey');
+    expect(nameLead(song, '')).toBe(song);
+    expect(nameLead(song, ' [] ')).toBe(song);
+  });
+
+  it('turns a song of words only into a song with one section', () => {
+    const named = nameLead(parseSong('la la'), 'Chorus');
+    expect(serializeSong(named)).toBe('[Chorus]\nla la');
+    expect(musicMode(serializeSong(named), '')).toMatchObject({ kind: 'song', sectionCount: 1 });
+  });
+});
+
+describe('nameLead over awkward untitled words', () => {
+  const AWKWARD = [
+    ['no blank line before the first tag', 'la\n[A]\nx'],
+    ['one blank line before the first tag', 'la\n\n[A]\nx'],
+    ['several blank lines before the first tag', 'la\n\n\n\n[A]\nx'],
+    ['paragraphs inside the words', 'one\n\ntwo\n\n\nthree\n\n[A]\nx\n\n'],
+    ['blank lines before the words', '\n\nla\n\n[A]\nx'],
+    ['spaces on the words\' lines', '  la  \n\n[A]\nx'],
+    ['a lead-only song with a trailing newline', 'la\n'],
+    ['a lead-only song without one', 'la'],
+    ['a lead-only song with a paragraph and trailing blank lines', 'one\n\ntwo\n\n\n'],
+    ['an unknown tag after the words', 'la\n[ whatever ]\nx'],
+  ] as const;
+
+  it.each(AWKWARD)('is the original text with one tag line above it: %s', (_name, text) => {
+    const named = serializeSong(nameLead(parseSong(text), 'Chorus'));
+    expect(named).toBe(`[Chorus]\n${text}`);
+    // Dropping the tag line again gives the original text back, so nothing else moved.
+    expect(named.split('\n').slice(1).join('\n')).toBe(text);
+    expect(parseSong(named).lead).toEqual({ text: '', blank: 0 });
+  });
+
+  it('reads CRLF text as LF, as any other edit does, with the tag line above it', () => {
+    const crlf = 'la\r\nla\r\n\r\n[A]\r\nx\r\n';
+    expect(serializeSong(nameLead(parseSong(crlf), 'Verse'))).toBe('[Verse]\nla\nla\n\n[A]\nx\n');
+  });
+
+  it('makes one block more, with the words the first of them and the tag the one asked for', () => {
+    for (const [, text] of AWKWARD) {
+      const song = parseSong(text);
+      const named = nameLead(song, 'Bridge');
+      expect(named.blocks).toHaveLength(song.blocks.length + 1);
+      expect(named.blocks[0]).toEqual({ tag: '[Bridge]', ...song.lead });
+      expect(named.blocks.slice(1)).toEqual(song.blocks);
+    }
+  });
+
+  it('writes a name the way every tag is written: no brackets or line breaks inside', () => {
+    expect(serializeSong(nameLead(parseSong('la'), ' Verse [2]\n '))).toBe('[Verse 2]\nla');
+  });
+
+  it('does not change the song it was given', () => {
+    const song = parseSong('la\n\n[A]\nx');
+    const before = structuredClone(song);
+    nameLead(song, 'Verse');
+    expect(song).toEqual(before);
+  });
+
+  describe('the new first block moves, copies and goes like any other', () => {
+    const TEXT = 'la\n\n\n[A]\nx\n\n[B]\ny\n\n';
+    const named = () => nameLead(parseSong(TEXT), 'Verse');
+    /** The same song as text typed by hand, parsed afresh. */
+    const typed = () => parseSong(`[Verse]\n${TEXT}`);
+
+    it('gives every edit the result it gives the same song typed by hand', () => {
+      expect(named()).toEqual(typed());
+      for (const [from, to] of [[0, 1], [0, 2], [1, 0], [2, 0]] as const) expect(move(named(), from, to)).toEqual(move(typed(), from, to));
+      expect(duplicate(named(), 0)).toEqual(duplicate(typed(), 0));
+      expect(remove(named(), 0)).toEqual(remove(typed(), 0));
+      expect(setTag(named(), 0, 'Chorus')).toEqual(setTag(typed(), 0, 'Chorus'));
+      expect(add(named(), -1, 'Intro')).toEqual(add(typed(), -1, 'Intro'));
+    });
+
+    it('keeps the way the text ends when the named block is moved or copied', () => {
+      // Moved last, the block takes the two closing blank lines of the song; copied, it keeps its own two.
+      expect(serializeSong(move(named(), 0, 2))).toBe('[A]\nx\n\n[B]\ny\n\n\n[Verse]\nla\n\n');
+      expect(serializeSong(duplicate(named(), 0))).toBe('[Verse]\nla\n\n\n[Verse]\nla\n\n\n[A]\nx\n\n[B]\ny\n\n');
+    });
+
+    it('takes the words away with it when the named block is removed, and keeps the rest', () => {
+      expect(serializeSong(remove(named(), 0))).toBe('[A]\nx\n\n[B]\ny\n\n');
+    });
+
+    it('returns the same song for a second naming: there are no untitled words left', () => {
+      const once = named();
+      expect(nameLead(once, 'Chorus')).toBe(once);
+    });
   });
 });

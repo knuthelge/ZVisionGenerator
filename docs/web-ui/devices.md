@@ -83,7 +83,7 @@ In **Image**, the first chip is **Kind**: **New** or **Edit**. In **Edit**, *Ima
 
 ### Audio on a phone { #audio-on-a-phone }
 
-The **Audio** chips follow the kind, and a chip shows a ✦ when [Describe it](audio.md#describe-it) filled it. The helpers and **Insert** open as sheets, and song blocks are reordered with **Move up** and **Move down** in a block's **⋯** menu. The finished take is a player on the preview, and its **⋯** button opens the panel with **Audio track**, and for a speech take **Use as** → **Voice** and **Saved voice**. See [Audio tab](audio.md).
+The **Audio** chips follow the kind, and a chip shows a ✦ when [Describe it](audio.md#describe-it) filled it. The helpers and **Insert** open as sheets. The finished take is a player on the preview, and its **⋯** button opens the panel with **Audio track**, and for a speech take **Use as** → **Voice** and **Saved voice**. See [Audio tab](audio.md).
 
 ![The Audio tab on a phone, on Speech, with a take as a player on the preview and the Kind, Model and Voice chips under it](../assets/screenshots/phone-audio.webp){ width="300" }
 

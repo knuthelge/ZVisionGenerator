@@ -7,7 +7,7 @@
  */
 import { backOut } from 'svelte/easing';
 import type { TransitionConfig } from 'svelte/transition';
-import { prefersReducedMotion } from './Mascot.svelte';
+import { prefersReducedMotion } from '$lib/reducedMotion';
 import {
   bakeMascotMarkup,
   canvasSupported,

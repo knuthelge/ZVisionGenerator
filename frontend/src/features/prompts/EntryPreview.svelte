@@ -53,7 +53,7 @@
 {:else}
   <div class="preview">
     <p class="preview-id">
-      <span class="preview-name">{selected.setName || '(unnamed)'} #{selected.index + 1}</span>
+      <span class="preview-name" data-testid="preview-name">{selected.setName || '(unnamed)'} #{selected.index + 1}</span>
       <span class="preview-code">{selected.entry.active ? `${selected.setName}:${selected.index}` : 'inactive, no prompt id'}</span>
     </p>
 

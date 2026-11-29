@@ -23,7 +23,7 @@ describe('autogrow', () => {
     let width = 0;
     let scroll = 0;
     Object.defineProperty(node, 'clientWidth', { get: () => width });
-    Object.defineProperty(node, 'scrollHeight', { get: () => scroll });
+    Object.defineProperty(node, 'scrollHeight', { get: () => scroll, configurable: true });
     return { node, setWidth: (w) => { width = w; }, setScroll: (h) => { scroll = h; } };
   }
 
@@ -59,6 +59,22 @@ describe('autogrow', () => {
     setWidth(0);
     observers[0].callback();
     expect(node.style.height).toBe('40px');
+  });
+
+  it('keeps every scrolling ancestor where it was while it measures', () => {
+    const { node } = setup();
+    const pane = document.createElement('div');
+    const wrap = document.createElement('div');
+    wrap.append(node);
+    pane.append(wrap);
+    let top = 240;
+    // A real browser clamps the scroll of the ancestors to the page the collapsed box leaves behind; stub that geometry.
+    Object.defineProperty(pane, 'scrollTop', { get: () => top, set: (v: number) => { top = v; }, configurable: true });
+    Object.defineProperty(node, 'scrollHeight', { get: () => { if (node.style.height === 'auto') top = Math.min(top, 100); return 400; }, configurable: true });
+    autogrow(node);
+    node.dispatchEvent(new Event('input'));
+    expect(node.style.height).toBe('400px');
+    expect(top).toBe(240);
   });
 
   it('stops watching when the element goes away', () => {

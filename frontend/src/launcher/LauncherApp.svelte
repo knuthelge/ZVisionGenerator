@@ -3,12 +3,12 @@
   import { fade, fly } from 'svelte/transition';
   import Button from '$lib/components/atoms/Button.svelte';
   import Icon from '$lib/components/atoms/Icon.svelte';
-  import { prefersReducedMotion } from '$lib/components/atoms/Mascot.svelte';
   import Wordmark from '$lib/components/atoms/Wordmark.svelte';
   import type { ActionMenuEntry } from '$lib/components/molecules/ActionMenu.svelte';
   import ConfirmDialog from '$lib/components/molecules/ConfirmDialog.svelte';
   import Sheet from '$lib/components/molecules/Sheet.svelte';
   import { copyText, selectElementText } from '$lib/clipboard';
+  import { prefersReducedMotion } from '$lib/reducedMotion';
   import { bridge as realBridge, type Bridge } from './bridge';
   import LauncherHero from './LauncherHero.svelte';
   import LauncherLink from './LauncherLink.svelte';

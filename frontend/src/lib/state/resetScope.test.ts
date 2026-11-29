@@ -8,7 +8,7 @@ import { downloadStore } from './downloads.svelte';
 import { generateBlock } from './generateBlock.svelte';
 import { heldUploads } from './heldUploads.svelte';
 import { referencePathsKey } from './references';
-import { FIELD_SCOPE, keysOf, RESET_SCOPE } from './resetScope';
+import { FIELD_SCOPE, keysOf, RESET_SCOPE, REUSE_SCOPE } from './resetScope';
 import { voiceConsent } from './voiceConsent.svelte';
 import { isAudioWorkflow, navTab, videoKindOf } from './workspaceTab';
 import type { AudioWorkflow, DownloadItem, DraftState, EnhanceSettings, WorkspaceContext, WorkspaceTab, Workflow } from '$lib/types';
@@ -51,7 +51,7 @@ const MARKED: DraftState = {
   audioTrackPath: '/audio/song.mp3', audioTrackUpload: 'memo.m4a', audioTrackStart: 90,
   extendAudioTrackPath: '/audio/other.mp3', extendAudioTrackUpload: 'extend.m4a', extendAudioTrackStart: 12,
   referenceImageStrength: 0.9, frameCount: 33, fps: 30, audio: false, lowMemory: false, autoChain: true, upscaleEnabled: true, upscaleFactor: 4, quantize: 4,
-  historyCollapsed: true, sidebarCollapsed: true, settingsCollapsed: true, lastGeneratedAt: '2026-01-01T00:00:00Z', version: 3, scheduler: 'beta',
+  historyCollapsed: true, sidebarCollapsed: true, settingsCollapsed: true, lyricsAsText: true, lastGeneratedAt: '2026-01-01T00:00:00Z', version: 3, scheduler: 'beta',
   postprocessSharpenEnabled: false, postprocessSharpenAmount: 0.6, postprocessContrastEnabled: true, postprocessContrastAmount: 1.3,
   postprocessSaturationEnabled: true, postprocessSaturationAmount: 1.2, postprocessTransparent: true,
   upscaleDenoise: 0.3, upscaleSteps: 12, upscaleGuidance: 1.5, upscaleSharpen: false, upscaleReview: true,
@@ -212,7 +212,7 @@ describe('Reset on each tab', () => {
 
     draft.resetSelections(ctx);
 
-    for (const key of ['model', 'loraString', 'quantize', 'prompt', 'scene', 'partLines', 'enhancedPrompt', 'promptFilePath', 'promptSource', 'sidebarCollapsed', 'historyCollapsed'] as const) {
+    for (const key of ['model', 'loraString', 'quantize', 'prompt', 'scene', 'partLines', 'enhancedPrompt', 'promptFilePath', 'promptSource', 'sidebarCollapsed', 'historyCollapsed', 'lyricsAsText'] as const) {
       expect(draft.state[key], key).toStrictEqual(before[key]);
     }
   });
@@ -267,6 +267,36 @@ describe('what a Reset leaves alone (M1, P2, P3, P4)', () => {
     openTab('txt2vid');
     draft.resetSelections(ctx);
     expect(draft.state).toMatchObject({ enhanceSettings: { style: 'cinematic' }, enhanceSettingsVideo: null, enhanceAuto: true, enhanceModel: 'smart', enhanceFormat: 'json' });
+  });
+});
+
+describe('the Lyrics view', () => {
+  it('stays as it was through an Audio Reset', () => {
+    draft.hydrateFromContext(ctx, null);
+    openTab('music');
+    draft.patch({ lyricsAsText: true });
+
+    draft.resetSelections(ctx);
+
+    expect(draft.state.lyricsAsText).toBe(true);
+  });
+
+  it('stays as it was through an exact Reuse of a song, and of an image', () => {
+    draft.hydrateFromContext(ctx, null);
+    openTab('music');
+    draft.patch({ lyricsAsText: true });
+
+    draft.loadFromUrl({ workflow: 'music', model: 'yue2', prompt: 'calm piano', lyrics: '[verse]\nla', reuse: 'true' }, ctx, { exact: true });
+    expect(draft.state).toMatchObject({ lyrics: '[verse]\nla', lyricsAsText: true });
+
+    draft.loadFromUrl({ workflow: 'txt2img', prompt: 'a lake', reuse: 'true' }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state.lyricsAsText).toBe(true);
+  });
+
+  it('belongs to no scope a Reset or a Reuse puts back', () => {
+    for (const scopes of [...Object.values(RESET_SCOPE), ...Object.values(REUSE_SCOPE)]) {
+      expect(keysOf(scopes)).not.toContain('lyricsAsText');
+    }
   });
 });
 

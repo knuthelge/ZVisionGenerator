@@ -4,20 +4,21 @@
   import type { ActionMenuEntry } from '$lib/components/molecules/ActionMenu.svelte';
   import type { DocumentEntry, DocumentSet } from '$lib/types';
   import type { PromptBuilder } from './builder.svelte';
-  import { reorderDrag, type DragDrop } from './dragDrop.svelte';
   import EnhanceChip from './EnhanceChip.svelte';
+  import { dragGrip } from '$lib/drag/controller.svelte';
+  import type { PromptDrag } from './promptDrag.svelte';
   import PromptValueEditor from './PromptValueEditor.svelte';
 
   interface Props {
     builder: PromptBuilder;
-    dnd: DragDrop;
+    drag: PromptDrag;
     set: DocumentSet;
     entry: DocumentEntry;
     index: number;
     ongenerate: (entryId: string) => void;
   }
 
-  let { builder, dnd, set, entry, index, ongenerate }: Props = $props();
+  let { builder, drag, set, entry, index, ongenerate }: Props = $props();
 
   let rowEl = $state<HTMLElement | null>(null);
   let menuAnchor = $state<HTMLButtonElement | null>(null);
@@ -25,7 +26,6 @@
 
   const selected = $derived(builder.selectedId === entry.id);
   const problems = $derived(builder.problemsFor(entry.id));
-  const mark = $derived(dnd.markFor('entry', entry.id));
   const mode = $derived(entry.prompt.kind);
 
   const menuItems = $derived<ActionMenuEntry[]>([
@@ -64,25 +64,24 @@
   class="entry"
   class:entry-selected={selected}
   class:entry-inactive={!entry.active}
-  class:entry-dragging={dnd.dragging?.id === entry.id}
-  data-drop={mark}
   data-entry-id={entry.id}
-  data-dnd-entry={entry.id}
-  data-dnd-set={set.id}
+  data-slide-key="entry:{entry.id}"
+  data-held={drag.isHeld('entry', entry.id) ? 'true' : undefined}
+  data-landed={drag.landed === entry.id ? 'true' : undefined}
   aria-label="{set.name} #{index + 1}"
   onclick={onRowClick}
   onfocusin={() => builder.select(entry.id)}
 >
   <div class="gutter">
     <span
-      class="grip"
-      use:reorderDrag={{ dnd, kind: 'entry', id: entry.id }}
+      class="grip ui-grip"
+      use:dragGrip={{ drag: drag.controller, item: { kind: 'entry', id: entry.id } }}
       role="button"
       tabindex="-1"
       aria-label="Drag to reorder or move to another set"
       title="Drag to reorder or move to another set"
     >⠿</span>
-    <span class="ordinal">{index + 1}</span>
+    <span class="ordinal" data-testid="entry-ordinal">{index + 1}</span>
     <Toggle
       checked={entry.active}
       ariaLabel="Active"
@@ -144,19 +143,9 @@
   @media (hover: hover) { .entry-selected:hover { background: color-mix(in srgb, var(--color-primary-main) 7%, var(--color-bg-surface)); box-shadow: inset 2px 0 0 var(--color-primary-main); } }
   .entry-inactive .main { color: var(--color-text-muted); }
   .entry-inactive .main :global(.prompt-text-display) { color: var(--color-text-muted); }
-  .entry-dragging { opacity: 0.35; }
-  .entry[data-drop='into'] { box-shadow: inset 0 0 0 1px var(--color-accent-coral); }
-  .entry[data-drop='before']::before, .entry[data-drop='after']::after { content: ''; position: absolute; left: 4px; right: 4px; height: 2px; border-radius: 2px; background: var(--color-primary-main); pointer-events: none; z-index: 1; }
-  .entry[data-drop='before']::before { top: -1px; }
-  .entry[data-drop='after']::after { bottom: -1px; }
+  .entry[data-held='true'] { display: none; }
 
   .gutter { display: flex; align-items: center; gap: 6px; height: 26px; }
-  .grip { width: 10px; cursor: grab; font-size: var(--text-ui); line-height: 1; color: var(--color-text-muted); opacity: 0; user-select: none; }
-  @media (hover: hover) { .entry:hover .grip { opacity: 0.6; } }
-  /* A finger drags by the grip, so it is always there on a touch screen, finger-sized, and never scrolls the page. */
-  .grip { touch-action: none; }
-  @media (hover: none) { .grip { opacity: 0.6; } }
-  @media (pointer: coarse) { .grip { width: 24px; font-size: 16px; text-align: center; } }
   .ordinal { width: 14px; text-align: right; font-family: var(--font-heading); font-size: var(--text-meta); font-weight: 700; color: var(--color-text-muted); }
 
   .main { min-width: 0; padding-top: 1px; }
@@ -183,4 +172,6 @@
     .actions > .ui-segmented { display: none; }
     .main { grid-area: main; padding-left: 6px; }
   }
+  /* After the container's rule above, so a finger's 44px wins on a phone and a portrait tablet too. */
+  @media (pointer: coarse) { .gutter { height: 44px; } }
 </style>

@@ -19,6 +19,9 @@ Every key the Web UI answers to is in the tables below, grouped by where it work
 | ++cmd+e++ | Enhance the prompt |
 | ++cmd+enter++ in **Describe it** | Fill what is empty from the idea |
 | ++alt+up++ | Open the recent prompts (in an empty prompt box); ++up++ and ++down++ move, ++enter++ picks, ++esc++ closes |
+| ++up++ / ++down++ on a section's grip | Move the section in the Lyrics |
+| ++esc++ while dragging a section | Put the section back |
+| ++cmd+z++ in the Lyrics box | Undo the last section change, like **Undo** in the Lyrics heading |
 | ++alt+enter++ | Open the Insert menu at the caret (in the Speech text of the Audio tab) |
 | ++alt+1++ / ++alt+2++ | Focus the prompt / the settings (expands the sidebar and shows hidden settings) |
 | ++alt+3++ | Focus the newest Gallery strip tile (expands the strip; ++left++ / ++right++ move between tiles) |

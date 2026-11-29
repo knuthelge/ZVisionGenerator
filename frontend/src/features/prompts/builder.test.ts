@@ -218,15 +218,6 @@ describe('PromptBuilder', () => {
     expect(builder.doc.sets[0].entries[0].prompt).toEqual({ kind: 'text', text: 'Subject: a woman, $light' });
   });
 
-  it('inserts a snippet reference into text and fields prompts', () => {
-    builder.insertSnippetRef('s0.e1', 'light');
-    expect(builder.doc.sets[0].entries[1].prompt).toEqual({ kind: 'text', text: 'a man $light' });
-    builder.setValueMode('s0.e1', 'prompt', 'fields');
-    builder.insertSnippetRef('s0.e1', 'light');
-    const prompt = builder.doc.sets[0].entries[1].prompt;
-    expect(prompt.kind === 'fields' && prompt.fields.at(-1)).toEqual({ key: '', value: '$light' });
-  });
-
   it('adds an entry and starts editing it', () => {
     const id = builder.addEntry('s1');
     expect(builder.selectedId).toBe(id);

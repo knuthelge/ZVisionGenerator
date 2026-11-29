@@ -38,6 +38,17 @@ describe('TextBoxHeader', () => {
     expect(tab('b-tab').tabIndex).toBe(-1);
   });
 
+  it('marks its row as the one that sticks only when asked to', async () => {
+    show({ heading: 'Lyrics' });
+    expect(target.querySelector('[data-sticky-head]')).toBeNull();
+
+    await unmount(app);
+    app = null;
+    target.innerHTML = '';
+    show({ heading: 'Lyrics', sticky: true });
+    expect(target.querySelectorAll('[data-sticky-head]')).toHaveLength(1);
+  });
+
   it('puts ✕ and the stop ring after the tablist, never inside a tab, and never both', () => {
     show({ view: 'enhanced', used: true });
     const scratch = control('Scratch the enhanced text')!;
@@ -110,5 +121,18 @@ describe('TextBoxHeader', () => {
     expect(target.querySelector('[data-mark]')).toBeNull();
     expect(control('Scratch the enhanced text')).toBeNull();
     expect(target.querySelector('[role="group"][aria-label="Lyrics versions"]')).not.toBeNull();
+  });
+
+  it('leaves both stepper buttons on in the middle of the versions', () => {
+    const buttons = () => Array.from(target.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Lyrics versions"] button'));
+    show({ heading: 'Prompt', stepper: { index: 2, count: 3 }, stepperLabel: 'Lyrics versions' });
+    expect(buttons().map((button) => button.disabled)).toEqual([false, false]);
+  });
+
+  it('has both stepper buttons disabled while stepperDisabled is set', () => {
+    show({ heading: 'Prompt', stepper: { index: 2, count: 3 }, stepperLabel: 'Lyrics versions', stepperDisabled: true });
+    const buttons = Array.from(target.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Lyrics versions"] button'));
+    expect(buttons).toHaveLength(2);
+    expect(buttons.every((button) => button.disabled)).toBe(true);
   });
 });

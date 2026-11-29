@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { ApiError, errorText } from '$lib/api/client';
   import { loadPromptDocument, previewPromptDocument, savePromptDocument } from '$lib/api/promptFiles';
   import { Icon, Spinner } from '$lib/components/atoms';
@@ -14,9 +15,10 @@
   import type { PromptDocument, PromptDocumentLoad, PromptDocumentSaved } from '$lib/types';
   import { PromptBuilder } from './builder.svelte';
   import { optionId, remapOptionIds } from './document';
-  import { DragDrop } from './dragDrop.svelte';
+  import { withSlot } from './dragPlaces';
   import EntryPreview from './EntryPreview.svelte';
   import PromptSetSection from './PromptSetSection.svelte';
+  import { PromptDrag } from './promptDrag.svelte';
   import RepairView from './RepairView.svelte';
   import SnippetsPanel from './SnippetsPanel.svelte';
   import { clearUnsaved, forgetRecent, loadUnsaved, recentFiles, rememberRecent, saveUnsaved } from '$lib/state/promptFileStorage';
@@ -25,7 +27,8 @@
 
   let unsavedTimer: ReturnType<typeof setTimeout> | undefined;
   const builder = new PromptBuilder((document, roll) => previewPromptDocument(document, roll), keepUnsaved);
-  const dnd = new DragDrop(builder);
+  const folded = new SvelteSet<string>();
+  const drag = new PromptDrag(builder, folded);
 
   let phase = $state<'empty' | 'loading' | 'ready' | 'repair' | 'error'>('empty');
   let loadingPath: string | null = null;
@@ -44,6 +47,7 @@
   const fileName = $derived(builder.path ? (builder.path.split(/[\\/]/).pop() ?? builder.path) : '');
   const folder = $derived(builder.path ? builder.path.slice(0, builder.path.length - fileName.length) : '');
   const errorCount = $derived(builder.errors.length);
+  const setIds = $derived(builder.doc.sets.map((set) => set.id));
   const saveTitle = $derived(
     errorCount > 0 ? `Fix before saving: ${[...new Set(builder.errors.map((problem) => problem.message))].join(' ')}` : 'Save (⌘S)'
   );
@@ -95,6 +99,7 @@
         // Nothing of the previous file stays loaded: it can't be saved or kept under this file's name.
         flushUnsaved();
         builder.close(payload.path);
+        folded.clear();
         repair = { path: payload.path, problem: payload.problem ?? 'The file could not be read.', rawText: payload.raw_text, revision: payload.revision };
         phase = 'repair';
         return;
@@ -103,6 +108,7 @@
       lastLoad = loaded;
       repair = null;
       builder.load(loaded);
+      folded.clear();
       const unsaved = loadUnsaved(payload.path);
       if (unsaved && unsaved.revision === payload.revision && JSON.stringify(unsaved.document) !== JSON.stringify(payload.document)) {
         restoreOffer = unsaved.document;
@@ -268,7 +274,7 @@
     <ActionMenu open={fileMenuOpen} anchor={fileMenuAnchor} items={fileMenuItems} label="Prompt file" onclose={() => { fileMenuOpen = false; }} />
     <span class="spacer"></span>
     {#if phase === 'ready'}
-      <span class="save-status" role="status">
+      <span class="save-status" role="status" data-testid="save-status">
         {#if saving}Saving…{:else if builder.dirty}{errorCount > 0 ? `${errorCount} ${errorCount === 1 ? 'problem' : 'problems'} to fix` : 'Unsaved changes'}{:else}Saved{/if}
       </span>
       <button type="button" class="ui-btn" title="Save if needed, then select this file in the Workspace" onclick={() => void useInWorkspace()}>Use in Workspace</button>
@@ -293,20 +299,24 @@
     {/if}
     <div class="builder" data-column={layout.compact ? shownColumn : 'all'}>
       <aside class="column column-snippets" aria-label="Snippets">
-        <SnippetsPanel {builder} {dnd} />
+        <SnippetsPanel {builder} {drag} />
       </aside>
       <main class="column column-sets" aria-label="Prompt sets">
         <div class="sets-head">
           <h2 class="ui-area-label">Sets</h2>
           <p class="sets-hint">Click a prompt to edit it. Type <b class="hint-snippet">$</b> for a snippet and <b class="hint-choice">{'{a|b}'}</b> for a random choice.</p>
         </div>
-        <div class="sets">
-          {#each builder.doc.sets as set, index (set.id)}
-            <PromptSetSection {builder} {dnd} {set} {index} ongenerate={(entryId) => void generate(entryId)} />
+        <div class="sets" data-drag-root>
+          {#each withSlot(setIds, drag.slotIn('sets')) as row (row.key)}
+            {#if 'id' in row}
+              <PromptSetSection {builder} {drag} {folded} set={builder.doc.sets[row.index]} index={row.index} ongenerate={(entryId) => void generate(entryId)} />
+            {:else}
+              <div class="drag-slot" data-testid="drag-slot" data-slide-key="slot" aria-hidden="true" style:height="{drag.list.size}px"></div>
+            {/if}
           {:else}
             <p class="sets-empty">No sets yet. A set is a group of prompts; its name starts the output filenames.</p>
           {/each}
-          <button type="button" class="ui-btn ui-btn-add new-set" onclick={() => builder.addSet()}>＋ New set</button>
+          <button type="button" class="ui-btn ui-btn-add new-set" data-slide-key="new-set" onclick={() => builder.addSet()}>＋ New set</button>
         </div>
       </main>
       <aside class="column column-preview" aria-label="Preview">

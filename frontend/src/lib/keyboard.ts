@@ -127,6 +127,7 @@ export const APP_SHORTCUTS: readonly ShortcutGroup[] = [
       { keys: ['⌘/Ctrl+E'], label: 'Enhance the prompt' },
       { keys: ['Alt+1'], label: 'Focus the prompt' },
       { keys: ['Alt+↑'], label: 'Recent prompts (in an empty prompt)' },
+      { keys: ['⌘/Ctrl+Z'], label: 'Undo the last section change (in the Lyrics)' },
       { keys: ['⌥/Alt+↵'], label: 'Open the Insert menu at the caret (in the Speech text)' },
       { keys: ['Alt+2'], label: 'Focus the settings' },
       { keys: ['Alt+3'], label: 'Focus the gallery strip' },

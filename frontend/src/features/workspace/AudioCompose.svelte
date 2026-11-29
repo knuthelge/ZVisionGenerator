@@ -74,6 +74,8 @@
   let lyricsNote = $state<string | null>(null);
   // The helpers are writing: the box each works on cannot be cleared meanwhile.
   let lyricsRunning = $state(false);
+  /** What the lyrics helper is writing, for the Lyrics box to hold still: its section, or 'song' for the whole of it. */
+  const lyricsBusy = $derived(lyricsRunning ? (helperTarget?.section ?? 'song') : null);
   let scriptRunning = $state(false);
   // The Clear of the open kind's text box (with the tab it showed) and of the Lyrics, each with its Undo.
   const boxCleared = new ClearUndo<'mine' | 'enhanced'>();
@@ -86,7 +88,8 @@
   const LYRICS_PLACEHOLDER = 'Paste or write the lyrics, or add sections below. Sections without words make an instrumental; more sections, longer piece.';
   const PLACEHOLDERS = { speech: 'What to say.', sound: 'What you hear: rain on a window, a crowd in a hall, a door slam…' };
 
-  const status = $derived(kind === 'music' ? musicStatus(view.music) : '');
+  const song = $derived(parseSong(s.lyrics));
+  const status = $derived(kind === 'music' ? musicStatus(view.music, song.blocks.filter((block) => !hasWords(block)).length) : '');
   // The characters that are read (marks excluded) against the model's cap, then the time they take at the open Pace.
   const characters = $derived(
     [`${view.characters.toLocaleString('en-US')} / ${(view.maxCharacters ?? 0).toLocaleString('en-US')} characters`, view.readingSeconds === null || view.characters === 0 ? null : `about ${formatReadingTime(view.readingSeconds)}`]
@@ -104,7 +107,6 @@
     else void describeBox?.fill();
   }
 
-  const song = $derived(parseSong(s.lyrics));
   const stepper = $derived(versionStepper(s));
   const lyricsWritten = $derived(writtenByHelper(s));
 
@@ -268,7 +270,8 @@
   // Alt+↑ in an empty box opens the recent prompts; with text in it the browser keeps its caret movement.
   function onKeydown(event: KeyboardEvent): void {
     if (event.key !== 'ArrowUp' || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (view.text !== '') return;
+    // A pick replaces the lyrics, which would throw away what the helper is writing.
+    if (view.text !== '' || lyricsRunning) return;
     event.preventDefault();
     recentsReturn = event.currentTarget as HTMLElement;
     recentsOpen = true;
@@ -284,6 +287,7 @@
       aria-label="Recent prompts"
       aria-haspopup="dialog"
       aria-expanded={recentsOpen}
+      disabled={lyricsRunning}
       title="Recent prompts (Alt+↑ in an empty box)"
       onclick={() => { recentsReturn = null; recentsOpen = !recentsOpen; }}
     ><Icon name="history" size={14} /></button>
@@ -318,6 +322,7 @@
       aria-haspopup="dialog"
       aria-expanded={helperTarget !== null && helperTarget.section === index}
       aria-label={`${writes ? 'Write' : 'Improve'} section ${index + 1}: ${tagName(block.tag) || 'Section'}`}
+      disabled={lyricsRunning}
       onclick={(e) => toggleHelper({ section: index, write: writes }, e.currentTarget)}
     >
       <Icon name="edit" size={13} />{writes ? 'Write' : 'Improve'}
@@ -405,12 +410,14 @@
           describedby="ws-music-status"
           tools={recents}
           lead={enhancer ? lyricsTools : undefined}
+          asText={s.lyricsAsText}
+          onastext={(on) => draft.update('lyricsAsText', on)}
           written={lyricsWritten}
           {stepper}
           onstep={showLyricsVersion}
           onclear={lyricsHold && !lyricsRunning ? clearLyrics : undefined}
+          busy={lyricsBusy}
           blockTools={enhancer ? blockHelp : undefined}
-          onhelp={enhancer ? (index, write, anchor) => toggleHelper({ section: index, write }, anchor) : undefined}
           oninput={onLyricsInput}
         />
         <HelpLine note={lyricsNote} testid="lyrics-note" undo={lyricsCleared.offered ? { what: 'lyrics', id: LYRICS_UNDO_ID, onundo: undoLyrics } : null} />

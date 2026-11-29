@@ -34,6 +34,8 @@
 
   const run = new WriterRun();
   $effect(() => { running = run.running; });
+  // A helper taken away mid-run (another Kind, a model without lyrics) aborts its run: it no longer writes.
+  $effect(() => () => { running = false; });
   // The whole song keeps its picks and direction between runs; a section starts clean each time it is opened. Tighten starts ticked.
   const whole = $state<{ picks: LyricsImprovement[]; note: string }>({ picks: [...DEFAULT_PICKS], note: '' });
   const part = $state<{ picks: LyricsImprovement[]; note: string }>({ picks: [...DEFAULT_PICKS], note: '' });

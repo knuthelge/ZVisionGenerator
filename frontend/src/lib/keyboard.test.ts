@@ -87,6 +87,11 @@ describe('keyboard', () => {
       expect(entriesOf('Prompts').some((entry) => entry.keys.includes('⌥/Alt+↵'))).toBe(true);
     });
 
+    it('lists Ctrl/⌘+Z for the Lyrics under Workspace, beside the Prompts page\'s own', () => {
+      expect(entriesOf('Workspace').some((entry) => entry.keys.includes('⌘/Ctrl+Z') && entry.label.includes('Lyrics'))).toBe(true);
+      expect(entriesOf('Prompts').some((entry) => entry.keys.includes('⌘/Ctrl+Z'))).toBe(true);
+    });
+
     it('lists the Gallery shortcuts', () => {
       expect(entriesOf('Gallery').length).toBeGreaterThan(0);
     });

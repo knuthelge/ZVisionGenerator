@@ -31,8 +31,12 @@
     /** The versions' stepper, shown last, in the Enhanced view (always, for a heading); null for none. */
     stepper?: StepperState | null;
     stepperLabel?: string;
+    /** The stepper's buttons are off. */
+    stepperDisabled?: boolean;
     /** The row has no rule under it (Video's, over the Scene and Action boxes). */
     bare?: boolean;
+    /** The row stays at the top of the scrolling pane while its box is in view. It sits `--sticky-top` from the top (0 where the container sets none). */
+    sticky?: boolean;
     /** Controls in the right group, before the stepper (Lyrics' Edit as text). */
     right?: Snippet;
     /** Empty the Enhanced text; the header then shows your tab and focuses it. */
@@ -58,7 +62,9 @@
     running = false,
     stepper = null,
     stepperLabel = 'Enhanced versions',
+    stepperDisabled = false,
     bare = false,
+    sticky = false,
     right,
     onscratch,
     onstop,
@@ -110,7 +116,7 @@
   });
 </script>
 
-<div class="head" class:bare>
+<div class="head" class:bare class:sticky data-sticky-head={sticky ? '' : undefined}>
   <div class="left">
     {#if heading !== undefined}
       <span class="tab sel solo">{heading}{@render headingMark?.()}</span>
@@ -166,7 +172,7 @@
   {#if right || showStepper}
     <div class="right">
       {@render right?.()}
-      {#if showStepper && stepper}<RewriteStepper index={stepper.index} count={stepper.count} back={stepper.back} label={stepperLabel} onstep={(index) => onstep?.(index)} />{/if}
+      {#if showStepper && stepper}<RewriteStepper index={stepper.index} count={stepper.count} back={stepper.back} label={stepperLabel} disabled={stepperDisabled} onstep={(index) => onstep?.(index)} />{/if}
     </div>
   {/if}
 </div>
@@ -175,6 +181,8 @@
   /* LEFT what you are looking at, RIGHT moving through it. Nothing reserves space: a control that appears moves its neighbours by its width. */
   .head { display: flex; align-items: flex-end; padding: 4px 4px 0 6px; border-bottom: 1px solid var(--color-border-subtle); }
   .head.bare { border-bottom: 0; padding-left: 2px; }
+  /* Opaque, over the box's own content and under menus. A pane with top padding sets --sticky-top to minus that padding, because the browser insets sticky positions by it. */
+  .head.sticky { position: sticky; top: var(--sticky-top, 0px); z-index: 4; background: var(--color-bg-fill); }
   .left { display: flex; align-items: stretch; align-self: stretch; min-width: 0; }
   .tablist { display: flex; align-items: flex-end; align-self: flex-end; gap: 4px; }
   .right { display: flex; align-items: center; align-self: center; gap: 4px; margin-left: auto; }

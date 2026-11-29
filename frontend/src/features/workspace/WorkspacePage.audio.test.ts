@@ -6,6 +6,7 @@ import { trackLengths } from '$lib/state/audioTrackLength.svelte';
 import { draft } from '$lib/state/draft.svelte';
 import { downloadedTiers } from '$lib/state/enhancerDownload.svelte';
 import { heldUploads } from '$lib/state/heldUploads.svelte';
+import { musicMode, musicStatus } from '$lib/state/musicMode';
 import { projectPick } from '$lib/state/projectPick.svelte';
 import { jobStore } from '$lib/state/job.svelte';
 import { requestJobSettings } from '$lib/state/pendingJobSettings.svelte';
@@ -147,6 +148,8 @@ const reason = () => target.querySelector('#ws-generate-reason')?.textContent ??
 const submitButton = () => target.querySelector('#ws-submit') as HTMLButtonElement;
 const kindButton = (kind: Kind) => target.querySelector(`[data-testid="kind-control"] [data-value="${kind}"]`) as HTMLButtonElement;
 const status = () => target.querySelector('#ws-music-status')?.textContent ?? null;
+/** What the status line says for *lyrics*, *wordless* of whose sections have no words: the pure function's answer. */
+const says = (lyrics: string, wordless: number) => musicStatus(musicMode(lyrics, ''), wordless);
 /** What the elements an element's aria-describedby names say. */
 const descriptionOf = (node: Element): string => (node.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
 const consent = () => target.querySelector('#ws-voice-consent') as HTMLInputElement | null;
@@ -501,6 +504,29 @@ describe('the Audio tab', () => {
 
       expect(Object.fromEntries((await submitForm(target)).entries())).not.toHaveProperty('seconds');
       expect(draft.state.musicSeconds).toBe(45);
+    });
+  });
+
+  describe('the head that sticks', () => {
+    it('is the Lyrics head only: the Style box, the Speech text and the Sound prompt keep a head that scrolls away', async () => {
+      await mountAudio('music');
+      const sticky = () => Array.from(target.querySelectorAll('[data-sticky-head]'));
+      expect(sticky()).toHaveLength(1);
+      expect(sticky()[0].closest('[data-testid="song-blocks"]')).not.toBeNull();
+      expect(field('ws-audio-style')!.closest('[data-sticky-head]')).toBeNull();
+
+      await pickKind('speech');
+      expect(sticky()).toHaveLength(0);
+
+      await pickKind('sound');
+      expect(sticky()).toHaveLength(0);
+    });
+
+    it('is absent from the Image and Video prompt boxes', async () => {
+      draft.reset();
+      app = await mountWorkspacePage(makeContext(), target);
+      expect(target.querySelector('[data-testid="prompt-box"], #ws-prompt')).not.toBeNull();
+      expect(target.querySelectorAll('[data-sticky-head]')).toHaveLength(0);
     });
   });
 
@@ -2229,6 +2255,11 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       await click(document.getElementById(button));
       await click(document.querySelector(`[data-action="${action}"]`));
     };
+    /** The id of the element with the focus, once the box has handed it on. */
+    const focusedId = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return document.activeElement?.id;
+    };
     const SONG = 'Words before\n\n[Verse]\nla la\nlo lo\n\n[Pre-Chorus]\nbuilding\n\n[Chorus]\nhey';
 
     it('starts as one box for the words, with the sections to add under it', async () => {
@@ -2237,6 +2268,47 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       expect(field('ws-lyrics')).not.toBeNull();
       expect(target.querySelector('[data-action="song-add-verse"]')).not.toBeNull();
       expect(asText().getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('remembers the text view in this browser, and has the whole text in its textarea', async () => {
+      await mountAudio('music');
+      draft.update('lyrics', SONG);
+      await settle();
+
+      await click(asText());
+      expect(draft.state.lyricsAsText).toBe(true);
+      expect(JSON.parse(localStorage.getItem('ziv-workspace-draft-v1')!).lyricsAsText).toBe(true);
+      expect(target.querySelector('[data-testid="song-blocks"]')?.getAttribute('data-view')).toBe('text');
+      expect((field('ws-lyrics') as HTMLTextAreaElement).value).toBe(SONG);
+
+      await click(asText());
+      expect(JSON.parse(localStorage.getItem('ziv-workspace-draft-v1')!).lyricsAsText).toBe(false);
+      expect(target.querySelector('[data-testid="song-blocks"]')?.getAttribute('data-view')).toBe('blocks');
+    });
+
+    it('keeps the text view when a recent song is picked', async () => {
+      recentPromptsApiMocks.getRecentPrompts.mockResolvedValue({ entries: [{ format: 'text', prompt: 'calm piano', scene: '[Verse]\nla la', negative_prompt: '', mode: 'music', used_at: 1 }] });
+      await mountAudio('music');
+      draft.update('lyrics', SONG);
+      await click(asText());
+
+      await click(target.querySelector('#ws-recent-prompts'));
+      await click(document.querySelector('[role="option"]'));
+
+      expect(draft.state).toMatchObject({ audioStyle: 'calm piano', lyrics: '[Verse]\nla la', lyricsAsText: true });
+      expect(target.querySelector('[data-testid="song-blocks"]')?.getAttribute('data-view')).toBe('text');
+      expect((field('ws-lyrics') as HTMLTextAreaElement).value).toBe('[Verse]\nla la');
+    });
+
+    it('keeps the text view when the settings of a take are reused', async () => {
+      const take = makeAudioAsset({ reuse_workspace_url: '#/workspace?workflow=music&model=yue2&prompt=Dreamy+synth-pop&lyrics=%5Bverse%5D%0Ala&seed=4127' });
+      await mountAudio('music', { assets: [take] });
+      await click(asText());
+
+      await click(target.querySelector('.latest-region button[aria-label="Reuse settings from song.flac"]'));
+
+      expect(draft.state).toMatchObject({ lyrics: '[verse]\nla', lyricsAsText: true });
+      expect(target.querySelector('[data-testid="song-blocks"]')?.getAttribute('data-view')).toBe('text');
     });
 
     it('makes an instrumental out of sections without words', async () => {
@@ -2251,7 +2323,76 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       type('ws-lyrics-block-0', 'la la');
       await settle();
       expect(draft.state.lyrics).toBe('[Verse]\nla la\n\n[Chorus]');
-      expect(status()).toBe('Song · length follows the lyrics');
+      expect(status()).toBe(says(draft.state.lyrics, 1));
+
+      type('ws-lyrics-block-1', 'hey');
+      await settle();
+      expect(draft.state.lyrics).toBe('[Verse]\nla la\n\n[Chorus]\nhey');
+      expect(status()).toBe(says(draft.state.lyrics, 0));
+      expect(says(draft.state.lyrics, 0)).not.toBe(says(draft.state.lyrics, 1));
+    });
+
+    describe('the status line counts the sections without words', () => {
+      const shown = async (lyrics: string) => {
+        draft.update('lyrics', lyrics);
+        await settle();
+        return status();
+      };
+
+      it.each([
+        ['an empty section', '[Verse]\nla\n\n[Chorus]', 1],
+        ['a section of blank lines and spaces only', '[Verse]\nla\n\n[Chorus]\n   \n\t\n\n[Outro]\nbye', 1],
+        ['two sections', '[Verse]\nla\n\n[Chorus]\n\n[Outro]', 2],
+        ['untitled words, which are no section', 'la la\n\n[Chorus]\nhey', 0],
+        ['untitled words and an empty section', 'la la\n\n[Chorus]', 1],
+        ['untitled words only', 'la la', 0],
+        ['sections that all have words', '[Verse]\nla\n\n[Chorus]\nhey', 0],
+      ])('counts for %s', async (_name, lyrics, wordless) => {
+        await mountAudio('music');
+        expect(await shown(lyrics)).toBe(says(lyrics, wordless));
+        // The count is in the line when there is one, and in no other line.
+        expect(status() !== says(lyrics, 0)).toBe(wordless > 0);
+      });
+
+      it('leaves an instrumental as it was', async () => {
+        await mountAudio('music');
+        const instrumental = '[Verse]\n\n[Chorus]\n   ';
+        expect(await shown(instrumental)).toBe(says(instrumental, 0));
+        expect(says(instrumental, 2)).toBe(says(instrumental, 0));
+      });
+
+      it('follows the box: a section removed, one added, and words typed into an empty one', async () => {
+        await mountAudio('music');
+        expect(await shown('la\n\n[Verse]\n\n[Chorus]\n\n[Outro]\nbye')).toBe(says('la\n\n[Verse]\n\n[Chorus]\n\n[Outro]\nbye', 2));
+
+        await click(document.getElementById('ws-lyrics-actions-1'));
+        await click(document.querySelector('[data-action="song-remove"]'));
+        expect(draft.state.lyrics).toBe('la\n\n[Verse]\n\n[Outro]\nbye');
+        expect(status()).toBe(says(draft.state.lyrics, 1));
+
+        await click(document.getElementById('ws-lyrics-undo'));
+        expect(status()).toBe(says(draft.state.lyrics, 2));
+
+        type('ws-lyrics-block-0', 'hey');
+        await settle();
+        expect(draft.state.lyrics).toBe('la\n\n[Verse]\nhey\n\n[Chorus]\n\n[Outro]\nbye');
+        expect(status()).toBe(says(draft.state.lyrics, 1));
+
+        await click(document.getElementById('ws-lyrics-add-more'));
+        await click(document.querySelector('[data-action="song-section-bridge"]'));
+        expect(status()).toBe(says(draft.state.lyrics, 2));
+      });
+
+      it('does not count the untitled words, and counts the section they become as one with words', async () => {
+        await mountAudio('music');
+        expect(await shown('la la\n\n[Chorus]')).toBe(says('la la\n\n[Chorus]', 1));
+
+        await click(document.getElementById('ws-lyrics-name-lead'));
+        await click(document.querySelector('[data-action="song-section-verse"]'));
+        expect(draft.state.lyrics).toBe('[Verse]\nla la\n\n[Chorus]');
+        expect(status()).toBe(says(draft.state.lyrics, 1));
+        expect(document.activeElement?.id).toBe('ws-lyrics-type-0');
+      });
     });
 
     it('adds any of the sections the Add menu offers', async () => {
@@ -2260,6 +2401,72 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       expect(Array.from(document.querySelectorAll('[role="menuitem"]')).map((item) => item.textContent?.trim())).toEqual(['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Bridge', 'Solo', 'Instrumental', 'Outro']);
       await click(document.querySelector('[data-action="song-section-post-chorus"]'));
       expect(draft.state.lyrics).toBe('[Post-Chorus]');
+    });
+
+    it('adds a section between two others from the + of that gap', async () => {
+      layoutProbe.coarse = false;
+      await mountAudio('music');
+      draft.update('lyrics', '[Verse]\nla la\n\n[Chorus]\nhey');
+      await settle();
+
+      await click(document.getElementById('ws-lyrics-insert-1'));
+      await click(document.querySelector('[data-action="song-section-bridge"]'));
+
+      expect(draft.state.lyrics).toBe('[Verse]\nla la\n\n[Bridge]\n\n[Chorus]\nhey');
+      expect(blocks()).toEqual(['Verse', 'Bridge', 'Chorus']);
+    });
+
+    it('has a + on every boundary on a touch screen, and opens Add a section below in the block menu', async () => {
+      layoutProbe.coarse = true;
+      try {
+        await mountAudio('music');
+        draft.update('lyrics', '[Verse]\nla la\n\n[Chorus]\nhey');
+        await settle();
+        expect(target.querySelectorAll('[data-testid="song-gap"]')).toHaveLength(2);
+
+        await click(document.getElementById('ws-lyrics-actions-0'));
+        expect(document.querySelector('[data-action="song-add-below"]')?.getAttribute('aria-expanded')).toBe('true');
+        await click(document.querySelector('[data-action="song-section-bridge"]'));
+        expect(draft.state.lyrics).toBe('[Verse]\nla la\n\n[Bridge]\n\n[Chorus]\nhey');
+      } finally {
+        layoutProbe.coarse = false;
+      }
+    });
+
+    it('still generates on Ctrl+Enter in a block\'s words', async () => {
+      await mountAudio('music');
+      await typeInto('ws-audio-style', 'Dreamy synth-pop');
+      draft.update('lyrics', '[Verse]\nla la\n\n[Chorus]\nhey');
+      await settle();
+      workspaceApiMocks.submitGenerate.mockClear();
+
+      const words = field('ws-lyrics-block-1');
+      words.focus();
+      pressKey('Enter', { ctrlKey: true }, words);
+      await settle();
+
+      expect(workspaceApiMocks.submitGenerate).toHaveBeenCalledOnce();
+      expect((workspaceApiMocks.submitGenerate.mock.calls[0][0] as FormData).get('lyrics')).toBe('[Verse]\nla la\n\n[Chorus]\nhey');
+    });
+
+    it('still generates on Ctrl+Enter on a section\'s grip, and an arrow on it moves the section', async () => {
+      await mountAudio('music');
+      await typeInto('ws-audio-style', 'Dreamy synth-pop');
+      draft.update('lyrics', '[Verse]\nla la\n\n[Chorus]\nhey');
+      await settle();
+      workspaceApiMocks.submitGenerate.mockClear();
+
+      const grip = field('ws-lyrics-grip-0');
+      grip.focus();
+      const submit = pressKey('Enter', { ctrlKey: true }, grip);
+      await settle();
+      expect(workspaceApiMocks.submitGenerate).toHaveBeenCalledOnce();
+      expect(submit.defaultPrevented).toBe(true);
+      expect((workspaceApiMocks.submitGenerate.mock.calls[0][0] as FormData).get('lyrics')).toBe('[Verse]\nla la\n\n[Chorus]\nhey');
+
+      pressKey('ArrowDown', {}, grip);
+      await settle();
+      expect(draft.state.lyrics).toBe('[Chorus]\nhey\n\n[Verse]\nla la');
     });
 
     it('shows lyrics from a recent song as blocks, with the words before the first tag and unknown sections', async () => {
@@ -2304,10 +2511,11 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
 
       await choose('ws-lyrics-actions-1', 'song-remove');
       expect(draft.state.lyrics).toBe('[Verse]\nla la\n\n[Chorus]\nhey');
-      expect(target.querySelector('.blk-undo')?.textContent).toContain('Removed Bridge');
-      await click(target.querySelector('.blk-undo-link'));
+      expect(document.getElementById('ws-lyrics-undo')?.getAttribute('data-kind')).toBe('remove');
+      await click(document.getElementById('ws-lyrics-undo'));
       expect(draft.state.lyrics).toBe('[Verse]\nla la\n\n[Bridge]\nla la\n\n[Chorus]\nhey');
-      expect(target.querySelector('.blk-undo')).toBeNull();
+      expect((document.getElementById('ws-lyrics-undo') as HTMLButtonElement).disabled).toBe(true);
+      expect(await focusedId()).toBe('ws-lyrics-actions-1');
     });
 
     it('renames a section to a name of its own', async () => {
@@ -2351,8 +2559,9 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       await choose('ws-lyrics-actions-1', 'song-remove');
       expect(await focused()).toBe('ws-lyrics-actions-0');
       await choose('ws-lyrics-actions-0', 'song-remove');
-      expect(await focused()).toBe('ws-lyrics-undo');
+      expect(await focused()).toBe('ws-lyrics');
 
+      // A block with no words leaves the focus on the empty lyrics field as well.
       draft.update('lyrics', '[Verse]');
       await settle();
       await choose('ws-lyrics-actions-0', 'song-remove');
@@ -2504,6 +2713,7 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       expect(target.querySelector('#ws-lyrics-helper-toggle')).toBeNull();
       expect(target.querySelector('#ws-lyrics-help-0')).toBeNull();
       await click(document.getElementById('ws-lyrics-actions-0'));
+      expect(document.querySelector('[data-action="song-move-up"]')).not.toBeNull();
       expect(document.querySelector('[data-action="song-help"]')).toBeNull();
     });
 
@@ -2639,14 +2849,14 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       expect(star()).toBeNull();
     });
 
-    it('puts Edit as text and then the stepper at the right of the Lyrics head, with Edit as text a pressed toggle', async () => {
+    it('puts Undo, Edit as text and then the stepper at the right of the Lyrics head, with Edit as text a pressed toggle', async () => {
       await mountHelper();
       answerWith(SHORTER);
       await improve();
 
       const head = target.querySelector('[data-testid="song-blocks"] .head')!;
       const right = head.querySelector('.right')!;
-      expect(Array.from(right.children).map((node) => node.getAttribute('aria-label') ?? node.textContent?.trim())).toEqual(['Edit as text', 'Lyrics versions']);
+      expect(Array.from(right.children).map((node) => node.id || node.getAttribute('role'))).toEqual(['ws-lyrics-undo', 'ws-lyrics-as-text', 'group']);
       const asText = document.getElementById('ws-lyrics-as-text') as HTMLButtonElement;
       expect(asText.getAttribute('aria-pressed')).toBe('false');
       await click(asText);
@@ -2694,13 +2904,10 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       expect(draft.state.lyricsVersions).toEqual([{ text: '[Verse]\nfrom a recent song', mine: true }, { text: EVEN_SHORTER, mine: false }]);
     });
 
-    it('improves one section from its menu with the song as context, and splices the result', async () => {
+    it('improves one section from its header with the song as context, and splices the result', async () => {
       await mountHelper();
       answerWith(SONG.replace('Come back home\nCome back home to me', 'Come home\nCome home to me'));
-      await click(document.getElementById('ws-lyrics-actions-1'));
-      const item = document.querySelector('[data-action="song-help"]') as HTMLElement;
-      expect(item.textContent?.trim()).toBe('Improve this section…');
-      await click(item);
+      await click(document.getElementById('ws-lyrics-help-1'));
 
       expect(panel()?.getAttribute('aria-label')).toBe('Improve Chorus');
       expect(Array.from(document.querySelectorAll('#ws-lyrics-helper-panel [data-improve]')).map((node) => node.textContent)).toEqual(['Tighten', 'Smooth rhymes', 'Simpler words']);
@@ -2751,14 +2958,12 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       expect(panel()).toBeNull();
     });
 
-    it('offers Write on an empty section, from the header and the menu, and writes only that section', async () => {
+    it('offers Write on an empty section from its header, and writes only that section', async () => {
       await mountHelper();
       answerWith(SONG.replace('[Bridge]\n', '[Bridge]\nThe night is long\nbut I am still here\n'));
       const button = document.getElementById('ws-lyrics-help-2') as HTMLButtonElement;
       expect(button.textContent?.trim()).toBe('Write');
-      await click(document.getElementById('ws-lyrics-actions-2'));
-      expect(document.querySelector('[data-action="song-help"]')?.textContent?.trim()).toBe('Write');
-      await click(document.querySelector('[data-action="song-help"]'));
+      await click(button);
 
       expect(panel()?.getAttribute('aria-label')).toBe('Write Bridge');
       expect(document.querySelector('#ws-lyrics-helper-panel [data-improve]')).toBeNull();
@@ -2787,13 +2992,12 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       expect([...(panel()?.querySelectorAll('button') ?? [])].map((button) => button.textContent?.trim())).toEqual(['Fill in from Describe it']);
     });
 
-    it('opens Write from the section menu on a song of only tags', async () => {
+    it('opens Write from the section header on a song of only tags', async () => {
       await mountHelper({ lyrics: '[Verse]\n\n[Chorus]' });
-      await click(document.getElementById('ws-lyrics-actions-0'));
-      const item = document.querySelector('[data-action="song-help"]');
+      const opener = document.getElementById('ws-lyrics-help-0') as HTMLButtonElement;
 
-      expect(item?.getAttribute('aria-disabled')).not.toBe('true');
-      await click(item);
+      expect(opener.disabled).toBe(false);
+      await click(opener);
 
       expect(panel()?.getAttribute('aria-label')).toBe('Write Verse');
       expect(panel()?.querySelector('#ws-lyrics-helper-fill')).not.toBeNull();
@@ -2844,6 +3048,179 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain('Your lyrics changed while the helper was working');
     });
 
+    /** What the Lyrics box looks like at this moment: what can be typed in, what is switched off, what is marked busy. */
+    function boxState() {
+      flushSync();
+      const box = target.querySelector('[data-testid="song-blocks"]') as HTMLElement;
+      const ids = ['ws-lyrics-as-text', 'ws-recent-prompts', 'ws-lyrics-add-more', 'ws-lyrics-grip-0', 'ws-lyrics-type-0', 'ws-lyrics-actions-0', 'ws-lyrics-help-0'];
+      return {
+        readOnly: Array.from(box.querySelectorAll('textarea')).map((area) => area.readOnly),
+        disabled: ids.map((id) => (document.getElementById(id) as HTMLButtonElement).disabled),
+        stepper: Array.from(box.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Lyrics versions"] button')).map((button) => button.disabled),
+        busy: Array.from(box.querySelectorAll('[data-testid="song-block"]')).map((block) => block.getAttribute('aria-busy')),
+        lead: box.querySelector('[data-testid="song-lead"]')?.getAttribute('aria-busy') ?? null,
+        gaps: Array.from(box.querySelectorAll<HTMLButtonElement>('[data-testid="song-gap"]')).map((gap) => gap.disabled),
+      };
+    }
+
+    it('holds the Lyrics still while a section is written, marks that section, and applies the answer', async () => {
+      await mountHelper();
+      let during: ReturnType<typeof boxState> | null = null;
+      answerWith(SHORTER, { text: SHORTER.replace('Come back home\nCome back home to me', 'Come home\nCome home to me'), during: () => { during = boxState(); } });
+      await improve();
+      await click(toggle());
+      await click(document.getElementById('ws-lyrics-help-1'));
+      await click(run());
+
+      expect(during).toEqual({
+        readOnly: [true, true, true, true],
+        disabled: [true, true, true, true, true, true, true],
+        stepper: [true, true],
+        busy: [null, 'true', null, null],
+        lead: null,
+        gaps: [true, true, true, true],
+      });
+      expect(draft.state.lyrics).toBe(SHORTER.replace('Come back home\nCome back home to me', 'Come home\nCome home to me'));
+      expect(boxState()).toMatchObject({ readOnly: [false, false, false, false], disabled: [false, false, false, false, false, false, false], stepper: [false, true], busy: [null, null, null, null], gaps: [false, false, false, false] });
+    });
+
+    it('holds the whole box still while the song is written, and applies the answer', async () => {
+      await mountHelper({ lyrics: `Words first\n\n${SONG}` });
+      let during: ReturnType<typeof boxState> | null = null;
+      answerWith({ text: `Words first\n\n${SHORTER}`, during: () => { during = boxState(); } });
+      await improve();
+
+      expect(during).toMatchObject({ readOnly: [true, true, true, true, true], busy: ['true', 'true', 'true', 'true'], lead: 'true', gaps: [true, true, true, true] });
+      expect((during as unknown as ReturnType<typeof boxState>).disabled.every(Boolean)).toBe(true);
+      expect(draft.state.lyrics).toBe(`Words first\n\n${SHORTER}`);
+      expect(boxState()).toMatchObject({ busy: [null, null, null, null], lead: null });
+    });
+
+    it('holds the text view still while the song is written', async () => {
+      await mountHelper();
+      await click(document.getElementById('ws-lyrics-as-text'));
+      let during: { readOnly: boolean; busy: string | null; switchOff: boolean } | null = null;
+      answerWith({
+        text: SHORTER,
+        during: () => {
+          flushSync();
+          const text = document.getElementById('ws-lyrics') as HTMLTextAreaElement;
+          during = { readOnly: text.readOnly, busy: text.getAttribute('aria-busy'), switchOff: (document.getElementById('ws-lyrics-as-text') as HTMLButtonElement).disabled };
+        },
+      });
+      await improve();
+
+      expect(during).toEqual({ readOnly: true, busy: 'true', switchOff: true });
+      expect(draft.state.lyrics).toBe(SHORTER);
+      expect((document.getElementById('ws-lyrics') as HTMLTextAreaElement).readOnly).toBe(false);
+    });
+
+    it('moves a section of a helper\'s version, takes the move back with Undo, and drops the Undo when another version is shown', async () => {
+      await mountHelper();
+      answerWith(SHORTER);
+      await improve();
+      expect(draft.state.lyrics).toBe(SHORTER);
+      expect(star()).not.toBeNull();
+
+      const undoOn = () => !(document.getElementById('ws-lyrics-undo') as HTMLButtonElement).disabled;
+      const grip = document.getElementById('ws-lyrics-grip-0')!;
+      grip.focus();
+      pressKey('ArrowDown', {}, grip);
+      await settle();
+      const moved = draft.state.lyrics;
+      expect(moved).not.toBe(SHORTER);
+      // The move is the user's own edit of that version: the ✦ goes and Undo is on.
+      expect(star()).toBeNull();
+      expect(undoOn()).toBe(true);
+
+      await click(document.getElementById('ws-lyrics-undo'));
+      expect(draft.state.lyrics).toBe(SHORTER);
+      expect(undoOn()).toBe(false);
+
+      pressKey('ArrowDown', {}, grip);
+      await settle();
+      expect(draft.state.lyrics).toBe(moved);
+      expect(undoOn()).toBe(true);
+      // Stepping to the version before and back to this one finds the same text, and Undo does not come back.
+      const buttons = target.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Lyrics versions"] button');
+      await click(buttons[0]);
+      expect(undoOn()).toBe(false);
+      await click(target.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Lyrics versions"] button')[1]);
+      expect(draft.state.lyrics).toBe(moved);
+      expect(undoOn()).toBe(false);
+    });
+
+    it('opens no recent prompts with Alt+↑ in an empty Style while the song is written, and does again afterwards', async () => {
+      await mountHelper({ style: '' });
+      const altUp = () => {
+        flushSync();
+        const event = new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true });
+        (document.getElementById('ws-audio-style') as HTMLTextAreaElement).dispatchEvent(event);
+        flushSync();
+        return event.defaultPrevented;
+      };
+      let during: { prevented: boolean; opened: string | null } | null = null;
+      answerWith({ text: SHORTER, during: () => { during = { prevented: altUp(), opened: document.getElementById('ws-recent-prompts')!.getAttribute('aria-expanded') }; } });
+      await improve();
+
+      expect(during).toEqual({ prevented: false, opened: 'false' });
+      expect(altUp()).toBe(true);
+      expect(document.getElementById('ws-recent-prompts')!.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    describe('when the helper goes away while it writes', () => {
+      /** Start a whole-song run that never answers until it is aborted, and wait until the box is held. */
+      async function startHeldRun(): Promise<void> {
+        enhanceApiMocks.enhancePrompt.mockImplementation(async (_body: unknown, ...rest: unknown[]) => {
+          const signal = rest[1] as AbortSignal;
+          await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
+        });
+        await click(toggle());
+        await click(run());
+        expect((document.getElementById('ws-recent-prompts') as HTMLButtonElement).disabled).toBe(true);
+      }
+      const recents = () => document.getElementById('ws-recent-prompts') as HTMLButtonElement;
+      /** Alt+↑ in the empty text box of the open kind; true when it was taken. */
+      function altUp(id: string): boolean {
+        const event = new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true });
+        (document.getElementById(id) as HTMLTextAreaElement).dispatchEvent(event);
+        flushSync();
+        return event.defaultPrevented;
+      }
+
+      it('leaves Recent prompts and Alt+↑ working in the Kind switched to meanwhile', async () => {
+        await mountHelper();
+        await startHeldRun();
+
+        await pickKind('speech');
+        expect(recents().disabled).toBe(false);
+        expect(altUp('ws-prompt')).toBe(true);
+        expect(recents().getAttribute('aria-expanded')).toBe('true');
+      });
+
+      it('leaves Recent prompts and Alt+↑ working after a model without lyrics is chosen meanwhile', async () => {
+        await mountHelper({ style: '' });
+        await startHeldRun();
+
+        draft.hydrateFromContext(withAudioEnhancer(withAudio(makeContext({ history_assets: [] }), MODELS)), 'sa3');
+        await settle();
+        expect(target.querySelector('#ws-lyrics-helper-toggle')).toBeNull();
+        expect(recents().disabled).toBe(false);
+        expect(altUp('ws-audio-style')).toBe(true);
+        expect(recents().getAttribute('aria-expanded')).toBe('true');
+      });
+
+      it('has the Lyrics free again on returning to Music', async () => {
+        await mountHelper();
+        await startHeldRun();
+
+        await pickKind('speech');
+        await pickKind('music');
+        expect(recents().disabled).toBe(false);
+        expect((document.getElementById('ws-lyrics-block-0') as HTMLTextAreaElement).readOnly).toBe(false);
+      });
+    });
+
     it('still opens while a take is being made, and says in the panel when it can run', async () => {
       await mountHelper({ active: true });
 
@@ -2861,10 +3238,6 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       expect(run().disabled).toBe(true);
       expect(panel()?.textContent).toContain('Available when the take is done.');
       await click(opener);
-
-      await click(document.getElementById('ws-lyrics-actions-0'));
-      const item = document.querySelector('[data-action="song-help"]');
-      expect(item?.getAttribute('aria-disabled')).not.toBe('true');
     });
 
     it('asks for the Smart enhancer when it is chosen', async () => {
@@ -2927,8 +3300,7 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
 
       it('opens Write on a song of only tags in a sheet, with Fill in and no run button, on a phone and a tablet', async () => {
         await mountHelper({ compact: true, lyrics: '[Verse]\n\n[Chorus]' });
-        await click(document.getElementById('ws-lyrics-actions-1'));
-        await click(document.querySelector('[data-action="song-help"]'));
+        await click(document.getElementById('ws-lyrics-help-1'));
 
         const sheet = helperSheet();
         expect(sheet.querySelector('.sheet-title')?.textContent).toBe('Write Chorus');
@@ -2950,8 +3322,7 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
       it('writes a section from a sheet that names the section', async () => {
         await mountHelper({ compact: true });
         answerWith(SONG.replace('[Bridge]\n', '[Bridge]\nthe night is long\n'));
-        await click(document.getElementById('ws-lyrics-actions-2'));
-        await click(document.querySelector('[data-action="song-help"]'));
+        await click(document.getElementById('ws-lyrics-help-2'));
 
         const sheet = helperSheet();
         expect(sheet.querySelector('.sheet-title')?.textContent).toBe('Write Bridge');
@@ -3843,6 +4214,120 @@ expect(document.querySelector('#ws-enhance-panel')?.closest('[role="dialog"]')?.
         held.release();
         await settle();
         expect(generateButton().disabled).toBe(false);
+      });
+
+      /** Everything that held still while the helper wrote: false when the Lyrics box is free again. */
+      const held = () => {
+        const box = target.querySelector('[data-testid="song-blocks"]') as HTMLElement;
+        return {
+          busy: box.querySelectorAll('[aria-busy]').length,
+          // Undo is off whenever no edit is pending, locked or not.
+          locked: box.querySelectorAll('textarea[readonly], button:disabled:not(#ws-lyrics-undo)').length,
+          recents: (document.getElementById('ws-recent-prompts') as HTMLButtonElement).disabled,
+        };
+      };
+      const FREE = { busy: 0, locked: 0, recents: false };
+
+      it.each([['whole-song run', null], ['section run', 'ws-lyrics-help-0']])('holds the box still for a %s and frees it again when Stop ends it', async (_name, helpButton) => {
+        await mountBox('music', { lyrics: SONG, audioStyle: 'warm folk' });
+        const hold = holdRun();
+        await click(el('#ws-lyrics-helper-toggle'));
+        if (helpButton) await click(document.getElementById(helpButton));
+        await click(run());
+        expect(held().busy).toBeGreaterThan(0);
+        expect(held().locked).toBeGreaterThan(0);
+        expect(held().recents).toBe(true);
+
+        await click(stop());
+        expect(hold.aborted).toBe(true);
+        await settle();
+        expect(held()).toEqual(FREE);
+        expect(target.querySelectorAll('[data-testid="song-gap"]').length).toBeGreaterThan(0);
+      });
+
+      it('frees the box again when the run fails', async () => {
+        await mountBox('music', { lyrics: SONG, audioStyle: 'warm folk' });
+        let during: ReturnType<typeof held> | null = null;
+        enhanceApiMocks.enhancePrompt.mockImplementation(async () => {
+          flushSync();
+          during = held();
+          throw new Error('The enhancer is not reachable.');
+        });
+        await click(el('#ws-lyrics-helper-toggle'));
+        await click(run());
+
+        expect((during as unknown as ReturnType<typeof held>).busy).toBeGreaterThan(0);
+        expect(held()).toEqual(FREE);
+        expect(draft.state.lyrics).toBe(SONG);
+      });
+
+      describe('Name this section on untitled words', () => {
+        const WITH_LEAD = `Words first\n\n${SONG}`;
+        const nameLead = () => document.getElementById('ws-lyrics-name-lead') as HTMLButtonElement;
+
+        it.each([['a whole-song run', null], ['a section run', 'ws-lyrics-help-0']])('is off during %s and on again when Stop ends it', async (_name, helpButton) => {
+          await mountBox('music', { lyrics: WITH_LEAD, audioStyle: 'warm folk' });
+          expect(nameLead().disabled).toBe(false);
+          const hold = holdRun();
+          await click(el('#ws-lyrics-helper-toggle'));
+          if (helpButton) await click(document.getElementById(helpButton));
+          await click(run());
+          expect(nameLead().disabled).toBe(true);
+
+          await click(stop());
+          expect(hold.aborted).toBe(true);
+          await settle();
+          expect(nameLead().disabled).toBe(false);
+        });
+
+        it('is off while the song is written and on after the answer, and an open menu that outlasts the run writes nothing', async () => {
+          await mountBox('music', { lyrics: WITH_LEAD, audioStyle: 'warm folk' });
+          await click(nameLead());
+          expect(nameLead().getAttribute('aria-expanded')).toBe('true');
+          expect(document.querySelector('[role="menu"]')).not.toBeNull();
+          await click(nameLead());
+
+          let during: boolean | null = null;
+          enhanceApiMocks.enhancePrompt.mockImplementation(async (_body: unknown, ...rest: unknown[]) => {
+            (rest[0] as (frame: AudioEnhanceFrame) => void)({ type: 'status', phase: 'generating' });
+            flushSync();
+            during = nameLead().disabled;
+            (rest[0] as (frame: AudioEnhanceFrame) => void)({ type: 'done', task: 'lyrics', fields: { lyrics: WITH_LEAD.replace('Words first', 'Words second') }, clamped: false, model: 'owner/llm' });
+          });
+          await click(el('#ws-lyrics-helper-toggle'));
+          await click(run());
+
+          expect(during).toBe(true);
+          expect(draft.state.lyrics).toBe(WITH_LEAD.replace('Words first', 'Words second'));
+          expect(nameLead().disabled).toBe(false);
+        });
+
+        it('is on again when the run fails', async () => {
+          await mountBox('music', { lyrics: WITH_LEAD, audioStyle: 'warm folk' });
+          let during: boolean | null = null;
+          enhanceApiMocks.enhancePrompt.mockImplementation(async () => {
+            flushSync();
+            during = nameLead().disabled;
+            throw new Error('The enhancer is not reachable.');
+          });
+          await click(el('#ws-lyrics-helper-toggle'));
+          await click(run());
+
+          expect(during).toBe(true);
+          expect(nameLead().disabled).toBe(false);
+          expect(draft.state.lyrics).toBe(WITH_LEAD);
+        });
+
+        it('names the words and Undo takes it back, with the helper available after', async () => {
+          await mountBox('music', { lyrics: WITH_LEAD, audioStyle: 'warm folk' });
+          await click(nameLead());
+          await click(document.querySelector('[data-action="song-section-intro"]'));
+          expect(draft.state.lyrics).toBe(`[Intro]\n${WITH_LEAD}`);
+          expect(document.querySelector('[data-testid="song-lead"]')).toBeNull();
+          await click(document.getElementById('ws-lyrics-undo'));
+          expect(draft.state.lyrics).toBe(WITH_LEAD);
+          expect(document.activeElement?.id).toBe('ws-lyrics-name-lead');
+        });
       });
     });
   });

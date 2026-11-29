@@ -160,6 +160,7 @@ export const FIELD_SCOPE: Record<keyof DraftState, Scope> = {
   historyCollapsed: 'ui',
   sidebarCollapsed: 'ui',
   settingsCollapsed: 'ui',
+  lyricsAsText: 'ui',
   lastGeneratedAt: 'ui',
   version: 'ui',
 

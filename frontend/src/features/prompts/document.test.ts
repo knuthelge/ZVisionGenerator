@@ -5,7 +5,6 @@ import {
   choiceAt,
   choiceOptions,
   copyEntry,
-  dropPosition,
   enhanceSettingsFor,
   enhanceShortLabel,
   enhanceSummary,
@@ -160,7 +159,7 @@ describe('renaming references', () => {
   });
 });
 
-describe('moveItem and dropPosition', () => {
+describe('moveItem', () => {
   it('moves within and between lists', () => {
     const a = ['x', 'y', 'z'];
     moveItem(a, 'x', a, 'z', 'after');
@@ -168,11 +167,6 @@ describe('moveItem and dropPosition', () => {
     const b: string[] = [];
     moveItem(a, 'y', b, null, 'after');
     expect([a, b]).toEqual([['z', 'x'], ['y']]);
-  });
-
-  it('drops before or after by the pointer half', () => {
-    expect(dropPosition({ top: 100, height: 40 }, 110)).toBe('before');
-    expect(dropPosition({ top: 100, height: 40 }, 130)).toBe('after');
   });
 });
 

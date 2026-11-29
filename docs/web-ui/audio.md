@@ -28,7 +28,7 @@ Writing the text of each kind is covered in [Write the style and lyrics](../guid
 
 ### Song blocks
 
-The Lyrics box shows a song as one block per section (**Verse**, **Chorus**, **Pre-Chorus**…). A block's **⋯** menu has **Improve this section…** (or **Write**, on a section with no words) where the prompt enhancer is set up, and **Edit as text** shows the whole lyrics as one text with its `[section]` tags. A song with no words in any block is an instrumental of those sections; see [Make an instrumental](../guides/music.md#make-an-instrumental).
+The Lyrics box shows a song as one block per section. Working with sections is in [Write the style and lyrics](../guides/music.md#music). A song with no words in any block is an instrumental of those sections; see [Make an instrumental](../guides/music.md#make-an-instrumental).
 
 ### Lyrics helper
 

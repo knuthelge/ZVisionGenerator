@@ -410,18 +410,6 @@ export class PromptBuilder {
     this.edit((document) => moveItem(document.snippets, snippet, document.snippets, ref, position));
   }
 
-  /** Add a `$name` reference to the end of an entry's prompt (a new, unnamed field in fields mode). */
-  insertSnippetRef(entryId: string, name: string): void {
-    const entry = findEntry(this.doc, entryId)?.entry;
-    if (!entry) return;
-    const prompt = entry.prompt;
-    this.edit(() => {
-      if (prompt.kind === 'text') prompt.text = `${prompt.text.trimEnd()} $${name}`.trim();
-      else if (prompt.kind === 'fields') prompt.fields.push({ key: '', value: `$${name}` });
-    });
-    this.selectedId = entryId;
-  }
-
   // ─── Internals ────────────────────────────────────────────────────────
 
   #changed(): void {

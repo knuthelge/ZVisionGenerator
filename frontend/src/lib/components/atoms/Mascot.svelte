@@ -16,15 +16,11 @@
 
   /** What the mascot holds or wears: a paintbrush for images, a clapperboard for video, headphones for audio. */
   export type MascotTool = 'brush' | 'clapper' | 'audio';
-
-  /** Report whether the user asked the system to reduce motion. */
-  export function prefersReducedMotion(): boolean {
-    return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-  }
 </script>
 
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { prefersReducedMotion } from '$lib/reducedMotion';
   import { FINISHING_FRACTION } from '$lib/state/mascot';
   import { BODY_PATH, bubbleCells, confettiPieces, noteConfetti, notePixels, risingNotes, TILE_CELLS, TILE_STEP_COUNT, tileCells, tileStep, zGlyphs } from './mascotArt';
 

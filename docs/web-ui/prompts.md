@@ -18,13 +18,13 @@ A file that isn't valid YAML, or isn't shaped like a prompt file, opens in a rep
 
 Snippets are reusable pieces of text you put in prompts as `$name`; see [Snippets](../concepts/prompt-syntax.md#snippets).
 
-Drag a snippet onto a prompt to add a `$reference`. Renaming a snippet updates every reference to it, and deleting one that is used warns first.
+Type `$` in a prompt to add one. Drag a snippet by its ⠿ grip to reorder the list. Renaming a snippet updates every reference to it, and deleting one that is used warns first.
 
 ### Sets and prompts
 
 Sets are panels of prompts, one card each. A set's name starts the file names of what it makes.
 
-Drag a set or a prompt by its ⠿ grip to reorder it; drop a prompt on another set's header to move it there.
+Drag a set or a prompt by its ⠿ grip to move it; ++esc++ puts it back. A prompt can go anywhere in any set; dropped into a folded set, it goes first and the set opens.
 
 A prompt card's **active** switch decides whether the prompt runs: inactive prompts are skipped when the file runs. Its ✨ **Enhance** is off, the default rewrite, or chosen [enhance options](../concepts/prompt-enhancer.md#options). **Text** and **Fields** on the card switch a prompt between plain text and named fields.
 

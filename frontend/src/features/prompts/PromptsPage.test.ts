@@ -261,6 +261,40 @@ describe('PromptsPage', () => {
     expect(loadUnsaved(PATH)?.document.sets.map((set) => set.name)).toEqual(['portrait', 'new_set']);
   });
 
+  it('shows every set of the next file open after folding one in the last', async () => {
+    const other = '/prompts/other.yaml';
+    api.loadPromptDocument.mockResolvedValueOnce(loaded()).mockResolvedValueOnce(loaded(sample(), { path: other, revision: 'r5' }));
+    await mountPage();
+    const caret = () => target.querySelector<HTMLButtonElement>('[data-set-id] .caret')!;
+    caret().click();
+    await settle();
+    expect(caret().getAttribute('aria-expanded')).toBe('false');
+    expect(target.querySelectorAll('[data-entry-id]')).toHaveLength(0);
+
+    router.replace('prompts', { path: other });
+    await settle();
+
+    expect(caret().getAttribute('aria-expanded')).toBe('true');
+    expect(target.querySelectorAll('[data-entry-id]')).toHaveLength(2);
+  });
+
+  it('shows the sets open again when the same file is reloaded', async () => {
+    api.loadPromptDocument.mockResolvedValueOnce(loaded()).mockResolvedValueOnce(loaded());
+    await mountPage();
+    const caret = () => target.querySelector<HTMLButtonElement>('[data-set-id] .caret')!;
+    caret().click();
+    await settle();
+    expect(caret().getAttribute('aria-expanded')).toBe('false');
+
+    target.querySelector<HTMLButtonElement>('button[aria-label="Prompt file menu"]')!.click();
+    await settle();
+    Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((item) => item.textContent?.includes('Reload from disk'))!.click();
+    await settle();
+
+    expect(api.loadPromptDocument).toHaveBeenCalledTimes(2);
+    expect(caret().getAttribute('aria-expanded')).toBe('true');
+  });
+
   it('queues one prompt in the Workspace from Generate this one', async () => {
     await mountPage();
 

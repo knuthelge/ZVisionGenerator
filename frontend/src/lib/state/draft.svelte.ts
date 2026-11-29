@@ -85,6 +85,7 @@ const DEFAULT_DRAFT: DraftState = {
   historyCollapsed: false,
   sidebarCollapsed: false,
   settingsCollapsed: false,
+  lyricsAsText: false,
   lastGeneratedAt: null,
   version: SCHEMA_VERSION,
   scheduler: null,

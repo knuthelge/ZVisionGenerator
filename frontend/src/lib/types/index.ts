@@ -1371,6 +1371,8 @@ export interface DraftState {
   sidebarCollapsed: boolean;
   /** Settings are folded to their head, so Compose has the sidebar's height. */
   settingsCollapsed: boolean;
+  /** The Lyrics box shows its text with the [section] tags, not the section blocks. */
+  lyricsAsText: boolean;
   lastGeneratedAt: string | null;
   version: number;
   scheduler: string | null;
@@ -1509,7 +1511,7 @@ export interface DraftState {
 /** Workspace prefill parameters; a name can repeat (`reference_path`), which makes its value a list. */
 export type PrefillParams = Record<string, string | string[]>;
 
-export type WorkspacePrefill = Partial<Omit<DraftState, 'historyCollapsed' | 'sidebarCollapsed' | 'settingsCollapsed' | 'lastGeneratedAt' | 'version'>>;
+export type WorkspacePrefill = Partial<Omit<DraftState, 'historyCollapsed' | 'sidebarCollapsed' | 'settingsCollapsed' | 'lyricsAsText' | 'lastGeneratedAt' | 'version'>>;
 
 // ── Saved voices ──────────────────────────────────────────────────────────────
 

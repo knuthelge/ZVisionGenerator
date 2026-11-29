@@ -140,21 +140,13 @@ export function setTag(song: Song, index: number, name: string): Song {
   return { ...song, blocks: song.blocks.map((block, at) => (at === index ? { ...block, tag } : block)) };
 }
 
-function swap(song: Song, from: number, to: number): Song {
-  if (!inRange(song, from) || !inRange(song, to)) return song;
+/** Move block *from* to the final index *to*, the blocks between shifting by one. The same song comes back for no move or an index out of range. */
+export function move(song: Song, from: number, to: number): Song {
+  if (!inRange(song, from) || !inRange(song, to) || from === to) return song;
   const blocks = [...song.blocks];
-  [blocks[from], blocks[to]] = [blocks[to], blocks[from]];
+  const [block] = blocks.splice(from, 1);
+  blocks.splice(to, 0, block);
   return withBlocks(song, blocks);
-}
-
-/** Move block *index* one place up. The first block stays. */
-export function moveUp(song: Song, index: number): Song {
-  return swap(song, index, index - 1);
-}
-
-/** Move block *index* one place down. The last block stays. */
-export function moveDown(song: Song, index: number): Song {
-  return swap(song, index, index + 1);
 }
 
 /** Copy block *index* (its tag and words) below itself. */
@@ -174,4 +166,14 @@ export function add(song: Song, after: number, name: string): Song {
 export function remove(song: Song, index: number): Song {
   if (!inRange(song, index)) return song;
   return withBlocks(song, song.blocks.filter((_, at) => at !== index));
+}
+
+/**
+ * Give the words before the first tag a section named *name*: one tag line goes above them and they become the first block, with
+ * the blank lines that closed them. Nothing after them changes. The same song comes back for no words or a name with nothing in it.
+ */
+export function nameLead(song: Song, name: string): Song {
+  const tag = tagFor(name);
+  if (tag === null || song.lead.text === '') return song;
+  return { lead: { text: '', blank: 0 }, blocks: [{ tag, ...song.lead }, ...song.blocks] };
 }

@@ -653,7 +653,8 @@
 </section>
 
 <style>
-  .compose-pane { display: flex; flex: none; flex-direction: column; gap: 8px; max-height: 44%; overflow-y: auto; padding: 12px; border-bottom: 1px solid var(--color-border-subtle); }
+  /* This pane scrolls and has 12px of padding, which the browser takes off a sticky head's offset: a head that sticks (the Lyrics') reads --sticky-top to sit at the pane's edge. */
+  .compose-pane { --sticky-top: -12px; display: flex; flex: none; flex-direction: column; gap: 8px; max-height: 44%; overflow-y: auto; padding: 12px; border-bottom: 1px solid var(--color-border-subtle); }
   /* The Audio tab's Settings are short, so its boxes and status line get more of the column before Compose scrolls. */
   @media (min-width: 640px) { .compose-pane.audio-compose { max-height: 60%; } }
   .compose-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

@@ -19,9 +19,15 @@ The rest of this page is about YuE2. Stable Audio has its own section, [Make mus
 
 **Style** is required. It describes the music: genre, mood, instruments and the singer, such as `upbeat synth-pop, female vocal`.
 
-**Lyrics** are optional. The box shows a song as one block per section, each with its words; **Edit as text** shows the whole lyrics as plain text and back. The block controls are in [Song blocks](../web-ui/audio.md#song-blocks).
+**Lyrics** are optional. The box shows a song as one block per section, each with its words. **Edit as text** shows the whole lyrics as one text with its `[section]` tags, and stays on in this browser until you switch it back.
 
-**On a phone:** reorder sections with **Move up** and **Move down** in a block's **⋯** menu.
+Words before the first section show with **Name this section**: choose a name and they become the first section.
+
+Drag a section by its ⠿ grip to move it, or press ++up++ or ++down++ on the grip; ++esc++ puts it back. A section's **⋯** menu has **Move up**, **Move down**, **Duplicate** and **Remove**.
+
+Click or tap the **+** between two sections to add one there; the **Add** row adds one at the end.
+
+**Undo** in the Lyrics heading, or ++cmd+z++ in the box, takes back the last move, add, copy, rename or removal of a section.
 
 In the text form, a section starts at a `[tag]` on a line of its own, and the name can be your own:
 

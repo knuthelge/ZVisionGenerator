@@ -107,3 +107,8 @@ if (typeof HTMLMediaElement !== 'undefined') {
   HTMLMediaElement.prototype.pause = function pause(): void {};
   HTMLMediaElement.prototype.load = function load(): void {};
 }
+
+// jsdom does not implement scrollIntoView; a no-op keeps the code that reveals a new element running. A test that asserts the call replaces it.
+if (typeof Element !== 'undefined' && typeof Element.prototype.scrollIntoView !== 'function') {
+  Element.prototype.scrollIntoView = function scrollIntoView(): void {};
+}

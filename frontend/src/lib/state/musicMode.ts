@@ -44,9 +44,16 @@ export function musicMode(lyrics: string, defaultSections: string): MusicMode | 
   return { kind: 'instrumental', lyrics: sections.join('\n\n'), sectionCount: sections.length };
 }
 
-/** The status line under the Lyrics box: what the take will be, and how its length is set. */
-export function musicStatus(mode: MusicMode | null): string {
+/**
+ * The status line under the Lyrics box: what the take will be, and how its length is set. For a song, *wordless* is the number of its
+ * sections without words, which play as instrumental; an instrumental says nothing of them.
+ */
+export function musicStatus(mode: MusicMode | null, wordless = 0): string {
   if (mode === null) return '';
-  if (mode.kind === 'song') return 'Song · length follows the lyrics';
+  if (mode.kind === 'song') {
+    const base = 'Song · length follows the lyrics';
+    if (wordless <= 0) return base;
+    return `${base} · ${wordless} ${wordless === 1 ? 'section without words plays' : 'sections without words play'} as instrumental`;
+  }
   return `Instrumental · ${mode.sectionCount} ${mode.sectionCount === 1 ? 'section' : 'sections'} · add or remove section tags to change its length`;
 }

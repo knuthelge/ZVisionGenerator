@@ -43,7 +43,20 @@ describe('musicStatus', () => {
     expect(musicStatus(musicMode('[intro]', ''))).toBe('Instrumental · 1 section · add or remove section tags to change its length');
   });
 
+  it('says more of a song the more sections without words it has, and nothing more for none', () => {
+    const song = musicMode('[verse]\nla', '[intro]');
+    const lines = [0, 1, 2].map((wordless) => musicStatus(song, wordless));
+    expect(lines[0]).toBe(musicStatus(song));
+    expect(new Set(lines).size).toBe(3);
+  });
+
+  it('leaves an instrumental as it is whatever count is passed', () => {
+    const instrumental = musicMode('[intro]\n\n[verse]', '');
+    expect(musicStatus(instrumental, 2)).toBe(musicStatus(instrumental));
+  });
+
   it('says nothing without a mode', () => {
     expect(musicStatus(null)).toBe('');
+    expect(musicStatus(null, 2)).toBe('');
   });
 });
