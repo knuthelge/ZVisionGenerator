@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 import yaml
+from PIL import Image
 
 from bench.enhance import __main__ as bench_cli
-from bench.enhance.cases import case_seeds, load_cases, parse_case, select_cases
+from bench.enhance.cases import IMAGES_DIR, CaseImages, case_seeds, load_cases, parse_case, select_cases
 from bench.enhance.checks import (
     CHECK_NAMES,
     GROUP_METRICS,
     IDEA_META_FORBID,
+    REPORT_ONLY_CHECKS,
     action_steady,
     audio_format,
     audio_shape_name,
@@ -36,6 +39,8 @@ from bench.enhance.checks import (
     speech_in_shared,
     marks_kept,
     near_repeats,
+    notes_copied,
+    references_named,
     lyrics_format,
     quotes_kept,
     scene_no_events,
@@ -54,10 +59,24 @@ from bench.enhance.checks import (
 )
 from bench.enhance.report import Run, check_rates, compare_runs, load_run
 from bench.enhance.sheet import find_image, prompts_file_text, render_command, sheet_rows
-from bench.enhance.runner import META_FILE, RESULTS_FILE, RecordingEnhancer, rescore_run, run_bench, run_case, run_idea_case, take_seed, written_text
+from bench.enhance.runner import (
+    META_FILE,
+    RESULTS_FILE,
+    CaseNotes,
+    RecordingEnhancer,
+    describe_case,
+    notes_from_record,
+    rescore_run,
+    run_bench,
+    run_case,
+    run_idea_case,
+    take_seed,
+    written_text,
+)
 from zvisiongenerator.utils.audio_settings import reading_characters
 from zvisiongenerator.utils.audio_writers import NOTHING_TO_ADD_MESSAGE, SECTIONS_CHANGED_MESSAGE
-from zvisiongenerator.utils.prompt_enhance import DEFAULT_LENGTH_CONFIG, LengthPlan
+from zvisiongenerator.utils.image_notes import NOTE_MAX_PIXELS
+from zvisiongenerator.utils.prompt_enhance import DEFAULT_LENGTH_CONFIG, ImageNotes, LengthPlan, references_rule
 from zvisiongenerator.utils.prompt_enhance_audio import AUDIO_AXES, caption_rules
 from zvisiongenerator.utils.prompt_idea import IDEA_PAIR_FALLBACK_WARNING
 from zvisiongenerator.utils.speech_text import strip_marks
@@ -68,6 +87,8 @@ _CONFIG: dict = {}
 
 class _FakeEnhancer:
     """Yields the next scripted reply per call, word by word."""
+
+    sees_images = False
 
     def __init__(self, replies: list[str]) -> None:
         self.repo = "fake/model"
@@ -511,6 +532,16 @@ class TestCompare:
         assert check_rates(new.records)["keep"] == (0.0, 1)
         assert "c1" in compare_runs(base, new)
 
+    def test_compare_skips_a_record_with_a_ratio_but_no_length_plan(self, tmp_path):
+        """A script fit has a ratio and no length plan; the length table leaves it out instead of failing."""
+        for label in ("base", "new"):
+            _write_run(tmp_path / label, "A red fox curls up in deep fresh snow.")
+            path = tmp_path / label / "results.jsonl"
+            record = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+            record["plan"], record["checks"]["length_ratio"] = None, 1.0
+            path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+        assert "Length by choice" in compare_runs(load_run(tmp_path / "base"), load_run(tmp_path / "new"))
+
     def test_cli_compare_writes_report(self, tmp_path):
         _write_run(tmp_path / "base", "A red fox curls up in deep fresh snow.")
         _write_run(tmp_path / "new", "A red fox sleeps in deep fresh snow.")
@@ -931,7 +962,7 @@ def _system_messages(enhancer: RecordingEnhancer) -> list[str]:
 
 class TestIdeaCases:
     def test_shipped_idea_cases_are_a_small_tagged_set(self):
-        cases = [case for case in load_cases() if case.is_idea]
+        cases = [case for case in load_cases() if case.is_idea and "vision" not in case.tags]
 
         assert 8 <= len(cases) <= 16
         assert all("idea" in case.tags for case in cases)
@@ -940,7 +971,7 @@ class TestIdeaCases:
         assert max(case.takes for case in cases) == 8 and min(case.takes for case in cases) == 4
 
     def test_shipped_idea_cases_cover_both_palettes_and_both_start_images(self):
-        cases = {case.id: case for case in load_cases() if case.is_idea}
+        cases = {case.id: case for case in load_cases() if case.is_idea and "vision" not in case.tags}
 
         assert {case.settings.palette for case in cases.values()} >= {"sunset", "custom"}
         assert any(case.settings.colors and case.keep for case in cases.values())
@@ -1503,3 +1534,440 @@ class TestIdeaBench:
         _write_run(tmp_path / "new", "A red fox sleeps in deep fresh snow.")
 
         assert "Variety" not in compare_runs(load_run(tmp_path / "base"), load_run(tmp_path / "new"))
+
+
+# --- Vision cases: images, notes and their checks ---------------------------------------------------------------------
+
+
+def _images(tmp_path: Path, *names: str, size: tuple[int, int] = (1000, 800)) -> Path:
+    """Write a solid JPEG of *size* per name into a fresh folder and return it."""
+    folder = tmp_path / "images"
+    folder.mkdir(exist_ok=True)
+    for name in names:
+        Image.new("RGB", size, (90, 120, 150)).save(folder / name, quality=80)
+    return folder
+
+
+def _vision_case(images_dir: Path, **overrides):
+    entry = {"id": "v1", "tags": ["vision"], "mode": "idea-image", "prompt": "the dog sits in this room", "settings": {}, "context": {"ratio": "16:9", "images": {"references": ["a.jpg", "b.jpg"]}}}
+    entry.update(overrides)
+    if entry["mode"].startswith("idea") and "takes" not in entry:
+        entry["takes"] = 1
+    return parse_case(entry, images_dir=images_dir)
+
+
+class _SeeingEnhancer(_FakeEnhancer):
+    """A fake model that can see: every describe call is kept and answered with a numbered note."""
+
+    sees_images = True
+
+    def __init__(self, replies: list[str]) -> None:
+        super().__init__(replies)
+        self.described: list[tuple[tuple[int, int], str]] = []
+
+    def describe(self, image, instruction, *, max_tokens, cancelled=None) -> str:
+        self.described.append((image.size, instruction))
+        return f"Note number {len(self.described)} shows a quiet plain scene."
+
+
+_REFS_IMAGE_REPLY = "The dog from image 1 sits calmly in the library of image 2 beside a warm fire."
+_REFS_VIDEO_REPLY = "SCENE: A quiet library with a warm fire.\nACTION: The dog from <Picture 1> sits in <Picture 2> and wags its tail."
+
+
+class TestVisionCases:
+    def test_the_shipped_vision_cases_are_tagged_and_their_images_are_committed_small_jpegs(self):
+        cases = [case for case in load_cases() if "vision" in case.tags]
+
+        assert len(cases) == 12
+        assert {case.id for case in cases if "refs" in case.tags} == {
+            "vision-refs-idea-image",
+            "vision-refs-enhance-image",
+            "vision-refs-idea-video",
+            "vision-refs-swapped-idea-image",
+            "vision-refs-swapped-enhance-image",
+            "vision-refs-swapped-idea-video",
+        }
+        assert all(not case.images.empty and case.keep for case in cases)
+        names = {name for case in cases for name in (case.images.start, case.images.end, *case.images.references) if name}
+        assert len(names) == 8
+        for name in names:
+            image = Image.open(IMAGES_DIR / name)
+            assert (IMAGES_DIR / name).suffix == ".jpg" and image.width * image.height <= 524_288 and image.width * image.height > NOTE_MAX_PIXELS
+
+    def test_the_shipped_vision_cases_cover_the_prd_flows(self):
+        cases = {case.id: case for case in load_cases() if "vision" in case.tags}
+
+        assert cases["vision-cafe-first-last"].images == CaseImages(start="first.jpg", end="last.jpg")
+        assert cases["vision-refs-idea-video"].media == "video" and cases["vision-refs-idea-image"].media == "image"
+        assert cases["vision-refs-swapped-idea-video"].media == "video" and cases["vision-refs-swapped-idea-image"].media == "image"
+        sign = cases["vision-img2vid-sign"]
+        assert sign.mode == "video" and not sign.scene and sign.keep == ("bakery",)
+        assert cases["vision-img2vid-action"].scene and cases["vision-img2img-idea"].mode == "idea-image"
+
+    def test_the_swapped_reference_cases_use_the_two_images_in_the_opposite_roles(self):
+        cases = {case.id: case for case in load_cases() if "refs" in case.tags}
+
+        assert cases["vision-refs-idea-image"].images.references == ("ref-dog.jpg", "ref-room.jpg")
+        for name in ("idea-image", "idea-video", "enhance-image"):
+            assert cases[f"vision-refs-swapped-{name}"].images.references == ("object.jpg", "face.jpg")
+            assert len(cases[f"vision-refs-swapped-{name}"].keep) == 2
+
+    @pytest.mark.parametrize("video", [False, True])
+    def test_the_reference_rule_examples_name_nothing_a_reference_case_shows(self, video):
+        rule = references_rule(2, video=video, described=True)
+        words = {alternative for case in load_cases() if "refs" in case.tags for item in case.keep for alternative in item.split("|")}
+
+        assert words and not [word for word in sorted(words) if re.search(rf"\b{re.escape(word)}", rule, re.I)]
+
+    def test_images_set_the_flags_of_the_context(self, tmp_path):
+        folder = _images(tmp_path, "a.jpg", "b.jpg", "c.jpg", "d.jpg")
+        both = _vision_case(folder, mode="idea-video", context={"frames": 97, "fps": 24, "images": {"first": "a.jpg", "last": "b.jpg", "references": ["c.jpg", "d.jpg"]}})
+        start = _vision_case(folder, context={"images": {"start": "a.jpg"}})
+
+        assert both.images == CaseImages(start="a.jpg", end="b.jpg", references=("c.jpg", "d.jpg"))
+        assert (both.context["reference_image"], both.context["end_image"], both.context["references"]) == (True, True, 2)
+        assert start.context["reference_image"] is True and "references" not in start.context and "end_image" not in start.context
+
+    def test_a_case_without_images_has_none_and_keeps_its_context(self):
+        case = _case(context={"ratio": "1:1"})
+
+        assert case.images.empty and case.context == {"ratio": "1:1"}
+
+    def test_the_flags_can_be_set_without_images(self):
+        case = _case(mode="video", context={"frames": 97, "fps": 24, "reference_image": True, "references": 2, "end_image": True})
+        context = case_context_for(case)
+
+        assert (context.references, context.end_image, context.reference_image) == (2, True, True)
+        assert context.notes == ImageNotes()
+
+    @pytest.mark.parametrize(
+        ("context", "message"),
+        [
+            ({"images": {"first": "a.jpg"}, "reference_image": True}, "sets reference_image"),
+            ({"images": {"references": ["a.jpg"]}, "references": 1}, "remove references"),
+            ({"images": {"first": "a.jpg", "start": "a.jpg"}}, "both 'start' and 'first'"),
+            ({"images": {"first": "missing.jpg"}}, "not in images"),
+            ({"images": {"first": "../a.jpg"}}, "plain file name"),
+            ({"images": {"first": "a.txt"}}, "plain file name"),
+            ({"images": {"middle": "a.jpg"}}, "must map"),
+            ({"images": {"last": "a.jpg"}}, "only a video case"),
+            ({"images": {}}, "must map"),
+            ({"images": {"references": "a.jpg"}}, "list of file names"),
+            ({"images": {"first": "a.jpg"}, "extends": True, "previous": "x"}, "extends"),
+            ({"references": -1}, "'references' must be a count"),
+            ({"references": True}, "'references' must be a count"),
+            ({"end_image": "yes"}, "'end_image' must be"),
+        ],
+    )
+    def test_rejects_malformed_image_entries(self, tmp_path, context, message):
+        folder = _images(tmp_path, "a.jpg")
+
+        with pytest.raises(ValueError, match=message):
+            _vision_case(folder, mode="image", prompt="a dog", context=context)
+
+    def test_a_caption_case_takes_no_images(self, tmp_path):
+        with pytest.raises(ValueError, match="caption"):
+            _vision_case(_images(tmp_path, "a.jpg"), mode="caption", context={"images": {"first": "a.jpg"}})
+
+    def test_the_last_frame_is_for_a_video_only(self, tmp_path):
+        folder = _images(tmp_path, "a.jpg", "b.jpg")
+
+        with pytest.raises(ValueError, match="last frame"):
+            _vision_case(folder, mode="idea-image", context={"images": {"first": "a.jpg", "last": "b.jpg"}})
+        assert _vision_case(folder, mode="idea-video", context={"images": {"first": "a.jpg", "end": "b.jpg"}}).images.end == "b.jpg"
+
+
+def case_context_for(case):
+    from bench.enhance.runner import case_context
+
+    return case_context(case)
+
+
+class TestVisionChecks:
+    def test_an_image_case_needs_each_described_reference_named_as_image_n(self, tmp_path):
+        case = _vision_case(_images(tmp_path, "a.jpg", "b.jpg"))
+        notes = ImageNotes(references=("A dog.", "A library."))
+
+        assert references_named(case, "The dog from image 1 sits in image 2.", notes) is True
+        assert references_named(case, "The dog sits in image 2.", notes) is False
+        assert references_named(case, "The dog from <Picture 1> sits in <Picture 2>.", notes) is False
+
+    def test_a_video_case_needs_picture_n(self, tmp_path):
+        case = _vision_case(_images(tmp_path, "a.jpg", "b.jpg"), mode="idea-video", context={"frames": 97, "fps": 24, "images": {"references": ["a.jpg", "b.jpg"]}})
+        notes = ImageNotes(references=("A dog.", "A library."))
+
+        assert references_named(case, "The dog from <Picture 1> sits in <Picture 2>.", notes) is True
+        assert references_named(case, "The dog from image 1 sits in image 2.", notes) is False
+
+    def test_only_the_described_references_are_required(self, tmp_path):
+        case = _vision_case(_images(tmp_path, "a.jpg", "b.jpg"))
+
+        assert references_named(case, "The dog from image 1 sits there.", ImageNotes(references=("A dog.", ""))) is True
+        assert references_named(case, "The room of image 2.", ImageNotes(references=("A dog.", ""))) is False
+
+    @pytest.mark.parametrize("notes", [None, ImageNotes(), ImageNotes(references=("", "")), ImageNotes(start="A face.")])
+    def test_the_reference_check_does_not_apply_without_described_references(self, tmp_path, notes):
+        case = _vision_case(_images(tmp_path, "a.jpg", "b.jpg"))
+
+        assert references_named(case, "The dog sits.", notes) is None
+
+    def test_notes_copied_needs_eight_words_in_a_row_from_one_note(self):
+        note = "A cozy dimly lit library with floor-to-ceiling wooden bookshelves and a green leather armchair"
+        notes = ImageNotes(references=("A small dog with a red bow tie.", note))
+
+        assert notes_copied("She stands in A cozy, dimly lit library with floor-to-ceiling wooden bookshelves.", notes) is True
+        assert notes_copied("She stands in a cozy dimly lit library with tall shelves.", notes) is False
+        assert notes_copied("A small dog with a red bow sits near a cozy dimly lit library with wooden bookshelves.", notes) is False
+
+    def test_notes_copied_does_not_apply_without_a_note(self):
+        assert notes_copied("anything at all here", None) is None
+        assert notes_copied("anything at all here", ImageNotes(references=("", ""))) is None
+
+    def test_the_report_only_check_is_not_scored(self):
+        assert REPORT_ONLY_CHECKS == ("notes_copied",) and not set(REPORT_ONLY_CHECKS) & set(CHECK_NAMES)
+        checks = {name: None for name in CHECK_NAMES} | {"usable": True, "references_kept": True}
+
+        assert case_score({**checks, "notes_copied": True}) == case_score(checks) == 1.0
+
+    def test_a_failed_rewrite_reports_none_for_the_new_checks(self, tmp_path):
+        record = run_case(RecordingEnhancer(_SeeingEnhancer([""])), _vision_case(_images(tmp_path, "a.jpg", "b.jpg")), 12345678, config=_CONFIG, options=_OPTIONS, notes=_notes(("A dog.", "A room.")))
+
+        assert record["error"] and record["checks"]["usable"] is False
+        assert [record["checks"][name] for name in ("references_kept", "references_first_try", "notes_copied")] == [None, None, None]
+
+
+def _notes(references=(), start="", end="") -> CaseNotes:
+    return CaseNotes(notes=ImageNotes(start=start, end=end, references=tuple(references)), seconds={"references": [1.5] * len(references)})
+
+
+class TestVisionRun:
+    def test_a_case_with_notes_gives_the_writer_the_notes_and_records_them(self, tmp_path):
+        case = _vision_case(_images(tmp_path, "a.jpg", "b.jpg"))
+        recorder = RecordingEnhancer(_SeeingEnhancer([_REFS_IMAGE_REPLY]))
+        record = run_case(recorder, case, 12345678, config=_CONFIG, options=_OPTIONS, take=1, notes=_notes(("A scruffy dog.", "A quiet library.")))
+
+        assert "image 1: A scruffy dog." in record["user_message"] and "image 2: A quiet library." in record["user_message"]
+        assert record["notes"] == {"start": "", "end": "", "references": ["A scruffy dog.", "A quiet library."]}
+        assert record["describe_seconds"] == {"references": [1.5, 1.5]}
+        assert record["checks"]["references_kept"] is True and record["checks"]["references_first_try"] is True
+        assert record["checks"]["notes_copied"] is False
+
+    def test_a_case_without_notes_still_has_its_image_flags_but_no_notes(self, tmp_path):
+        record = run_case(RecordingEnhancer(_SeeingEnhancer([_REFS_IMAGE_REPLY])), _vision_case(_images(tmp_path, "a.jpg", "b.jpg")), 12345678, config=_CONFIG, options=_OPTIONS, take=1)
+
+        assert "Notes on the supplied images" not in record["user_message"]
+        assert "2 reference images" in record["system_prompt"]
+        assert record["notes"] is None and record["describe_seconds"] is None
+        assert [record["checks"][name] for name in ("references_kept", "references_first_try", "notes_copied")] == [None, None, None]
+
+    def test_a_dropped_reference_is_retried_and_first_try_records_it(self, tmp_path):
+        case = _vision_case(_images(tmp_path, "a.jpg", "b.jpg"))
+        replies = ["The dog sits calmly in the library beside a warm fire.", _REFS_IMAGE_REPLY]
+        record = run_case(RecordingEnhancer(_SeeingEnhancer(replies)), case, 12345678, config=_CONFIG, options=_OPTIONS, take=1, notes=_notes(("A dog.", "A room.")))
+
+        assert record["error"] is None and len(record["attempts"]) == 2
+        assert record["checks"]["references_first_try"] is False
+        assert record["checks"]["references_kept"] is True
+
+    def test_a_reference_dropped_in_every_try_fails_the_kept_check(self, tmp_path):
+        case = _vision_case(_images(tmp_path, "a.jpg", "b.jpg"))
+        record = run_case(
+            RecordingEnhancer(_SeeingEnhancer(["The dog sits calmly in the library beside a warm fire."])),
+            case,
+            12345678,
+            config=_CONFIG,
+            options=_OPTIONS,
+            take=1,
+            notes=_notes(("A dog.", "A room.")),
+        )
+
+        assert record["checks"]["references_kept"] is False and record["checks"]["references_first_try"] is False
+
+    def test_a_video_idea_with_references_is_judged_on_picture_n(self, tmp_path):
+        case = _vision_case(_images(tmp_path, "a.jpg", "b.jpg"), mode="idea-video", context={"frames": 97, "fps": 24, "images": {"references": ["a.jpg", "b.jpg"]}})
+        record = run_case(RecordingEnhancer(_SeeingEnhancer([_REFS_VIDEO_REPLY])), case, 12345678, config=_CONFIG, options=_OPTIONS, take=1, notes=_notes(("A dog.", "A room.")))
+
+        assert "<Picture 1>: A dog." in record["user_message"]
+        assert record["checks"]["references_kept"] is True and record["checks"]["references_first_try"] is True
+
+    def test_a_copied_note_is_reported(self, tmp_path):
+        note = "A cozy dimly lit library with floor-to-ceiling wooden bookshelves and a green leather armchair"
+        reply = f"The dog from image 1 rests in image 2: {note}."
+        record = run_case(
+            RecordingEnhancer(_SeeingEnhancer([reply])), _vision_case(_images(tmp_path, "a.jpg", "b.jpg")), 12345678, config=_CONFIG, options=_OPTIONS, take=1, notes=_notes(("A dog.", note))
+        )
+
+        assert record["checks"]["notes_copied"] is True
+
+    def test_rescore_reads_the_stored_notes(self, tmp_path):
+        folder = _images(tmp_path, "a.jpg", "b.jpg")
+        case = _vision_case(folder)
+        run_dir = tmp_path / "run"
+        run_bench(
+            (case,),
+            factory=lambda repo, revision: _SeeingEnhancer([_REFS_IMAGE_REPLY]),
+            repo="fake/model",
+            revision=None,
+            model_choice="fast",
+            config=_CONFIG,
+            options=_OPTIONS,
+            seeds=1,
+            out_dir=run_dir,
+            echo=lambda _line: None,
+            images_dir=folder,
+        )
+        before = load_run(run_dir).records[0]
+        assert before["checks"]["references_kept"] is True
+
+        # The rewrite loses a reference after the fact; the stored notes still say both references were described.
+        path = run_dir / RESULTS_FILE
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        stored["output"] = "The dog sits calmly in the library."
+        path.write_text(json.dumps(stored) + "\n", encoding="utf-8")
+
+        assert rescore_run(run_dir, (case,), config=_CONFIG, options=_OPTIONS) == 1
+        assert load_run(run_dir).records[0]["checks"]["references_kept"] is False
+        assert notes_from_record(stored) == ImageNotes(references=tuple(stored["notes"]["references"]))
+
+    def test_rescore_of_a_record_without_notes_keeps_the_new_checks_empty(self):
+        assert notes_from_record({"notes": None}) is None and notes_from_record({}) is None
+
+
+class TestDescribing:
+    def test_describe_case_describes_each_file_once_per_kind(self, tmp_path):
+        folder = _images(tmp_path, "a.jpg", "b.jpg")
+        enhancer = RecordingEnhancer(_SeeingEnhancer(["x"]))
+        cache: dict = {}
+        frames = _vision_case(folder, id="f", mode="idea-video", context={"frames": 97, "fps": 24, "images": {"first": "a.jpg", "last": "b.jpg"}})
+        again = _vision_case(folder, id="g", mode="idea-video", context={"frames": 97, "fps": 24, "images": {"first": "a.jpg"}})
+        refs = _vision_case(folder, id="r", context={"images": {"references": ["a.jpg"]}})
+        kwargs = {"images_dir": folder, "echo": lambda _line: None}
+
+        first = describe_case(enhancer, frames, cache, **kwargs)
+        second = describe_case(enhancer, again, cache, **kwargs)
+        assert len(enhancer.describes) == 2 and second.notes.start == first.notes.start and first.notes.end != first.notes.start
+        describe_case(enhancer, refs, cache, **kwargs)
+        assert len(enhancer.describes) == 3  # the same file as a reference gets the reference instruction
+        assert set(cache) == {("a.jpg", "frame"), ("b.jpg", "frame"), ("a.jpg", "reference")}
+
+    def test_describe_case_reports_the_seconds_per_image(self, tmp_path):
+        folder = _images(tmp_path, "a.jpg", "b.jpg")
+        ticks = iter(float(tick) for tick in range(0, 100, 2))
+        enhancer = RecordingEnhancer(_SeeingEnhancer(["x"]), clock=lambda: next(ticks))
+        notes = describe_case(enhancer, _vision_case(folder), {}, images_dir=folder, echo=lambda _line: None)
+
+        assert notes.seconds == {"references": [2.0, 2.0]}
+        assert notes.failures == ()
+
+    def test_a_failed_description_is_blank_and_listed(self, tmp_path):
+        class Blind(_SeeingEnhancer):
+            def describe(self, image, instruction, *, max_tokens, cancelled=None) -> str:
+                raise RuntimeError("no")
+
+        folder = _images(tmp_path, "a.jpg", "b.jpg")
+        notes = describe_case(RecordingEnhancer(Blind(["x"])), _vision_case(folder), {}, images_dir=folder, echo=lambda _line: None)
+
+        assert notes.notes.references == ("", "") and notes.failures == ("a.jpg", "b.jpg")
+
+    def test_the_recorder_passes_describe_through_and_records_it(self, tmp_path):
+        inner = _SeeingEnhancer(["x"])
+        recorder = RecordingEnhancer(inner)
+        text = recorder.describe(Image.new("RGB", (40, 30)), "Describe it.", max_tokens=20)
+
+        assert recorder.sees_images is True and text == "Note number 1 shows a quiet plain scene."
+        assert recorder.describes[0]["pixels"] == 1200 and recorder.describes[0]["text"] == text and inner.described == [((40, 30), "Describe it.")]
+        assert RecordingEnhancer(_FakeEnhancer(["x"])).sees_images is False
+
+
+class TestVisionBench:
+    def _bench(self, tmp_path, *, seeds=2, cases=None, enhancer=None, label="run", **options) -> tuple[Path, _SeeingEnhancer, list[str]]:
+        folder = _images(tmp_path, "a.jpg", "b.jpg", "c.jpg")
+        fake = enhancer or _SeeingEnhancer([_REFS_IMAGE_REPLY])
+        lines: list[str] = []
+        cases = cases or (
+            _vision_case(folder),
+            _vision_case(folder, id="v2", mode="image", prompt="the dog from image 1 in the room of image 2", context={"images": {"references": ["a.jpg", "b.jpg"]}}),
+        )
+        run_bench(
+            cases,
+            factory=lambda repo, revision: fake,
+            repo="fake/model",
+            revision=None,
+            model_choice="fast",
+            config=_CONFIG,
+            options=_OPTIONS,
+            seeds=seeds,
+            out_dir=tmp_path / label,
+            echo=lines.append,
+            images_dir=folder,
+            **options,
+        )
+        return tmp_path / label, fake, lines
+
+    def test_each_image_is_described_once_per_run_however_many_cases_and_seeds_use_it(self, tmp_path):
+        out, fake, _lines = self._bench(tmp_path, seeds=3)
+        run = load_run(out)
+
+        assert len(fake.described) == 2  # a.jpg and b.jpg, shared by both cases and all six results
+        assert len(run.records) == 6 and all(record["notes"]["references"] == ["Note number 1 shows a quiet plain scene.", "Note number 2 shows a quiet plain scene."] for record in run.records)
+        assert all(record["describe_seconds"]["references"] and "image 1: Note number 1" in record["user_message"] for record in run.records)
+
+    def test_the_run_records_the_descriptions(self, tmp_path):
+        out, _fake, lines = self._bench(tmp_path)
+        meta = json.loads((out / META_FILE).read_text(encoding="utf-8"))
+
+        assert meta["notes"] is True
+        assert [(item["image"], item["kind"]) for item in meta["describes"]] == [("a.jpg", "reference"), ("b.jpg", "reference")]
+        assert all(item["seconds"] >= 0 and item["pixels"] and item["text"] for item in meta["describes"])
+        assert sum(line.startswith("Described ") for line in lines) == 2
+
+    def test_the_model_gets_no_more_pixels_than_the_apps_cap(self, tmp_path):
+        _out, fake, _lines = self._bench(tmp_path, seeds=1)
+
+        assert all(width * height <= NOTE_MAX_PIXELS for (width, height), _instruction in fake.described)
+
+    def test_without_notes_nothing_is_described_and_the_flags_stay(self, tmp_path):
+        out, fake, _lines = self._bench(tmp_path, seeds=1, use_notes=False)
+        run = load_run(out)
+
+        assert fake.described == []
+        assert json.loads((out / META_FILE).read_text(encoding="utf-8"))["notes"] is False
+        assert all(record["notes"] is None and "Notes on the supplied images" not in record["user_message"] and "2 reference images" in record["system_prompt"] for record in run.records)
+
+    def test_the_same_seeds_run_with_and_without_notes(self, tmp_path):
+        with_notes, _fake, _lines = self._bench(tmp_path, label="with")
+        without, _fake, _lines = self._bench(tmp_path, label="without", use_notes=False)
+
+        assert [(record["case"], record["seed"]) for record in load_run(with_notes).records] == [(record["case"], record["seed"]) for record in load_run(without).records]
+
+    def test_a_model_that_cannot_see_runs_the_vision_cases_without_notes_and_says_so(self, tmp_path):
+        out, _fake, lines = self._bench(tmp_path, seeds=1, enhancer=_FakeEnhancer([_REFS_IMAGE_REPLY]))
+
+        assert any("can't see images" in line for line in lines)
+        assert json.loads((out / META_FILE).read_text(encoding="utf-8"))["notes"] is False
+        assert all(record["notes"] is None for record in load_run(out).records)
+
+    def test_cases_without_images_are_never_described(self, tmp_path):
+        out, fake, lines = self._bench(tmp_path, seeds=1, cases=(_case(),), enhancer=_SeeingEnhancer(["A red fox curls up in deep fresh snow under soft morning light."]))
+
+        assert fake.described == [] and not any(line.startswith("Described") for line in lines)
+        record = load_run(out).records[0]
+        assert record["notes"] is None and json.loads((out / META_FILE).read_text(encoding="utf-8"))["describes"] == []
+
+    def test_compare_reports_the_new_checks_and_the_describe_time(self, tmp_path):
+        base, _fake, _lines = self._bench(tmp_path, label="base", use_notes=False)
+        new, _fake, _lines = self._bench(tmp_path, label="new")
+        report = compare_runs(load_run(base), load_run(new))
+
+        assert "| references_kept |" in report and "| references_first_try |" in report
+        assert "notes_copied (report only, lower is better)" in report
+        assert "median seconds to describe an image" in report and "longest describe" in report
+        assert check_rates(load_run(new).records)["references_kept"][1] == 4 and check_rates(load_run(base).records)["references_kept"][1] == 0
+
+
+class TestBenchCommandLine:
+    def test_run_takes_a_no_notes_switch(self):
+        parser = bench_cli._parser()
+
+        assert parser.parse_args(["run", "--label", "x"]).no_notes is False
+        assert parser.parse_args(["run", "--label", "x", "--no-notes"]).no_notes is True

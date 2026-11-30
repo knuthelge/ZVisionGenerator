@@ -17,11 +17,30 @@ make enhance-bench ARGS="sheet main-fast try --label look --tags quotes"   # ren
 make enhance-bench ARGS="run --label idea-fast --tags idea"                 # Idea cases: write several prompts per seed from one idea
 make enhance-bench ARGS="run --label chain-fast --tags parts --skip-tags holdout"   # the chain cases without the held-out ones
 make enhance-bench ARGS="compare idea-fast idea-smart"            # variety and near repeats, overall and per tag
+make enhance-bench ARGS="run --label vision-fast --tags vision --seeds 6"                          # the vision cases with notes
+make enhance-bench ARGS="run --label vision-fast-plain --tags vision --seeds 6 --no-notes"         # the same cases and seeds without notes
+make enhance-bench ARGS="run --label nonvision --skip-tags vision"                                 # every case without images
 ```
 
 - **Cases** live in `bench/enhance/cases.yaml`: a prompt (and a scene for video), the `enhance:` settings, the job context (ratio, frames, fps, audio, reference image, the extend source's prompt) and optional expectations (`keep`, `count`, `forbid`). Seeds come from the case id, so a run repeats with the same model, platform and settings.
 - **A run** loads the enhancer once and calls the same functions preflight uses (`enhance_prompt`, `enhance_video_prompt`, `enhance_caption`, `enhance_audio_caption`, `improve_lyrics`, `edit_script`, `fill_in`). It writes `results.jsonl` (one line per case and seed, with the system prompt, the output, every model call and the checks) and `meta.json` (commit, model, revision, temperature) to `bench/enhance/runs/<label>/`, which is ignored by version control.
-- **Checks:** usable, first try (no retry), format (scene and action pair, caption shape, audio shape), length within the planned range, quoted text kept exactly, `keep`, `count`, `forbid`, and for extensions no repeat of the earlier prompt. A silent video checks only quoted lettering, since it drops quoted speech by design. The audio modes add their own, below.
+- **Vision cases** (tag `vision`; the reference cases also `refs`) list their images under `context.images` as file names in `bench/enhance/images/`: `first` (or `start`), `last` (or `end`) and `references`. The files set `reference_image`, `end_image` and `references`, so a case that lists images sets none of those itself; a case may also set the three flags without images. The committed JPEGs are larger than the notes cap and were made with the app for this purpose.
+  - **Describing.** Right after the load, a run describes each image once with the loaded enhancer (a frame and a reference have their own instruction, so one file can be described as both), shrunk to the app's cap (262,144 pixels). Every result keeps the `notes` the writers got and the `describe_seconds`; `meta.json` keeps the descriptions made and whether notes were used. `--no-notes` keeps the image flags and leaves the notes out, with the same seeds, so a with and a without run compare case by case. A model that can't see images runs the vision cases without notes and says so.
+  - **Case set.** The keeps follow the images: the first item is what the first frame (or first reference) shows and the second what the last frame (or second reference) shows.
+
+| Case | Mode | Images | Gates |
+|---|---|---|---|
+| `vision-face`, `vision-group` | Idea video | first frame | the first frame's subject in the prompt |
+| `vision-cafe-first-last` | Idea video | first and last frame | the first frame's subject and the last frame's end state |
+| `vision-refs-idea-image` | Idea image | two references | `image N` phrases, each reference's role |
+| `vision-refs-idea-video` | Idea video | two references | `<Picture N>` phrases, each reference's role |
+| `vision-refs-enhance-image` | Enhance image | two references | the phrases the prompt names, each reference's role |
+| `vision-refs-swapped-idea-image`, `-idea-video`, `-enhance-image` | as above | the same two roles with other images, in the opposite order (image 1 is the place) | the same |
+| `vision-img2img-idea` | Idea image | start image | the idea applied to the start image |
+| `vision-img2vid-action` | Enhance video, action only | first frame | the action fits the frame; the scene is kept |
+| `vision-img2vid-sign` | Enhance video, blank scene | first frame with lettering | a scene and action pair, not the format fallback; lettering quoted exactly or left out |
+
+- **Checks:** usable, first try (no retry), format (scene and action pair, caption shape, audio shape), length within the planned range, quoted text kept exactly, `keep`, `count`, `forbid`, and for extensions no repeat of the earlier prompt. A silent video checks only quoted lettering, since it drops quoted speech by design. The vision cases add `references_kept` (the final text names every described reference by its exact phrase, "image N" or "<Picture N>"), `references_first_try` (the first model answer already did) and the report-only `notes_copied` (a run of eight words from a note appears in the text; lower is better, and it is left out of the case score). The reference checks apply only to references that have a note. The audio modes add their own, below.
 - **Audio cases** name a `family`, the model whose rules the rewrite follows (`yue2`, `stable_audio_3` or `qwen3_tts`), and run through the function of their task. Each mode takes a `settings` shape and a `context`:
 
 | Mode | Runs | `settings` | `context` | Checks |

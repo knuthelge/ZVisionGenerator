@@ -20,7 +20,7 @@ There are two built-in enhancer models. **Fast** is the default. **Smart** is la
 
 | Platform | | Model |
 |---|---|---|
-| macOS | Fast | `McG-221/Qwen3.5-4B-heretic-mlx-4Bit` |
+| macOS | Fast | `TheCluster/Qwen3.5-4B-Heretic-MLX-mxfp4` |
 | macOS | Smart | `TheCluster/Qwen3.5-27B-Heretic-MLX-4bit` |
 | Windows, Linux | Fast | `coder3101/Qwen3.5-4B-heretic` |
 | Windows, Linux | Smart | `coder3101/Qwen3.5-9B-heretic` |
@@ -28,13 +28,13 @@ There are two built-in enhancer models. **Fast** is the default. **Smart** is la
 Both are uncensored variants of Qwen3.5, because small instruction-tuned models often refuse or tone down ordinary creative prompts, such as a battle scene, a horror shot or a villain's portrait.
 
 - **When Smart doesn't fit,** the Web UI says why and Fast runs; the command line warns and uses Fast.
-- **The download** happens the first time a model is needed (the Web UI asks first, with its size), or ahead of time from the [Models page](../web-ui/models.md).
+- **The download** happens the first time a model is needed (the Web UI asks first, with its size), or ahead of time from the [Models page](../web-ui/models.md). Fast on Windows and Linux also fetches two small image-processor files, so an existing install is asked once more.
 - **Memory:** see [Memory](memory.md#the-prompt-enhancer).
 - **Without a CUDA GPU,** Windows and Linux run only the enhancer on the CPU (image and video generation still need the GPU). It works, but each rewrite can take a few minutes and about 10 GB of memory.
 
 ??? note "Use your own enhancer model"
 
-    Any chat model works. Set **Prompt enhancer model** on the [Config page](../web-ui/config.md) to a Hugging Face `owner/name` (optionally `@revision`) or a local folder, or pass `--enhance-model` for one run. Thinking-tuned or heavily merged models are slower and follow the length and style options less reliably.
+    Any chat model works, but only one that can see images looks at your [images](#what-the-enhancer-knows-about-the-job); with any other the prompts are written from the text. Set **Prompt enhancer model** on the [Config page](../web-ui/config.md) to a Hugging Face `owner/name` (optionally `@revision`) or a local folder, or pass `--enhance-model` for one run. Thinking-tuned or heavily merged models are slower and follow the length and style options less reliably.
 
 ## Options { #options }
 
@@ -68,7 +68,13 @@ With audio off, and for images, no sounds are described. In a silent video, quot
 
 ### What it knows about the job { #what-the-enhancer-knows-about-the-job }
 
-The enhancer knows the frame's shape, the clip length, whether there is a start or last image, and any [references](../guides/images.md#references), though it never sees the images. It keeps phrases such as "image 1" (`<Picture 1>` in a video prompt) as you wrote them; if a rewrite drops one, it tries once more, then uses the rewrite and warns you.
+The enhancer knows the frame's shape, the clip length, whether there is a start or last image, and any [references](../guides/images.md#references).
+
+It also looks at the images. With a start image or first frame, a last frame or references, it describes each image once, before it writes, and writes prompts that match what it saw. This takes a few seconds per image, and the status reads *Looking at the images*. It applies to **Enhance** and **Idea**, in the Web UI and on the command line, and to the Workspace **Enhance** button. In the Web UI the button and the jobs you start share what the enhancer saw, so an image you haven't changed is not described again. A job without images is unchanged, and so is a video that extends a clip.
+
+- **References keep their names.** Phrases such as "image 1" (`<Picture 1>` in a video prompt) stay as you wrote them, and the enhancer uses what it saw to decide what each reference is for. If a rewrite drops one, it tries once more, then uses the rewrite and warns you.
+- **What it can't tell, you still say.** The enhancer sees a picture, not what should happen next, so name the action or the change you want in your own words.
+- **If it can't look,** because your own enhancer model can't see images or because one image can't be read or described, the prompts are written without it and a warning says so on the command line and on the **Enhance** button. See [Troubleshooting](../reference/troubleshooting.md#prompt-enhancer).
 
 ## Video: scene and action { #video-scene-and-action }
 
@@ -101,7 +107,7 @@ Action only needs a scene: with a blank one, both parts are written, and the sce
 **Idea** (`--idea`) uses the same enhancer and the same options, but starts from what you'd like to see, not from a prompt to rewrite. Each image or clip in a job gets its own prompt, written from the idea before the model loads. The steps are in [Start from an idea](../guides/better-results.md#start-from-an-idea).
 
 - **It invents within the idea.** What the idea leaves open is filled in, differently for every item: an image's subject details, setting, composition and light, or a clip's who and where and what happens. What the idea says stays.
-- **A start image or references fix the subjects.** The prompts then vary the rest. For an image that is style, mood, light and detail with a start image, and composition, pose, light, mood and detail around the references. For a clip it is the action, the camera move and the moment.
+- **A start image or references fix the subjects.** The enhancer looks at them (see [What it knows about the job](#what-the-enhancer-knows-about-the-job)), and the prompts then vary the rest. For an image that is style, mood, light and detail with a start image, and composition, pose, light, mood and detail around the references. For a clip it is the action, the camera move and the moment.
 - **Options are guidance.** Style, Mood, Theme, Shot, Angle, Palette, Focus on, Length, Direction and, for video, Camera, Pace, Describe and Sound apply to every prompt. A choice left at Keep (*Left to the idea* in the panel) adds nothing, so the idea decides. Length counts from the idea's own length, or about 50 words when it is shorter. For a clip, one writing gives the scene and the action together, so there is no **Rewrite** choice.
 - **Prompts are in English,** whatever language the idea is in. Quoted text, names and "image 1" are copied as you wrote them.
 - **Trigger words in the idea are kept.** A LoRA trigger word that your idea contains is in every written prompt: if the writer drops it, it is put back at the start (at the start of a video's scene, so every part of a video made in parts has it). A trigger word the idea doesn't contain is never added.

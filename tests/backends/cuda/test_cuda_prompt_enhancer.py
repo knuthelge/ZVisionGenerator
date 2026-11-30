@@ -1,4 +1,4 @@
-"""Tests for the presence penalty and the decode path choice of the transformers prompt enhancer."""
+"""Tests for the load, the presence penalty, the decode path choice and image description of the transformers prompt enhancer."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from zvisiongenerator.backends.cuda import prompt_enhancer  # noqa: E402
+from zvisiongenerator.downloads.target import DownloadTarget  # noqa: E402
 
 _PROMPT = [5, 6, 7]
 
@@ -43,6 +44,12 @@ def fake_transformers(monkeypatch):
     module.TextStreamer = _TextStreamerStandIn
     module.AutoTokenizer = types.SimpleNamespace(from_pretrained=MagicMock())
     module.AutoModelForCausalLM = types.SimpleNamespace(from_pretrained=MagicMock())
+    module.AutoModelForImageTextToText = types.SimpleNamespace(from_pretrained=MagicMock())
+    module.AutoConfig = types.SimpleNamespace(from_pretrained=MagicMock(return_value=types.SimpleNamespace(vision_config=None)))
+    module.AutoProcessor = types.SimpleNamespace(from_pretrained=MagicMock())
+    module.AutoImageProcessor = types.SimpleNamespace(from_pretrained=MagicMock())
+    module.AutoVideoProcessor = types.SimpleNamespace(from_pretrained=MagicMock())
+    module.Qwen3VLProcessor = MagicMock()
     monkeypatch.setitem(sys.modules, "transformers", module)
     return module
 
@@ -166,3 +173,189 @@ class TestGraphStreaming:
             list(enhancer.generate([{"role": "user", "content": "x"}], seed=1, max_tokens=10, temperature=0.7))
         assert caught.value.__cause__ is boom
         model.generate.assert_not_called()
+
+
+_PROCESSOR_TARGET = DownloadTarget("Qwen/Qwen3.5-4B", "a" * 40, ("preprocessor_config.json", "video_preprocessor_config.json"))
+
+
+def _vision_config(fake_transformers):
+    fake_transformers.AutoConfig.from_pretrained.return_value = types.SimpleNamespace(vision_config=object())
+
+
+@pytest.fixture
+def vision_parts(fake_transformers, monkeypatch):
+    """A tokenizer, a multimodal model and a stand-in text view, wired into the fake ``transformers`` and the CPU load path."""
+    tokenizer = MagicMock()
+    tokenizer.convert_tokens_to_ids.return_value = 7
+    tokenizer.eos_token_id = 3
+    tokenizer.unk_token_id = 0
+    tokenizer.pad_token_id = 1
+    model = MagicMock()
+    view = MagicMock()
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.version, "cuda", None)
+    monkeypatch.setattr(prompt_enhancer, "_text_view", lambda mm: view)
+    fake_transformers.AutoTokenizer.from_pretrained.return_value = tokenizer
+    fake_transformers.AutoModelForImageTextToText.from_pretrained.return_value = model
+    _vision_config(fake_transformers)
+    return types.SimpleNamespace(tokenizer=tokenizer, model=model, view=view, transformers=fake_transformers)
+
+
+class TestLoad:
+    def test_a_repo_with_vision_loads_multimodal_and_runs_text_on_the_view(self, vision_parts):
+        vision_parts.transformers.AutoProcessor.from_pretrained.return_value = MagicMock()
+        enhancer = prompt_enhancer.TransformersPromptEnhancer("owner/repo", "rev")
+        assert enhancer.sees_images is True
+        assert enhancer._model is vision_parts.model
+        assert enhancer._text_model is vision_parts.view
+        vision_parts.transformers.AutoModelForImageTextToText.from_pretrained.assert_called_once()
+        vision_parts.transformers.AutoModelForCausalLM.from_pretrained.assert_not_called()
+
+    def test_the_multimodal_load_keeps_todays_kwargs(self, vision_parts):
+        prompt_enhancer.TransformersPromptEnhancer("owner/repo", "rev")
+        args, kwargs = vision_parts.transformers.AutoModelForImageTextToText.from_pretrained.call_args
+        assert args == ("owner/repo",)
+        assert kwargs == {"revision": "rev", "dtype": torch.bfloat16}
+
+    def test_the_gate_reads_the_text_config_and_the_multimodal_generation_config(self, vision_parts, monkeypatch):
+        seen = {}
+
+        def gate(model_type, repo_quantized, generation_config):
+            seen.update(model_type=model_type, quantized=repo_quantized, generation_config=generation_config)
+            return True
+
+        monkeypatch.setattr(prompt_enhancer, "_uses_graph_decode", gate)
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.version, "cuda", "12.8")
+        vision_parts.transformers.BitsAndBytesConfig = MagicMock()
+        vision_parts.view.config.model_type = "qwen3_5_text"
+        vision_parts.model.hf_quantizer.pre_quantized = False
+        enhancer = prompt_enhancer.TransformersPromptEnhancer("owner/repo", None)
+        assert enhancer._graph_decode is True
+        assert seen == {"model_type": "qwen3_5_text", "quantized": False, "generation_config": vision_parts.model.generation_config}
+
+    def test_a_repo_without_vision_loads_text_only(self, fake_transformers, monkeypatch):
+        model = MagicMock()
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        monkeypatch.setattr(torch.version, "cuda", None)
+        fake_transformers.AutoModelForCausalLM.from_pretrained.return_value = model
+        enhancer = prompt_enhancer.TransformersPromptEnhancer("owner/repo", None, processor=_PROCESSOR_TARGET)
+        assert enhancer.sees_images is False
+        assert enhancer._model is model
+        assert enhancer._text_model is model
+        fake_transformers.AutoModelForImageTextToText.from_pretrained.assert_not_called()
+        with pytest.raises(RuntimeError, match="cannot read images"):
+            enhancer.describe(object(), "x", max_tokens=5)
+
+    def test_a_vision_repo_whose_processor_cannot_be_built_loads_text_only(self, vision_parts):
+        vision_parts.transformers.AutoProcessor.from_pretrained.side_effect = OSError("no preprocessor_config.json")
+        enhancer = prompt_enhancer.TransformersPromptEnhancer("owner/repo", None)
+        assert enhancer.sees_images is False
+        vision_parts.transformers.AutoModelForCausalLM.from_pretrained.assert_called_once()
+        vision_parts.transformers.AutoModelForImageTextToText.from_pretrained.assert_not_called()
+
+    def test_a_processor_that_cannot_be_built_is_logged_with_the_model_and_the_reason(self, vision_parts, caplog):
+        vision_parts.transformers.AutoProcessor.from_pretrained.side_effect = OSError("no preprocessor_config.json")
+        with caplog.at_level("WARNING", logger=prompt_enhancer.logger.name):
+            assert prompt_enhancer._load_processor("owner/repo", None, None, vision_parts.tokenizer) is None
+        assert [(record.levelname, "owner/repo" in record.getMessage(), "no preprocessor_config.json" in record.getMessage()) for record in caplog.records] == [("WARNING", True, True)]
+
+    def test_a_processor_that_is_only_a_tokenizer_counts_as_none(self, vision_parts):
+        vision_parts.transformers.AutoProcessor.from_pretrained.return_value = types.SimpleNamespace(image_processor=None)
+        assert prompt_enhancer._load_processor("owner/repo", None, None, vision_parts.tokenizer) is None
+
+
+class TestLoadProcessor:
+    def test_a_repo_without_vision_config_has_no_processor(self, fake_transformers):
+        assert prompt_enhancer._load_processor("owner/repo", None, _PROCESSOR_TARGET, MagicMock()) is None
+        fake_transformers.AutoProcessor.from_pretrained.assert_not_called()
+
+    def test_without_a_target_the_repo_builds_it(self, fake_transformers):
+        _vision_config(fake_transformers)
+        built = MagicMock()
+        fake_transformers.AutoProcessor.from_pretrained.return_value = built
+        assert prompt_enhancer._load_processor("owner/repo", "rev", None, MagicMock()) is built
+        fake_transformers.AutoProcessor.from_pretrained.assert_called_once_with("owner/repo", revision="rev")
+
+    def test_the_target_gives_the_image_and_video_processors_and_the_repo_the_tokenizer_and_template(self, fake_transformers):
+        _vision_config(fake_transformers)
+        tokenizer = MagicMock()
+        tokenizer.chat_template = "template"
+        image_processor, video_processor = object(), object()
+        fake_transformers.AutoImageProcessor.from_pretrained.return_value = image_processor
+        fake_transformers.AutoVideoProcessor.from_pretrained.return_value = video_processor
+        built = prompt_enhancer._load_processor("coder3101/fast", "rev", _PROCESSOR_TARGET, tokenizer)
+        source = {"pretrained_model_name_or_path": "Qwen/Qwen3.5-4B", "revision": "a" * 40}
+        fake_transformers.AutoImageProcessor.from_pretrained.assert_called_once_with(**source)
+        fake_transformers.AutoVideoProcessor.from_pretrained.assert_called_once_with(**source)
+        fake_transformers.Qwen3VLProcessor.assert_called_once_with(image_processor=image_processor, tokenizer=tokenizer, video_processor=video_processor, chat_template="template")
+        assert built is fake_transformers.Qwen3VLProcessor.return_value
+        fake_transformers.AutoProcessor.from_pretrained.assert_not_called()
+
+
+class TestDescribe:
+    def _enhancer(self, vision_parts):
+        vision_parts.transformers.AutoProcessor.from_pretrained.return_value = MagicMock()
+        enhancer = prompt_enhancer.TransformersPromptEnhancer("owner/repo", None)
+        inputs = MagicMock()
+        inputs.__getitem__.side_effect = lambda key: torch.tensor([[5, 6, 7]])
+        enhancer._processor.apply_chat_template.return_value.to.return_value = inputs
+        vision_parts.model.generate.return_value = torch.tensor([[5, 6, 7, 11, 12]])
+        vision_parts.tokenizer.decode.return_value = "  a bearded man  "
+        return enhancer, inputs
+
+    def test_the_prompt_holds_the_image_and_the_instruction_with_thinking_off(self, vision_parts):
+        enhancer, _ = self._enhancer(vision_parts)
+        image = object()
+        enhancer.describe(image, "Describe it.", max_tokens=160)
+        args, kwargs = enhancer._processor.apply_chat_template.call_args
+        assert args == ([{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": "Describe it."}]}],)
+        assert kwargs == {"tokenize": True, "return_dict": True, "return_tensors": "pt", "add_generation_prompt": True, "enable_thinking": False}
+
+    def test_decoding_is_greedy_with_the_end_tokens_and_runs_on_the_multimodal_model(self, vision_parts):
+        enhancer, inputs = self._enhancer(vision_parts)
+        enhancer.describe(object(), "x", max_tokens=160, cancelled=lambda: False)
+        vision_parts.model.generate.assert_called_once()
+        kwargs = vision_parts.model.generate.call_args.kwargs
+        assert kwargs["do_sample"] is False
+        assert kwargs["max_new_tokens"] == 160
+        assert sorted(kwargs["eos_token_id"]) == [3, 7]
+        assert kwargs["pad_token_id"] == 1
+        assert len(kwargs["stopping_criteria"]) == 1
+        vision_parts.view.generate.assert_not_called()
+
+    def test_only_the_new_tokens_are_decoded_and_the_text_is_stripped(self, vision_parts):
+        enhancer, _ = self._enhancer(vision_parts)
+        assert enhancer.describe(object(), "x", max_tokens=160) == "a bearded man"
+        (new_tokens,) = vision_parts.tokenizer.decode.call_args.args
+        assert new_tokens.tolist() == [11, 12]
+        assert vision_parts.tokenizer.decode.call_args.kwargs == {"skip_special_tokens": True}
+
+    def test_the_stopping_criteria_follow_cancelled(self, vision_parts):
+        enhancer, _ = self._enhancer(vision_parts)
+        enhancer.describe(object(), "x", max_tokens=160, cancelled=lambda: True)
+        (criteria,) = vision_parts.model.generate.call_args.kwargs["stopping_criteria"]
+        assert criteria(torch.tensor([[1]]), None) is True
+
+    def test_a_generation_failure_is_one_runtime_error(self, vision_parts):
+        enhancer, _ = self._enhancer(vision_parts)
+        boom = RuntimeError("CUDA out of memory")
+        vision_parts.model.generate.side_effect = boom
+        with pytest.raises(RuntimeError, match="Describing the image failed") as caught:
+            enhancer.describe(object(), "x", max_tokens=160)
+        assert caught.value.__cause__ is boom
+
+    def test_a_released_enhancer_cannot_describe_or_generate(self, vision_parts):
+        enhancer, _ = self._enhancer(vision_parts)
+        enhancer.close()
+        with pytest.raises(RuntimeError, match="released"):
+            enhancer.describe(object(), "x", max_tokens=5)
+        with pytest.raises(RuntimeError, match="released"):
+            list(enhancer.generate([{"role": "user", "content": "x"}], seed=1, max_tokens=5, temperature=0.7))
+
+    def test_text_generation_runs_on_the_view(self, vision_parts):
+        enhancer, _ = self._enhancer(vision_parts)
+        vision_parts.tokenizer.return_value.to.return_value = {"input_ids": torch.tensor([_PROMPT])}
+        list(enhancer.generate([{"role": "user", "content": "x"}], seed=1, max_tokens=10, temperature=0.0))
+        vision_parts.view.generate.assert_called_once()
+        vision_parts.model.generate.assert_not_called()

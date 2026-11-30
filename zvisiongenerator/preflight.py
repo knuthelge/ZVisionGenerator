@@ -21,6 +21,7 @@ from zvisiongenerator.core.progress_events import ProgressCallback, emit_progres
 from zvisiongenerator.downloads.plans import enhancer_plan
 from zvisiongenerator.job_controls import pause_until_resumed, seed_range
 from zvisiongenerator.licence_cli import print_licence_notice
+from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, NoteMemory, describe_sources, job_note_sources, load_note_image, unseen_message
 from zvisiongenerator.utils.prompt_compose import expand_random_choices, is_original_prompt
 from zvisiongenerator.utils.paths import join_huggingface_revision
 from zvisiongenerator.utils.enhance_record import enhancer_tier
@@ -43,9 +44,12 @@ from zvisiongenerator.utils.video_extend import extend_enhance_context
 from zvisiongenerator.utils.lora_triggers import job_triggers
 
 if TYPE_CHECKING:
+    from PIL import Image
+
     from zvisiongenerator.backends.prompt_enhancer_session import PromptEnhancerSession
     from zvisiongenerator.core.prompt_enhancer import PromptEnhancer
     from zvisiongenerator.core.video_family import VideoFamily
+    from zvisiongenerator.utils.image_notes import NoteSources
     from zvisiongenerator.utils.interactive import SkipSignal
 
 __all__ = ["plan_iterations", "print_enhancer_licence", "print_enhancer_phase", "release_enhancer_memory", "run_preflight"]
@@ -56,6 +60,7 @@ _PHASE_MESSAGES = {
     "downloading": "Downloading prompt enhancer model (first use only)...",
     "loading": "Loading prompt enhancer...",
     "cpu": "Prompt enhancer runs on the CPU (no CUDA GPU); each prompt may take a few minutes.",
+    "describing": "Looking at the images...",
 }
 
 
@@ -127,6 +132,8 @@ def run_preflight(
     session: PromptEnhancerSession | None = None,
     release_memory: Callable[[], None] | None = None,
     ensure_downloads: Callable[[str, str | None], bool] | None = None,
+    read_image: Callable[[str], Image.Image] = load_note_image,
+    note_memory: Callable[[str, str | None], NoteMemory] | None = None,
 ) -> JobPlan:
     """Plan every iteration and rewrite its prompt before the generation model loads.
 
@@ -135,7 +142,10 @@ def run_preflight(
         config: Loaded config dict (seed bounds, enhancer model and options, word ceilings).
         args: Job arguments; reads ``runs``, ``seed``, ``no_enhance``, ``enhance``,
             ``enhance_model`` and ``json_prompt_enabled``, and for the rewrite context ``width``,
-            ``height``, ``ratio``, ``num_frames``, ``fps``, ``no_audio`` and ``image_path``.
+            ``height``, ``ratio``, ``num_frames``, ``fps``, ``no_audio`` and ``image_path``, and for the images the enhancer looks at ``end_image_path``, ``reference_paths`` and ``extend_source``.
+            When the loaded enhancer can see images, each of those images is described once before the first rewrite and the notes
+            are given to every iteration; an enhancer that can't see them, or an image that can't be described, gives one warning
+            and the prompts are written without it. A video that extends a clip is not described.
             ``idea`` makes *prompts_data* hold the idea (one entry); each iteration then gets its own prompt
             written from it, one after the other, and one that cannot be written is marked failed and never made.
             A trigger word of a LoRA in ``lora_paths`` that the idea holds is put back at the start of every written prompt that lacks it.
@@ -155,6 +165,10 @@ def run_preflight(
             Returning ``False`` ends the job without loading the enhancer; the hook reports that cancellation itself.
             ``None`` (the CLI) prints the enhancer tier's licence notice when its files are missing, then loads straight
             away and reports a first-use download as the ``downloading`` load phase.
+        read_image: Return the image at a path for the enhancer to describe; tests pass a stub.
+        note_memory: Called with the enhancer ``(repo, revision)`` and returns the store of notes an image seen before is
+            described from, and new notes are added to (the Web UI shares it with its Enhance button); ``None`` (the CLI)
+            describes every image of every job.
 
     Returns:
         The job plan; ``cancelled`` is set when the user quit during preflight, the hook ended the job, or (for an idea
@@ -216,13 +230,16 @@ def run_preflight(
     caption = mode == "image" and getattr(args, "enhance_format", None) == "json"
     family = video_family_on_platform(config, model_family) if video and model_family else None
     context = _job_context(args, mode=mode, family=family)
-    if idea:
-        parts = tuple(getattr(args, "video_parts", None) or ()) if video else ()
-        seconds = tuple(part.frames / args.fps for part in parts) if len(parts) > 1 else ()
-        triggers = job_triggers(tuple(getattr(args, "lora_paths", None) or ()))
-        rewrite = _make_idea_writer(config, mode=mode, model_family=model_family, context=context, part_seconds=seconds, triggers=triggers)
-    else:
-        rewrite = _make_rewriter(config, mode=mode, model_family=model_family, context=context, caption=caption)
+    note_sources = job_note_sources(args, mode=mode)
+
+    def _bind_rewrite(job_context: EnhanceContext) -> Callable[[PromptEnhancer, IterationPlan, Callable[[], bool] | None], tuple[IterationPlan, str | None]]:
+        """Return the job's single-iteration rewrite (or idea write) for *job_context*."""
+        if idea:
+            parts = tuple(getattr(args, "video_parts", None) or ()) if video else ()
+            seconds = tuple(part.frames / args.fps for part in parts) if len(parts) > 1 else ()
+            triggers = job_triggers(tuple(getattr(args, "lora_paths", None) or ()))
+            return _make_idea_writer(config, mode=mode, model_family=model_family, context=job_context, part_seconds=seconds, triggers=triggers)
+        return _make_rewriter(config, mode=mode, model_family=model_family, context=job_context, caption=caption)
 
     def _on_phase(phase: str) -> None:
         print_enhancer_phase(phase)
@@ -231,6 +248,9 @@ def run_preflight(
     with prompt_enhancer_session.job_enhancer(*reference, on_phase=_on_phase, session=session) as enhancer:
         if prompt_enhancer_session.runs_on_cpu(enhancer):
             _on_phase("cpu")
+        if not note_sources.empty:
+            context = _with_image_notes(enhancer, note_sources, context, mode=mode, read_image=read_image, memory=note_memory(*reference) if note_memory else None, on_phase=_on_phase)
+        rewrite = _bind_rewrite(context)
         if control is not None:
             print(f"Commands: [n] skip {'prompt' if idea else 'rewrite'}  [q] quit  [p] pause\n")
         planned, cancelled = _rewrite_all(
@@ -313,6 +333,32 @@ def _rewrite_all(
             warnings.warn(f"Prompt enhancement failed ({message}); using the original prompt.", stacklevel=2)
         emit_progress(progress_callback, "prompt_enhance_failed", mode=mode, index=index, total=total, message=message)
     return tuple(planned), False
+
+
+def _with_image_notes(
+    enhancer: PromptEnhancer,
+    sources: NoteSources,
+    context: EnhanceContext,
+    *,
+    mode: str,
+    read_image: Callable[[str], Image.Image],
+    memory: NoteMemory | None,
+    on_phase: Callable[[str], None],
+) -> EnhanceContext:
+    """Return *context* with the enhancer's notes on the job's images, describing each image once.
+
+    An enhancer that can't see images, or an image that can't be described, gives one warning; the context then has no
+    note (for an enhancer that can't see) or a blank one (for that image) and the prompts are written without it.
+    """
+    if not enhancer.sees_images:
+        warnings.warn(CANT_SEE_MESSAGE, stacklevel=3)
+        return context
+    on_phase("describing")
+    outcome = describe_sources(enhancer, sources, mode=mode, read_image=read_image, memory=memory)
+    message = unseen_message(outcome)
+    if message is not None:
+        warnings.warn(message, stacklevel=3)
+    return replace(context, notes=outcome.notes)
 
 
 def _job_context(args: argparse.Namespace, *, mode: str, family: VideoFamily | None = None) -> EnhanceContext:

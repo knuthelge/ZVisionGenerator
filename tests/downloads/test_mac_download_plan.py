@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import subprocess
 import sys
 from pathlib import Path
@@ -9,7 +10,15 @@ from pathlib import Path
 import pytest
 
 from zvisiongenerator.backends.mac import download_plan as mac_plan
-from zvisiongenerator.backends.mac.download_plan import MLX_LM_ALLOW_PATTERNS, enhancer_download_plan, h3_mlx_download_plan, image_download_plan, video_download_plan
+from zvisiongenerator.backends.mac.download_plan import (
+    MLX_ENHANCER_ALLOW_PATTERNS,
+    MLX_LM_ALLOW_PATTERNS,
+    MLX_VLM_ALLOW_PATTERNS,
+    enhancer_download_plan,
+    h3_mlx_download_plan,
+    image_download_plan,
+    video_download_plan,
+)
 from zvisiongenerator.downloads.target import DownloadTarget
 from zvisiongenerator.utils import hf_snapshot
 from zvisiongenerator.downloads.target import HubFiles
@@ -129,8 +138,20 @@ def test_video_plan_without_gemma_needs_no_reference() -> None:
 # --- enhancer ---
 
 
-def test_enhancer_plan_uses_mlx_lm_patterns() -> None:
-    assert enhancer_download_plan("McG-221/Qwen3.5-4B-heretic-mlx-4Bit", "7a6b22e4") == (DownloadTarget("McG-221/Qwen3.5-4B-heretic-mlx-4Bit", "7a6b22e4", MLX_LM_ALLOW_PATTERNS),)
+def test_enhancer_plan_uses_the_patterns_of_both_loaders() -> None:
+    assert enhancer_download_plan("owner/llm", "7a6b22e4") == (DownloadTarget("owner/llm", "7a6b22e4", MLX_ENHANCER_ALLOW_PATTERNS),)
+    assert set(MLX_ENHANCER_ALLOW_PATTERNS) == {*MLX_LM_ALLOW_PATTERNS, *MLX_VLM_ALLOW_PATTERNS}
+    assert len(set(MLX_ENHANCER_ALLOW_PATTERNS)) == len(MLX_ENHANCER_ALLOW_PATTERNS)
+    assert MLX_ENHANCER_ALLOW_PATTERNS[: len(MLX_LM_ALLOW_PATTERNS)] == MLX_LM_ALLOW_PATTERNS
+
+
+def test_the_vlm_patterns_match_what_mlx_vlm_downloads() -> None:
+    """The mirror of ``mlx_vlm.utils.get_model_path``; mlx-vlm is a macOS-only dependency, so this runs there."""
+    utils = pytest.importorskip("mlx_vlm.utils")
+    source = inspect.getsource(utils.get_model_path)
+
+    for pattern in MLX_VLM_ALLOW_PATTERNS:
+        assert f'"{pattern}"' in source
 
 
 def test_enhancer_plan_local_folder_is_empty(tmp_path: Path) -> None:

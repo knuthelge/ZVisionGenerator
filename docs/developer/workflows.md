@@ -37,7 +37,7 @@ None of these carry `eta_secs`, `avg_secs` or `elapsed_secs`. `prompt_started` a
 | Event | When | Payload |
 |---|---|---|
 | `preflight_started` | first event of every preflight | `mode`, `total_iterations`, `total_rewrites` |
-| `enhancer_loading` | 0..n, only when the enhancer loads; `cpu` when it runs on the CPU | `mode`, `phase` |
+| `enhancer_loading` | 0..n, only when the enhancer loads; `cpu` when it runs on the CPU, `describing` while it looks at the job's images | `mode`, `phase` |
 | `prompts_enhancing` | once per rewrite, after its boundary | `mode`, `index`, `total` |
 | `prompt_enhance_failed` | a rewrite failed without a user stop | `mode`, `index`, `total`, `message` |
 | `job_paused` / `job_resumed` | pause at a boundary | `mode`, `completed_iterations`, `total_iterations` |

@@ -23,6 +23,7 @@
     isDefaultEnhanceSettings,
     DEFAULT_ENHANCE_SETTINGS,
     enhancedSourceFor,
+    enhanceImages,
     enhancePhaseMessage,
     canSubmitText,
     hasAudio,
@@ -34,7 +35,7 @@
     withRememberedParts,
     workflowMode,
   } from '$lib/state/promptEnhance';
-  import type { EnhanceFormat, EnhanceParts, EnhanceSettings, EnhancerTier, PromptEnhancerContract } from '$lib/types';
+  import type { EnhanceFormat, EnhanceParts, EnhanceSettings, EnhancerTier, PromptEnhancerContract, SentImages } from '$lib/types';
 
   interface Props {
     contract: PromptEnhancerContract;
@@ -66,10 +67,11 @@
     onstart?: () => void;
     /** Called when a run ended in an error, so the box can show your own text again instead of an empty Enhanced tab. */
     onfail?: () => void;
-    /** The clip also ends on a last-frame image, so the rewrite must not invent a different ending. */
-    endImage?: boolean;
-    /** How many reference images are set (uploads included); the rewrite keeps the prompt's "image 1", "image 2" (`<Picture 1>`, `<Picture 2>` in Video). */
-    references?: number;
+    /**
+     * The images the draft would send, so the enhancer looks at them; sent only for a job that has them (never for an extension).
+     * A last frame tells the rewrite not to invent a different ending, and the number of reference rows (uploads included) makes it keep the prompt's "image 1", "image 2" (`<Picture 1>`, `<Picture 2>` in Video).
+     */
+    images?: SentImages;
     /** An audio track is in effect: it is the clip's sound, so the rewrite has no Sound options. */
     track?: boolean;
     /** Part 1's frames while the job is made in parts (Auto chain): the rewrite is written for the first part. */
@@ -84,8 +86,7 @@
     busy,
     jobsActive = false,
     jsonCapable = false,
-    endImage = false,
-    references = 0,
+    images,
     track = false,
     partFrames = null,
     maxWords,
@@ -133,7 +134,7 @@
   /** The download plan of the tier about to run is being read, or the dialog about it is open. */
   let asking = $state(false);
   let toggleEl = $state<HTMLButtonElement | null>(null);
-  let phase: 'downloading' | 'loading' | 'generating' | 'generating_cpu' | null = null;
+  let phase: 'downloading' | 'loading' | 'describing' | 'generating' | 'generating_cpu' | null = null;
   let abort: AbortController | null = null;
   /** Ends this run's hold on Generate (see `textWriting`). */
   let release: (() => void) | null = null;
@@ -216,6 +217,7 @@
     noteText = null;
     statusText = enhancePhaseMessage('generating', null, runCaption);
     abort = new AbortController();
+    const context = enhanceContext(draft.state, audioSupported, sourceHasAudio, (images?.end ?? null) !== null, images?.references.length ?? 0, track, partFrames);
     try {
       await enhancePrompt(
         {
@@ -224,7 +226,7 @@
           mode: requestMode,
           settings: settingsPayload(requested, mode, audio),
           max_words: maxWords,
-          context: enhanceContext(draft.state, audioSupported, sourceHasAudio, endImage, references, track, partFrames),
+          context,
           ...(runTier === 'smart' ? { enhance_model: 'smart' as const } : {}),
           ...(runCaption ? { format: 'json' as const } : {}),
         },
@@ -252,6 +254,7 @@
           }
         },
         abort.signal,
+        enhanceImages(context, images),
       );
     } catch (error) {
       if (!abort?.signal.aborted) {

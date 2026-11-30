@@ -24,6 +24,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--skip-tags", default=None, help="Comma-separated tags; leave out cases with any of them (e.g. holdout).")
     run.add_argument("--cases", default=None, help="Comma-separated case ids; run only these.")
     run.add_argument("--seeds", type=int, default=3, help="Seeds per case (default 3).")
+    run.add_argument("--no-notes", action="store_true", help="Run the vision cases without describing their images (the image flags stay set), to compare with and without notes.")
     run.add_argument("--cases-file", type=Path, default=CASES_PATH, help="YAML file of cases (default: cases.yaml).")
     run.add_argument("--runs-dir", type=Path, default=RUNS_DIR, help=argparse.SUPPRESS)
     rescore = commands.add_parser("rescore", help="Recompute the checks of stored runs from their outputs (after changing checks or expectations).")
@@ -86,6 +87,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         options=enhance_options(config),
         seeds=args.seeds,
         out_dir=args.runs_dir / args.label,
+        use_notes=not args.no_notes,
     )
     print(f"Wrote {results}")
     return 0

@@ -132,6 +132,8 @@ _CONFIG = {
 class _FakeEnhancer:
     """Yield a rewrite per call; *during* holds a step (or list of steps) run mid-generate per call."""
 
+    sees_images = False
+
     def __init__(self, order: list[str], *, texts=None, during=None, on_cuda=True):
         self.order = order
         self.texts = list(texts or [])
@@ -378,7 +380,8 @@ class TestRunPreflight:
     def test_video_job_shape_reaches_the_rewrite_context(self, monkeypatch):
         captured = _capture_rewrite(monkeypatch, "enhance_video_prompt")
         args = _args(enhance=EnhanceSettings(sound=("ambient",)), width=704, height=448, num_frames=97, fps=24, no_audio=False, image_path="first.png")
-        _run({"v": [("a fox runs", None)]}, mode="video", args=args)
+        with pytest.warns(UserWarning, match="can't see images"):
+            _run({"v": [("a fox runs", None)]}, mode="video", args=args)
         context = captured[0]["context"]
         assert (context.audio, context.orientation, context.reference_image) == (True, "landscape", True)
         assert context.seconds == pytest.approx(97 / 24)
@@ -1200,3 +1203,136 @@ class TestIdeaCounts:
         plan, events, *_ = _run(args=_args(runs=1), control=SkipSignal())
         assert self._finished(events) == (2, 0, 0)
         assert not plan.idea and [it.enhance_status for it in plan.iterations] == [EnhanceStatus.ENHANCED] * 2
+
+
+# ── Image notes ─────────────────────────────────────────────────────────────
+
+
+class _SeeingEnhancer(_FakeEnhancer):
+    """A fake enhancer that can see images: describe returns a text per image, or raises for the instructions in *broken*."""
+
+    sees_images = True
+
+    def __init__(self, order, *, broken=(), **kwargs):
+        super().__init__(order, **kwargs)
+        self.described: list[str] = []
+        self.broken = broken
+
+    def describe(self, image, instruction, *, max_tokens, cancelled=None):
+        self.described.append(image)
+        if image in self.broken:
+            raise RuntimeError("vision failed")
+        return f"Note on {image}."
+
+
+_NOTES_HEAD = "Notes on the supplied images"
+
+
+def _read(path):
+    """Stand in for the image reader: the 'image' is its own path."""
+    return path
+
+
+def _image_args(**overrides):
+    values = dict(image_path="/none/start.png", reference_paths=("/none/a.png", "/none/b.png"))
+    values.update(overrides)
+    return _args(**values)
+
+
+def _phases(events):
+    return [e["phase"] for e in events if e["type"] == "enhancer_loading"]
+
+
+class TestImageNotes:
+    def test_events_run_loading_then_describing_then_enhancing(self):
+        _plan, events, *_ = _run(enhancer=_SeeingEnhancer([]), args=_image_args(), read_image=_read, session=_session(_SeeingEnhancer([]), downloaded=False))
+        kinds = [(e["type"], e.get("phase")) for e in events if e["type"] in ("enhancer_loading", "prompts_enhancing")]
+        assert kinds == [("enhancer_loading", "downloading"), ("enhancer_loading", "describing"), ("prompts_enhancing", None), ("prompts_enhancing", None)]
+
+    def test_every_image_is_described_once_whatever_the_number_of_iterations(self):
+        enhancer = _SeeingEnhancer([])
+        plan, events, *_ = _run(enhancer=enhancer, args=_image_args(runs=3), read_image=_read)
+        assert enhancer.described == ["/none/start.png", "/none/a.png", "/none/b.png"]
+        assert len(plan.iterations) == 6
+        assert _phases(events).count("describing") == 1
+
+    def test_every_iteration_gets_the_notes(self):
+        enhancer = _SeeingEnhancer([], texts=["The dog from image 1 sits by image 2's library at dusk, soft light."] * 4)
+        _run(enhancer=enhancer, args=_image_args(runs=2), read_image=_read)
+        assert len(enhancer.prompts) == 4
+        for prompt in enhancer.prompts:
+            assert _NOTES_HEAD in prompt and "Note on /none/start.png." in prompt and "image 2: Note on /none/b.png." in prompt
+
+    def test_an_idea_writer_gets_the_notes_too(self):
+        enhancer = _SeeingEnhancer([], texts=[_take(1), _take(2)])
+        _run(_IDEA, enhancer=enhancer, args=_image_args(idea=True, runs=2), read_image=_read)
+        assert enhancer.described == ["/none/start.png", "/none/a.png", "/none/b.png"]
+        assert all(_NOTES_HEAD in prompt for prompt in enhancer.prompts)
+
+    def test_a_video_describes_the_first_and_last_frame(self):
+        enhancer = _SeeingEnhancer([], texts=[_PAIR_TEXT])
+        args = _args(image_path="/none/first.png", end_image_path="/none/last.png")
+        _run({"a": [("a red fox", None)]}, enhancer=enhancer, args=args, mode="video", read_image=_read)
+        assert enhancer.described == ["/none/first.png", "/none/last.png"]
+        assert "First frame: Note on /none/first.png." in enhancer.prompts[0] and "Last frame: Note on /none/last.png." in enhancer.prompts[0]
+
+    def test_an_enhancer_that_cant_see_warns_once_and_still_writes(self):
+        enhancer = _FakeEnhancer([])
+        with pytest.warns(UserWarning, match="can't see images") as caught:
+            plan, events, *_ = _run(enhancer=enhancer, args=_image_args(runs=2), read_image=_read)
+        assert len([w for w in caught if "can't see images" in str(w.message)]) == 1
+        assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.ENHANCED] * 4
+        assert "describing" not in _phases(events)
+        assert all(_NOTES_HEAD not in prompt for prompt in enhancer.prompts)
+
+    def test_an_image_that_fails_warns_once_and_the_others_are_still_described(self):
+        enhancer = _SeeingEnhancer([], broken=("/none/a.png",))
+        with pytest.warns(UserWarning, match="Could not look at image 1") as caught:
+            plan, *_ = _run(enhancer=enhancer, args=_image_args(runs=2), read_image=_read)
+        assert len([w for w in caught if "Could not look at" in str(w.message)]) == 1
+        assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.ENHANCED] * 4
+        assert all("image 2: Note on /none/b.png." in prompt and "image 1:" not in prompt for prompt in enhancer.prompts)
+
+    def test_a_note_memory_lets_the_next_job_skip_the_images_it_has_seen(self):
+        notes: dict[tuple[str, str], str] = {}
+        asked: list[tuple[str, str | None]] = []
+
+        class _Memory:
+            def recall(self, kind, path):
+                return notes.get((kind, path))
+
+            def remember(self, kind, path, note):
+                notes[(kind, path)] = note
+
+        def memory_for(repo, revision):
+            asked.append((repo, revision))
+            return _Memory()
+
+        first, second = _SeeingEnhancer([]), _SeeingEnhancer([])
+        _run(enhancer=first, args=_image_args(), read_image=_read, note_memory=memory_for)
+        _run(enhancer=second, args=_image_args(), read_image=_read, note_memory=memory_for)
+        assert first.described == ["/none/start.png", "/none/a.png", "/none/b.png"] and second.described == []
+        assert asked[0] == asked[1] and asked[0][0]
+        assert all("image 2: Note on /none/b.png." in prompt for prompt in second.prompts)
+
+    def test_without_a_note_memory_every_job_describes_its_images(self):
+        first, second = _SeeingEnhancer([]), _SeeingEnhancer([])
+        _run(enhancer=first, args=_image_args(), read_image=_read)
+        _run(enhancer=second, args=_image_args(), read_image=_read)
+        assert first.described == second.described and len(second.described) == 3
+
+    def test_no_images_means_no_describe_no_new_event_and_the_same_order(self):
+        enhancer = _SeeingEnhancer([])
+        _plan, events, *_ = _run(enhancer=enhancer, read_image=_read, session=_session(enhancer, downloaded=False))
+        assert enhancer.described == []
+        assert _types(events) == ["preflight_started", "enhancer_loading", "prompts_enhancing", "prompts_enhancing", "preflight_finished"]
+        assert _phases(events) == ["downloading"]
+        assert all(_NOTES_HEAD not in prompt for prompt in enhancer.prompts)
+
+    def test_extend_never_describes(self):
+        enhancer = _SeeingEnhancer([], texts=[_PAIR_TEXT])
+        source = make_extend_source(scene="A woman on a street at night.")
+        args = _args(extend_source=source, extend_frames=48, width=source.width, height=source.height, num_frames=73, no_audio=False, image_path="/none/first.png", end_image_path="/none/last.png")
+        _run({"a": [("she walks away", None)]}, enhancer=enhancer, args=args, mode="video", read_image=_read)
+        assert enhancer.described == []
+        assert all(_NOTES_HEAD not in prompt for prompt in enhancer.prompts)

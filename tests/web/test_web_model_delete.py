@@ -734,7 +734,7 @@ def test_models_payload_lists_enhancer_tiers(layout, enhancer_models):
     from zvisiongenerator.web.workspace_api import _enhancer_model_rows
 
     _touch(layout.hub / "models--org--fast" / "blobs" / "weights")
-    rows = _enhancer_model_rows(_ENHANCER_CONFIG, downloaded=lambda repo, _revision: repo == "org/fast", budget_bytes=lambda: 8 * 2**30)
+    rows = _enhancer_model_rows(_ENHANCER_CONFIG, weights_present=lambda repo, _revision: repo == "org/fast", budget_bytes=lambda: 8 * 2**30, present=lambda target: target.repo_id == "org/fast")
 
     fast, smart = rows
     assert (fast["tier"], fast["repo"], fast["downloaded"], fast["deletable"], fast["unavailable"]) == ("fast", "org/fast", True, True, None)

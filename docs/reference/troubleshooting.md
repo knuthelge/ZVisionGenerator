@@ -511,6 +511,14 @@ The enhancer's answer was empty, the same as your prompt, or a refusal. The JSON
 
 Smart was picked on a machine without enough memory, so the job used Fast instead. The message says what Smart needs and what this machine has. See [Fast and Smart](../concepts/prompt-enhancer.md#fast-and-smart).
 
+### "The enhancer model can't see images, so the prompts are written without them."
+
+The job has a start image, a last frame or references, but the prompt enhancer model can't read images. This happens with an enhancer model of your own that has no vision part; Fast and Smart can see. The prompts were written from the text alone. Pick Fast or Smart, or a model that can see images, in **Prompt enhancer model** on the [Config page](../web-ui/config.md) or with `--enhance-model`. See [What it knows about the job](../concepts/prompt-enhancer.md#what-the-enhancer-knows-about-the-job).
+
+### "Could not look at …; the prompts are written without …"
+
+The enhancer could not read or describe one or more images, such as the first frame, the last frame or "image 2", so it wrote the prompts without them. The message names them. The file may be missing, unreadable or damaged; check it, or try again. The other images were still described.
+
 ### "The prompt enhancer runs on the CPU. …"
 
 Windows and Linux. No usable NVIDIA GPU was found, so the enhancer runs on the CPU. It works, but each prompt can take a few minutes. When the message mentions the driver, install NVIDIA driver 580 or newer. See ["CUDA is not available"](#cuda-is-not-available).

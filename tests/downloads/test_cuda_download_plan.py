@@ -420,8 +420,18 @@ def test_enhancer_plan_uses_transformers_patterns() -> None:
     assert enhancer_download_plan("coder3101/Qwen3.5-4B-heretic", "dc69b956") == (DownloadTarget("coder3101/Qwen3.5-4B-heretic", "dc69b956", TRANSFORMERS_ALLOW_PATTERNS),)
 
 
+def test_enhancer_plan_adds_the_declared_processor_target_after_the_model() -> None:
+    processor = DownloadTarget("Qwen/Qwen3.5-4B", "a" * 40, ("preprocessor_config.json", "video_preprocessor_config.json"))
+
+    assert enhancer_download_plan("coder3101/Qwen3.5-4B-heretic", "dc69b956", processor=processor) == (
+        DownloadTarget("coder3101/Qwen3.5-4B-heretic", "dc69b956", TRANSFORMERS_ALLOW_PATTERNS),
+        processor,
+    )
+
+
 def test_enhancer_plan_local_folder_is_empty(tmp_path: Path) -> None:
     assert enhancer_download_plan(str(tmp_path), None) == ()
+    assert enhancer_download_plan(str(tmp_path), None, processor=DownloadTarget("o/p", None, ("a.json",))) == ()
 
 
 def test_module_imports_nothing_heavy() -> None:

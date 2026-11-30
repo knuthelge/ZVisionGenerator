@@ -1,13 +1,16 @@
 # Prompt-enhancer bench cases. See proposals/archive/prompt-enhancer-v3.md (phase 1) and docs/developer/enhancer-bench.md.
 #
 # Each case: id, tags, mode (image | video | caption | idea-image | idea-video | audio-sound | audio-style | audio-lyrics | audio-script | audio-fill), prompt, scene (video only), settings (as a prompt file's
-# enhance: mapping; {} = the defaults), context (ratio, width, height, frames, fps, audio, reference_image, extends,
-# previous, extract_from, new_frames, prompt_is_original), family (for the word ceiling), and optional expectations:
+# enhance: mapping; {} = the defaults), context (ratio, width, height, frames, fps, audio, reference_image, references, end_image, extends,
+# previous, extract_from, new_frames, prompt_is_original, images), family (for the word ceiling), and optional expectations:
 # keep (phrases that must survive; words match as stems, "a|b" lists alternatives), count ("three cats"),
 # forbid (phrases that must not appear). After editing expectations, `rescore` updates stored runs without a model.
 # Idea cases (idea-image, idea-video) write `takes` prompts (default 4) per seed from the idea in `prompt`, each written on its own with its own seed; the checks
 # run per take and variety and near_repeats per (case, seed). Every idea take also may not use the meta-references of IDEA_META_FORBID.
 # Seeds come from the case id, so renaming a case changes its seeds.
+# Vision cases (tag vision) list their images in context.images: first (or start), last (or end) and references, as file names in bench/enhance/images/.
+# The files set reference_image, end_image and references, so a case that lists images sets none of those itself. A run describes each image once and gives the
+# writers the notes; `run --no-notes` keeps the flags and leaves the notes out, so the same cases show what the notes change.
 
 x-market: &market >-
   A crowded open-air market in a Mediterranean town on a summer morning. Stalls with striped awnings line a narrow
@@ -1100,3 +1103,43 @@ cases:
   - {id: idea-palette-named, tags: [idea, txt2img, palette], mode: idea-image, prompt: a quiet harbor at dawn, settings: {palette: sunset}, context: {ratio: "3:2"}, keep: [harbor, "indigo|violet|coral|peach|gold"]}
   - {id: idea-palette-custom, tags: [idea, txt2img, palette], mode: idea-image, prompt: a lighthouse keeper's kitchen, settings: {palette: custom, colors: ["#D32F2F"]}, context: {ratio: "3:2"}, keep: [lighthouse, red]}
   - {id: idea-long-run, tags: [idea, txt2img, long-run], mode: idea-image, prompt: a cat on a windowsill, settings: {}, context: {ratio: "1:1"}, takes: 8, keep: [cat, "windowsill|window"]}
+
+  # --- Vision: the writers get notes on the job's images (tag vision; refs = reference images) ---------------------------
+  # Idea cases write one prompt per seed (takes: 1). The first keep item is what the first frame or first reference shows; the second is what the last frame or second reference shows.
+  # The reference cases need no keep for "image N" / "<Picture N>": the references_kept check reads the notes. Notes are only reference material, so notes_copied (report only) flags a prompt that repeats one.
+  - {id: vision-face, tags: [vision, frames], mode: idea-video, prompt: he tells a story about the sea, settings: {}, context: {ratio: "16:9", frames: 193, fps: 24, audio: true, images: {first: face.jpg}}, takes: 1, keep: ["pier|fog|mist|yellow|beard|raincoat|rain jacket|elderly"]}
+  - {id: vision-group, tags: [vision, frames], mode: idea-video, prompt: a song for the last night of summer, settings: {}, context: {ratio: "16:9", frames: 193, fps: 24, audio: true, images: {first: group.jpg}}, takes: 1, keep: ["campfire|camp fire|beach|three|guitar|hoodie|denim|curly"]}
+  - {id: vision-cafe-first-last, tags: [vision, frames], mode: idea-video, prompt: a quiet moment before she leaves, settings: {}, context: {ratio: "16:9", frames: 121, fps: 24, audio: false, images: {first: first.jpg, last: last.jpg}}, takes: 1, keep: ["cafe|table|window|coat|cup|coffee|rain", "door|doorway|empty|leave|leaves|steps out|walks out|exit|stand|gather|left|rises"]}
+  - {id: vision-refs-idea-image, tags: [vision, refs], mode: idea-image, prompt: the dog sits in this room, settings: {}, context: {ratio: "16:9", images: {references: [ref-dog.jpg, ref-room.jpg]}}, takes: 1, keep: ["dog|terrier|bow tie", "library|armchair|fireplace|bookshel|book"]}
+  - {id: vision-refs-idea-video, tags: [vision, refs], mode: idea-video, prompt: the dog sits in this room, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {references: [ref-dog.jpg, ref-room.jpg]}}, takes: 1, keep: ["dog|terrier|bow tie", "library|armchair|fireplace|bookshel|book"]}
+  - id: vision-refs-enhance-image
+    tags: [vision, refs]
+    prompt: the dog from image 1 sits in the room of image 2
+    settings: {}
+    context: {ratio: "16:9", images: {references: [ref-dog.jpg, ref-room.jpg]}}
+    keep: ["dog|terrier|bow tie", "library|armchair|fireplace|bookshel|book"]
+  # The same three flows with the images the other way round (image 1 is the place, image 2 the subject) and other words, so the gate does not rest on one pair or one order.
+  - {id: vision-refs-swapped-idea-image, tags: [vision, refs], mode: idea-image, prompt: the man rests in this alley, settings: {}, context: {ratio: "16:9", images: {references: [object.jpg, face.jpg]}}, takes: 1, keep: ["alley|lane|bicycle|bike|sunflower|blue door|cobble", "man|beard|raincoat|fisherman|yellow"]}
+  - {id: vision-refs-swapped-idea-video, tags: [vision, refs], mode: idea-video, prompt: the man rests in this alley, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {references: [object.jpg, face.jpg]}}, takes: 1, keep: ["alley|lane|bicycle|bike|sunflower|blue door|cobble", "man|beard|raincoat|fisherman|yellow"]}
+  - id: vision-refs-swapped-enhance-image
+    tags: [vision, refs]
+    prompt: the man from image 2 rests in the alley of image 1
+    settings: {}
+    context: {ratio: "16:9", images: {references: [object.jpg, face.jpg]}}
+    keep: ["alley|lane|bicycle|bike|sunflower|blue door|cobble", "man|beard|raincoat|fisherman|yellow"]
+  - {id: vision-img2img-idea, tags: [vision, frames], mode: idea-image, prompt: the same alley at golden hour with a cat on the step, settings: {}, context: {ratio: "16:9", images: {start: object.jpg}}, takes: 1, keep: ["alley|street", "cat", "golden"]}
+  - id: vision-img2vid-action
+    tags: [vision, frames]
+    mode: video
+    scene: An elderly fisherman with a white beard in a yellow raincoat stands on a wooden pier in fog.
+    prompt: he turns and looks out at the sea
+    settings: {}
+    context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {first: face.jpg}}
+    keep: [turns, sea]
+  - id: vision-img2vid-sign
+    tags: [vision, frames, lettering]
+    mode: video
+    prompt: a customer walks up and pushes the door open
+    settings: {}
+    context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {first: sign.jpg}}
+    keep: [bakery]

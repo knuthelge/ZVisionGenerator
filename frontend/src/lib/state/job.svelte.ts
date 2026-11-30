@@ -160,6 +160,7 @@ function statusMessageForEvent(type: string | undefined, event: Record<string, u
   if (type === 'enhancer_loading') {
     const phase = eventFieldString(event, 'phase');
     if (phase === 'downloading') return 'Downloading prompt enhancer (first use only)...';
+    if (phase === 'describing') return 'Looking at the images...';
     if (phase === 'cpu') return 'Prompt enhancer runs on the CPU (no GPU found); each prompt may take a few minutes.';
     return 'Loading prompt enhancer...';
   }

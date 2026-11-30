@@ -25,11 +25,35 @@ from zvisiongenerator.utils.prompt_enhance import EnhanceSettings, settings_from
 from zvisiongenerator.utils.prompt_enhance_audio import AudioEnhanceContext, AudioEnhanceSettings, audio_settings_from_mapping
 
 CASES_PATH = Path(__file__).with_name("cases.yaml")
+IMAGES_DIR = Path(__file__).with_name("images")
+IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
+IMAGE_ROLES = frozenset({"start", "first", "end", "last", "references"})
 AUDIO_MODES = ("audio-sound", "audio-style", "audio-lyrics", "audio-script", "audio-fill")
 IDEA_MODES = ("idea-image", "idea-video")
 CASE_MODES = ("image", "video", "caption", *IDEA_MODES, *AUDIO_MODES)
 DEFAULT_TAKES = 4
-CONTEXT_KEYS = frozenset({"ratio", "width", "height", "frames", "fps", "audio", "reference_image", "extends", "previous", "extract_from", "new_frames", "prompt_is_original", "part_seconds"})
+CONTEXT_KEYS = frozenset(
+    {
+        "ratio",
+        "width",
+        "height",
+        "frames",
+        "fps",
+        "audio",
+        "reference_image",
+        "references",
+        "end_image",
+        "images",
+        "extends",
+        "previous",
+        "extract_from",
+        "new_frames",
+        "prompt_is_original",
+        "part_seconds",
+    }
+)
+IMAGE_FLAG_KEYS = ("reference_image", "references", "end_image")
+"""The context keys that say which images a job has; a case that lists ``images`` gets them from the files and may not set them."""
 AUDIO_CONTEXT_KEYS = frozenset({"lyrics", "instrumental", "tempo", "key", "seconds", "sound_type"})
 LYRICS_CONTEXT_KEYS = frozenset({"style"})
 SCRIPT_CONTEXT_KEYS: frozenset[str] = frozenset()
@@ -39,6 +63,26 @@ _SOUND_TYPES = ("auto", "ambience", "effect", "one-shot")
 _SEED_FLOOR = 10_000_000
 _SEED_SPAN = 900_000_000
 _CASE_KEYS = frozenset({"id", "tags", "mode", "prompt", "scene", "settings", "context", "family", "keep", "count", "forbid", "takes"})
+
+
+@dataclass(frozen=True)
+class CaseImages:
+    """The image files of a vision case, as names under the bench images folder.
+
+    Attributes:
+        start: The start image (img2img's image, or a video's first frame), or None.
+        end: The last frame (video only), or None.
+        references: The reference images in order; reference N is at index N - 1.
+    """
+
+    start: str | None = None
+    end: str | None = None
+    references: tuple[str, ...] = ()
+
+    @property
+    def empty(self) -> bool:
+        """Whether the case has no image."""
+        return not (self.start or self.end or self.references)
 
 
 @dataclass(frozen=True)
@@ -59,6 +103,7 @@ class Case:
     forbid: tuple[str, ...]
     audio_context: AudioEnhanceContext | None = None
     takes: int = DEFAULT_TAKES
+    images: CaseImages = CaseImages()
 
     @property
     def media(self) -> str:
@@ -100,8 +145,8 @@ def case_seeds(case_id: str, count: int) -> tuple[int, ...]:
     return tuple(base + offset for offset in range(count))
 
 
-def load_cases(path: Path = CASES_PATH) -> tuple[Case, ...]:
-    """Load every case from *path*.
+def load_cases(path: Path = CASES_PATH, *, images_dir: Path = IMAGES_DIR) -> tuple[Case, ...]:
+    """Load every case from *path*; the image files of a vision case must exist in *images_dir*.
 
     Raises:
         ValueError: Naming the case when one is malformed or two share an id.
@@ -110,7 +155,7 @@ def load_cases(path: Path = CASES_PATH) -> tuple[Case, ...]:
     entries = data.get("cases")
     if not isinstance(entries, list):
         raise ValueError(f"{path.name}: expected a top-level 'cases' list.")
-    cases = tuple(parse_case(entry) for entry in entries)
+    cases = tuple(parse_case(entry, images_dir=images_dir) for entry in entries)
     seen: set[str] = set()
     for case in cases:
         if case.id in seen:
@@ -119,11 +164,11 @@ def load_cases(path: Path = CASES_PATH) -> tuple[Case, ...]:
     return cases
 
 
-def parse_case(entry: Any) -> Case:
+def parse_case(entry: Any, *, images_dir: Path = IMAGES_DIR) -> Case:
     """Build one case from its YAML mapping.
 
     Raises:
-        ValueError: For unknown keys, a bad mode, invalid settings or context, or no text to enhance.
+        ValueError: For unknown keys, a bad mode, invalid settings or context, no text to enhance, or images that are listed wrongly or missing from *images_dir*.
     """
     if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
         raise ValueError(f"Every case needs a mapping with a string 'id', got {entry!r}.")
@@ -148,6 +193,12 @@ def parse_case(entry: Any) -> Case:
     takes = _takes(case_id, entry, idea=mode in IDEA_MODES)
     if "part_seconds" in context:
         _check_part_seconds(case_id, mode, context["part_seconds"])
+    images = CaseImages()
+    if not audio:
+        context = dict(context)
+        images = _case_images(case_id, mode, context, images_dir)
+        _check_image_flags(case_id, context)
+        context |= _image_flags(images)
     if mode in IDEA_MODES and not prompt.strip():
         raise ValueError(f"Case '{case_id}': an idea case needs the idea in its prompt.")
     if mode in IDEA_MODES and context.get("extends"):
@@ -195,7 +246,82 @@ def parse_case(entry: Any) -> Case:
         forbid=tuple(str(item) for item in entry.get("forbid") or ()),
         audio_context=audio_context,
         takes=takes,
+        images=images,
     )
+
+
+def _case_images(case_id: str, mode: str, context: dict[str, Any], images_dir: Path) -> CaseImages:
+    """Return the images a case's ``images`` context entry names, checked against *images_dir*; none without the entry.
+
+    The entry maps ``start`` (or ``first``), ``end`` (or ``last``) and ``references`` to file names in *images_dir*.
+
+    Raises:
+        ValueError: Naming the case, when the entry is not a mapping of known roles to file names that exist, names a role twice (``start`` and ``first``),
+            is used by a caption or an extension (which have no notes), or gives a text-to-image or image case a last frame.
+    """
+    if "images" not in context:
+        return CaseImages()
+    entry = context["images"]
+    if not isinstance(entry, dict) or not entry or set(entry) - IMAGE_ROLES:
+        raise ValueError(f"Case '{case_id}': images must map {', '.join(sorted(IMAGE_ROLES))} to file names.")
+    if mode == "caption":
+        raise ValueError(f"Case '{case_id}': a caption case takes no images.")
+    if context.get("extends"):
+        raise ValueError(f"Case '{case_id}': a case that extends a clip takes no images.")
+    for first, second in (("start", "first"), ("end", "last")):
+        if first in entry and second in entry:
+            raise ValueError(f"Case '{case_id}': images sets both '{first}' and '{second}'.")
+    video = mode in ("video", "idea-video")
+    end = entry.get("end", entry.get("last"))
+    if end is not None and not video:
+        raise ValueError(f"Case '{case_id}': only a video case takes a last frame.")
+    references = entry.get("references") or ()
+    if not isinstance(references, list | tuple):
+        raise ValueError(f"Case '{case_id}': images references must be a list of file names.")
+    start = entry.get("start", entry.get("first"))
+    names = [name for name in (start, end, *references) if name is not None]
+    for name in names:
+        _check_image_file(case_id, name, images_dir)
+    return CaseImages(start=start, end=end, references=tuple(references))
+
+
+def _check_image_file(case_id: str, name: Any, images_dir: Path) -> None:
+    """Check that *name* is a plain image file name that exists in *images_dir*.
+
+    Raises:
+        ValueError: Naming the case, when it is not.
+    """
+    if not isinstance(name, str) or Path(name).name != name or Path(name).suffix.lower() not in IMAGE_SUFFIXES:
+        raise ValueError(f"Case '{case_id}': image {name!r} must be a plain file name ending in {', '.join(IMAGE_SUFFIXES)}.")
+    if not (images_dir / name).is_file():
+        raise ValueError(f"Case '{case_id}': image {name!r} is not in {images_dir.name}/.")
+
+
+def _check_image_flags(case_id: str, context: dict[str, Any]) -> None:
+    """Check the image flags a case may set itself (``references`` as a count, ``end_image``), and that a case with ``images`` sets none.
+
+    Raises:
+        ValueError: Naming the case, when ``images`` is listed beside a flag, or ``references`` or ``end_image`` has the wrong type.
+    """
+    if "images" in context and (clash := [key for key in IMAGE_FLAG_KEYS if key in context]):
+        raise ValueError(f"Case '{case_id}': images sets {', '.join(IMAGE_FLAG_KEYS)} itself; remove {', '.join(clash)} from the context.")
+    references = context.get("references", 0)
+    if isinstance(references, bool) or not isinstance(references, int) or references < 0:
+        raise ValueError(f"Case '{case_id}': context 'references' must be a count of zero or more.")
+    if not isinstance(context.get("end_image", False), bool):
+        raise ValueError(f"Case '{case_id}': context 'end_image' must be true or false.")
+
+
+def _image_flags(images: CaseImages) -> dict[str, Any]:
+    """Return the context flags that the files of *images* set: a start image, a last frame and the number of references."""
+    flags: dict[str, Any] = {}
+    if images.start:
+        flags["reference_image"] = True
+    if images.end:
+        flags["end_image"] = True
+    if images.references:
+        flags["references"] = len(images.references)
+    return flags
 
 
 def _check_part_seconds(case_id: str, mode: str, value: Any) -> None:

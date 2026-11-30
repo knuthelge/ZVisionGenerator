@@ -21,7 +21,7 @@ import time
 import warnings
 from collections.abc import Iterator
 from contextlib import ExitStack, asynccontextmanager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
@@ -94,6 +94,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     settings_from_mapping,
     validate_settings,
 )
+from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, NoteSources, NotesOutcome, describe_sources, unseen_message
 from zvisiongenerator.utils.prompt_enhance_caption import enhance_caption
 from zvisiongenerator.utils.prompt_enhance_video import EnhancePairResult, enhance_video_prompt, split_scene_action
 from zvisiongenerator.utils.prompts import enhance_by_set as group_enhance_by_set
@@ -122,6 +123,7 @@ from zvisiongenerator.utils.audio_writers import FillResult, NoChangeError
 from zvisiongenerator.web.audio_enhance import AUDIO_MODE, audio_done_frame, audio_text_frame, run_audio_enhance, validate_audio_enhance_body
 from zvisiongenerator.web.audio_models import find_audio_model, runnable_audio_models
 from zvisiongenerator.web.audio_job import AudioFields, audio_request_from_fields
+from zvisiongenerator.web.enhance_images import NoteCache, read_enhance_sources
 from zvisiongenerator.web.job_inputs import job_input
 from zvisiongenerator.web.edit_job import EDIT_MASK_FIELD, EDIT_SOURCE_FIELD, EDIT_WORKFLOW, read_job_paint
 from zvisiongenerator.web.planned_upload import PlannedUpload, planned_form, planned_upload_path
@@ -247,7 +249,9 @@ _PROMPT_FILE_EXTENSIONS = tuple(PROMPT_FILE_CONTRACT["accepted_extensions"])
 download_flights = DownloadFlights()
 job_log = JobLog(app_db.app_db_path)
 recent_prompts = RecentPrompts(app_db.app_db_path)
-web_runner = WebRunner(download_flights=download_flights, job_log=job_log, memory_probe=machine_probe())
+# The notes on images an enhancer has made, shared by the Enhance button and the prompts of a Generate job.
+_enhance_note_cache = NoteCache()
+web_runner = WebRunner(download_flights=download_flights, job_log=job_log, memory_probe=machine_probe(), note_memory=lambda repo, revision: _enhance_note_cache.view(repo, revision))
 download_lane = DownloadLane(flights=download_flights)
 lora_sources = SOURCES
 lora_installer = LoraInstaller(download_lane, loras_dir=lambda: get_ziv_data_dir() / "loras", sources=lora_sources)
@@ -647,13 +651,24 @@ async def enhance_prompt_endpoint(request: Request) -> StreamingResponse:
     Image frames carry ``text`` / ``prompt``. Video frames also carry the split ``scene`` and ``prompt`` parts: ``text`` frames
     ``{text, scene, prompt}`` and the ``done`` frame ``{scene, prompt, clamped, warning?}``. Audio (``mode: "audio"`` with a ``task``) frames
     carry the written texts in ``fields``: ``text`` frames ``{task, text, fields}`` and the ``done`` frame ``{task, fields, clamped, model, warning?}``.
+
+    The body is JSON, or a form (``multipart/form-data``) when the draft has images: a ``request`` field with that JSON plus the image fields
+    Generate takes (``image_file`` / ``image_path``, ``end_image_file`` / ``end_image_path`` and a repeated ``reference``). The
+    enhancer looks at those images first (status ``describing``) and the ``done`` frame's ``warning`` says when it could not.
     """
+    form = None
+    if request.headers.get("content-type", "").startswith(("multipart/form-data", "application/x-www-form-urlencoded")):
+        form = await request.form()
+        text = form.get("request")
+        if not isinstance(text, str):
+            raise HTTPException(status_code=422, detail="A multipart request needs a 'request' field with the JSON body.")
     try:
-        body = await request.json()
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        body = json.loads(text) if form is not None else await request.json()
+    except ValueError as exc:  # json.JSONDecodeError and UnicodeDecodeError are ValueErrors
         raise HTTPException(status_code=422, detail="Request body must be JSON.") from exc
     try:
         job = await run_in_threadpool(_validate_enhance_body, body)
+        job["sources"], job["unread"] = await run_in_threadpool(_enhance_sources, form, job)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     session = get_prompt_enhancer_session()
@@ -735,6 +750,26 @@ def _claim_quantize_slot() -> Iterator[None]:
         yield
     finally:
         _quantize_slot["busy"] = False
+
+
+def _enhance_sources(form: Any, job: dict[str, Any]) -> tuple[NoteSources, tuple[str, ...]]:
+    """Return the images the enhancer looks at and the roles of those it could not read.
+
+    The images are those a multipart request carries for the job's context; JSON, audio and an extension have none.
+    """
+    context = job.get("context")
+    if form is None or context is None:
+        return NoteSources(), ()
+    output_dir = _resolve_output_dir(load_web_config().output_dir)
+    return read_enhance_sources(
+        form,
+        output_dir=output_dir,
+        mode=job["mode"],
+        context=context,
+        resolve_image=_resolve_reference_image,
+        reference_rows=_form_values(form, REFERENCE_FIELD),
+        resolve_reference=_resolve_reference_row,
+    )
 
 
 def _validate_enhance_body(body: Any) -> dict[str, Any]:
@@ -858,9 +893,10 @@ def _run_enhancement(job: dict[str, Any], frames: queue.Queue[dict[str, Any]], c
         with worker_runtime_context():
             session = get_prompt_enhancer_session()
             with session.acquire(job["repo"], job["revision"], idle_seconds=job["idle_seconds"], on_phase=lambda phase: frames.put({"type": "status", "phase": phase})) as enhancer:
+                job, unseen = _with_image_notes(job, enhancer, frames, cancelled)
                 frames.put({"type": "status", "phase": "generating_cpu" if runs_on_cpu(enhancer) else "generating"})
                 result = _enhance_for_job(job, enhancer, frames, cancelled)
-        frames.put(_enhance_done_frame(job["mode"], result, model=join_huggingface_revision(job["repo"], job["revision"]), task=job.get("task")))
+        frames.put(_enhance_done_frame(job["mode"], result, model=join_huggingface_revision(job["repo"], job["revision"]), task=job.get("task"), unseen=unseen))
     except NoChangeError as exc:
         # A writer that left the text as it was: the Web UI shows it as a note, not an error.
         frames.put({"type": "error", "detail": str(exc), "no_change": True})
@@ -872,6 +908,26 @@ def _run_enhancement(job: dict[str, Any], frames: queue.Queue[dict[str, Any]], c
     finally:
         if reservation is not None:
             get_prompt_enhancer_session().cancel_reservation(reservation)
+
+
+def _with_image_notes(job: dict[str, Any], enhancer: Any, frames: queue.Queue[dict[str, Any]], cancelled: threading.Event) -> tuple[dict[str, Any], str | None]:
+    """Describe the job's images once and return the job with the notes in its context, plus the sentence for images not looked at (None when all were).
+
+    A job without images is returned as it is. A model that can't see images writes without them; a ``describing`` status
+    is pushed only when the model will look. An image that could not be read (``job["unread"]``) is named in the sentence.
+    """
+    sources: NoteSources = job.get("sources") or NoteSources()
+    unread: tuple[str, ...] = job.get("unread", ())
+    if sources.empty and not unread:
+        return job, None
+    if not enhancer.sees_images:
+        return job, CANT_SEE_MESSAGE
+    outcome = NotesOutcome(notes=job["context"].notes)
+    if not sources.empty:
+        frames.put({"type": "status", "phase": "describing"})
+        outcome = describe_sources(enhancer, sources, mode=job["mode"], cancelled=cancelled.is_set, memory=_enhance_note_cache.view(job["repo"], job["revision"]))
+    outcome = replace(outcome, failures=(*unread, *outcome.failures))
+    return {**job, "context": replace(job["context"], notes=outcome.notes)}, unseen_message(outcome)
 
 
 def _enhance_for_job(job: dict[str, Any], enhancer: Any, frames: queue.Queue[dict[str, Any]], cancelled: threading.Event) -> EnhanceResult | EnhancePairResult | FillResult:
@@ -910,19 +966,21 @@ def _enhance_for_job(job: dict[str, Any], enhancer: Any, frames: queue.Queue[dic
     return enhance_video_prompt(enhancer, scene, expand_random_choices(job["prompt"]), job["settings"], on_text=_on_text, **common)
 
 
-def _enhance_done_frame(mode: str, result: EnhanceResult | EnhancePairResult | FillResult, *, model: str, task: str | None = None) -> dict[str, Any]:
+def _enhance_done_frame(mode: str, result: EnhanceResult | EnhancePairResult | FillResult, *, model: str, task: str | None = None, unseen: str | None = None) -> dict[str, Any]:
     """Return the terminal ``done`` frame: ``{prompt, clamped, model, warning?}`` for images, plus ``scene`` for video, ``{task, fields, ...}`` for audio.
 
     ``model`` is the enhancer that wrote it (``REPO[@REVISION]``), which the client sends back with Generate so the asset
     records it. A video frame's ``scene`` is ``""`` when the scene was not rewritten (action only), so the client keeps the user's scene.
+    ``unseen`` is the sentence for images the enhancer did not look at; it leads the frame's ``warning``.
     """
     if mode == AUDIO_MODE and task is not None:
         return audio_done_frame(task, result, model=model)
     frame: dict[str, Any] = {"type": "done", "prompt": result.prompt, "clamped": result.clamped, "model": model}
     if isinstance(result, EnhancePairResult):
         frame = {"type": "done", "scene": result.scene, **{key: frame[key] for key in ("prompt", "clamped", "model")}}
-    if result.warning:
-        frame["warning"] = result.warning
+    warning = " ".join(part for part in (unseen, result.warning) if part)
+    if warning:
+        frame["warning"] = warning
     return frame
 
 
@@ -2733,15 +2791,23 @@ def _resolve_reference_images(form: Any, output_dir: str) -> list[str]:
     Raises:
         ValueError: When a path is not an existing PNG, JPEG or WebP file on the host, or an upload is not a readable image.
     """
-    paths: list[str] = []
-    for value in _form_values(form, REFERENCE_FIELD):
-        if _is_uploaded_file(value):
-            paths.append(_save_upload(value, output_dir))
-        elif isinstance(value, str) and value.strip():
-            path = _host_local_file(value.strip(), REFERENCE_FIELD)
-            check_reference_files([path])
-            paths.append(path)
-    return paths
+    paths = (_resolve_reference_row(value, output_dir) for value in _form_values(form, REFERENCE_FIELD))
+    return [path for path in paths if path is not None]
+
+
+def _resolve_reference_row(value: Any, output_dir: str) -> str | None:
+    """Return the path of one ``reference`` value (an upload saved under the output folder, or a host path), or None for a blank text value.
+
+    Raises:
+        ValueError: As :func:`_resolve_reference_images`.
+    """
+    if _is_uploaded_file(value):
+        return _save_upload(value, output_dir)
+    if isinstance(value, str) and value.strip():
+        path = _host_local_file(value.strip(), REFERENCE_FIELD)
+        check_reference_files([path])
+        return path
+    return None
 
 
 def _form_values(form: Any, key: str) -> list[Any]:

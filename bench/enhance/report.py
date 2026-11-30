@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from bench.enhance.checks import CHECK_NAMES, GROUP_METRICS, case_score
+from bench.enhance.checks import CHECK_NAMES, GROUP_METRICS, REPORT_ONLY_CHECKS, case_score
 from bench.enhance.runner import META_FILE, RESULTS_FILE
 
 _TOP_CHANGED = 10
@@ -41,9 +41,9 @@ def load_run(run_dir: Path) -> Run:
 
 
 def check_rates(records: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> dict[str, tuple[float | None, int]]:
-    """Return each check's mean over the records where it applies, with how many records that was."""
+    """Return each check's mean over the records where it applies, with how many records that was; the report-only checks are included."""
     rates: dict[str, tuple[float | None, int]] = {}
-    for name in CHECK_NAMES:
+    for name in (*CHECK_NAMES, *REPORT_ONLY_CHECKS):
         values = [float(record["checks"][name]) for record in records if record["checks"].get(name) is not None]
         rates[name] = (sum(values) / len(values) if values else None, len(values))
     return rates
@@ -103,9 +103,10 @@ def _header(base: Run, new: Run) -> list[str]:
 def _checks_table(base: Run, new: Run) -> list[str]:
     base_rates, new_rates = check_rates(base.records), check_rates(new.records)
     lines = ["", "## Checks", "", f"| Check | {base.label} | {new.label} | Δ points | n |", "|---|---|---|---|---|"]
-    for name in CHECK_NAMES:
+    for name in (*CHECK_NAMES, *REPORT_ONLY_CHECKS):
         (b, bn), (n, nn) = base_rates[name], new_rates[name]
-        lines.append(f"| {name} | {_pct(b)} | {_pct(n)} | {_delta(b, n)} | {bn}/{nn} |")
+        label = f"{name} (report only, lower is better)" if name in REPORT_ONLY_CHECKS else name
+        lines.append(f"| {label} | {_pct(b)} | {_pct(n)} | {_delta(b, n)} | {bn}/{nn} |")
     lines.append(f"| **score** | {_pct(mean_score(list(base.records)))} | {_pct(mean_score(list(new.records)))} | {_delta(mean_score(list(base.records)), mean_score(list(new.records)))} | |")
     base_ratio = [record["checks"]["length_ratio"] for record in base.records if record["checks"].get("length_ratio") is not None]
     new_ratio = [record["checks"]["length_ratio"] for record in new.records if record["checks"].get("length_ratio") is not None]
@@ -152,7 +153,7 @@ def _length_groups(records: tuple[dict[str, Any], ...]) -> dict[str, list[dict[s
     """Group the records that have a length plan by Length choice and what the plan measures, e.g. ``same / prompt``."""
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for record in records:
-        if record["checks"].get("length_ratio") is not None:
+        if record["checks"].get("length_ratio") is not None and record.get("plan"):
             groups[f"{record['input']['settings'].get('length', 'same')} / {record['plan']['measures']}"].append(record)
     return groups
 
@@ -188,6 +189,11 @@ def _speed_table(base: Run, new: Run) -> list[str]:
     lines.append(f"| median seconds per rewrite | {_median([rewrite_seconds(r) for r in base.records])} | {_median([rewrite_seconds(r) for r in new.records])} |")
     first = lambda run: [a["first_text_seconds"] for r in run.records for a in r["attempts"][:1] if a["first_text_seconds"] is not None]  # noqa: E731
     lines.append(f"| median time to first text | {_median(first(base))} | {_median(first(new))} |")
+    describe = lambda run: [float(image["seconds"]) for image in run.meta.get("describes", [])]  # noqa: E731
+    if describe(base) or describe(new):
+        lines.append(f"| median seconds to describe an image | {_median(describe(base))} | {_median(describe(new))} |")
+        longest = lambda run: f"{max(describe(run)):.1f}s" if describe(run) else "–"  # noqa: E731
+        lines.append(f"| longest describe | {longest(base)} | {longest(new)} |")
     return lines
 
 

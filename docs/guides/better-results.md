@@ -44,6 +44,8 @@ When you want many different pictures of one thing, give the enhancer an idea in
 4. Optionally open **Options** to guide the prompts.
 5. Click **Generate**.
 
+With a start image or references, you don't need to describe them in the idea: the enhancer looks at them. Add what a picture can't show, such as what should happen.
+
 **Options** guide every prompt: pick a **Style**, **Shot** or **Palette** to fix it for all the images, or leave a choice at **Keep** and the idea decides. What the enhancer invents, what it leaves alone, what happens when a prompt can't be written and what a file keeps are in [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
 
 To run an idea again, use **Load settings** on its job in the [Job log](../web-ui/job-log.md).

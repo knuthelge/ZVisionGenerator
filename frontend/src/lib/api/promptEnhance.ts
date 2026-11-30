@@ -1,5 +1,6 @@
 import { detailFromText } from './client';
-import type { AudioEnhanceContext, AudioEnhanceFrame, AudioEnhanceSettings, AudioEnhanceTask, DescribeKind, EnhanceContext, FillField, EnhanceFrame, EnhanceSettings, LyricsSettings, ScriptSettings, WorkflowMode } from '$lib/types';
+import { appendImageFields, hasImages } from './imageFields';
+import type { AudioEnhanceContext, AudioEnhanceFrame, AudioEnhanceSettings, AudioEnhanceTask, DescribeKind, EnhanceContext, FillField, EnhanceFrame, EnhanceSettings, LyricsSettings, ScriptSettings, SentImages, WorkflowMode } from '$lib/types';
 
 /** An image or video enhancement; its stream is `EnhanceFrame`s. */
 export interface MediaEnhanceRequest {
@@ -118,14 +119,27 @@ async function errorDetail(response: Response): Promise<string> {
 /**
  * Stream a prompt enhancement. Resolves after the final frame; rejects with the server's
  * message for HTTP errors (e.g. 409 while a job runs). Abort with *signal* to cancel.
+ *
+ * With *images* the request goes as a form: `request` holds the JSON and the image fields are Generate's, so the enhancer looks at them.
+ * Without images it is plain JSON.
  */
-export async function enhancePrompt(body: MediaEnhanceRequest, onFrame: (frame: EnhanceFrame) => void, signal?: AbortSignal): Promise<void>;
+export async function enhancePrompt(body: MediaEnhanceRequest, onFrame: (frame: EnhanceFrame) => void, signal?: AbortSignal, images?: SentImages): Promise<void>;
 export async function enhancePrompt(body: AudioRequest, onFrame: (frame: AudioEnhanceFrame) => void, signal?: AbortSignal): Promise<void>;
-export async function enhancePrompt(body: EnhanceRequest, onFrame: (frame: never) => void, signal?: AbortSignal): Promise<void> {
+export async function enhancePrompt(body: EnhanceRequest, onFrame: (frame: never) => void, signal?: AbortSignal, images?: SentImages): Promise<void> {
+  const headers = { Accept: 'application/x-ndjson' };
+  let payload: FormData | string;
+  if (images && hasImages(images)) {
+    payload = new FormData();
+    payload.set('request', JSON.stringify(body));
+    appendImageFields(payload, images);
+  } else {
+    payload = JSON.stringify(body);
+  }
   const response = await fetch('/api/prompt/enhance', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
-    body: JSON.stringify(body),
+    // A form sets its own multipart header, boundary included.
+    headers: typeof payload === 'string' ? { ...headers, 'Content-Type': 'application/json' } : headers,
+    body: payload,
     signal,
   });
   if (!response.ok) throw new Error(await errorDetail(response));

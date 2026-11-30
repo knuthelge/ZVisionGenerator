@@ -36,6 +36,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     strip_reasoning,
     system_message,
     theme_rules,
+    with_notes,
     word_count,
 )
 from zvisiongenerator.utils.prompt_quotes import find_text, quoted_texts
@@ -365,7 +366,7 @@ def _messages(prompt: str, settings: EnhanceSettings, *, lettering: _Lettering, 
     closing = "Reply with these labelled lines in this order and nothing else (no JSON, no markdown, no preamble):\n" + "\n".join(format_lines)
     closing += "\n\nExample of the format for a different prompt (never copy its content):\n" + _example(branch, settings)
     system = system_message("You turn prompts into structured captions for a text-to-image model.", rules, closing)
-    return [{"role": "system", "content": system}, {"role": "user", "content": labelled_prompt(prompt)}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": with_notes(labelled_prompt(prompt), context, mode="image")}]
 
 
 def _parse(text: str) -> _Draft:

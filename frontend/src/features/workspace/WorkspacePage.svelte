@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { errorText } from '$lib/api/client';
+  import { appendImageFields } from '$lib/api/imageFields';
   import { draft, extendStepFor, slotPaths, videoTimingFor } from '$lib/state/draft.svelte';
   import { hasPath } from '$lib/state/imageSlots';
   import { anyEnhancedUsed, enhancedPartUsed, submittedCaption, submittedPair } from '$lib/state/promptEnhance';
@@ -1578,22 +1579,14 @@
     formData.set('workflow', draft.state.workflow);
     // The images come from the images view, not the form's inputs: an upload wins over a path.
     const sent = images?.sent ?? { image: null, strength: null, end: null };
-    if (typeof sent.image === 'string') formData.set('image_path', sent.image);
-    else if (sent.image !== null) formData.set('image_file', sent.image);
+    appendImageFields(formData, { image: sent.image, end: sent.end, references: images?.references?.rows ?? [] });
     if (sent.strength !== null) formData.set('image_strength', String(sent.strength));
-    if (typeof sent.end === 'string') formData.set('end_image_path', sent.end);
-    else if (sent.end !== null) formData.set('end_image_file', sent.end);
     // The audio track is the clip's sound (an upload wins over a path), so no Audio switch is sent beside it.
     const track = audioTrack?.sent ?? null;
     if (track !== null) {
       if (track.file !== null) formData.set('audio_track_file', track.file);
       else if (track.path !== null) formData.set('audio_track_path', track.path);
       formData.set('audio_track_start', String(track.start));
-    }
-    // References go as one repeated field, a file or a path per row in prompt order, so the rows keep their numbers.
-    for (const row of images?.references?.rows ?? []) {
-      if (row.file) formData.append('reference', row.file);
-      else if (row.path) formData.append('reference', row.path);
     }
     // Sync lora string
     formData.set('lora', formatLoraString(loraChips));

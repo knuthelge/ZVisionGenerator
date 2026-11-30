@@ -29,6 +29,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     LengthPlan,
     clean_output,
     context_rules,
+    described_references,
     detail_rules,
     direction_rules,
     duration_beats,
@@ -48,6 +49,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     system_message,
     theme_rules,
     validate_settings,
+    with_notes,
     word_count,
 )
 from zvisiongenerator.utils.prompt_enhance_video import (
@@ -274,7 +276,7 @@ def build_idea_messages(idea: str, settings: EnhanceSettings, *, plan: LengthPla
         _ENGLISH_RULE,
         length_instruction(plan),
     ]
-    return _messages(system_message(_INTRO_IMAGE, rules, _CLOSING_IMAGE), idea)
+    return _messages(system_message(_INTRO_IMAGE, rules, _CLOSING_IMAGE), idea, context, mode="image")
 
 
 def build_idea_pair_messages(idea: str, settings: EnhanceSettings, *, plan: PairLengthPlan, context: EnhanceContext | None = None) -> list[dict[str, str]]:
@@ -301,7 +303,7 @@ def build_idea_pair_messages(idea: str, settings: EnhanceSettings, *, plan: Pair
         length_instruction(plan.scene, "SCENE length"),
         length_instruction(plan.action, "ACTION length"),
     ]
-    return _messages(system_message(_INTRO_VIDEO, rules, PAIR_REPLY_FORMAT), idea)
+    return _messages(system_message(_INTRO_VIDEO, rules, PAIR_REPLY_FORMAT), idea, context, mode="video")
 
 
 def build_idea_parts_messages(
@@ -351,7 +353,7 @@ def build_idea_parts_messages(
         "The user gives an Idea: what they would like to see. Write the video as a SCENE, a CAMERA and one PART for each part."
     )
     closing = f"Reply with `SCENE:`, then `CAMERA:`, then `PART 1:` to `PART {count}:`, each on a new line and followed by plain prose: no preamble, no headings, no quotes around a part."
-    return _messages(system_message(intro, rules, closing), idea)
+    return _messages(system_message(intro, rules, closing), idea, context, mode="video")
 
 
 def _parse_scene_camera(text: str) -> tuple[str, str] | None:
@@ -418,9 +420,9 @@ def with_idea_triggers(result: IdeaResult, words: tuple[str, ...]) -> IdeaResult
     return replace(result, prompt=", ".join((*missing, result.prompt)))
 
 
-def _messages(system: str, idea: str) -> list[dict[str, str]]:
-    """Return the chat messages of a write: *system*, then the idea after an ``Idea:`` label."""
-    return [{"role": "system", "content": system}, {"role": "user", "content": f"Idea: {idea.strip()}"}]
+def _messages(system: str, idea: str, context: EnhanceContext, *, mode: str) -> list[dict[str, str]]:
+    """Return the chat messages of a write: *system*, then the idea after an ``Idea:`` label, behind the notes block of *context* when it has one."""
+    return [{"role": "system", "content": system}, {"role": "user", "content": with_notes(f"Idea: {idea.strip()}", context, mode=mode)}]
 
 
 def write_from_idea(
@@ -518,6 +520,7 @@ def _run_image(
         source=idea,
         spans=spans,
         references=context.references,
+        required=described_references(context),
         video=False,
         seed=seed,
         max_tokens=max_tokens,

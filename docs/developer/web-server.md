@@ -37,6 +37,15 @@ The Discover routes serve the curated list ([The curated LoRA list](curated-lora
 
 `tests/web/test_web_prompt_idea.py` pins the parsed args, each refusal and the missing recent prompt.
 
+## Enhancing with images
+
+`POST /api/prompt/enhance` is JSON, or `multipart/form-data` when the draft has images: a `request` field with the JSON, plus the image fields Generate takes. `web/enhance_images.py` reads them through Generate's own resolvers, so an upload is saved the same way and a path is checked the same way, and only the slots the request's context flags use are read. A slot a resolver refuses (a missing path, a file that is not an image) does not fail the request: its role goes in the `done` frame's `warning` and the rewrite runs without it. The enhancer then describes the images once (status `describing`) and the `warning` also says when it could not look.
+
+- **Notes are cached per image.** `NoteCache` keys a note by the enhancer model, the kind of note, the path and its modification time, so pressing Enhance again on unchanged images describes nothing. A failed image is not cached. `server.py` owns one cache and hands its `view(repo, revision)` to `WebRunner(note_memory=...)`, which passes it to `run_preflight`, so a Generate job's prompts reuse the notes of the button and add their own; the CLI passes none.
+- **A multipart request without a `request` field is a 422.** An unreadable image is not.
+
+`tests/web/test_web_prompt_enhance.py` pins the multipart request, the status and the warning.
+
 ## Video upscale jobs
 
 `POST /api/upscale` on a gallery video queues an `upscale` job whose context carries `media_type: "video"` and `upscale_method` (`seedvr2` or `ltx`), the platform's `video_file_upscale_method()`. `upscale_api.plan_video_upscale` (SeedVR2) or `plan_ltx_video_upscale` (macOS, LTX-2.3) builds the request, and the matching `WebRunner` method downloads, loads and runs it. The runner builds the result in a hidden `.ziv-tmp-upscale-*` folder beside the source, which the gallery and `/media` never list, and moves it into place at the end, so a quit or a failure leaves nothing. The result embeds the source's config with `workflow: "upscale"` and a `source` block that follows back to the original.

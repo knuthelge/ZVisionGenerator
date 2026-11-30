@@ -67,6 +67,48 @@ describe('enhancePrompt with an image or video request', () => {
   });
 });
 
+describe('enhancePrompt with images', () => {
+  const request: MediaEnhanceRequest = { prompt: 'a fox', mode: 'image', settings: { style: 'photo' }, context: { reference_image: true, references: 1 } as MediaEnhanceRequest['context'] };
+  const done = '{"type":"done","prompt":"A fox.","clamped":false,"model":"org/fast"}';
+
+  function postedInit(fetchMock: ReturnType<typeof stubStream>): RequestInit {
+    return (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+  }
+
+  it('posts a form with the request and the image fields, and leaves the content type to the browser', async () => {
+    const fetchMock = stubStream([done]);
+    const upload = new File(['x'], 'start.png');
+
+    await enhancePrompt(request, () => {}, undefined, { image: upload, end: null, references: [{ path: '/in/r1.png' }] });
+
+    const init = postedInit(fetchMock);
+    const form = init.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect(JSON.parse(form.get('request') as string)).toEqual(request);
+    expect(form.get('image_file')).toBeInstanceOf(File);
+    expect(form.getAll('reference')).toEqual(['/in/r1.png']);
+    expect(init.headers).not.toHaveProperty('Content-Type');
+  });
+
+  it('posts JSON as before when there are no images', async () => {
+    const fetchMock = stubStream([done]);
+
+    await enhancePrompt(request, () => {}, undefined, { image: null, end: null, references: [] });
+
+    expect(postedInit(fetchMock).headers).toMatchObject({ 'Content-Type': 'application/json' });
+    expect(postedBody(fetchMock)).toEqual(request);
+  });
+
+  it('hands over a describing status like any other', async () => {
+    stubStream(['{"type":"status","phase":"describing"}', done]);
+    const frames: EnhanceFrame[] = [];
+
+    await enhancePrompt(request, (frame) => frames.push(frame), undefined, { image: '/in/a.png', end: null, references: [] });
+
+    expect(frames[0]).toEqual({ type: 'status', phase: 'describing' });
+  });
+});
+
 describe('createNdjsonParser with audio frames', () => {
   it('reads a frame of any type the caller names', () => {
     const frames: AudioEnhanceFrame[] = [];

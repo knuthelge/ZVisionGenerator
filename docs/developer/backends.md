@@ -22,6 +22,13 @@ Two methods exist for memory control: `ImageBackend.release_model(model)` (and t
 
 Which Hugging Face files a model needs is not part of any backend protocol, because a plan must exist without loading a backend. Each platform has a light planner module (`backends/mac/download_plan.py`, `backends/cuda/download_plan.py`), and `backends/__init__.py` dispatches to it, so the platform is still chosen only there. See [Model downloads](downloads.md).
 
+## Prompt enhancer
+
+One load serves both writing and looking: `PromptEnhancer.describe` describes an image with the model that writes the prompts, and `sees_images` says whether it can. The two platforms decide that from the checkpoint, never from the model's name.
+
+- **Windows and Linux** load a checkpoint with a `vision_config` as an image-text model and build its processor with `_load_processor`; one without loads as a text model. A built-in repo that ships no processor files (Fast) takes them from its declared `processor` target (see [Model downloads](downloads.md)). Text then runs on `_text_view`, a `Qwen3_5ForCausalLM` on the meta device that shares the multimodal model's `model` and `lm_head`, because the CUDA-graph decode fails on the multimodal model's host-computed position ids. The view is built from a transformers internal, so `tests/contracts/test_transformers_enhancer_view.py` builds tiny configs of both classes without weights and fails when a release renames the modules the view uses.
+- **macOS** loads a checkpoint with a non-empty `vision_config` through mlx-vlm and any other through mlx-lm, so a model of the user's own that cannot see still works for text. Its download plan fetches the union of both loaders' file patterns.
+
 ## SeedVR2
 
 The plain upscale of existing images is `SeedVR2Upscaler`, implemented by `backends/mac/seedvr2.py` (mflux) and `backends/cuda/seedvr2.py` (the vendored PyTorch core, see [Vendored packages](vendored.md#seedvr2)). The files each tier reads are the `seedvr2-7b` and `seedvr2-3b` entries of the model metadata, and `seedvr2_loader.py` keeps one hidden weights folder per tier and precision. On macOS it loads through a stored 8-bit copy, as image models do; on CUDA the engine downloads the FP8 transformer and the VAE into the folder, because the vendored core reads both from one folder. The CUDA 7B tier uses the FP8 file whose last block is FP16, since the plain FP8 file draws streaks in flat areas.

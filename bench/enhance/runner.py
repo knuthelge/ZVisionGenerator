@@ -9,19 +9,22 @@ import sys
 import time
 import warnings
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from zvisiongenerator.utils.audio_writers import WRITER_TASKS, FillResult, render_fill, run_writer
-from zvisiongenerator.utils.prompt_enhance import EnhanceContext, enhance_context, enhance_prompt, resolve_enhance_ceiling, word_count
+from PIL import Image
+
+from zvisiongenerator.utils.image_notes import NoteSources, describe_sources, load_note_image
+from zvisiongenerator.utils.prompt_enhance import EnhanceContext, ImageNotes, enhance_context, enhance_prompt, resolve_enhance_ceiling, word_count
 from zvisiongenerator.utils.prompt_enhance_audio import enhance_audio_caption
 from zvisiongenerator.utils.prompt_enhance_caption import enhance_caption
 from zvisiongenerator.utils.prompt_enhance_video import enhance_video_prompt
 from zvisiongenerator.utils.prompt_idea import write_from_idea
 
-from bench.enhance.cases import Case, case_seeds
+from bench.enhance.cases import IMAGES_DIR, Case, case_seeds
 from bench.enhance.checks import GROUP_METRICS, caption_format, failed_checks, group_metrics, length_plan, score_output
 
 if TYPE_CHECKING:
@@ -39,6 +42,7 @@ class RecordingEnhancer:
 
     inner: PromptEnhancer
     calls: list[dict[str, Any]] = field(default_factory=list)
+    describes: list[dict[str, Any]] = field(default_factory=list)
     clock: Callable[[], float] = time.perf_counter
 
     @property
@@ -48,6 +52,21 @@ class RecordingEnhancer:
     @property
     def revision(self) -> str | None:
         return self.inner.revision
+
+    @property
+    def sees_images(self) -> bool:
+        """Whether *inner* can describe images (False for a text-only adapter)."""
+        return self.inner.sees_images
+
+    def describe(self, image: Image.Image, instruction: str, *, max_tokens: int, cancelled: Callable[[], bool] | None = None) -> str:
+        """Return *inner*'s description of *image* and record the call in ``describes`` (seconds, pixels, text), also when it fails."""
+        start = self.clock()
+        text = ""
+        try:
+            text = self.inner.describe(image, instruction, max_tokens=max_tokens, cancelled=cancelled)
+            return text
+        finally:
+            self.describes.append({"seconds": round(self.clock() - start, 3), "pixels": image.width * image.height, "instruction": instruction, "text": text})
 
     def generate(
         self,
@@ -85,10 +104,10 @@ class RecordingEnhancer:
         self.inner.close()
 
 
-def case_context(case: Case) -> EnhanceContext:
-    """Return the rewrite context for *case*, built as production builds it from a job's shape."""
+def case_context(case: Case, notes: ImageNotes | None = None) -> EnhanceContext:
+    """Return the rewrite context for *case*, built as production builds it from a job's shape, with *notes* (what the enhancer saw in the images) when given."""
     context = case.context
-    return enhance_context(
+    base = enhance_context(
         mode=case.media,
         width=context.get("width"),
         height=context.get("height"),
@@ -97,17 +116,103 @@ def case_context(case: Case) -> EnhanceContext:
         fps=context.get("fps"),
         audio=bool(context.get("audio")),
         reference_image=bool(context.get("reference_image")),
+        references=int(context.get("references") or 0),
+        end_image=bool(context.get("end_image")),
         extends=bool(context.get("extends")),
         previous=context.get("previous"),
         extract_from=context.get("extract_from"),
         prompt_is_original=bool(context.get("prompt_is_original")),
         new_frames=context.get("new_frames"),
     )
+    return base if notes is None else replace(base, notes=notes)
 
 
 def _ceiling(case: Case, config: dict[str, Any]) -> int:
     """Return the word ceiling of an image or video case; an audio case has none (its family's rules set the range)."""
     return 0 if case.is_audio else resolve_enhance_ceiling(config, family=case.family, mode=case.media)
+
+
+@dataclass(frozen=True)
+class CaseNotes:
+    """What the enhancer saw in one case's images, and how long each image took.
+
+    Attributes:
+        notes: The notes the writers get; ``""`` marks an image that was not described.
+        seconds: The describe seconds of each image, keyed ``start``, ``end`` and ``references`` (a list); only the case's own images are present.
+        failures: The file names of the images that could not be described.
+    """
+
+    notes: ImageNotes
+    seconds: dict[str, Any]
+    failures: tuple[str, ...] = ()
+
+
+def describe_case(
+    enhancer: RecordingEnhancer,
+    case: Case,
+    cache: dict[tuple[str, str], dict[str, Any]],
+    *,
+    images_dir: Path,
+    echo: Callable[[str], None] = print,
+) -> CaseNotes:
+    """Return the notes of *case*'s images, describing each file once per run: *cache* maps (file name, ``frame`` or ``reference``) to its description.
+
+    The first and last frames and the start image are frames and share one instruction; a reference has its own.
+    """
+    mode = "video" if case.media == "video" else "image"
+
+    def note(name: str, kind: str) -> dict[str, Any]:
+        if (name, kind) not in cache:
+            before = len(enhancer.describes)
+            path = str(images_dir / name)
+            sources = NoteSources(start=path) if kind == "frame" else NoteSources(references=(path,))
+            outcome = describe_sources(enhancer, sources, mode=mode, read_image=load_note_image)
+            calls = enhancer.describes[before:]
+            text = outcome.notes.start if kind == "frame" else outcome.notes.references[0]
+            seconds = round(sum(call["seconds"] for call in calls), 3)
+            cache[(name, kind)] = {"image": name, "kind": kind, "seconds": seconds, "pixels": calls[-1]["pixels"] if calls else None, "text": text, "failed": bool(outcome.failures)}
+            echo(f"Described {name} ({kind}) in {seconds:.1f}s{'' if text else ': FAILED'}")
+        return cache[(name, kind)]
+
+    images = case.images
+    start = note(images.start, "frame") if images.start else None
+    end = note(images.end, "frame") if images.end else None
+    references = [note(name, "reference") for name in images.references]
+    seconds: dict[str, Any] = {}
+    if start:
+        seconds["start"] = start["seconds"]
+    if end:
+        seconds["end"] = end["seconds"]
+    if references:
+        seconds["references"] = [reference["seconds"] for reference in references]
+    notes = ImageNotes(start=start["text"] if start else "", end=end["text"] if end else "", references=tuple(reference["text"] for reference in references))
+    failures = tuple(item["image"] for item in (start, end, *references) if item and item["failed"])
+    return CaseNotes(notes=notes, seconds=seconds, failures=failures)
+
+
+def describe_cases(
+    enhancer: RecordingEnhancer,
+    cases: tuple[Case, ...],
+    *,
+    images_dir: Path,
+    echo: Callable[[str], None] = print,
+) -> tuple[dict[str, CaseNotes], list[dict[str, Any]]]:
+    """Describe the images of every case that has some, each file once, and return the notes by case id and the descriptions made (image, kind, seconds, pixels, text)."""
+    cache: dict[tuple[str, str], dict[str, Any]] = {}
+    by_case = {case.id: describe_case(enhancer, case, cache, images_dir=images_dir, echo=echo) for case in cases if not case.images.empty}
+    described = [{key: item[key] for key in ("image", "kind", "seconds", "pixels", "text")} for item in cache.values()]
+    return by_case, described
+
+
+def notes_record(notes: ImageNotes | None) -> dict[str, Any] | None:
+    """Return *notes* as the JSON mapping a result record keeps, or None without notes."""
+    return None if notes is None else {"start": notes.start, "end": notes.end, "references": list(notes.references)}
+
+
+def notes_from_record(record: dict[str, Any]) -> ImageNotes | None:
+    """Return the notes a result record kept (``None`` for a record written without notes)."""
+    stored = record.get("notes")
+    return None if stored is None else ImageNotes(start=stored["start"], end=stored["end"], references=tuple(stored["references"]))
 
 
 def take_seed(seed: int, take: int) -> int:
@@ -134,8 +239,11 @@ def run_case(
     config: dict[str, Any],
     options: dict[str, Any],
     take: int | None = None,
+    notes: CaseNotes | None = None,
 ) -> dict[str, Any]:
     """Enhance *case* once with *seed* through the entry point preflight uses, and return its scored result record.
+
+    *notes* are what the enhancer saw in the case's images (None runs the case without notes, as before); the record keeps them and their describe seconds.
 
     An audio case runs through ``enhance_audio_caption`` with the token budget of its family's caption rules; a lyrics case runs the lyrics task with
     the budget of its length. An idea case writes one prompt from its idea with ``write_from_idea``, seeded for its 1-based *take*, which the record carries;
@@ -145,7 +253,7 @@ def run_case(
     shared = dict(
         seed=seed,
         ceiling=ceiling,
-        context=None if case.is_audio else case_context(case),
+        context=None if case.is_audio else case_context(case, None if notes is None else notes.notes),
         length_cfg=options["length"],
         temperature=options["temperature"],
         max_tokens=options["max_new_tokens"],
@@ -189,6 +297,7 @@ def run_case(
         options=options,
         first_raw=calls[0]["raw"] if calls else "",
         part_lines=part_lines,
+        notes=None if notes is None else notes.notes,
     )
     first = calls[0]["messages"] if calls else []
     idea_fields = {}
@@ -202,6 +311,8 @@ def run_case(
         "tags": list(case.tags),
         "mode": case.mode,
         "input": {"prompt": case.prompt, "scene": case.scene, "settings": case.raw_settings, "context": case.context},
+        "notes": notes_record(None if notes is None else notes.notes),
+        "describe_seconds": None if notes is None else notes.seconds,
         "output": output,
         "scene": scene,
         "error": error,
@@ -226,26 +337,27 @@ def _score(
     options: dict[str, Any],
     first_raw: str = "",
     part_lines: tuple[str, ...] = (),
+    notes: ImageNotes | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Return the checks of one result and the length plan they measured against (None for captions and failures).
 
     *first_raw* is the model's first raw answer, which the fill checks and the PART format of a video made in parts read to tell what it got right before any retry.
-    *part_lines* are the written parts of a video made in parts, which its storytelling checks read.
+    *part_lines* are the written parts of a video made in parts, which its storytelling checks read. *notes* are what the enhancer saw in the case's images.
     """
     if error is not None:
         return failed_checks(case, first_raw), None
     plan, measures = length_plan(case, ceiling=ceiling, length_cfg=options["length"], max_tokens=options["max_new_tokens"])
-    checks = score_output(case, output=output, scene=scene, attempts=attempts, format_ok=format_ok, plan=plan, measures=measures, first_raw=first_raw, part_lines=part_lines)
+    checks = score_output(case, output=output, scene=scene, attempts=attempts, format_ok=format_ok, plan=plan, measures=measures, first_raw=first_raw, part_lines=part_lines, notes=notes)
     plan_record = None if plan is None else {"measures": measures, "target": plan.target, "lo": plan.lo, "hi": plan.hi, "clamped": plan.clamped}
     return checks, plan_record
 
 
-def run_idea_case(enhancer: RecordingEnhancer, case: Case, seed: int, *, config: dict[str, Any], options: dict[str, Any]) -> list[dict[str, Any]]:
+def run_idea_case(enhancer: RecordingEnhancer, case: Case, seed: int, *, config: dict[str, Any], options: dict[str, Any], notes: CaseNotes | None = None) -> list[dict[str, Any]]:
     """Write ``case.takes`` prompts from the idea of *case* in order, and return one result record per take.
 
     Each take is written on its own, with its own seed (``take_seed``). The variety numbers of the group sit in the last take's checks.
     """
-    records = [run_case(enhancer, case, seed, config=config, options=options, take=take) for take in range(1, case.takes + 1)]
+    records = [run_case(enhancer, case, seed, config=config, options=options, take=take, notes=notes) for take in range(1, case.takes + 1)]
     set_group_metrics(records, case)
     return records
 
@@ -280,6 +392,7 @@ def rescore_record(record: dict[str, Any], case: Case, *, config: dict[str, Any]
         options=options,
         first_raw=record["attempts"][0]["raw"] if record["attempts"] else "",
         part_lines=tuple(record.get("part_lines") or ()),
+        notes=notes_from_record(record),
     )
     return {**record, "tags": list(case.tags), "checks": checks, "plan": plan_record}
 
@@ -322,10 +435,16 @@ def run_bench(
     seeds: int,
     out_dir: Path,
     echo: Callable[[str], None] = print,
+    use_notes: bool = True,
+    images_dir: Path = IMAGES_DIR,
 ) -> Path:
     """Load the enhancer once, run every case with *seeds* seeds, and write ``results.jsonl`` and ``meta.json`` to *out_dir*.
 
     Results are appended and flushed per case and seed (an idea's takes together), so a stopped run keeps what it finished.
+
+    The images of the vision cases are described once, right after the load, each shrunk to the app's cap (``NOTE_MAX_PIXELS``), and the
+    writers get the notes. With *use_notes* False, or an enhancer that can't see images, those cases run with their image flags set
+    and no notes (the run says so); ``meta.json`` records whether notes were used and the descriptions made.
 
     Raises:
         FileExistsError: When *out_dir* already holds results.
@@ -337,6 +456,13 @@ def run_bench(
     start = time.perf_counter()
     enhancer = RecordingEnhancer(factory(repo, revision))
     load_seconds = round(time.perf_counter() - start, 3)
+    notes_by_case: dict[str, CaseNotes] = {}
+    described: list[dict[str, Any]] = []
+    if use_notes and any(not case.images.empty for case in cases):
+        if enhancer.sees_images:
+            notes_by_case, described = describe_cases(enhancer, cases, images_dir=images_dir, echo=echo)
+        else:
+            echo("The enhancer model can't see images: the vision cases run without notes.")
     meta = {
         "label": out_dir.name,
         "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -351,6 +477,8 @@ def run_bench(
         "seeds": seeds,
         "cases": len(cases),
         "load_seconds": load_seconds,
+        "notes": bool(notes_by_case),
+        "describes": described,
     }
     (out_dir / META_FILE).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     echo(f"Loaded {repo} in {load_seconds:.1f}s; running {len(cases)} cases x {seeds} seeds.")
@@ -358,7 +486,12 @@ def run_bench(
         with results_path.open("a", encoding="utf-8") as handle:
             for index, case in enumerate(cases, start=1):
                 for seed in case_seeds(case.id, seeds):
-                    records = run_idea_case(enhancer, case, seed, config=config, options=options) if case.is_idea else [run_case(enhancer, case, seed, config=config, options=options)]
+                    notes = notes_by_case.get(case.id)
+                    records = (
+                        run_idea_case(enhancer, case, seed, config=config, options=options, notes=notes)
+                        if case.is_idea
+                        else [run_case(enhancer, case, seed, config=config, options=options, notes=notes)]
+                    )
                     for record in records:
                         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                     handle.flush()

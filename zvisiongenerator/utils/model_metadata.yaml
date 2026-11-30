@@ -535,7 +535,7 @@ models:
 
   # --- Prompt enhancer (local LLM) ---
   # Public Hugging Face repos, pinned. enhancer-fast is the default Fast choice; enhancer-smart is the larger one behind the
-  # Smart choice (--enhance-model smart). Override both with prompt_enhancer.user_model (REPO[@REVISION] or a folder)
+  # Smart choice (--enhance-model smart). Both models read images. Override both with prompt_enhancer.user_model (REPO[@REVISION] or a folder)
   # (Config page) or --enhance-model REPO[@REVISION]. The loader lists the files of each repo. memory_gb is the accelerator
   # memory Smart needs in GiB (VRAM on Windows/Linux, the GPU working set on macOS); with less, Smart is unavailable.
   enhancer-fast:
@@ -544,8 +544,11 @@ models:
     download_size: { darwin: 2.4 GB, win32: 9 GB, linux: 9 GB }
     licences: [qwen-apache]
     downloads:
-      darwin: [{ ref: "McG-221/Qwen3.5-4B-heretic-mlx-4Bit@7a6b22e4cd458ba20a8c2737634a932f2b572ef2", files_from: loader }]
-      win32: &fast_cuda [{ ref: "coder3101/Qwen3.5-4B-heretic@dc69b95668662490d2f84db1cf0bb61f8743f806", files_from: loader }]
+      darwin: [{ ref: "TheCluster/Qwen3.5-4B-Heretic-MLX-mxfp4@e4b5f5774588676976564333a9a9bb68e4888ef1", files_from: loader }]
+      win32: &fast_cuda
+        - { ref: "coder3101/Qwen3.5-4B-heretic@dc69b95668662490d2f84db1cf0bb61f8743f806", files_from: loader }
+        # The repo ships no image processor files; the base model's two small files build it (see enhancer_processor_target).
+        - { ref: "Qwen/Qwen3.5-4B@851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a", role: processor, files: [preprocessor_config.json, video_preprocessor_config.json] }
       linux: *fast_cuda
   enhancer-smart:
     kind: enhancer

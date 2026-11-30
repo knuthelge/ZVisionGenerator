@@ -1,5 +1,6 @@
+import { hasImages } from '$lib/api/imageFields';
 import { isAudioWorkflow } from './workspaceTab';
-import type { DraftState, EnhanceRecord, EnhanceContext, EnhancedSource, EnhanceFormat, EnhanceParts, EnhancerTier, EnhanceSettings, PromptEnhancerContract, PromptFileOption, Workflow, WorkflowMode, WorkspaceWorkflow } from '$lib/types';
+import type { DraftState, EnhanceRecord, EnhanceContext, EnhancedSource, EnhanceFormat, EnhanceParts, EnhancerTier, EnhanceSettings, PromptEnhancerContract, PromptFileOption, SentImages, Workflow, WorkflowMode, WorkspaceWorkflow } from '$lib/types';
 
 /** The enhancer a run uses: Smart when chosen and available here, otherwise Fast. */
 export function effectiveTier(state: Pick<DraftState, 'enhanceModel'>, contract: PromptEnhancerContract | undefined | null): EnhancerTier {
@@ -245,6 +246,20 @@ export function enhanceContext(
 }
 
 /**
+ * The images an on-demand enhancement sends for *context*: the start image only when the job has one, the last frame only when the clip ends on one,
+ * and the first rows the context counts as references. None for an extension (its images are not at hand when the prompt is written) and when nothing is left to send.
+ */
+export function enhanceImages(context: EnhanceContext, images: SentImages | undefined): SentImages | undefined {
+  if (!images || context.source_video) return undefined;
+  const sent: SentImages = {
+    image: context.reference_image ? images.image : null,
+    end: context.end_image ? images.end : null,
+    references: images.references.slice(0, context.references ?? 0),
+  };
+  return hasImages(sent) ? sent : undefined;
+}
+
+/**
  * Whether there is text to run: a scene or a prompt for video, a prompt for images. An extension may run with neither (it continues naturally).
  *
  * @param idea The prompt source in effect is Idea: the idea must not be blank, whatever the prompt or the scene hold.
@@ -320,9 +335,10 @@ export function enhancedStaleReason(state: DraftState): string | null {
 }
 
 /** Status line for an enhancement phase; *caption* runs write a JSON caption. */
-export function enhancePhaseMessage(phase: 'downloading' | 'loading' | 'generating' | 'generating_cpu', downloadSize: string | null, caption = false): string {
+export function enhancePhaseMessage(phase: 'downloading' | 'loading' | 'describing' | 'generating' | 'generating_cpu', downloadSize: string | null, caption = false): string {
   if (phase === 'downloading') return `Downloading enhancer model${downloadSize ? ` (≈${downloadSize}, first use only)` : ' (first use only)'}…`;
   if (phase === 'loading') return 'Loading enhancer…';
+  if (phase === 'describing') return 'Looking at the images…';
   if (phase === 'generating_cpu') return 'Enhancing on the CPU (no GPU found); this can take a few minutes…';
   return caption ? 'Writing a JSON caption…' : 'Enhancing…';
 }

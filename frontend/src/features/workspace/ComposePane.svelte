@@ -446,8 +446,7 @@
         {jobsActive}
         {stale}
         {staleReason}
-        endImage={images.sent.end !== null}
-        references={images.references?.rows.length ?? 0}
+        images={{ image: images.sent.image, end: images.sent.end, references: images.references?.rows ?? [] }}
         track={caps.audioTrackInEffect}
         {partFrames}
         jsonCapable={caps.supportsJsonPrompt}

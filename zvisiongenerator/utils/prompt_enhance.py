@@ -42,7 +42,7 @@ PRESERVATION_RULES = (
     "Never add new people, animals, characters or major objects.",
 )
 QUOTES_CHANGED_WARNING = "A quoted text was changed in the rewrite."
-REFERENCES_DROPPED_WARNING = "A reference image named in the prompt was dropped from the rewrite."
+REFERENCES_DROPPED_WARNING = "A reference image was left out of the rewrite."
 _REFERENCE_MENTION_RE = re.compile(r"\bimage\s+(\d+)\b", re.I)
 _PICTURE_MENTION_RE = re.compile(r"<Picture\s*(\d+)>")
 NO_USABLE_MESSAGE = "The enhancer returned no usable rewrite (empty, unchanged, or a refusal). Try different settings."
@@ -477,11 +477,25 @@ class EnhanceSettings:
 
 
 @dataclass(frozen=True)
+class ImageNotes:
+    """What the enhancer saw in the job's images: a short description of each, written once per job and only read by the writers.
+
+    ``start`` is the start image (a video's first frame), ``end`` the last frame, and ``references[n - 1]`` reference ``n``.
+    ``""`` means not described. The notes are working text: they are never recorded.
+    """
+
+    start: str = ""
+    end: str = ""
+    references: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class EnhanceContext:
     """Facts about the job that shape a rewrite: audio track, clip length, frame shape, start image, references and last frame.
 
     ``reference_image`` is the start image (img2img's image, or a video's first frame); ``references`` counts the
-    reference images the prompt names as "image 1", "image 2" (a video's as "<Picture 1>", "<Picture 2>").
+    reference images the prompt names as "image 1", "image 2" (a video's as "<Picture 1>", "<Picture 2>"). ``notes``
+    holds what the enhancer saw in those images, when it could look at them.
 
     The last five fields describe extending an existing clip. ``seconds`` is then the whole window (the carried
     frames plus the new ones) and ``new_seconds`` the part the new action fills. ``previous`` is the source's
@@ -500,6 +514,7 @@ class EnhanceContext:
     extract_from: str | None = None
     prompt_is_original: bool = False
     new_seconds: float | None = None
+    notes: ImageNotes = ImageNotes()
 
 
 @dataclass(frozen=True)
@@ -1056,25 +1071,39 @@ def quote_rules(spans: tuple[str, ...]) -> list[str]:
     return [f"Text in quotes is lettering or speech: copy it exactly, with its case, punctuation and quote marks: {listed}."]
 
 
-def references_rule(count: int, *, video: bool = False) -> str:
-    """Return the rule for *count* reference images: keep the prompt's reference phrases ("image N", or "<Picture N>" for a video) and describe the new scene, not the references."""
+def references_rule(count: int, *, video: bool = False, described: bool = False) -> str:
+    """Return the rule for *count* reference images: keep the prompt's reference phrases ("image N", or "<Picture N>" for a video) and describe the new scene, not the references.
+
+    With *described* the user's message carries notes on what the references show: the writer uses them only to decide each reference's role and calls each by its exact phrase.
+    """
     names = [f'"<Picture {number}>"' if video else f'"image {number}"' for number in range(1, count + 1)]
     listed = names[0] if count == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-    return (
-        f"{count} reference image{'s are' if count > 1 else ' is'} supplied, which the prompt names {listed}. "
-        "Keep those phrases exactly as written. You can't see the references, so don't describe what they show: "
-        "describe the new scene, action and composition around them."
-    )
+    head = f"{count} reference image{'s are' if count > 1 else ' is'} supplied, which the prompt names {listed}. "
+    if described:
+        first, second = (f"<Picture {number}>" if video else f"image {number}" for number in (1, 2))
+        examples = f'"the kite from {first}"' if count == 1 else f'"the kite from {first}" or "{second}\'s meadow"'
+        return (
+            head + f"Every reference must appear in your text under its exact phrase ({listed}), inside a phrase such as {examples}; "
+            'never write the plain noun alone, such as "a red kite" or "the meadow". '
+            "Notes on what the references show are in the user's message: use them only to tell the references apart and decide each one's role in the scene. "
+            "Never describe a reference or copy the notes."
+        )
+    return head + "Keep those phrases exactly as written. You can't see the references, so don't describe what they show: describe the new scene, action and composition around them."
 
 
-def drops_reference(prompt: str, output: str, count: int, *, video: bool = False) -> bool:
-    """Return whether *prompt* names a reference from 1 to *count* (as "image N", or "<Picture N>" for a video) that *output* does not."""
+def described_references(context: EnhanceContext) -> tuple[int, ...]:
+    """Return the 1-based numbers of the references that have a note in *context*, in order."""
+    return tuple(number for number, note in enumerate(context.notes.references, start=1) if note.strip())
+
+
+def drops_reference(prompt: str, output: str, count: int, *, video: bool = False, required: tuple[int, ...] = ()) -> bool:
+    """Return whether *output* lacks a reference from 1 to *count* (as "image N", or "<Picture N>" for a video) that *prompt* names or that *required* lists."""
     pattern = _PICTURE_MENTION_RE if video else _REFERENCE_MENTION_RE
 
     def named(text: str) -> set[int]:
         return {number for number in map(int, pattern.findall(text)) if 1 <= number <= count}
 
-    return not named(prompt) <= named(output)
+    return not (named(prompt) | {number for number in required if 1 <= number <= count}) <= named(output)
 
 
 def frame_rule(orientation: str) -> str:
@@ -1099,7 +1128,7 @@ def context_rules(mode: str, context: EnhanceContext, *, pace: str = KEEP) -> li
         else:
             rules.append("A start image supplies the layout and colours. Refer to what it shows briefly; apply the style and mood without re-describing its appearance.")
     if context.references:
-        rules.append(references_rule(context.references, video=mode == "video"))
+        rules.append(references_rule(context.references, video=mode == "video", described=bool(described_references(context))))
     if context.orientation is not None:
         rules.append(frame_rule(context.orientation))
     if mode == "video" and context.seconds is not None:
@@ -1213,6 +1242,46 @@ def note_rules(note: str, *, both_parts: bool = False) -> list[str]:
     return [f"Direction from the user (follow it{' in both parts' if both_parts else ''}): {note}"]
 
 
+NOTES_HEAD = "Notes on the supplied images (only so you can tell them apart; never copy them into the prompt, and name each image by its label):"
+
+
+def notes_block(context: EnhanceContext, *, mode: str) -> str:
+    """Return the notes block of a writer's user message: ``NOTES_HEAD`` and one line per described image, or ``""`` without notes.
+
+    The lines are ``Start image`` (image mode) or ``First frame`` then ``Last frame`` (video only), then ``image N`` (image mode) or ``<Picture N>`` (video), in order.
+    """
+    video = mode == "video"
+    notes = context.notes
+    lines = [("First frame" if video else "Start image", notes.start)]
+    if video:
+        lines.append(("Last frame", notes.end))
+    lines.extend((f"<Picture {number}>" if video else f"image {number}", note) for number, note in enumerate(notes.references, start=1))
+    shown = [f"{label}: {' '.join(note.split())}" for label, note in lines if note.strip()]
+    return "\n".join((NOTES_HEAD, *shown)) if shown else ""
+
+
+def with_notes(user: str, context: EnhanceContext, *, mode: str) -> str:
+    """Return the user message *user* behind the notes block, or *user* itself when there are no notes.
+
+    When references are described, a closing line after *user* repeats the phrases that name them.
+    """
+    block = notes_block(context, mode=mode)
+    if not block:
+        return user
+    numbers = described_references(context)
+    if not numbers:
+        return f"{block}\n\n{user}"
+    names = [f"<Picture {number}>" if mode == "video" else f"image {number}" for number in numbers]
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"{block}\n\n{user}\n\nIn your text, name the references as {listed}."
+
+
+def notes_text(context: EnhanceContext) -> str:
+    """Return every note of *context* joined by new lines (what the writers may quote from), or ``""`` without notes."""
+    notes = context.notes
+    return "\n".join(note for note in (notes.start, notes.end, *notes.references) if note.strip())
+
+
 def system_message(intro: str, rules: list[str], closing: str) -> str:
     """Return a rewrite's system message: *intro*, the *rules* as a bulleted list, then *closing* (the output format)."""
     return f"{intro}\nRules:\n" + "\n".join(f"- {rule}" for rule in rules) + f"\n{closing}"
@@ -1243,7 +1312,7 @@ def build_messages(prompt: str, settings: EnhanceSettings, *, mode: str, plan: L
     if plan.length == "same" or plan.clamped:
         rules.append("Apply the options above; don't return the input unchanged.")
     system = system_message(f"You rewrite prompts for a {kind} model.", rules, "Output only the rewritten prompt as plain prose: no preamble, no headings, no quotes around it.")
-    return [{"role": "system", "content": system}, {"role": "user", "content": labelled_prompt(prompt)}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": with_notes(labelled_prompt(prompt), context, mode=mode)}]
 
 
 def prompt_rule(subject: str) -> str:
@@ -1292,13 +1361,15 @@ def enhance_prompt(
     validate_settings(settings, mode=mode)
     plan = plan_length(word_count(prompt), settings.length, ceiling=ceiling, length_cfg=length_cfg)
     messages = build_messages(prompt, settings, mode=mode, plan=plan, context=context)
-    spans = enforced_quotes(prompt, mode=mode, context=context or EnhanceContext())
+    context = context or EnhanceContext()
+    spans = enforced_quotes(prompt, mode=mode, context=context)
     output, problem = run_rewrite(
         enhancer,
         messages,
         source=prompt,
         spans=spans,
-        references=context.references if context is not None else 0,
+        references=context.references,
+        required=described_references(context),
         video=mode == "video",
         seed=seed,
         max_tokens=max_tokens,
@@ -1325,17 +1396,19 @@ def run_rewrite(
     on_text: Callable[[str], None] | None,
     cancelled: Callable[[], bool] | None,
     failure: str = NO_USABLE_MESSAGE,
+    required: tuple[int, ...] = (),
 ) -> tuple[str, str | None]:
     """Generate up to two cleaned attempts (seeds *seed* and *seed* + 1) and return the best one with its problem.
 
     An attempt is unusable when it is empty, an echo of *source* or a refusal. A usable attempt is flawed when it
-    changed a quoted text of *spans* (``QUOTES_CHANGED_WARNING``) or dropped an "image N" that *source* names
-    (``REFERENCES_DROPPED_WARNING``). The first clean attempt is returned with no problem; otherwise the last flawed
+    changed a quoted text of *spans* (``QUOTES_CHANGED_WARNING``) or dropped an "image N" that *source* names or that
+    *required* lists (``REFERENCES_DROPPED_WARNING``). The first clean attempt is returned with no problem; otherwise the last flawed
     attempt is returned with its warning text. Nothing is warned or reported as final text here; the caller does that.
 
     Args:
         source: The text an attempt must not echo and whose "image N" references it must keep.
         references: Number of reference images ("image N" can name 1 to *references*).
+        required: The reference numbers (1 to *references*) the output must name even when *source* does not (the described ones).
         video: Whether the output is for a video (picture references are judged as ``<Picture N>``).
         failure: Message of the ``RuntimeError`` raised when no attempt is usable.
 
@@ -1353,7 +1426,7 @@ def run_rewrite(
             continue
         if missing_quotes(spans, output):
             problem = QUOTES_CHANGED_WARNING
-        elif drops_reference(source, output, references, video=video):
+        elif drops_reference(source, output, references, video=video, required=required):
             problem = REFERENCES_DROPPED_WARNING
         else:
             return output, None

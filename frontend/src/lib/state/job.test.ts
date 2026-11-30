@@ -255,6 +255,8 @@ describe('jobStore reconnect contract', () => {
     expect(jobStore.current?.message).toBe('Loading prompt enhancer...');
     source.emit('enhancer_loading', { type: 'enhancer_loading', phase: 'cpu' });
     expect(jobStore.current?.message).toContain('runs on the CPU');
+    source.emit('enhancer_loading', { type: 'enhancer_loading', phase: 'describing' });
+    expect(jobStore.current?.message).toBe('Looking at the images...');
     source.emit('prompt_started', { type: 'prompt_started', prompt: 'a fox' });
     source.emit('prompt_enhanced', { type: 'prompt_enhanced', enhanced_prompt: 'A red fox in snow.' });
     expect(jobStore.current).toMatchObject({ enhancedPrompt: 'A red fox in snow.', message: 'Prompt enhanced.' });

@@ -605,6 +605,15 @@ export interface EnhanceSettings {
   partsByWorkflow?: Partial<Record<Workflow, EnhanceParts>>;
 }
 
+/** The images a job sends, as Generate sends them: an upload wins over a path; a reference row is a file or a path, in prompt order. */
+export interface SentImages {
+  /** The start image (a video's first frame). */
+  image: string | File | null;
+  /** The last frame (video only). */
+  end: string | File | null;
+  references: { file?: File | null; path?: string | null }[];
+}
+
 /** Facts about the job that shape a rewrite, sent with an on-demand enhancement. */
 export interface EnhanceContext {
   ratio: string | null;
@@ -895,7 +904,7 @@ export interface EnhancedRewrite {
  * image frames carry only `prompt` on `done` (and neither part on `text`).
  */
 export type EnhanceFrame =
-  | { type: 'status'; phase: 'downloading' | 'loading' | 'generating' | 'generating_cpu' }
+  | { type: 'status'; phase: 'downloading' | 'loading' | 'describing' | 'generating' | 'generating_cpu' }
   | { type: 'text'; text: string; scene?: string; prompt?: string }
   | { type: 'done'; prompt: string; scene?: string; clamped: boolean; warning?: string; model?: string }
   | { type: 'error'; detail: string };

@@ -682,26 +682,30 @@ def enhancer_download_plan(repo: str, revision: str | None) -> "tuple[DownloadTa
     """
     if sys.platform == "darwin":
         from zvisiongenerator.backends.mac.download_plan import enhancer_download_plan as plan
-    elif sys.platform in ("win32", "linux"):
-        from zvisiongenerator.backends.cuda.download_plan import enhancer_download_plan as plan
-    else:
-        raise RuntimeError(f"Unsupported platform: {sys.platform}. Prompt enhancement supports macOS, Windows, and Linux.")
-    return plan(repo, revision)
+
+        return plan(repo, revision)
+    if sys.platform in ("win32", "linux"):
+        from zvisiongenerator.backends.cuda.download_plan import enhancer_download_plan as cuda_plan
+        from zvisiongenerator.utils.enhancer_models import enhancer_processor_target
+
+        return cuda_plan(repo, revision, processor=enhancer_processor_target(repo, revision, platform_key=sys.platform))
+    raise RuntimeError(f"Unsupported platform: {sys.platform}. Prompt enhancement supports macOS, Windows, and Linux.")
 
 
 # --- Prompt enhancer ---
 
 
 def create_prompt_enhancer(repo: str, revision: str | None) -> "PromptEnhancer":
-    """Load the platform prompt-enhancer LLM (mlx-lm on macOS, transformers elsewhere)."""
+    """Load the platform prompt-enhancer LLM (mlx-vlm or mlx-lm on macOS, transformers elsewhere)."""
     if sys.platform == "darwin":
         from zvisiongenerator.backends.mac.prompt_enhancer import MlxPromptEnhancer
 
         return MlxPromptEnhancer(repo, revision)
     if sys.platform in ("win32", "linux"):
         from zvisiongenerator.backends.cuda.prompt_enhancer import TransformersPromptEnhancer
+        from zvisiongenerator.utils.enhancer_models import enhancer_processor_target
 
-        return TransformersPromptEnhancer(repo, revision)
+        return TransformersPromptEnhancer(repo, revision, processor=enhancer_processor_target(repo, revision, platform_key=sys.platform))
     raise RuntimeError(f"Unsupported platform: {sys.platform}. Prompt enhancement supports macOS, Windows, and Linux.")
 
 

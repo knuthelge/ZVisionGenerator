@@ -43,6 +43,7 @@ def _install_fake_mlx(monkeypatch, *, load_side_effect=None, chunks=("A ", "fox.
     monkeypatch.setitem(sys.modules, "mlx_lm.sample_utils", sample_utils)
     release_memory = MagicMock()
     monkeypatch.setattr("zvisiongenerator.backends.mac.memory.release_memory", release_memory)
+    monkeypatch.setattr("zvisiongenerator.backends.mac.prompt_enhancer._has_vision", lambda repo, revision: False)
     return types.SimpleNamespace(tokenizer=tokenizer, load=load, stream_generate=stream_generate, make_sampler=make_sampler, mx=mx, release_memory=release_memory)
 
 
@@ -125,6 +126,8 @@ def fake_transformers(monkeypatch):
     module = types.ModuleType("transformers")
     module.AutoTokenizer = types.SimpleNamespace(from_pretrained=MagicMock())
     module.AutoModelForCausalLM = types.SimpleNamespace(from_pretrained=MagicMock())
+    module.AutoModelForImageTextToText = types.SimpleNamespace(from_pretrained=MagicMock())
+    module.AutoConfig = types.SimpleNamespace(from_pretrained=MagicMock(return_value=types.SimpleNamespace(vision_config=None)))
     module.TextIteratorStreamer = MagicMock()
     module.StoppingCriteria = type("StoppingCriteria", (), {})
     module.StoppingCriteriaList = list

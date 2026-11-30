@@ -24,6 +24,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     action_rules,
     clean_output,
     context_rules,
+    described_references,
     drops_reference,
     detail_rules,
     direction_rules,
@@ -34,6 +35,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     is_unusable,
     length_instruction,
     normalize_text,
+    notes_text,
     perception_rule,
     plan_length,
     quote_rules,
@@ -45,6 +47,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     palette_rules,
     theme_rules,
     validate_settings,
+    with_notes,
     word_count,
 )
 from zvisiongenerator.utils.prompt_quotes import contains_text, missing_quotes, quoted_texts
@@ -215,7 +218,7 @@ def build_pair_messages(scene: str, prompt: str, settings: EnhanceSettings, *, p
     elif context.extends:
         user = _extend_user_message(prompt, context)
     else:
-        user = f"Scene: {scene.strip() or '(none)'}\nPrompt: {prompt.strip() or '(none)'}"
+        user = with_notes(f"Scene: {scene.strip() or '(none)'}\nPrompt: {prompt.strip() or '(none)'}", context, mode="video")
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
@@ -343,7 +346,7 @@ def build_action_messages(scene: str, prompt: str, settings: EnhanceSettings, *,
         f"The scene (kept exactly as written, do not restate or change it): {scene.strip()}",
     ]
     situation = [*context_rules("video", context, pace=settings.pace), "Write what happens in time order, fitted to the scene."]
-    user = prompt.strip() or "(none): write an action that suits the scene."
+    user = with_notes(prompt.strip() or "(none): write an action that suits the scene.", context, mode="video")
     return _action_only_messages(preamble, situation, settings, plan, context, user, quotes=_action_quotes(prompt, context))
 
 
@@ -414,27 +417,27 @@ def _hold_back_partial_marker(text: str, words: tuple[str, ...]) -> str:
     return text[: match.start()] if letters or stars else text
 
 
-def _quotes_known(scene: str, user_scene: str, prompt: str) -> bool:
-    """Return whether every quoted span in *scene* is in *user_scene* or quoted in *prompt*, i.e. the model invented none.
+def _quotes_known(scene: str, user_scene: str, prompt: str, notes: str = "") -> bool:
+    """Return whether every quoted span in *scene* is in *user_scene*, quoted in *prompt* or held by the image *notes*, i.e. the model invented none.
 
     Any of the user's quotes may move into the scene: the video model reads the scene and action as one prompt, so where
     a quote lands only changes the split, and telling lettering from speech by its wording is a guess.
     """
-    known = normalize_text("\n".join((user_scene, *quoted_texts(prompt))))
+    known = normalize_text("\n".join((user_scene, *quoted_texts(prompt), notes)))
     return all(contains_text(known, normalize_text(straight or curly)) for straight, curly in _QUOTED_RE.findall(scene))
 
 
-def _accept_pair(raw: str, user_scene: str, prompt: str, *, previous: str | None = None, allow_new_quotes: bool = False) -> tuple[str, str] | None:
+def _accept_pair(raw: str, user_scene: str, prompt: str, *, previous: str | None = None, allow_new_quotes: bool = False, notes: str = "") -> tuple[str, str] | None:
     """Return the parsed scene and action of *raw* when they pass validation, else None.
 
     An echoed scene is fine; the action must not echo *prompt*, refuse, or repeat *previous* (see ``repeats_source``);
-    the scene may only quote what the user wrote (see ``_quotes_known``) unless *allow_new_quotes* is set.
+    the scene may only quote what the user wrote or what the image *notes* show (see ``_quotes_known``) unless *allow_new_quotes* is set.
     """
     parsed = parse_scene_action(raw)
     if parsed is None:
         return None
     scene, action = parsed
-    if is_unusable(action, prompt) or _repeats(action, previous) or not (allow_new_quotes or _quotes_known(scene, user_scene, prompt)):
+    if is_unusable(action, prompt) or _repeats(action, previous) or not (allow_new_quotes or _quotes_known(scene, user_scene, prompt, notes)):
         return None
     return parsed
 
@@ -585,7 +588,7 @@ def run_pair_rewrite(
     """Generate up to two ``SCENE:``/``ACTION:`` replies (seeds *seed* and *seed* + 1) and return the best pair.
 
     A reply is valid when it parses to a pair whose action is not an echo of *echo*, a refusal or a repeat of
-    *previous* and whose scene only quotes what the user wrote (see ``_accept_pair``; *allow_new_quotes* lifts that). The first clean pair is
+    *previous* and whose scene only quotes what the user wrote or the image notes show (see ``_accept_pair``; *allow_new_quotes* lifts that). The first clean pair is
     returned; with none, the last flawed pair (a changed quote or a dropped ``<Picture N>``) is returned with its
     problem. With no valid pair, the best action of the last reply is returned as a format fallback. The final text is
     reported to *on_text*; nothing is warned here, the caller does that.
@@ -605,7 +608,7 @@ def run_pair_rewrite(
     flawed: tuple[str, tuple[str, str], str] | None = None
     for attempt in range(2):
         raw = generate_raw(enhancer, messages, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=on_text, cancelled=cancelled)
-        pair = _accept_pair(raw, user_scene, echo, previous=previous, allow_new_quotes=allow_new_quotes)
+        pair = _accept_pair(raw, user_scene, echo, previous=previous, allow_new_quotes=allow_new_quotes, notes=notes_text(context))
         if pair is None:
             continue
         problem = rewrite_problem(spans, f"{user_scene}\n{echo}", f"{pair[0]}\n{pair[1]}", context)
@@ -623,11 +626,14 @@ def run_pair_rewrite(
     return PairAttempt(scene="", action=action, format_fallback=True)
 
 
-def rewrite_problem(spans: tuple[str, ...], source: str, output: str, context: EnhanceContext) -> str | None:
-    """Return the warning for a usable *output* that changed a quoted text of *spans* or dropped a ``<Picture N>`` that *source* names, or ``None`` when it is sound."""
+def rewrite_problem(spans: tuple[str, ...], source: str, output: str, context: EnhanceContext, *, kept: str = "") -> str | None:
+    """Return the warning for a usable *output* that changed a quoted text of *spans* or dropped a ``<Picture N>`` that *source* names or that has a note, or ``None`` when it is sound.
+
+    Quotes are judged on *output*. References are judged on *kept* (a scene kept beside an action-only *output*) and *output* together.
+    """
     if missing_quotes(spans, output):
         return QUOTES_CHANGED_WARNING
-    if drops_reference(source, output, context.references, video=True):
+    if drops_reference(source, f"{kept}\n{output}" if kept else output, context.references, video=True, required=described_references(context)):
         return REFERENCES_DROPPED_WARNING
     return None
 
@@ -726,7 +732,7 @@ def _enhance_action_only(
         output = _action_only_output(raw)
         if is_unusable(output, prompt) or _repeats(output, context.previous):
             continue
-        problem = rewrite_problem(spans, _own_prompt(prompt, context), output, context)
+        problem = rewrite_problem(spans, _own_prompt(prompt, context), output, context, kept=scene)
         if problem is None:
             _report(on_text, output)
             return EnhancePairResult(scene="", prompt=output, clamped=plan.clamped, warning=warning)

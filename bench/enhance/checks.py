@@ -10,7 +10,7 @@ from typing import Any
 
 from zvisiongenerator.utils.audio_settings import MARKS, reading_characters
 from zvisiongenerator.utils.audio_writers import lyric_quotes, parse_fill_answer, parse_song
-from zvisiongenerator.utils.prompt_enhance import DEFAULT_MAX_NEW_TOKENS, EnhanceContext, LengthPlan, plan_length, resolve_parts, word_count
+from zvisiongenerator.utils.prompt_enhance import DEFAULT_MAX_NEW_TOKENS, EnhanceContext, ImageNotes, LengthPlan, described_references, drops_reference, plan_length, resolve_parts, word_count
 from zvisiongenerator.utils.prompt_idea import parse_idea_parts, plan_idea_length, plan_idea_pair_length, plan_idea_parts_length
 from zvisiongenerator.utils.prompt_quotes import lettering_spans, missing_quotes, quoted_texts
 from zvisiongenerator.utils.prompt_enhance_audio import CaptionRules, caption_rules
@@ -49,7 +49,13 @@ CHECK_NAMES = (
     "shared_has_camera",
     "speech_in_shared",
     "speech_all_lines",
+    "references_kept",
+    "references_first_try",
 )
+REPORT_ONLY_CHECKS = ("notes_copied",)
+"""Checks the reports show but the case score leaves out; ``notes_copied`` is True when the output repeats a note, so lower is better."""
+NOTES_COPY_WORDS = 8
+"""The length of a verbatim run of words that counts as copying a note."""
 GROUP_METRICS = ("variety", "near_repeats")
 """The numbers of one (case, seed) group of idea takes; they sit in the last take's checks and are not part of the case score."""
 IDEA_META_FORBID = ("this time", "unlike the", "previous", "another version")
@@ -635,6 +641,34 @@ def case_forbid(case: Case) -> tuple[str, ...]:
     return (*case.forbid, *IDEA_META_FORBID) if case.is_idea else case.forbid
 
 
+def references_named(case: Case, text: str, notes: ImageNotes | None) -> bool | None:
+    """Return whether *text* names every described reference by its exact phrase ("image N", or "<Picture N>" for a video); None when no reference has a note.
+
+    Without notes the check does not apply: the rewrite then keeps only the phrases its source names, which the rewrite itself already enforces.
+    """
+    described = described_references(EnhanceContext(notes=notes)) if notes is not None else ()
+    if not described:
+        return None
+    return not drops_reference("", text, case.context.get("references", 0), video=case.media == "video", required=described)
+
+
+def notes_copied(text: str, notes: ImageNotes | None) -> bool | None:
+    """Return whether *text* repeats ``NOTES_COPY_WORDS`` words in a row from any one note, ignoring case and punctuation; None without notes."""
+    if notes is None:
+        return None
+    sources = [note for note in (notes.start, notes.end, *notes.references) if note.strip()]
+    if not sources:
+        return None
+    runs = {run for note in sources for run in _word_runs(note)}
+    return bool(runs & _word_runs(text))
+
+
+def _word_runs(text: str) -> set[tuple[str, ...]]:
+    """Return every ``NOTES_COPY_WORDS`` words in a row of *text*, case and punctuation ignored."""
+    words = _normalize(text).split()
+    return {tuple(words[at : at + NOTES_COPY_WORDS]) for at in range(len(words) - NOTES_COPY_WORDS + 1)}
+
+
 def _word_set(text: str) -> frozenset[str]:
     """Return the lowercased ``\\w+`` words of *text* as a set."""
     return frozenset(re.findall(r"\w+", text.lower()))
@@ -687,11 +721,12 @@ def score_output(
     measures: str,
     first_raw: str = "",
     part_lines: tuple[str, ...] = (),
+    notes: ImageNotes | None = None,
 ) -> dict[str, Any]:
     """Return every check for one usable output, plus the measured word count and its ratio to the target.
 
     *first_raw* is the model's first raw answer; the fill checks about what it wrote before any retry read it. *part_lines* are the written parts of a video made in parts,
-    which the storytelling checks read.
+    which the storytelling checks read. *notes* are what the enhancer saw in the case's images; the reference checks and ``notes_copied`` read them.
     """
     text = caption_texts(output) if case.mode == "caption" else f"{scene}\n{output}".strip()
     text = text if text is not None else output
@@ -743,6 +778,9 @@ def score_output(
         "values_valid": values_valid(case, first_raw) if fill else None,
         "fill_tags": fill_tags(case, first_raw) if fill else None,
         **chain_story_checks(case, scene=scene, output=output, part_lines=part_lines),
+        "references_kept": references_named(case, text, notes),
+        "references_first_try": references_named(case, first_raw, notes),
+        "notes_copied": notes_copied(text, notes),
     }
 
 
@@ -752,7 +790,7 @@ def failed_checks(case: Case, first_raw: str) -> dict[str, Any]:
     A case made in parts still reports its first try, so the first-try rate counts its failures: it did not pass, and its
     format is read from *first_raw*, the model's first reply.
     """
-    checks = {name: None for name in CHECK_NAMES} | {"usable": False, "length_ratio": None, "words": None}
+    checks = {name: None for name in (*CHECK_NAMES, *REPORT_ONLY_CHECKS)} | {"usable": False, "length_ratio": None, "words": None}
     if case.part_seconds:
         checks |= {"first_try": False, "format": parts_format(case, first_raw)}
     return checks

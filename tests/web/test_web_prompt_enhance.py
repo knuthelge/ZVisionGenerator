@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import io
 import json
+import os
 import queue
 import threading
 import time
@@ -13,6 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from tests._factories import _make_args, load_packaged_config, make_extend_source, use_enhancer_models, video_config
 from tests.web._helpers import make_web_config, patch_image_submit_dependencies
@@ -21,6 +24,7 @@ from zvisiongenerator.core.image_types import ImageGenerationRequest
 from zvisiongenerator.core.video_types import VideoGenerationRequest
 from zvisiongenerator.utils.image_model_detect import ImageModelInfo
 from zvisiongenerator.utils.audio_writers import FITTED_NOTHING_TO_ADD_NOTE, LYRICS_UNCHANGED_MESSAGE, NOTHING_TO_ADD_MESSAGE, SECTIONS_CHANGED_MESSAGE
+from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, NOTE_FRAME, NOTE_REFERENCE, NoteSources, describe_sources
 from zvisiongenerator.utils.prompt_enhance import QUOTES_CHANGED_WARNING, EnhanceContext, EnhanceSettings
 from zvisiongenerator.utils.prompt_enhance_video import split_scene_action
 from zvisiongenerator.utils.video_extend import ExtendInspection, ExtendProblem
@@ -29,11 +33,13 @@ from zvisiongenerator.web import extend_api as extend_api_module
 from zvisiongenerator.web import server as web_server
 from zvisiongenerator.web import web_runner as web_runner_module
 from zvisiongenerator.web import workspace_api as workspace_api_module
+from zvisiongenerator.web.enhance_images import NoteCache, read_enhance_sources
 
 
 class _FakeEnhancer:
     repo = "fake/repo"
     revision = None
+    sees_images = False
 
     def __init__(self, outputs: list[str]):
         self.outputs = list(outputs)
@@ -390,6 +396,285 @@ class TestEnhanceEndpoint:
 
 
 # ── /api/generate enhance fields ────────────────────────────────────────────
+
+
+# ── /api/prompt/enhance, images ─────────────────────────────────────────────
+
+
+class _SeeingEnhancer(_FakeEnhancer):
+    """A fake enhancer that can look at images: it answers each describe call with the next note."""
+
+    sees_images = True
+
+    def __init__(self, outputs: list[str], notes: list[str] | None = None):
+        super().__init__(outputs)
+        self.notes = list(notes if notes is not None else ["A red barn in a field."] * 8)
+        self.described: list[str] = []
+
+    def describe(self, image, instruction, *, max_tokens, cancelled=None):
+        self.described.append(instruction)
+        note = self.notes.pop(0)
+        if note == "!":
+            raise RuntimeError("no luck")
+        return note
+
+
+def _png_bytes(color: str = "teal") -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (16, 16), color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def enhance_site(monkeypatch, no_active_job, tmp_path):
+    """Serve an output folder under tmp_path to the enhance route and start it with an empty note cache."""
+    config = make_web_config()
+    config.output_dir = str(tmp_path / "out")
+    monkeypatch.setattr(web_server, "load_web_config", lambda: config)
+    monkeypatch.setattr(web_server, "_enhance_note_cache", NoteCache())
+    return tmp_path / "out"
+
+
+def _image_request(**context) -> str:
+    return json.dumps({"prompt": "a fox in a barn", "mode": "image", "settings": {"style": "photo"}, "context": {"reference_image": True, **context}})
+
+
+def _phases(frames: list[dict]) -> list[str]:
+    return [frame["phase"] for frame in frames if frame["type"] == "status"]
+
+
+class TestEnhanceImages:
+    def test_an_upload_is_saved_content_hashed_described_and_noted(self, monkeypatch, enhance_site):
+        enhancer = _SeeingEnhancer(["A fox in a red barn."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            response = client.post("/api/prompt/enhance", data={"request": _image_request()}, files={"image_file": ("mine.png", _png_bytes(), "image/png")})
+        frames = _frames(response)
+        assert _phases(frames) == ["loading", "describing", "generating"]
+        assert frames[-1]["type"] == "done" and "warning" not in frames[-1]
+        saved = sorted(path.name for path in (enhance_site / ".web_uploads").iterdir())
+        assert len(saved) == 1 and saved[0] != "mine.png" and saved[0].endswith(".png")
+        assert len(enhancer.described) == 1
+        assert any("A red barn in a field." in message["content"] for message in enhancer.messages[0])
+
+    def test_the_same_upload_pressed_again_is_not_described_again(self, monkeypatch, enhance_site):
+        enhancer = _SeeingEnhancer(["First.", "Second."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            for _ in range(2):
+                response = client.post("/api/prompt/enhance", data={"request": _image_request()}, files={"image_file": ("mine.png", _png_bytes(), "image/png")})
+                assert _frames(response)[-1]["type"] == "done"
+        assert len(enhancer.described) == 1
+        assert any("A red barn in a field." in message["content"] for message in enhancer.messages[1])
+        assert len(list((enhance_site / ".web_uploads").iterdir())) == 1
+
+    def test_a_host_path_works_and_a_changed_file_is_described_again(self, monkeypatch, enhance_site, tmp_path):
+        picture = tmp_path / "pic.png"
+        picture.write_bytes(_png_bytes())
+        enhancer = _SeeingEnhancer(["First.", "Second."], notes=["Old note.", "New note."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            first = client.post("/api/prompt/enhance", data={"request": _image_request(), "image_path": str(picture)})
+            assert _phases(_frames(first)) == ["loading", "describing", "generating"]
+            picture.write_bytes(_png_bytes("red"))
+            os.utime(picture, ns=(1, 2_000_000_000))
+            client.post("/api/prompt/enhance", data={"request": _image_request(), "image_path": str(picture)})
+        assert len(enhancer.described) == 2
+        assert any("New note." in message["content"] for message in enhancer.messages[1])
+
+    def test_references_are_described_in_row_order_and_only_as_many_as_the_context_counts(self, monkeypatch, enhance_site):
+        enhancer = _SeeingEnhancer(["Image 1 meets image 2 in a field."], notes=["A man.", "A dog."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        request = json.dumps({"prompt": "image 1 meets image 2", "mode": "image", "settings": {"style": "photo"}, "context": {"references": 2}})
+        files = [("reference", (f"r{n}.png", _png_bytes(color), "image/png")) for n, color in enumerate(("red", "blue", "green"))]
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", data={"request": request}, files=files))
+        assert frames[-1]["type"] == "done"
+        assert len(enhancer.described) == 2
+        content = " ".join(message["content"] for message in enhancer.messages[0])
+        assert content.index("A man.") < content.index("A dog.")
+
+    def test_a_missing_host_path_still_enhances_and_warns(self, monkeypatch, enhance_site, tmp_path):
+        enhancer = _SeeingEnhancer(["A fox."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", data={"request": _image_request(), "image_path": str(tmp_path / "missing.png")}))
+        assert _phases(frames) == ["loading", "generating"]
+        assert frames[-1]["type"] == "done" and frames[-1]["warning"] == "Could not look at the start image; the prompts are written without it."
+        assert enhancer.described == []
+
+    def test_an_upload_that_is_not_an_image_still_enhances_and_warns(self, monkeypatch, enhance_site):
+        enhancer = _SeeingEnhancer(["A fox."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", data={"request": _image_request()}, files={"image_file": ("notes.txt", b"hello", "text/plain")}))
+        assert frames[-1]["type"] == "done" and "the start image" in frames[-1]["warning"]
+        assert not (enhance_site / ".web_uploads").exists() or not list((enhance_site / ".web_uploads").iterdir())
+
+    def test_an_unreadable_reference_keeps_the_numbers_of_the_others(self, monkeypatch, enhance_site):
+        enhancer = _SeeingEnhancer(["Image 2 sits by an old red barn at dusk."], notes=["A dog."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        request = json.dumps({"prompt": "image 2 sits by a barn", "mode": "image", "settings": {"style": "photo"}, "context": {"references": 2}})
+        files = [("reference", ("r1.txt", b"nope", "text/plain")), ("reference", ("r2.png", _png_bytes(), "image/png"))]
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", data={"request": request}, files=files))
+        assert frames[-1]["type"] == "done" and frames[-1]["warning"] == "Could not look at image 1; the prompts are written without it."
+        assert len(enhancer.described) == 1
+        assert any("image 2: A dog." in message["content"] for message in enhancer.messages[0])
+
+    def test_a_model_that_cannot_see_says_so_not_which_image_was_unreadable(self, monkeypatch, enhance_site, tmp_path):
+        enhancer = _FakeEnhancer(["A fox."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", data={"request": _image_request(), "image_path": str(tmp_path / "missing.png")}))
+        assert frames[-1]["warning"] == CANT_SEE_MESSAGE
+
+    @pytest.mark.parametrize("data", [{}, {"request": "{not json"}])
+    def test_a_multipart_request_needs_json_in_its_request_field(self, enhance_site, data):
+        with TestClient(web_server.app) as client:
+            response = client.post("/api/prompt/enhance", data=data, files={"image_file": ("a.png", _png_bytes(), "image/png")})
+        assert response.status_code == 422
+
+    def test_an_extend_context_has_no_sources(self, tmp_path):
+        def refuse(*_args, **_kwargs):
+            raise AssertionError("an extension reads no image")
+
+        sources, unread = read_enhance_sources(
+            {},
+            output_dir=str(tmp_path),
+            mode="video",
+            context=EnhanceContext(extends=True, reference_image=True, references=2, end_image=True),
+            resolve_image=refuse,
+            reference_rows=["a", "b"],
+            resolve_reference=refuse,
+        )
+        assert sources.empty and unread == ()
+
+    def test_only_the_slots_the_context_flags_are_read(self, tmp_path):
+        calls: list[str] = []
+
+        def resolve_image(_form, _output_dir, *, path_key):
+            calls.append(path_key)
+            return f"/{path_key}"
+
+        def resolve_reference(row, _output_dir):
+            calls.append(row)
+            return None if row == "" else f"/{row}"
+
+        rows = ["r1", "", "r2", "r3"]
+        flagged, unread = read_enhance_sources(
+            {}, output_dir="", mode="image", context=EnhanceContext(end_image=True, references=2), resolve_image=resolve_image, reference_rows=rows, resolve_reference=resolve_reference
+        )
+        assert (flagged.start, flagged.end, flagged.references, unread) == (None, "/end_image_path", ("/r1", "/r2"), ())
+        assert calls == ["end_image_path", "r1", "", "r2"]
+        calls.clear()
+        none, _ = read_enhance_sources({}, output_dir="", mode="image", context=EnhanceContext(), resolve_image=resolve_image, reference_rows=rows, resolve_reference=resolve_reference)
+        assert none.empty and calls == []
+
+    def test_a_slot_that_cannot_be_read_is_returned_as_a_role_and_keeps_its_place(self):
+        def resolve_image(_form, _output_dir, *, path_key):
+            raise ValueError(f"bad {path_key}")
+
+        def resolve_reference(row, _output_dir):
+            if row == "bad":
+                raise ValueError("bad reference")
+            return f"/{row}"
+
+        context = EnhanceContext(reference_image=True, end_image=True, references=3)
+        sources, unread = read_enhance_sources({}, output_dir="", mode="video", context=context, resolve_image=resolve_image, reference_rows=["a", "bad", "c"], resolve_reference=resolve_reference)
+        assert (sources.start, sources.end, sources.references) == (None, None, ("/a", "", "/c"))
+        assert unread == ("the first frame", "the last frame", "image 2")
+
+    def test_a_json_request_gets_no_images_and_no_describing_phase(self, monkeypatch, enhance_site):
+        enhancer = _SeeingEnhancer(["A fox."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", json=json.loads(_image_request())))
+        assert _phases(frames) == ["loading", "generating"]
+        assert enhancer.described == []
+
+    def test_a_failed_description_becomes_the_done_frames_warning(self, monkeypatch, enhance_site):
+        enhancer = _SeeingEnhancer(["A fox."], notes=["!"])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", data={"request": _image_request()}, files={"image_file": ("a.png", _png_bytes(), "image/png")}))
+        assert _phases(frames) == ["loading", "describing", "generating"]
+        assert frames[-1]["type"] == "done" and "the start image" in frames[-1]["warning"]
+
+    def test_a_failed_description_is_not_cached(self, monkeypatch, enhance_site):
+        enhancer = _SeeingEnhancer(["A fox.", "A fox."], notes=["!", "Now it works."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            for _ in range(2):
+                frames = _frames(client.post("/api/prompt/enhance", data={"request": _image_request()}, files={"image_file": ("a.png", _png_bytes(), "image/png")}))
+        assert len(enhancer.described) == 2 and "warning" not in frames[-1]
+
+    def test_a_model_that_cannot_see_writes_without_the_images_and_warns(self, monkeypatch, enhance_site):
+        enhancer = _FakeEnhancer(["A fox."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", data={"request": _image_request()}, files={"image_file": ("a.png", _png_bytes(), "image/png")}))
+        assert _phases(frames) == ["loading", "generating"]
+        assert frames[-1]["type"] == "done" and frames[-1]["warning"] == CANT_SEE_MESSAGE
+
+    def test_the_unseen_sentence_joins_a_writer_warning(self, monkeypatch, enhance_site):
+        enhancer = _FakeEnhancer(["A diner under an open 24 hours sign.", "A diner under a neon Open 24 Hours sign."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        request = json.dumps({"prompt": 'a diner with a sign that says "OPEN 24 HOURS"', "mode": "image", "settings": {"style": "photo"}, "context": {"reference_image": True}})
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", data={"request": request}, files={"image_file": ("a.png", _png_bytes(), "image/png")}))
+        assert frames[-1]["warning"] == f"{CANT_SEE_MESSAGE} {QUOTES_CHANGED_WARNING}"
+
+
+class TestNoteCache:
+    def test_the_oldest_note_is_dropped_past_the_size(self):
+        cache = NoteCache(size=2)
+        for name in "abc":
+            cache.put(("r", None, "frame", name, 1), name)
+        assert cache.get(("r", None, "frame", "a", 1)) is None
+        assert cache.get(("r", None, "frame", "c", 1)) == "c"
+
+    def test_reading_a_note_keeps_it_longer(self):
+        cache = NoteCache(size=2)
+        cache.put(("r", None, "frame", "a", 1), "a")
+        cache.put(("r", None, "frame", "b", 1), "b")
+        cache.get(("r", None, "frame", "a", 1))
+        cache.put(("r", None, "frame", "c", 1), "c")
+        assert cache.get(("r", None, "frame", "a", 1)) == "a"
+        assert cache.get(("r", None, "frame", "b", 1)) is None
+
+    def test_a_view_keys_a_note_by_the_model_the_kind_the_path_and_the_modification_time(self, tmp_path):
+        picture = tmp_path / "a.png"
+        picture.write_bytes(_png_bytes())
+        cache = NoteCache()
+        cache.view("r", None).remember(NOTE_FRAME, str(picture), "A fox.")
+        assert cache.view("r", None).recall(NOTE_FRAME, str(picture)) == "A fox."
+        assert cache.view("r", None).recall(NOTE_REFERENCE, str(picture)) is None
+        assert cache.view("other", None).recall(NOTE_FRAME, str(picture)) is None
+        os.utime(picture, ns=(1, 2_000_000_000))
+        assert cache.view("r", None).recall(NOTE_FRAME, str(picture)) is None
+
+    def test_the_enhance_button_and_generate_jobs_share_the_server_cache(self, monkeypatch, tmp_path):
+        picture = tmp_path / "a.png"
+        picture.write_bytes(_png_bytes())
+        monkeypatch.setattr(web_server, "_enhance_note_cache", NoteCache())
+        web_server._enhance_note_cache.view("r", None).remember(NOTE_FRAME, str(picture), "A fox.")
+        assert web_server.web_runner._note_memory("r", None).recall(NOTE_FRAME, str(picture)) == "A fox."
+
+    def test_a_cached_image_keeps_the_place_and_role_of_the_others(self, tmp_path):
+        paths = []
+        for name in ("one", "two"):
+            path = tmp_path / f"{name}.png"
+            path.write_bytes(_png_bytes())
+            paths.append(str(path))
+        memory = NoteCache().view("r", None)
+        enhancer = _SeeingEnhancer([], notes=["Note one."])
+        describe_sources(enhancer, NoteSources(references=(paths[0],)), mode="image", read_image=lambda _path: Image.new("RGB", (4, 4)), memory=memory)
+        enhancer.notes = ["!"]
+        outcome = describe_sources(enhancer, NoteSources(references=tuple(paths)), mode="image", read_image=lambda _path: Image.new("RGB", (4, 4)), memory=memory)
+        assert outcome.notes.references == ("Note one.", "")
+        assert outcome.failures == ("image 2",)
+        assert len(enhancer.described) == 2
 
 
 # ── /api/prompt/enhance, audio ──────────────────────────────────────────────
@@ -1013,6 +1298,8 @@ def _fast_enhancer(monkeypatch, tmp_path):
 
 
 class _PreflightEnhancer:
+    sees_images = False
+
     def __init__(self, order: list[str], *, gate: threading.Event | None = None):
         self.order = order
         self.gate = gate
@@ -1027,6 +1314,18 @@ class _PreflightEnhancer:
 
     def close(self) -> None:
         self.order.append("close")
+
+
+class _SeeingPreflightEnhancer(_PreflightEnhancer):
+    sees_images = True
+
+    def __init__(self, order: list[str]):
+        super().__init__(order)
+        self.described = 0
+
+    def describe(self, image, instruction, *, max_tokens, cancelled=None):
+        self.described += 1
+        return "A red barn in a field."
 
 
 def _wait_terminal(runner, job_id: str, *, timeout: float = 2.0) -> dict:
@@ -1078,6 +1377,35 @@ class TestWebPreflight:
         args = _make_args(enhance=EnhanceSettings(), no_enhance=False, **args_overrides)
         request = ImageGenerationRequest(backend=None, model=None, prompt="a red fox", model_family="zimage")
         return runner.submit_image_request_job(request=request, prompts_data={"prompt": [("a red fox", None)]}, config=_PREFLIGHT_CONFIG, args=args, model_ref="model")
+
+    def test_a_second_job_with_the_same_images_describes_nothing(self, monkeypatch, tmp_path):
+        picture = tmp_path / "start.png"
+        picture.write_bytes(_png_bytes())
+        enhancer = _SeeingPreflightEnhancer([])
+        self._env(monkeypatch, [], enhancer=enhancer)
+        cache = NoteCache()
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01, note_memory=cache.view)
+        try:
+            for _ in range(2):
+                job_id = self._submit_image(runner, image_path=str(picture), reference_paths=())
+                assert _wait_terminal(runner, job_id)["status"] == "completed"
+        finally:
+            runner.shutdown()
+        assert enhancer.described == 1
+
+    def test_without_a_note_memory_each_job_describes_its_images(self, monkeypatch, tmp_path):
+        picture = tmp_path / "start.png"
+        picture.write_bytes(_png_bytes())
+        enhancer = _SeeingPreflightEnhancer([])
+        self._env(monkeypatch, [], enhancer=enhancer)
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            for _ in range(2):
+                job_id = self._submit_image(runner, image_path=str(picture), reference_paths=())
+                assert _wait_terminal(runner, job_id)["status"] == "completed"
+        finally:
+            runner.shutdown()
+        assert enhancer.described == 2
 
     @staticmethod
     def _types(runner, job_id) -> list[str]:
@@ -1159,46 +1487,48 @@ class TestWorkspaceContract:
         return SimpleNamespace(app_config={"prompt_enhancer": section})
 
     def test_not_downloaded(self):
-        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False)
+        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False)
         assert contract["model"] == "a/b" and contract["revision"] == "r"
         assert contract["downloaded"] is False and contract["download_size_label"] == "9 GB"
         assert contract["matrix"]["defaults"]["length"] == "same"
         assert contract["default_max_words"] == 300
 
     def test_the_audio_option_matrix_is_served_beside_the_image_one(self):
-        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False)
+        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False)
 
         assert [axis["key"] for axis in contract["audio_matrix"]["axes"]] == ["genre", "music_mood", "instruments", "without", "singer", "production", "space", "distance", "over_time", "movement"]
         assert contract["audio_matrix"]["defaults"]["genre"] == "keep"
         assert "genre" not in {axis["key"] for axis in contract["matrix"]["axes"]}
 
     def test_the_audio_option_matrix_is_served_even_without_an_enhancer_model(self):
-        contract = workspace_api_module.build_prompt_enhancer_contract(SimpleNamespace(app_config={}), downloaded=lambda repo, rev: False)
+        contract = workspace_api_module.build_prompt_enhancer_contract(SimpleNamespace(app_config={}), downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False)
 
         assert contract["audio_matrix"]["axes"]
 
     def test_downloaded_hides_size(self, tmp_path):
-        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: True)
+        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: True, weights_present=lambda repo, rev: True)
         assert contract["downloaded"] is True and contract["download_size_label"] is None
 
     def test_custom_model_has_no_default_size_label(self):
         config = self._config(user_model="someone/bigger-llm")
-        contract = workspace_api_module.build_prompt_enhancer_contract(config, downloaded=lambda repo, rev: False)
+        contract = workspace_api_module.build_prompt_enhancer_contract(config, downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False)
         assert contract["model"] == "someone/bigger-llm" and contract["download_size_label"] is None
 
     def test_smart_reports_size_and_availability(self):
-        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False, budget_bytes=lambda: 6 * 2**30)
+        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False, budget_bytes=lambda: 6 * 2**30)
         assert contract["smart"] == {"downloaded": False, "download_size_label": "19 GB", "unavailable": "Needs about 9 GB of memory; this machine has 6 GB."}
-        fits = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: True, budget_bytes=lambda: 16 * 2**30)
+        fits = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: True, weights_present=lambda repo, rev: True, budget_bytes=lambda: 16 * 2**30)
         assert fits["smart"] == {"downloaded": True, "download_size_label": None, "unavailable": None}
 
     def test_custom_model_has_no_tiers(self):
-        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(user_model="me/mine"), downloaded=lambda repo, rev: False, budget_bytes=lambda: None)
+        contract = workspace_api_module.build_prompt_enhancer_contract(
+            self._config(user_model="me/mine"), downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False, budget_bytes=lambda: None
+        )
         assert contract["smart"] is None
 
     def test_a_malformed_user_model_reports_error(self):
         config = SimpleNamespace(app_config={"prompt_enhancer": {"user_model": "a/b@"}})
-        contract = workspace_api_module.build_prompt_enhancer_contract(config, downloaded=lambda repo, rev: False)
+        contract = workspace_api_module.build_prompt_enhancer_contract(config, downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False)
         assert contract["model"] is None and "Invalid enhancer model" in contract["error"]
 
     def test_workflows_expose_enhance_controls(self):

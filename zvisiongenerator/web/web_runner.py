@@ -59,6 +59,7 @@ from zvisiongenerator.utils.ffmpeg import require_ffmpeg
 from zvisiongenerator.utils.image_memory_job import image_memory_job, run_memory_job
 from zvisiongenerator.utils.memory_verdict import MemoryJob
 from zvisiongenerator.utils.image_model_detect import detect_image_model
+from zvisiongenerator.utils.image_notes import NoteMemory
 from zvisiongenerator.utils.interactive import SkipSignal
 from zvisiongenerator.utils.paths import get_ziv_data_dir
 from zvisiongenerator.utils.prompt_enhance import EnhanceSettings
@@ -298,13 +299,15 @@ class WebRunner:
         download_flights: DownloadFlights | None = None,
         job_log: JobLog | None = None,
         memory_probe: MemoryProbe | None = None,
+        note_memory: Callable[[str, str | None], NoteMemory] | None = None,
     ) -> None:
         """Create the thread-backed web runner facade.
 
         *download_flights* is the registry that lets jobs (and the server's download lane) share one download per
         destination; it defaults to a registry of its own. A started image, video or upscale job is logged to *job_log*
         when it ends. With a *memory_probe*, each generation job is sampled while it runs: its ``memory_usage`` events carry
-        the live readings, and sampling stops at its first terminal event.
+        the live readings, and sampling stops at its first terminal event. *note_memory* gives a job's prompt enhancer the
+        store of notes on images it has seen (see ``run_preflight``); without it every job describes its images.
         """
         self._download_flights = download_flights if download_flights is not None else DownloadFlights()
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ziv-web-runner")
@@ -314,6 +317,7 @@ class WebRunner:
         self._max_terminal_jobs = max(0, max_terminal_jobs)
         self._job_log = job_log
         self._memory_probe = memory_probe
+        self._note_memory = note_memory
         self._jobs: dict[str, _JobRecord] = {}
         # Final snapshot + terminal event of pruned jobs, so late clients (e.g. a laptop waking up) still learn the
         # real outcome instead of a 404. Bounded; only a server restart makes a job truly unknown.
@@ -1014,6 +1018,7 @@ class WebRunner:
             control=control_signal,
             progress_callback=progress_callback,
             ensure_downloads=self._enhancer_download_hook(mode="image", prompts_data=prompts_data, args=args, config=config, progress_callback=progress_callback, control_signal=control_signal),
+            note_memory=self._note_memory,
         )
         if plan.cancelled:
             return
@@ -1253,6 +1258,7 @@ class WebRunner:
             control=control_signal,
             progress_callback=progress_callback,
             ensure_downloads=self._enhancer_download_hook(mode="video", prompts_data=prompts_data, args=args, config=config, progress_callback=progress_callback, control_signal=control_signal),
+            note_memory=self._note_memory,
         )
         if plan.cancelled:
             return

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from zvisiongenerator.downloads.target import HubFiles
     from zvisiongenerator.utils.h3_preset import H3MlxPreset
 
-__all__ = ["MLX_LM_ALLOW_PATTERNS", "enhancer_download_plan", "h3_mlx_download_plan", "image_download_plan", "video_download_plan"]
+__all__ = ["MLX_ENHANCER_ALLOW_PATTERNS", "MLX_LM_ALLOW_PATTERNS", "MLX_VLM_ALLOW_PATTERNS", "enhancer_download_plan", "h3_mlx_download_plan", "image_download_plan", "video_download_plan"]
 
 # Mirror of mlx-lm 0.32.0 ``mlx_lm.utils.DEFAULT_ALLOW_PATTERNS``, the files ``mlx_lm.load`` downloads for a repo.
 MLX_LM_ALLOW_PATTERNS: tuple[str, ...] = (
@@ -33,6 +33,20 @@ MLX_LM_ALLOW_PATTERNS: tuple[str, ...] = (
     "*.jsonl",
     "*.jinja",
 )
+
+# Mirror of mlx-vlm 0.6.10 ``mlx_vlm.utils.get_model_path``, the files ``mlx_vlm.load`` downloads for a repo.
+MLX_VLM_ALLOW_PATTERNS: tuple[str, ...] = (
+    "*.json",
+    "*.safetensors",
+    "*.py",
+    "*.model",
+    "*.tiktoken",
+    "*.txt",
+    "*.jinja",
+)
+
+# The enhancer loads with mlx-vlm when the repo has a ``vision_config`` and with mlx-lm otherwise, so its plan fetches what either reads.
+MLX_ENHANCER_ALLOW_PATTERNS: tuple[str, ...] = tuple(dict.fromkeys((*MLX_LM_ALLOW_PATTERNS, *MLX_VLM_ALLOW_PATTERNS)))
 
 
 def _mflux_revision(repo_id: str) -> str | None:
@@ -192,7 +206,7 @@ def h3_mlx_download_plan(model_ref: str, preset: "H3MlxPreset", lora: "HubFiles"
 
 
 def enhancer_download_plan(repo: str, revision: str | None) -> tuple[DownloadTarget, ...]:
-    """Return the download of the mlx-lm prompt-enhancer model *repo* (a local folder needs none)."""
+    """Return the download of the mlx-vlm or mlx-lm prompt-enhancer model *repo*, the union of both loaders' patterns (a local folder needs none)."""
     if Path(repo).expanduser().is_dir():
         return ()
-    return (DownloadTarget(repo, revision, MLX_LM_ALLOW_PATTERNS),)
+    return (DownloadTarget(repo, revision, MLX_ENHANCER_ALLOW_PATTERNS),)

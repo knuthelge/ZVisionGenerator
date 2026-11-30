@@ -4,6 +4,8 @@ import {
   effectiveEnhanceSettings,
   entryEnhanceSpec,
   enhanceContext,
+  enhanceImages,
+  enhancePhaseMessage,
   enhancedSourceFor,
   anyEnhancedUsed,
   actionOnlyBlocked,
@@ -188,6 +190,36 @@ describe('sound, direction and context', () => {
   it('describes the image job without video facts', () => {
     const image = state({ workflow: 'txt2img', ratio: '2:3', dimensionMode: 'custom', width: 1024, height: 576, frameCount: 97, fps: 24, audio: true });
     expect(enhanceContext(image)).toEqual({ ratio: '2:3', width: 1024, height: 576, frames: null, fps: null, audio: false, reference_image: false, references: 0, end_image: false });
+  });
+});
+
+describe('images sent with an enhancement', () => {
+  const sent = { image: '/in/a.png', end: '/in/z.png', references: [{ path: '/in/r1.png' }, { path: '/in/r2.png' }] };
+
+  it('sends the start image, the last frame and the counted references of a video job', () => {
+    const context = enhanceContext(state({ workflow: 'img2vid', frameCount: 97, fps: 24 }), true, null, true, 1);
+    expect(enhanceImages(context, sent)).toEqual({ image: '/in/a.png', end: '/in/z.png', references: [{ path: '/in/r1.png' }] });
+  });
+
+  it('leaves out images the job does not use', () => {
+    const context = enhanceContext(state({ workflow: 'txt2img' }), true, null, false, 0);
+    expect(enhanceImages(context, sent)).toBeUndefined();
+    expect(enhanceImages(enhanceContext(state({ workflow: 'img2img' })), sent)).toEqual({ image: '/in/a.png', end: null, references: [] });
+  });
+
+  it('sends none for an extension', () => {
+    const extending = state({ workflow: 'extend', extendSourcePath: '/in/c.mp4', extendFrames: 48 });
+    expect(enhanceImages(enhanceContext(extending, true, true, false, 2), sent)).toBeUndefined();
+  });
+
+  it('sends none without images', () => {
+    expect(enhanceImages(enhanceContext(state({ workflow: 'img2img' })), undefined)).toBeUndefined();
+  });
+});
+
+describe('enhancePhaseMessage', () => {
+  it('says the enhancer is looking at the images while it describes them', () => {
+    expect(enhancePhaseMessage('describing', null)).toBe('Looking at the images…');
   });
 });
 
