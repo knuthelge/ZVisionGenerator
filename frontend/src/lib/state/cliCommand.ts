@@ -150,7 +150,7 @@ export function cliCommand(settings: JobSettings, options: CliCommandOptions = {
 
   // Prompt: inline text, a structured JSON caption (sent only in caption mode, even when blank), or a prompts file.
   // A video's scene may stand in for a blank inline prompt; in prompt-file mode it is the default scene for entries without one.
-  // An idea job writes a prompt for every image or clip from its idea (the `prompt` field): `--idea` takes it in place of `--prompt`. The server refuses a scene, part lines, a JSON caption and auto-enhance with one, so its settings hold none.
+  // An idea job writes a prompt for every image or clip from its idea (the `prompt` field): `--idea` takes it in place of `--prompt`. The form never sends a scene, part lines or a JSON caption with an idea; the server refuses a scene, a JSON caption and auto-enhance.
   const isIdea = isIdeaSettings(settings);
   const isJson = settings.json_prompt !== undefined;
   const isFile = !isJson && first(settings, 'prompt_source') === 'file';

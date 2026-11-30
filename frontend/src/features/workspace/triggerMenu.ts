@@ -12,6 +12,8 @@ export interface TriggerModes {
   json: boolean;
   /** The prompts come from a file. */
   file: boolean;
+  /** An idea: one box that the prompts are written from; the Prompt, Scene and Enhanced text are hidden. */
+  idea: boolean;
 }
 
 export function triggerModes(caps: Pick<WorkspaceCapabilities, 'showScene' | 'showPromptInline' | 'supportsJsonPrompt' | 'promptFileMode'> & { ideaMode?: boolean }, state: Pick<DraftState, 'jsonPromptEnabled'>): TriggerModes {
@@ -20,6 +22,7 @@ export function triggerModes(caps: Pick<WorkspaceCapabilities, 'showScene' | 'sh
     pair: caps.showScene && !caps.promptFileMode && caps.showPromptInline && !caps.ideaMode,
     json: caps.showPromptInline && caps.supportsJsonPrompt && state.jsonPromptEnabled && !caps.ideaMode,
     file: caps.promptFileMode,
+    idea: !!caps.ideaMode,
   };
 }
 
@@ -66,6 +69,7 @@ export function partKey(state: DraftState, part: 'scene' | 'prompt'): 'scene' | 
 
 /** The text Generate sends for the prompt boxes: the Enhanced text where that is used, with the Scene before the Action. */
 function sentText(state: DraftState, modes: TriggerModes): string {
+  if (modes.idea) return state.idea;
   const caption = modes.json ? state.jsonPrompt : submittedCaption(state);
   if (caption !== null) return caption;
   const pair = submittedPair(state);
@@ -78,7 +82,7 @@ function sentText(state: DraftState, modes: TriggerModes): string {
  * trigger, or the prompt is a JSON caption or comes from a file (nothing is written into those).
  */
 export function triggerMenu({ state, modes, chips, installed, pending }: TriggerInput): TriggerMenu | null {
-  if (modes.json || modes.file || submittedCaption(state) !== null) return null;
+  if (modes.json || modes.file || (!modes.idea && submittedCaption(state) !== null)) return null;
   const text = sentText(state, modes);
   const groups: TriggerGroup[] = [];
   const missing = new Set<string>();
@@ -92,8 +96,9 @@ export function triggerMenu({ state, modes, chips, installed, pending }: Trigger
   return groups.length === 0 ? null : { groups, missing: missing.size };
 }
 
-/** The draft change that puts *word* at the start of the scene (video) or prompt, in the Enhanced text when Generate sends that. */
+/** The draft change that puts *word* at the start of the idea, else of the scene (video) or prompt, in the Enhanced text when Generate sends that. */
 export function insertWordPatch(state: DraftState, modes: TriggerModes, word: string): Partial<DraftState> {
+  if (modes.idea) return { idea: addTrigger(state.idea, word) };
   const key = partKey(state, modes.pair ? 'scene' : 'prompt');
   return { [key]: addTrigger(state[key], word) };
 }

@@ -4,7 +4,7 @@ import { draft } from '$lib/state/draft.svelte';
 import { insertWordPatch, triggerMenu, triggerModes, type TriggerModes } from './triggerMenu';
 
 const base = (overrides: Partial<DraftState> = {}): DraftState => ({ ...draft.state, workflow: 'txt2img', promptSource: 'inline', prompt: '', scene: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhanceAuto: false, ...overrides });
-const modes = (overrides: Partial<TriggerModes> = {}): TriggerModes => ({ pair: false, json: false, file: false, ...overrides });
+const modes = (overrides: Partial<TriggerModes> = {}): TriggerModes => ({ pair: false, json: false, file: false, idea: false, ...overrides });
 const lora = (name: string, trigger: string | null, title: string | null = null): LoraInfo => ({ name, path: `/l/${name}.safetensors`, trigger, title });
 const chip = (name: string) => ({ name, weight: 1 });
 const menu = (state: DraftState, m: TriggerModes, chips: string[], installed: LoraInfo[], pending: Record<string, string> = {}) =>
@@ -64,7 +64,30 @@ describe('triggerMenu', () => {
   });
 });
 
+describe('triggerMenu in Idea mode', () => {
+  const installed = [lora('tech', 't3chnic4lly')];
+  const idea = modes({ idea: true });
+
+  it('marks the words against the idea, not the hidden prompt or its Enhanced text', () => {
+    const state = base({ idea: 'a lighthouse', prompt: 'mine t3chnic4lly', enhancedPrompt: 'enhanced t3chnic4lly' });
+    expect(menu(state, idea, ['tech'], installed)?.groups[0].words).toEqual([{ word: 't3chnic4lly', inPrompt: false }]);
+    expect(menu({ ...state, idea: 'T3CHNIC4LLY lighthouse' }, idea, ['tech'], installed)?.missing).toBe(0);
+  });
+
+  it('is still offered when the hidden draft holds an enhanced JSON caption', () => {
+    const state = base({ idea: 'a lighthouse', jsonPromptEnabled: false, enhancedPrompt: '{"a": 1}' });
+    // Guard: without the Idea mode, this state is an image whose Enhanced JSON caption Generate sends, and the menu is hidden.
+    expect(menu(state, modes(), ['tech'], installed)).toBeNull();
+    expect(menu(state, idea, ['tech'], installed)).not.toBeNull();
+  });
+});
+
 describe('insertWordPatch', () => {
+  it('writes only the idea in Idea mode', () => {
+    const state = base({ idea: 'cosy cabins', prompt: 'a fox', enhancedPrompt: 'rewritten' });
+    expect(insertWordPatch(state, modes({ idea: true }), 'ohwx')).toEqual({ idea: 'ohwx, cosy cabins' });
+  });
+
   it('adds at the start of the prompt, or of the scene for a video', () => {
     expect(insertWordPatch(base({ prompt: 'a fox' }), modes(), 'ohwx')).toEqual({ prompt: 'ohwx, a fox' });
     expect(insertWordPatch(base({ scene: 'a stair', prompt: 'he walks' }), modes({ pair: true }), 'ohwx')).toEqual({ scene: 'ohwx, a stair' });
@@ -78,10 +101,10 @@ describe('insertWordPatch', () => {
 describe('triggerModes', () => {
   it('reads the layout from the capabilities', () => {
     const caps = { showScene: true, showPromptInline: true, supportsJsonPrompt: false, promptFileMode: false };
-    expect(triggerModes(caps, { jsonPromptEnabled: false })).toEqual({ pair: true, json: false, file: false });
-    expect(triggerModes({ ...caps, promptFileMode: true }, { jsonPromptEnabled: false })).toEqual({ pair: false, json: false, file: true });
+    expect(triggerModes(caps, { jsonPromptEnabled: false })).toEqual({ pair: true, json: false, file: false, idea: false });
+    expect(triggerModes({ ...caps, promptFileMode: true }, { jsonPromptEnabled: false })).toEqual({ pair: false, json: false, file: true, idea: false });
     expect(triggerModes({ ...caps, showScene: false, supportsJsonPrompt: true }, { jsonPromptEnabled: true }).json).toBe(true);
     // An idea is one box: no Scene, no JSON caption.
-    expect(triggerModes({ ...caps, supportsJsonPrompt: true, ideaMode: true }, { jsonPromptEnabled: true })).toEqual({ pair: false, json: false, file: false });
+    expect(triggerModes({ ...caps, supportsJsonPrompt: true, ideaMode: true }, { jsonPromptEnabled: true })).toEqual({ pair: false, json: false, file: false, idea: true });
   });
 });

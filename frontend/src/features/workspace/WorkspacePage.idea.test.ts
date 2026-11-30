@@ -270,6 +270,35 @@ describe('the Idea box', () => {
   });
 });
 
+describe('Triggers and a video recent prompt in the Idea box', () => {
+  it('puts a picked trigger word at the start of the idea and leaves the prompt alone', async () => {
+    const context = ideaContext();
+    context.loras = [{ name: 'tech', path: '/l/tech.safetensors', trigger: 't3chnic4lly' } as WorkspaceContext['loras'][number]];
+    await mountWith({ promptSource: 'idea', idea: 'cosy cabins', prompt: 'a fox', enhancedPrompt: 'Enhanced text.', loraString: 'tech:1' }, context);
+    await click('#ws-triggers');
+    (document.querySelector('[role="menu"][aria-label="Triggers"] [role="menuitemradio"]') as HTMLElement).click();
+    await settle();
+
+    expect(draft.state).toMatchObject({ idea: 't3chnic4lly, cosy cabins', prompt: 'a fox', enhancedPrompt: 'Enhanced text.' });
+    expect((target.querySelector('#ws-prompt') as HTMLTextAreaElement).value).toBe('t3chnic4lly, cosy cabins');
+    // The idea is shown in the one visible box, which takes the focus.
+    await vi.waitFor(() => expect(document.activeElement?.id).toBe('ws-prompt'));
+  });
+
+  it('puts the scene and the action of a video recent prompt into the idea, on two lines', async () => {
+    const { recentPromptsApiMocks } = await import('../../test-utils/workspaceMocks');
+    recentPromptsApiMocks.getRecentPrompts.mockResolvedValue({ entries: [{ prompt: 'She stirs a pot', scene: 'A cabin kitchen at dawn', negative_prompt: '', format: 'text', mode: 'video', used_at: '2026-01-01T00:00:00Z' } as never] });
+    await mountWith({ workflow: 'txt2vid', promptSource: 'idea', idea: 'old idea', scene: 'kept scene', prompt: 'kept action' });
+    await click('#ws-recent-prompts');
+    await settle();
+    (document.querySelector('[role="dialog"] [role="option"], [role="dialog"] li button') as HTMLElement | null)?.click();
+    await settle();
+
+    expect(draft.state).toMatchObject({ idea: 'A cabin kitchen at dawn\nShe stirs a pot', scene: 'kept scene', prompt: 'kept action' });
+    expect((target.querySelector('#ws-prompt') as HTMLTextAreaElement).value).toBe('A cabin kitchen at dawn\nShe stirs a pot');
+  });
+});
+
 describe('submitting an idea', () => {
   it('posts the idea and its options, and no scene, JSON prompt or auto-enhance', async () => {
     await mountWith({ promptSource: 'idea', idea: 'cosy cabins in the snow', prompt: 'a fox', enhancedPrompt: 'Enhanced text.', enhanceAuto: true, jsonPromptEnabled: true, jsonPrompt: '{"a": 1}' }, ideaContext());

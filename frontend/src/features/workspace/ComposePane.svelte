@@ -155,7 +155,7 @@
   // The trigger words of the LoRAs in use, marked where the text Generate sends already holds them; null when there is nothing to offer.
   const triggers = $derived(triggerMenu({ state: s, modes: triggerModes(caps, s), chips: parseLoraString(s.loraString, context.loras), installed: context.loras, pending: pendingTriggers.all }));
   /** The box each draft field is shown in, and the tab that holds it. */
-  const FIELD_BOXES = { scene: ['ws-scene', 'mine'], enhancedScene: ['ws-enhanced-scene', 'enhanced'], prompt: ['ws-prompt', 'mine'], enhancedPrompt: ['ws-enhanced-prompt', 'enhanced'] } as const;
+  const FIELD_BOXES = { scene: ['ws-scene', 'mine'], enhancedScene: ['ws-enhanced-scene', 'enhanced'], prompt: ['ws-prompt', 'mine'], idea: ['ws-prompt', 'mine'], enhancedPrompt: ['ws-enhanced-prompt', 'enhanced'] } as const;
 
   /** Put a trigger word at the start of the text Generate sends, and show that text (the Enhanced tab when that is what is sent). */
   function insertTrigger(word: string): void {
@@ -258,10 +258,10 @@
 
   /** Bring a recent prompt back: its text into the boxes this workflow has, and no Enhanced text or versions left over from the previous one. */
   function pickRecent(entry: RecentPrompt): void {
-    // An idea takes the text only: its box is one, and your prompt and its Enhanced text stay where they are.
+    // An idea takes the text only: its box is one, and your prompt and its Enhanced text stay where they are. A video row's scene and action both go into the idea.
     const patch: Partial<DraftState> = ideaMode ? {} : clearRewritesPatch();
     if (ideaMode) {
-      patch.idea = entry.prompt || entry.scene;
+      patch.idea = [entry.scene, entry.prompt].map((part) => (part ?? '').trim()).filter(Boolean).join('\n');
     } else if (entry.format === 'json' && caps.supportsJsonPrompt) {
       // Where there is no JSON prompt (an edit), a JSON caption is the text like any other.
       patch.jsonPromptEnabled = true;
