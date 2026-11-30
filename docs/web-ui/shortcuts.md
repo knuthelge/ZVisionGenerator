@@ -16,7 +16,7 @@ Every key the Web UI answers to is in the tables below, grouped by where it work
 |---|---|
 | ++cmd+enter++ | Generate |
 | ++cmd+shift+enter++ | Generate with a new seed (re-rolls a locked seed) |
-| ++cmd+e++ | Enhance the prompt |
+| ++cmd+e++ | Enhance the prompt (nothing in Idea mode) |
 | ++cmd+enter++ in **Describe it** | Fill what is empty from the idea |
 | ++alt+up++ | Open the recent prompts (in an empty prompt box); ++up++ and ++down++ move, ++enter++ picks, ++esc++ closes |
 | ++up++ / ++down++ on a section's grip | Move the section in the Lyrics |
