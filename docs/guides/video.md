@@ -188,7 +188,7 @@ Auto chain acts only on a job the [memory tag](../concepts/memory.md#the-memory-
 - **New:** the first part is the longest clip that fits, then the fewest Extends that fit, split evenly.
 - **Extend:** the fewest Extends that fit, split evenly. The result is your clip followed by the new length, in one file; your clip itself is never changed or removed.
 - **The seed** of part *k* is your seed plus *k* − 1, so a locked seed makes the same video again.
-- **Scene and Action go into every part as written.** Write an action that can go on, as a camera move or a walk can. With the [enhancer](../concepts/prompt-enhancer.md) on, the prompt is rewritten once, for part 1's length. For text that belongs to one part, see [Give each part its own text](#part-text).
+- **Scene and Action go into every part as written.** Write an action that can go on, as a camera move or a walk can. With the [enhancer](../concepts/prompt-enhancer.md) on, the prompt is rewritten once, for part 1's length. For text that belongs to one part, see [Give each part its own text](#part-text). From an **Idea**, the enhancer writes the scene, a camera line for the Action and each part's own text, and **Reuse settings** brings the camera line back in the **Action** box; see [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
 
 ### Give each part its own text { #part-text }
 
@@ -198,6 +198,7 @@ While Auto chain makes parts, a **Parts** group under **Action** has one box for
 - **A box works like the Action:** `{a|b}` choices are picked again for each part. The enhancer never sees the boxes.
 - **Boxes past the last part join the last part.** A note under it says so, and each text goes back to its own box when the parts come back.
 - **With one clip there is nothing to fill in.** The group is hidden, and what is in the boxes is not used, when Auto chain is off, when the job fits as one clip, and with a **Prompt file**.
+- **In Idea mode the group is hidden;** each part's text is written from the idea.
 - **A line in quotes in the Action, or in the Enhanced text, is spoken in every part.** A warning says so and **Move to Part 1** moves the quoted sentences into Part 1's box.
 
 !!! tip "Speech across parts"
@@ -221,7 +222,7 @@ While Auto chain makes parts, a **Parts** group under **Action** has one box for
 
 ### What the file records
 
-The file records the whole video and the text of each part's box, so **Reuse settings** brings it back with **Auto chain** on and the boxes filled; see [Reuse settings](../web-ui/gallery.md#reuse-settings).
+The file records the whole video and each part's own text, typed or written from an idea, so **Reuse settings** brings it back with **Auto chain** on and the boxes filled; see [Reuse settings](../web-ui/gallery.md#reuse-settings).
 
 ## Make an HDR copy { #hdr }
 

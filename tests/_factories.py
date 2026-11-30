@@ -8,6 +8,8 @@ from __future__ import annotations
 import copy
 import functools
 import hashlib
+import json
+import struct
 import tempfile
 from argparse import Namespace
 from dataclasses import replace
@@ -384,3 +386,12 @@ def use_enhancer_models(
     if smart_memory_gb is not None:
         data["models"]["enhancer-smart"]["memory_gb"] = smart_memory_gb
     use_model_metadata(monkeypatch, tmp_path, data)
+
+
+def safetensors_bytes(keys: dict[str, list[int]] | None = None, metadata: dict[str, str] | None = None, *, tail: int = 0) -> bytes:
+    """Return the start of a safetensors file: its header (with *metadata*) and *tail* bytes of tensor data."""
+    header: dict[str, Any] = {name: {"dtype": "F16", "shape": shape, "data_offsets": [0, 0]} for name, shape in (keys or {"x.lora_A.weight": [4, 8]}).items()}
+    if metadata:
+        header["__metadata__"] = metadata
+    payload = json.dumps(header).encode("utf-8")
+    return struct.pack("<Q", len(payload)) + payload + b"\0" * tail

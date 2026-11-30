@@ -65,10 +65,10 @@ FIRST_FRAME_PAIR_RULE = (
 PAIR_REPLY_FORMAT = "Reply with `SCENE:` then `ACTION:`, each followed by plain prose: no preamble, no headings, no quotes around a part."
 
 # A marker starts a line or follows whitespace, ``*``, ``#`` or ``-`` (so ``**Scene:**`` and ``## Scene:`` both count).
-_MARKER_LEAD = r"(?<![^\s*#\-])[*#\-\s]*"
-_MARKER_TAIL = r"\**\s*:\**"
-_SCENE_RE = re.compile(f"{_MARKER_LEAD}SCENE{_MARKER_TAIL}", re.I)
-_ACTION_RE = re.compile(f"{_MARKER_LEAD}(?:ACTION|PROMPT){_MARKER_TAIL}", re.I)
+MARKER_LEAD = r"(?<![^\s*#\-])[*#\-\s]*"
+MARKER_TAIL = r"\**\s*:\**"
+_SCENE_RE = re.compile(f"{MARKER_LEAD}SCENE{MARKER_TAIL}", re.I)
+_ACTION_RE = re.compile(f"{MARKER_LEAD}(?:ACTION|PROMPT){MARKER_TAIL}", re.I)
 _PARTIAL_TAIL_RE = re.compile(r"(?<![^\s*#\-])([*#\-]*)\s*([A-Za-z]*)\s*[*#\-]*$")
 _BLANK_LINE_RE = re.compile(r"\n\s*\n")
 _QUOTED_RE = re.compile(r'"([^"]+)"|“([^”]+)”')
@@ -159,12 +159,12 @@ def plan_pair_length(scene_words: int, prompt_words: int, length: str, *, ceilin
         scene_target = round(total.target / 3)
     action_target = max(total.target - max(1, scene_target), min(PAIR_ACTION_FLOOR_WORDS, ceiling))
     scene_target = max(1, total.target - action_target)
-    action = _part_plan(length, action_target, hi_cap=max(ceiling, action_target), clamped=total.clamped)
-    scene = _part_plan(length, scene_target, hi_cap=max(1, ceiling - action.hi), clamped=total.clamped)
+    action = part_plan(length, action_target, hi_cap=max(ceiling, action_target), clamped=total.clamped)
+    scene = part_plan(length, scene_target, hi_cap=max(1, ceiling - action.hi), clamped=total.clamped)
     return PairLengthPlan(total=total, scene=scene, action=action, scene_heavy=scene_words >= SCENE_HEAVY_RATIO * ceiling)
 
 
-def _part_plan(length: str, target: int, *, hi_cap: int, clamped: bool) -> LengthPlan:
+def part_plan(length: str, target: int, *, hi_cap: int, clamped: bool) -> LengthPlan:
     """Return the plan for one part: a ±15% range (at least 3 words) around *target*, capped at *hi_cap*."""
     span = max(3, round(target * 0.15))
     hi = max(1, min(target + span, hi_cap))
@@ -608,7 +608,7 @@ def run_pair_rewrite(
         pair = _accept_pair(raw, user_scene, echo, previous=previous, allow_new_quotes=allow_new_quotes)
         if pair is None:
             continue
-        problem = _rewrite_problem(spans, f"{user_scene}\n{echo}", f"{pair[0]}\n{pair[1]}", context)
+        problem = rewrite_problem(spans, f"{user_scene}\n{echo}", f"{pair[0]}\n{pair[1]}", context)
         if problem is None:
             _report(on_text, clean_output(raw))
             return PairAttempt(scene=pair[0], action=pair[1])
@@ -623,7 +623,7 @@ def run_pair_rewrite(
     return PairAttempt(scene="", action=action, format_fallback=True)
 
 
-def _rewrite_problem(spans: tuple[str, ...], source: str, output: str, context: EnhanceContext) -> str | None:
+def rewrite_problem(spans: tuple[str, ...], source: str, output: str, context: EnhanceContext) -> str | None:
     """Return the warning for a usable *output* that changed a quoted text of *spans* or dropped a ``<Picture N>`` that *source* names, or ``None`` when it is sound."""
     if missing_quotes(spans, output):
         return QUOTES_CHANGED_WARNING
@@ -670,7 +670,7 @@ def _kept_scene_action_plan(scene_words: int, prompt_words: int, length: str, *,
         total, wanted = pair.total, pair.action.target
     room = ceiling - scene_words
     target = max(PAIR_ACTION_FLOOR_WORDS, min(wanted, room))
-    return _part_plan(length, target, hi_cap=max(room, target), clamped=total.clamped), scene_words >= SCENE_HEAVY_RATIO * ceiling
+    return part_plan(length, target, hi_cap=max(room, target), clamped=total.clamped), scene_words >= SCENE_HEAVY_RATIO * ceiling
 
 
 def _strip_action_marker(text: str) -> str:
@@ -726,7 +726,7 @@ def _enhance_action_only(
         output = _action_only_output(raw)
         if is_unusable(output, prompt) or _repeats(output, context.previous):
             continue
-        problem = _rewrite_problem(spans, _own_prompt(prompt, context), output, context)
+        problem = rewrite_problem(spans, _own_prompt(prompt, context), output, context)
         if problem is None:
             _report(on_text, output)
             return EnhancePairResult(scene="", prompt=output, clamped=plan.clamped, warning=warning)

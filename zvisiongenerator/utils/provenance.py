@@ -106,7 +106,7 @@ def build_video_config_payload(request: VideoGenerationRequest, artifacts: Video
     last frame it kept as ``extend_from``; the temporary cut it was made from is not recorded.
 
     A chain's file carries part 1's payload updated by ``chain_config_payload`` (``parts`` from 2 on). A job made in parts records the
-    texts typed for its parts as ``part_lines`` (omitted when there are none); the text sent to one part is never recorded elsewhere.
+    texts typed or written for its parts as ``part_lines`` (omitted when there are none); the text sent to one part is never recorded elsewhere.
 
     A clip that followed an audio track records its ``audio_track_path``, ``audio_track_start`` and ``audio_track_end``
     (where in the track the clip's sound ends), and ``generation.audio`` is true.

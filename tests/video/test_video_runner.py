@@ -1085,6 +1085,43 @@ class TestVideoChains:
         assert two.enhanced_prompt == three.enhanced_prompt == 'He says "hi". The camera follows.'
         assert two.on_prompt_enhanced is None and three.on_prompt_enhanced is None
 
+    def test_an_idea_chain_sends_each_part_its_own_written_beat_per_iteration_and_records_them(self, tmp_path):
+        prompts = {"default": [("A busker plays.", None)]}
+        args = _make_video_args(video_parts=self.PARTS, num_frames=65, output=str(tmp_path), steps=8, runs=2, seed=100, idea=True)
+        config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
+        beats = {0: ("beat 0.1", "beat 0.2", "beat 0.3"), 1: ("beat 1.1", "beat 1.2", "beat 1.3")}
+        plan = _make_plan(prompts, args, config=config)
+        plan = JobPlan(
+            iterations=tuple(
+                replace(
+                    it,
+                    enhance=EnhanceSettings(),
+                    enhance_status=EnhanceStatus.ENHANCED,
+                    enhanced_scene=f"scene {it.run_index}",
+                    enhanced_prompt=f"action {it.run_index}",
+                    enhanced_part_lines=beats[it.run_index],
+                )
+                for it in plan.iterations
+            ),
+            idea=True,
+        )
+        runs: list = []
+        later = _ChainWorkflow("extend", runs, tmp_path)
+        with (
+            patch("zvisiongenerator.video_runner.build_video_workflow", return_value=later),
+            patch("zvisiongenerator.video_runner.load_extend_source", side_effect=self._source_at(tmp_path / "clip.mp4")),
+        ):
+            run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), _ChainWorkflow("new", runs, tmp_path), prompts, config, args, plan=plan)
+
+        requests = [request for _, request in runs]
+        assert len(requests) == 6
+        for iteration, chunk in ((0, requests[:3]), (1, requests[3:])):
+            assert [request.part_line for request in chunk] == list(beats[iteration])
+            assert {(request.enhanced_scene, request.enhanced_prompt) for request in chunk} == {(f"scene {iteration}", f"action {iteration}")}
+            assert {request.part_lines for request in chunk} == {beats[iteration]}
+        assert beats[0] != beats[1]
+        assert [payload["part_lines"] for payload in later.records] == [list(beats[0])] * 2 + [list(beats[1])] * 2
+
     def test_seeds_wrap_past_the_top_of_the_range(self, tmp_path):
         runs, *_ = self._run(tmp_path, seed=99)
 

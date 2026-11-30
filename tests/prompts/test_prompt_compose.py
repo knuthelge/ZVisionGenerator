@@ -11,6 +11,7 @@ from zvisiongenerator.utils.prompt_compose import (
     is_original_prompt,
     normalize_prompt_text,
     resolve_snippets,
+    split_quoted_lines,
     strip_quoted_lines,
     strip_quotes_while_original,
 )
@@ -169,6 +170,16 @@ class TestStripQuotedLines:
     )
     def test_quote_edge_cases_drop_exactly_the_quoted_sentences(self, text, expected):
         assert strip_quoted_lines(text) == expected
+
+
+class TestSplitQuotedLines:
+    def test_the_rest_is_what_strip_quoted_lines_keeps_and_the_quoted_sentences_follow_in_order(self):
+        text = 'A park. He asks "Will you marry me?" She nods. She says "Yes!" End.'
+        assert split_quoted_lines(text) == ("A park. She nods. End.", ('He asks "Will you marry me?"', 'She says "Yes!"'))
+        assert split_quoted_lines(text)[0] == strip_quoted_lines(text)
+
+    def test_text_without_a_double_quote_is_the_rest_as_it_is(self):
+        assert split_quoted_lines("A park.  Dusk.") == ("A park.  Dusk.", ())
 
 
 class TestIsOriginalPrompt:

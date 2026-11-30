@@ -157,10 +157,23 @@ def strip_quoted_lines(text: str) -> str:
     Args:
         text: A prompt that may contain quoted speech.
     """
+    return split_quoted_lines(text)[0]
+
+
+def split_quoted_lines(text: str) -> tuple[str, tuple[str, ...]]:
+    """Split *text* into its unquoted part and its quoted sentences, by the sentence rules of ``strip_quoted_lines``.
+
+    Args:
+        text: A prompt that may contain quoted speech.
+
+    Returns:
+        The sentences without a double quote joined by single spaces (*text* as it is when it has no double quote), and the sentences with one, in order.
+    """
     if not any(char in _QUOTE_CHARS for char in text):
-        return text
-    kept = [sentence for sentence, quoted in _split_sentences(text) if sentence and not quoted]
-    return " ".join(kept)
+        return text, ()
+    sentences = [(sentence, quoted) for sentence, quoted in _split_sentences(text) if sentence]
+    rest = " ".join(sentence for sentence, quoted in sentences if not quoted)
+    return rest, tuple(sentence for sentence, quoted in sentences if quoted)
 
 
 def _split_sentences(text: str) -> list[tuple[str, bool]]:

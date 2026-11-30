@@ -130,7 +130,7 @@ ziv-video -m ltx-8 --no-low-memory --prompt "A rainy street at night, neon signs
 ziv-video -m ltx-4 --idea "a fox running through deep snow" -r 4 --enhance camera=tracking
 ```
 
-You get four clips, each from its own scene and action that the enhancer writes from the idea before the model loads. `-r` sets how many, and `--enhance` and `--enhance-note` guide every prompt. With `--image`, the first frame fixes who and where and the prompts vary the action, the camera move and the moment. A clip whose prompt can't be written isn't made. `--idea` overrides `-p` and can't be combined with `--scene`, `--extend` or `--part-line`; the full list is in the [command reference](reference.md#ziv-video). See [Start from an idea](../guides/better-results.md#start-from-an-idea).
+You get four clips, each from its own scene and action that the enhancer writes from the idea before the model loads. `-r` sets how many, and `--enhance` and `--enhance-note` guide every prompt. With `--image`, the first frame fixes who and where and the prompts vary the action, the camera move and the moment. A clip whose prompt can't be written isn't made. With `--auto-chain`, a video made in parts also gets a written text for each part, in place of `--part-line`. `--idea` overrides `-p` and can't be combined with `--scene`, `--extend` or `--part-line`; the full list is in the [command reference](reference.md#ziv-video). See [Start from an idea](../guides/better-results.md#start-from-an-idea).
 
 ## Run a prompt file
 

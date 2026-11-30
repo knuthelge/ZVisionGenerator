@@ -27,7 +27,7 @@ from zvisiongenerator.utils.lora_trigger import card_triggers
 from zvisiongenerator.web.discover_hub import RepoFile
 from zvisiongenerator.web.download_lane import DownloadLane
 from zvisiongenerator.web.hub_client import validated_file, validated_repo, validated_revision
-from zvisiongenerator.web.lora_sources import LoraSourceRow, LoraSources, LoraSourcesError
+from zvisiongenerator.utils.lora_sources import LoraSourceRow, LoraSources, LoraSourcesError
 from zvisiongenerator.web.lora_staging import STAGING_PREFIX, StagingClaim, sweep_abandoned
 
 __all__ = ["KIND", "HubFacts", "LoraInstaller", "LoraSource", "NameDecision", "StartResult", "fetch_preview", "import_source", "staging_dir"]

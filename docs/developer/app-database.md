@@ -63,7 +63,7 @@ Two kinds of component exist, and the difference decides how a change is made:
 
 ## LoRA index
 
-`web/lora_index.py` is the `loras` component, a cache of which model family each LoRA file was trained for, so the Workspace lists the LoRAs made for the selected model first. `utils/lora_family.py` holds the pure detector (metadata first, then a key and shape fingerprint); `utils/safetensors_stream.read_header_and_metadata` reads a header in one bounded read, so no tensor data is read.
+`utils/lora_index.py` is the `loras` component, a cache of which model family each LoRA file was trained for, so the Workspace lists the LoRAs made for the selected model first. `utils/lora_family.py` holds the pure detector (metadata first, then a key and shape fingerprint); `utils/safetensors_stream.read_header_and_metadata` reads a header in one bounded read, so no tensor data is read.
 
 - **Table and key.** Rows of `loras_entries_v{N}` (`N = LORA_FAMILY_VERSION`) are keyed by `(root, name)` and hold `family`, `size_variant` and the single-caption `caption` of the header beside the stat key. A row is used only when the stat key equals the file's.
 - **Lookup.** One `os.stat` per name and one database read. A file with no row or a stale key is detected inline and stored, so each file is read once until it changes; a header that cannot be classified is stored as an unknown family. The same write deletes rows for LoRAs no longer listed, unless the list is empty, so an unreadable folder does not wipe the cache.
@@ -72,10 +72,10 @@ Two kinds of component exist, and the difference decides how a change is made:
 
 ## LoRA sources
 
-`web/lora_sources.py` is the `lora_sources` component. It is the only record of where an installed LoRA file came from, so unlike the LoRA index it is not a cache.
+`utils/lora_sources.py` is the `lora_sources` component. It is the only record of where an installed LoRA file came from, so unlike the LoRA index it is not a cache.
 
 - **Rows.** One row per LoRA name in `lora_sources_v1`: the file's `size_bytes` when written, `curated_id`, `repo`, `revision`, `file`, `sha256`, the `auto_trigger` with its `trigger_source` (`curated` or `card`), the `user_trigger` and `downloaded_at`. A row for a file the user only typed a trigger for has no `repo`.
 - **Hugging Face downloads** (not curated ones) also keep the repository's `author`, `downloads` and `licence`, and its first preview image, shrunk to a 384-pixel WebP (`utils/lora_preview.py`) in `lora_images_v1`. The Installed tab shows these offline. Fetching the image is best effort and never fails the download; `forget` removes the image with the row.
 - **Written by** the lane item's finalize step after a download, `PUT /api/loras/{name}/trigger` and `DELETE /api/loras/{name}`. See [Model downloads](downloads.md#lora-downloads).
-- **Trusted only while the size matches.** `web/lora_details.describe_installed` ignores a row whose `size_bytes` differs from the file's current size, so a file replaced by hand is not described by an old row.
+- **Trusted only while the size matches.** `utils/lora_triggers.lora_facts` ignores a row whose `size_bytes` differs from the file's current size, so a file replaced by hand is not described by an old row.
 - **Order of trust for a trigger** (`resolve_trigger`): the trigger the user typed, the curated entry's (a file is a curated entry when its name and size match), the model card's `instance_prompt` saved at download, then a header `ss_tag_frequency` that holds a single caption. The file name and `ss_output_name` are never a trigger.

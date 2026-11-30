@@ -63,14 +63,14 @@ The desktop launcher, in `launcher/`, sits outside the Python package: it is a s
 | Music, speech and sound | `audio_cli.py` | `audio_runner.py`, `backends/audio/` | `tests/audio/`, `tests/backends/test_audio_*.py` |
 | Prompt files, `{a\|b}` choices, snippets | `utils/prompts.py` | `utils/prompt_document.py`, `utils/prompt_compose.py` | `tests/prompts/` |
 | Prompt enhancer | `enhance_cli.py`, `preflight.py` | `utils/prompt_enhance*.py`, `backends/*/prompt_enhancer.py` | `tests/prompts/` |
-| Prompt written from an idea (`--idea`, Idea mode) | `enhance_cli.py` (`parse_idea_args`), `web/server.py` (`_apply_idea_submission`), `preflight.py` | `utils/prompt_idea.py`, the shared retry loops `run_rewrite` in `utils/prompt_enhance.py` and `run_pair_rewrite` in `utils/prompt_enhance_video.py`, `job_controls.py` (`unwritten_outcome`) | `tests/prompts/test_prompt_idea.py`, `tests/web/test_web_prompt_idea.py`, `tests/common/test_preflight.py` |
+| Prompt written from an idea (`--idea`, Idea mode) | `enhance_cli.py` (`parse_idea_args`), `web/server.py` (`_apply_idea_submission`), `preflight.py` | `utils/prompt_idea.py`, the shared retry loops `run_rewrite` in `utils/prompt_enhance.py` and `run_pair_rewrite` in `utils/prompt_enhance_video.py`, its own loop for a video in parts (`_run_video_parts`), `job_controls.py` (`unwritten_outcome`) | `tests/prompts/test_prompt_idea.py`, `tests/web/test_web_prompt_idea.py`, `tests/common/test_preflight.py` |
 | Settings and their precedence | `utils/config.py` | `config.yaml` | `tests/common/test_config.py` |
 | Facts about built-in models | `utils/model_metadata.py` | `utils/model_metadata.yaml` | `tests/contracts/test_model_metadata.py`, `tests/common/test_model_metadata.py` |
 | Platform and capability selection | `backends/__init__.py` | `core/*_backend.py` protocols | `tests/backends/test_backend_protocol.py` |
 | Model downloads | `downloads/ensure.py` | `downloads/plans.py`, `backends/*/download_plan.py` | `tests/downloads/` |
 | Memory verdict (Fits, Tight, Too large) | `utils/memory_verdict.py` | `utils/model_memory.py`, `utils/h3_memory.py`, `utils/audio_memory.py`, `utils/weight_totals.py`, `utils/memory_wording.py`, `web/memory_api.py` | `tests/common/test_memory_verdict.py`, `tests/web/test_memory_api.py` |
 | Memory bench | `bench/memory/` | `bench/memory/cases/` | `tests/common/test_memory_bench.py` |
-| LoRAs | `utils/lora.py` | `utils/lora_keys.py`, `utils/lora_family.py`, `utils/lora_files.py` | `tests/common/test_lora_*.py` |
+| LoRAs | `utils/lora.py` | `utils/lora_keys.py`, `utils/lora_family.py`, `utils/lora_files.py`, `utils/lora_triggers.py` | `tests/common/test_lora_*.py` |
 | Upscaling | `upscale_runner.py` | `workflows/__init__.py`, `workflows/seedvr2_stages.py`, `seedvr2_loader.py` | `tests/image/test_upscale*.py`, `tests/image/test_seedvr2*.py` |
 | HDR copy of a video | `web/hdr_api.py`, `frontend/src/lib/state/hdr.ts` | `video_hdr_runner.py`, `processing/hdr*.py`, `utils/hdr_encode.py` | `tests/video/test_hdr_*.py`, `tests/web/`, `*.test.ts` beside the source |
 | Image editing (`--edit`, Edit kind) | `edit_cli.py`, `web/edit_job.py`, `frontend/src/features/workspace/edit/` | `utils/edit_request.py`, `processing/edit_region.py`, `backends/cuda/image/edit.py`, `backends/mac/image_edit.py` | `tests/image/test_edit_*.py`, `tests/web/test_edit_*.py`, `tests/contracts/test_*edit_contract.py` |
@@ -79,7 +79,7 @@ The desktop launcher, in `launcher/`, sits outside the Python package: it is a s
 | Settings saved in outputs, Reuse | `utils/provenance.py` | `web/gallery.py` | `tests/common/test_provenance.py` |
 | Web API routes | `web/server.py` | `web/*.py`, one module per concern | `tests/web/` |
 | Job queue, events, Stop | `web/web_runner.py` | `web/job_contract.py`, `web/job_inputs.py`, `core/progress_events.py` | `tests/web/test_web_runner.py`, `tests/web/test_job_inputs.py` |
-| Gallery, job log, LoRA index, stars | `utils/app_db.py` | `web/gallery_index.py`, `web/asset_records.py`, `web/job_log.py`, `web/lora_index.py` | `tests/common/test_app_db.py`, `tests/web/test_web_gallery_index.py`, `tests/web/test_web_asset_records.py` |
+| Gallery, job log, LoRA index, stars | `utils/app_db.py` | `web/gallery_index.py`, `web/asset_records.py`, `web/job_log.py`, `utils/lora_index.py` | `tests/common/test_app_db.py`, `tests/common/test_lora_index.py`, `tests/web/test_web_gallery_index.py`, `tests/web/test_web_asset_records.py` |
 | A Web UI page | `frontend/src/features/<page>/` | `frontend/src/lib/` | `*.test.ts` beside the source |
 | Desktop launcher, see [Desktop launcher](launcher.md) | `launcher/src-tauri/src/` | `frontend/src/launcher/` | Rust tests beside each module, `launcher/contract/snapshot_cases.json`, `*.test.ts` beside the source |
 | Checkpoint converters | `converters/convert_checkpoint.py` | `converters/*_convert.py` | `tests/converters/` |

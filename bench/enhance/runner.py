@@ -138,7 +138,8 @@ def run_case(
     """Enhance *case* once with *seed* through the entry point preflight uses, and return its scored result record.
 
     An audio case runs through ``enhance_audio_caption`` with the token budget of its family's caption rules; a lyrics case runs the lyrics task with
-    the budget of its length. An idea case writes one prompt from its idea with ``write_from_idea``, seeded for its 1-based *take*, which the record carries.
+    the budget of its length. An idea case writes one prompt from its idea with ``write_from_idea``, seeded for its 1-based *take*, which the record carries;
+    a video made in parts (``part_seconds`` in its context) also records the written ``part_lines``, and its output is the action followed by each part's text.
     """
     ceiling = _ceiling(case, config)
     shared = dict(
@@ -151,6 +152,7 @@ def run_case(
     )
     enhancer.calls.clear()
     output, scene, error, format_ok = "", "", None, None
+    part_lines: tuple[str, ...] = ()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
@@ -162,8 +164,8 @@ def run_case(
                 output = result.prompt
             elif case.is_idea:
                 mode = "video" if case.media == "video" else "image"
-                written = write_from_idea(enhancer, case.prompt, case.settings, mode=mode, **{**shared, "seed": take_seed(seed, take or 1)})
-                output, scene = written.prompt, written.scene
+                written = write_from_idea(enhancer, case.prompt, case.settings, mode=mode, part_seconds=case.part_seconds, **{**shared, "seed": take_seed(seed, take or 1)})
+                output, scene, part_lines = "\n".join((written.prompt, *written.part_lines)), written.scene, written.part_lines
                 format_ok = bool(scene) if mode == "video" else None
             elif case.mode == "video":
                 pair = enhance_video_prompt(enhancer, case.scene, case.prompt, case.settings, **shared)
@@ -176,11 +178,22 @@ def run_case(
         except Exception as exc:  # noqa: BLE001 - a failed rewrite is a result to record, not a crash
             error = str(exc) or type(exc).__name__
     calls = list(enhancer.calls)
-    checks, plan_record = _score(case, output=output, scene=scene, error=error, attempts=len(calls), format_ok=format_ok, ceiling=ceiling, options=options, first_raw=calls[0]["raw"] if calls else "")
+    checks, plan_record = _score(
+        case,
+        output=output,
+        scene=scene,
+        error=error,
+        attempts=len(calls),
+        format_ok=format_ok,
+        ceiling=ceiling,
+        options=options,
+        first_raw=calls[0]["raw"] if calls else "",
+        part_lines=part_lines,
+    )
     first = calls[0]["messages"] if calls else []
     idea_fields = {}
     if case.is_idea:
-        idea_fields = {"take": take}
+        idea_fields = {"take": take, **({"part_lines": list(part_lines)} if case.part_seconds else {})}
         checks = {**checks, **dict.fromkeys(GROUP_METRICS)}
     return {
         "case": case.id,
@@ -202,16 +215,27 @@ def run_case(
 
 
 def _score(
-    case: Case, *, output: str, scene: str, error: str | None, attempts: int, format_ok: bool | None, ceiling: int, options: dict[str, Any], first_raw: str = ""
+    case: Case,
+    *,
+    output: str,
+    scene: str,
+    error: str | None,
+    attempts: int,
+    format_ok: bool | None,
+    ceiling: int,
+    options: dict[str, Any],
+    first_raw: str = "",
+    part_lines: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Return the checks of one result and the length plan they measured against (None for captions and failures).
 
-    *first_raw* is the model's first raw answer, which the fill checks read to tell what it got right before any retry.
+    *first_raw* is the model's first raw answer, which the fill checks and the PART format of a video made in parts read to tell what it got right before any retry.
+    *part_lines* are the written parts of a video made in parts, which its storytelling checks read.
     """
     if error is not None:
-        return failed_checks(), None
-    plan, measures = length_plan(case, ceiling=ceiling, length_cfg=options["length"])
-    checks = score_output(case, output=output, scene=scene, attempts=attempts, format_ok=format_ok, plan=plan, measures=measures, first_raw=first_raw)
+        return failed_checks(case, first_raw), None
+    plan, measures = length_plan(case, ceiling=ceiling, length_cfg=options["length"], max_tokens=options["max_new_tokens"])
+    checks = score_output(case, output=output, scene=scene, attempts=attempts, format_ok=format_ok, plan=plan, measures=measures, first_raw=first_raw, part_lines=part_lines)
     plan_record = None if plan is None else {"measures": measures, "target": plan.target, "lo": plan.lo, "hi": plan.hi, "clamped": plan.clamped}
     return checks, plan_record
 
@@ -255,6 +279,7 @@ def rescore_record(record: dict[str, Any], case: Case, *, config: dict[str, Any]
         ceiling=ceiling,
         options=options,
         first_raw=record["attempts"][0]["raw"] if record["attempts"] else "",
+        part_lines=tuple(record.get("part_lines") or ()),
     )
     return {**record, "tags": list(case.tags), "checks": checks, "plan": plan_record}
 

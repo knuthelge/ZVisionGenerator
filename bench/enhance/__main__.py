@@ -21,6 +21,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--label", required=True, help="Name of the run folder (letters, digits, '.', '_', '-').")
     run.add_argument("--model", default="fast", help="fast (default), smart, or REPO[@REVISION].")
     run.add_argument("--tags", default=None, help="Comma-separated tags; run only cases with any of them.")
+    run.add_argument("--skip-tags", default=None, help="Comma-separated tags; leave out cases with any of them (e.g. holdout).")
     run.add_argument("--cases", default=None, help="Comma-separated case ids; run only these.")
     run.add_argument("--seeds", type=int, default=3, help="Seeds per case (default 3).")
     run.add_argument("--cases-file", type=Path, default=CASES_PATH, help="YAML file of cases (default: cases.yaml).")
@@ -69,9 +70,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
         raise SystemExit(f"Invalid --label '{args.label}'.")
     if args.seeds < 1:
         raise SystemExit("--seeds must be at least 1.")
-    cases = select_cases(load_cases(args.cases_file), tags=_split(args.tags), ids=_split(args.cases))
+    cases = select_cases(load_cases(args.cases_file), tags=_split(args.tags), ids=_split(args.cases), skip_tags=_split(args.skip_tags))
     if not cases:
-        raise SystemExit("No cases match --tags/--cases.")
+        raise SystemExit("No cases match --tags/--cases/--skip-tags.")
     config = load_config()
     repo, revision = resolve_enhancer_model(config, platform_key=sys.platform, cli_model=args.model, budget_bytes=smart_budget_bytes(args.model))
     ensure_available(repo, revision)

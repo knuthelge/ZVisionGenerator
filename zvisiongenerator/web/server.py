@@ -175,7 +175,7 @@ from zvisiongenerator.web.request_fields import (
 )
 from zvisiongenerator.web.lora_details import describe_installed
 from zvisiongenerator.web.lora_download import LoraInstaller, import_source
-from zvisiongenerator.web.lora_sources import SOURCES, LoraSourcesError
+from zvisiongenerator.utils.lora_sources import SOURCES, LoraSourcesError
 from zvisiongenerator.web.recent_prompts import RECENT_MODES, RecentPrompts, RecentPromptsError, recent_prompt_entry
 from zvisiongenerator.web.job_downloads import JobDownloadPart, audio_design_part, audio_model_part, job_download_parts, job_model_part, planned_targets
 from zvisiongenerator.web.model_download_plan import parts_summary, row_plan

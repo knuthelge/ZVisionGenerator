@@ -67,7 +67,7 @@ With the JSON box on, or with **Enhance each image when generating** on, the hea
 - **Enhance** opens [the Enhance panel](#the-enhance-panel).
 - **JSON caption** swaps the prompt for a structured caption in a **Prompt (JSON)** box, and hides **Enhance** and **Save** while it is on.
 - **Clear** empties your text, the Enhanced text and its versions (with JSON on, the JSON prompt), and a video's Scene and Action together. **Undo** in the line under the box brings it back until your next edit or run there.
-- **Triggers** puts a trigger word of a LoRA in use into the prompt. See [LoRAs](../concepts/loras.md#trigger-words).
+- **Triggers** puts a trigger word of a LoRA in use into the prompt (into the idea, in Idea mode). See [LoRAs](../concepts/loras.md#trigger-words).
 - **Save** appends the prompt to a prompt file, with **Prompt** only. See [Save a Workspace prompt](prompts.md#save-a-workspace-prompt).
 
 ### Idea mode { #idea-mode }
@@ -89,7 +89,7 @@ The ✨ button opens a popover (a sheet on a tablet or phone) with the choices t
 
 The 🕘 button lists the prompts you generated in the current mode, newest first: image prompts in **Image**, video prompts (a scene and an action together) in **Video**, whichever kind. The filter searches all of that mode's prompts, not only the ones shown.
 
-- **Pick a row** to bring the prompt back: the prompt, a video's scene and the negative prompt go into their boxes, and any Enhanced text and its versions are dropped. Settings, model and tab don't change. JSON rows are greyed out, with the reason, on a model that takes no JSON captions.
+- **Pick a row** to bring the prompt back: the prompt, a video's scene and the negative prompt go into their boxes, and any Enhanced text and its versions are dropped. In Idea mode the row goes into the idea instead, a video's scene and action together, and the Enhanced text stays. Settings, model and tab don't change. JSON rows are greyed out, with the reason, on a model that takes no JSON captions.
 - **Clear recents** removes the prompts of the list you are in, after asking. Every other list stays.
 
 Recents are kept in the app database on the server, not in the browser, so they are the same on every device you open the Web UI from. Prompts that come from a prompt file are not recorded, and neither are ideas, refused or blank submits.
@@ -120,7 +120,7 @@ Groups and rows only show when the model and tab use them.
 In **Video**, in the **New** and **Extend** kinds, models that can extend have an **Auto chain** switch in **Sampling**, under **Duration (s)** in **New** and under **Total** in **Extend**. On a phone it is in the **Length** sheet. It makes a job that is too large for memory in parts that each continue the last; what it does and when is in [Make a long video in parts](../guides/video.md#auto-chain).
 
 - **Like Low memory,** it belongs to the job: each kind keeps its own, a dot marks it changed, **Reset** turns it off, a [preset](#presets) saves it, and **Load settings** and **Reuse settings** restore it.
-- **Parts** boxes sit under **Action** in the **Prompt** and **Enhanced** tabs while the job is made in parts; see [Give each part its own text](../guides/video.md#part-text). A kind keeps its own boxes, **Reset** keeps them, a [preset](#presets) does not hold them, and **Copy CLI command** writes them as `--part-line`.
+- **Parts** boxes sit under **Action** in the **Prompt** and **Enhanced** tabs while the job is made in parts; in Idea mode they are hidden and the parts' texts are written from the idea. See [Give each part its own text](../guides/video.md#part-text). A kind keeps its own boxes, **Reset** keeps them, a [preset](#presets) does not hold them, and **Copy CLI command** writes them as `--part-line`.
 - **The memory tag** judges one part while the job is made in parts; see [A video made in parts](../concepts/memory.md#the-tag-in-parts).
 
 ### Seed

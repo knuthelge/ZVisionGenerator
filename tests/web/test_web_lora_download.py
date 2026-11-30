@@ -20,7 +20,7 @@ from zvisiongenerator.web.download_lane import DownloadLane
 from zvisiongenerator.web.discover_api import curated_source
 from zvisiongenerator.web.lora_download import HubFacts, LoraInstaller, LoraSource, import_source, staging_dir
 from zvisiongenerator.web import lora_staging
-from zvisiongenerator.web.lora_sources import LoraSourceRow, LoraSources
+from zvisiongenerator.utils.lora_sources import LoraSourceRow, LoraSources
 
 _WAIT = 5.0
 _BYTES = b"lora-weights" * 10

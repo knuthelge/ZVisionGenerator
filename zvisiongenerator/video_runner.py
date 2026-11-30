@@ -370,7 +370,7 @@ def run_video_batch(
                         prompt_input=getattr(args, "prompt_input", None),
                         enhance_record=planned_enhance_record(planned, plan.enhancer, mode="video", idea=plan.idea) or getattr(args, "enhance_record", None),
                         extend=extend,
-                        part_lines=tuple(getattr(args, "part_lines", None) or ()) if chained else (),
+                        part_lines=(planned.enhanced_part_lines or tuple(getattr(args, "part_lines", None) or ())) if chained else (),
                         on_prompt_enhanced=_make_prompt_enhanced_callback(
                             progress_callback,
                             mode="video",

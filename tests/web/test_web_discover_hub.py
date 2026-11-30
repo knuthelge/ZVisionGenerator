@@ -7,7 +7,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from tests.web._helpers import COMMIT, SHA, FakeHub, model_json, safetensors_bytes
+from tests._factories import safetensors_bytes
+from tests.web._helpers import COMMIT, SHA, FakeHub, model_json
 from zvisiongenerator.web import discover_hub
 from zvisiongenerator.web.discover_hub import BASE_MODELS, RepoFile, base_repos, check_family, choose_files, clean_repo_name, preview_url
 from zvisiongenerator.web.hub_client import HubError, HubResponse

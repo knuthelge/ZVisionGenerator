@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import struct
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -252,15 +251,6 @@ def post_video(data: dict[str, object]):
 
 COMMIT = "c" * 40
 SHA = "d" * 64
-
-
-def safetensors_bytes(keys: dict[str, list[int]] | None = None, metadata: dict[str, str] | None = None, *, tail: int = 0) -> bytes:
-    """Return the start of a safetensors file: its header (with *metadata*) and *tail* bytes of tensor data."""
-    header: dict[str, Any] = {name: {"dtype": "F16", "shape": shape, "data_offsets": [0, 0]} for name, shape in (keys or {"x.lora_A.weight": [4, 8]}).items()}
-    if metadata:
-        header["__metadata__"] = metadata
-    payload = json.dumps(header).encode("utf-8")
-    return struct.pack("<Q", len(payload)) + payload + b"\0" * tail
 
 
 def model_json(repo: str, *, sha: str = COMMIT, files: dict[str, int] | None = None, **fields: Any) -> dict[str, Any]:

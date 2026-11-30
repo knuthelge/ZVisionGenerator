@@ -505,7 +505,7 @@ Windows and Linux. No usable NVIDIA GPU was found, so the enhancer runs on the C
 
 ### "The enhancer could not write a prompt from the idea …" { #idea-prompt-not-written }
 
-For one image or clip of an [idea](../guides/better-results.md#start-from-an-idea), the enhancer's two tries gave nothing usable: an empty answer, a copy of the idea or a refusal. The job card says which image or clip. Run it again, or change the idea or its options. What happens to that item is in [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
+For one image or clip of an [idea](../guides/better-results.md#start-from-an-idea), the enhancer's two tries gave nothing usable: an empty answer, a copy of the idea or a refusal. A video made in parts ([Auto chain](../guides/video.md#auto-chain)) also needs a text for every part, and the message then ends "or no text for each part". The job card says which image or clip. Run it again, or change the idea or its options. What happens to that item is in [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
 
 ### "Not made: no prompt could be written for it from the idea." { #idea-not-made }
 

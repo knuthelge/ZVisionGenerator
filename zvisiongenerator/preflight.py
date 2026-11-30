@@ -38,8 +38,9 @@ from zvisiongenerator.utils.prompt_enhance import (
 )
 from zvisiongenerator.utils.prompt_enhance_caption import enhance_caption
 from zvisiongenerator.utils.prompt_enhance_video import PAIR_FALLBACK_WARNING, PARTS_FALLBACK_WARNING, enhance_video_prompt
-from zvisiongenerator.utils.prompt_idea import IDEA_NONE_WRITTEN_MESSAGE, write_from_idea
+from zvisiongenerator.utils.prompt_idea import IDEA_NONE_WRITTEN_MESSAGE, idea_triggers, with_idea_triggers, write_from_idea
 from zvisiongenerator.utils.video_extend import extend_enhance_context
+from zvisiongenerator.utils.lora_triggers import job_triggers
 
 if TYPE_CHECKING:
     from zvisiongenerator.backends.prompt_enhancer_session import PromptEnhancerSession
@@ -137,6 +138,9 @@ def run_preflight(
             ``height``, ``ratio``, ``num_frames``, ``fps``, ``no_audio`` and ``image_path``.
             ``idea`` makes *prompts_data* hold the idea (one entry); each iteration then gets its own prompt
             written from it, one after the other, and one that cannot be written is marked failed and never made.
+            A trigger word of a LoRA in ``lora_paths`` that the idea holds is put back at the start of every written prompt that lacks it.
+            An idea video made in two or more ``video_parts`` (Auto chain) also writes each part's own text, sized to
+            that part's frames at ``fps``; they are kept per iteration in ``IterationPlan.enhanced_part_lines``.
         mode: ``"image"`` or ``"video"``.
         model_family: Generation model family, for the enhanced-prompt word ceiling.
         enhance_by_set: Per-entry prompt-file ``enhance:`` settings aligned with *prompts_data*.
@@ -213,7 +217,10 @@ def run_preflight(
     family = video_family_on_platform(config, model_family) if video and model_family else None
     context = _job_context(args, mode=mode, family=family)
     if idea:
-        rewrite = _make_idea_writer(config, mode=mode, model_family=model_family, context=context)
+        parts = tuple(getattr(args, "video_parts", None) or ()) if video else ()
+        seconds = tuple(part.frames / args.fps for part in parts) if len(parts) > 1 else ()
+        triggers = job_triggers(tuple(getattr(args, "lora_paths", None) or ()))
+        rewrite = _make_idea_writer(config, mode=mode, model_family=model_family, context=context, part_seconds=seconds, triggers=triggers)
     else:
         rewrite = _make_rewriter(config, mode=mode, model_family=model_family, context=context, caption=caption)
 
@@ -314,7 +321,8 @@ def _job_context(args: argparse.Namespace, *, mode: str, family: VideoFamily | N
     A video job that extends a clip (``args.extend_source``) describes the generation window: the source's displayed
     size and frame rate, the carried plus new frames, and the new frames and the source's prompt for the extend modes.
     A chain (``args.video_parts``) is described by its first part: an Extend chain by part 1's frames, a New chain by
-    ``args.num_frames``, which is part 1's length.
+    ``args.num_frames``, which is part 1's length. An idea chain gets the length of each part separately (``run_preflight``
+    passes them to the writer); this context only sets the rules that hold for the whole video.
     ``prompt_is_original`` depends on each prompt and is set per iteration (see ``_iteration_context``). The family
     sets how many frames an extension carries.
     """
@@ -391,13 +399,17 @@ def _make_rewriter(
 
 
 def _make_idea_writer(
-    config: dict[str, Any], *, mode: str, model_family: str | None, context: EnhanceContext
+    config: dict[str, Any], *, mode: str, model_family: str | None, context: EnhanceContext, part_seconds: tuple[float, ...], triggers: tuple[str, ...]
 ) -> Callable[[PromptEnhancer, IterationPlan, Callable[[], bool] | None], tuple[IterationPlan, str | None]]:
     """Bind the job's word ceiling, context and enhancer options into a single-iteration write from the idea.
 
     The writer issues no warnings of its own (``write_from_idea`` does) and never falls back to the idea.
     Each iteration writes with its own seed: its drawn seed, spaced by its run index (``write_from_idea`` uses a seed and
     the next one for its two attempts), so a fixed ``--seed`` still gives every iteration a different prompt.
+    *part_seconds* is the length in seconds of each part of a video made in parts (two or more); each iteration then also
+    carries one written text per part in ``enhanced_part_lines``. Empty for an image and a one-clip video.
+    *triggers* are the trigger words of the job's LoRAs; each one the iteration's idea holds and the written text lacks is put
+    at the start of the written prompt (an image) or scene (a video; its action when there is no scene), so every part of a chain has it.
     """
     ceiling = resolve_enhance_ceiling(config, family=model_family, mode=mode)
     options = enhance_options(config)
@@ -413,6 +425,7 @@ def _make_idea_writer(
                 seed=iteration.seed + 2 * iteration.run_index,
                 ceiling=ceiling,
                 context=context,
+                part_seconds=part_seconds,
                 length_cfg=options["length"],
                 temperature=options["temperature"],
                 max_tokens=options["max_new_tokens"],
@@ -420,7 +433,17 @@ def _make_idea_writer(
             )
         except Exception as exc:  # noqa: BLE001 - a failed write is reported per item; the idea is never used as the prompt
             return iteration, str(exc) or type(exc).__name__
-        return replace(iteration, enhanced_prompt=result.prompt, enhanced_scene=result.scene or None, enhance_status=EnhanceStatus.ENHANCED), None
+        result = with_idea_triggers(result, idea_triggers(iteration.resolved_prompt, triggers))
+        return (
+            replace(
+                iteration,
+                enhanced_prompt=result.prompt,
+                enhanced_scene=result.scene or None,
+                enhanced_part_lines=result.part_lines,
+                enhance_status=EnhanceStatus.ENHANCED,
+            ),
+            None,
+        )
 
     return _write
 

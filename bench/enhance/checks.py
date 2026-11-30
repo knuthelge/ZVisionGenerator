@@ -10,8 +10,8 @@ from typing import Any
 
 from zvisiongenerator.utils.audio_settings import MARKS, reading_characters
 from zvisiongenerator.utils.audio_writers import lyric_quotes, parse_fill_answer, parse_song
-from zvisiongenerator.utils.prompt_enhance import EnhanceContext, LengthPlan, plan_length, resolve_parts, word_count
-from zvisiongenerator.utils.prompt_idea import plan_idea_length, plan_idea_pair_length
+from zvisiongenerator.utils.prompt_enhance import DEFAULT_MAX_NEW_TOKENS, EnhanceContext, LengthPlan, plan_length, resolve_parts, word_count
+from zvisiongenerator.utils.prompt_idea import parse_idea_parts, plan_idea_length, plan_idea_pair_length, plan_idea_parts_length
 from zvisiongenerator.utils.prompt_quotes import lettering_spans, missing_quotes, quoted_texts
 from zvisiongenerator.utils.prompt_enhance_audio import CaptionRules, caption_rules
 from zvisiongenerator.utils.prompt_enhance_video import _kept_scene_action_plan, _pair_word_counts, plan_pair_length, repeats_source
@@ -41,6 +41,14 @@ CHECK_NAMES = (
     "only_empty",
     "values_valid",
     "fill_tags",
+    "scene_no_events",
+    "action_steady",
+    "camera_one_owner",
+    "light_steady",
+    "shared_no_story",
+    "shared_has_camera",
+    "speech_in_shared",
+    "speech_all_lines",
 )
 GROUP_METRICS = ("variety", "near_repeats")
 """The numbers of one (case, seed) group of idea takes; they sit in the last take's checks and are not part of the case score."""
@@ -68,8 +76,12 @@ _DIGIT_WORDS = {value: word for word, value in _NUMBER_WORDS.items()}
 _NON_WORD_RE = re.compile(r"[^\w\s]+")
 
 
-def length_plan(case: Case, *, ceiling: int, length_cfg: dict[str, Any] | None) -> tuple[LengthPlan | None, str]:
-    """Return the word plan production uses for *case*, and what it measures: ``prompt``, ``action``, ``pair`` or ``audio``; no plan for captions."""
+def length_plan(case: Case, *, ceiling: int, length_cfg: dict[str, Any] | None, max_tokens: int = DEFAULT_MAX_NEW_TOKENS) -> tuple[LengthPlan | None, str]:
+    """Return the word plan production uses for *case*, and what it measures: ``prompt``, ``action``, ``pair`` or ``audio``; no plan for captions.
+
+    An idea video made in parts measures its scene, shared slot (camera text) and every part's text (``pair``) against the sum of their plans; *max_tokens* is the
+    reply budget the part plans are sized for.
+    """
     settings, context = case.settings, case.context
     if case.is_audio:
         # Lyrics have no word range: their structure is what is scored.
@@ -78,6 +90,10 @@ def length_plan(case: Case, *, ceiling: int, length_cfg: dict[str, Any] | None) 
     if case.mode == "caption":
         return None, "caption"
     if case.is_idea:
+        if case.part_seconds:
+            parts = plan_idea_parts_length(case.prompt, settings.length, part_seconds=case.part_seconds, ceiling=ceiling, max_tokens=max_tokens, length_cfg=length_cfg)
+            plans = (parts.scene, parts.camera, *parts.beats)
+            return LengthPlan(length=settings.length, target=sum(p.target for p in plans), lo=sum(p.lo for p in plans), hi=sum(p.hi for p in plans), clamped=parts.total.clamped), "pair"
         if case.media == "video":
             return plan_idea_pair_length(case.prompt, settings.length, ceiling=ceiling, length_cfg=length_cfg).total, "pair"
         return plan_idea_length(case.prompt, settings.length, ceiling=ceiling, length_cfg=length_cfg), "prompt"
@@ -342,6 +358,154 @@ def _enhance_context(context: dict[str, Any]) -> EnhanceContext:
     return EnhanceContext(extends=bool(context.get("extends")), extract_from=context.get("extract_from"), prompt_is_original=bool(context.get("prompt_is_original")))
 
 
+def _word_pattern(words: tuple[str, ...]) -> re.Pattern[str]:
+    """Return a case-insensitive pattern for any of *words* as whole words; a space in a phrase matches any run of white space or hyphens, and a hyphen in one a hyphen or a space."""
+    escaped = (r"[\s-]+".join(re.escape(part) for part in word.split()).replace(r"\-", "[- ]") for word in words)
+    return re.compile(rf"(?<!\w)(?:{'|'.join(escaped)})(?!\w)", re.IGNORECASE)
+
+
+SCENE_EVENT_WORDS = ("begins", "starts", "start to", "begin to", "gathers", "arrives")
+"""Inceptive and event verbs a SCENE must not use: the scene is the still picture, and what happens belongs to the parts."""
+ACTION_BUILDUP_WORDS = ("gathers", "grows", "intensifies", "builds", "begins", "starts")
+"""Build-up verbs the ACTION must not use: it is sent with every part, so it can only hold what stays the same."""
+CAMERA_MOVE_WORDS = (
+    "pan left",
+    "pan right",
+    "pan up",
+    "pan down",
+    "pan across",
+    "pans",
+    "panning",
+    "tilt",
+    "tilts",
+    "tilting",
+    "track",
+    "tracks",
+    "tracking",
+    "dolly",
+    "zoom",
+    "zooms",
+    "zooming",
+    "push in",
+    "pushes in",
+    "pull back",
+    "pulls back",
+    "orbit",
+    "orbits",
+    "crane",
+)
+"""Words that name a camera move; the shared slot (CAMERA, or ACTION in older runs) owns it, and the SCENE and the parts name none."""
+CAMERA_STILL_WORDS = ("static", "tripod", "locked-off")
+"""Words with which a SCENE says the camera does not move."""
+SHARED_CAMERA_WORDS = (*CAMERA_MOVE_WORDS, *CAMERA_STILL_WORDS, "camera", "handheld", "shot", "lens", "angle")
+"""Words that make the shared slot a camera text: a move, a still camera, or the camera's setup."""
+SHARED_STOP_WORDS = frozenset(
+    "a an and are as at be been being but by for from had has have her hers him his in into is it its of off on onto or over she he their them then there these they this those through to up was were while with without the that who".split()
+)
+"""Words too common to tell a story: left out when the shared slot is compared with the parts."""
+SHARED_STORY_OVERLAP = 2
+"""The number of content words the shared slot may share with a part from part 2 on before it is telling that part's story."""
+LIGHT_PHASE_WORDS = ("dawn", "sunrise", "morning", "noon", "midday", "afternoon", "dusk", "sunset", "twilight", "night", "midnight")
+"""Time-of-day and light-phase words; a part may use only the ones the scene or the idea already sets."""
+_SCENE_EVENT_RE = _word_pattern(SCENE_EVENT_WORDS)
+_ACTION_BUILDUP_RE = _word_pattern(ACTION_BUILDUP_WORDS)
+_CAMERA_MOVE_RE = _word_pattern(CAMERA_MOVE_WORDS)
+_CAMERA_STILL_RE = _word_pattern(CAMERA_STILL_WORDS)
+_SHARED_CAMERA_RE = _word_pattern(SHARED_CAMERA_WORDS)
+_LIGHT_PHASE_RE = _word_pattern(LIGHT_PHASE_WORDS)
+
+
+def scene_no_events(scene: str) -> bool:
+    """Return whether the SCENE has none of the ``SCENE_EVENT_WORDS`` (True = passed)."""
+    return _SCENE_EVENT_RE.search(scene) is None
+
+
+def action_steady(action: str) -> bool:
+    """Return whether the ACTION has none of the ``ACTION_BUILDUP_WORDS`` (True = passed)."""
+    return _ACTION_BUILDUP_RE.search(action) is None
+
+
+def camera_one_owner(scene: str, shared: str, parts: tuple[str, ...]) -> bool:
+    """Return whether the shared slot (CAMERA) alone owns the camera: no camera move in the SCENE or the parts, and a still SCENE is not followed by a moving *shared* text (True = passed)."""
+    elsewhere = any(_CAMERA_MOVE_RE.search(text) is not None for text in (scene, " ".join(parts)))
+    still_then_moving = _CAMERA_STILL_RE.search(scene) is not None and _CAMERA_MOVE_RE.search(shared) is not None
+    return not elsewhere and not still_then_moving
+
+
+def shared_has_camera(shared: str) -> bool:
+    """Return whether the shared slot holds a camera word (``SHARED_CAMERA_WORDS``): it is a camera text, not a story (True = passed)."""
+    return _SHARED_CAMERA_RE.search(shared) is not None
+
+
+def _content_words(text: str) -> set[str]:
+    """Return the lowercased words of *text* of three letters or more that are not in ``SHARED_STOP_WORDS``."""
+    return {word for word in re.findall(r"[a-z]+", text.lower()) if len(word) > 2 and word not in SHARED_STOP_WORDS}
+
+
+def shared_no_story(scene: str, shared: str, parts: tuple[str, ...]) -> bool:
+    """Return whether the shared slot shares fewer than ``SHARED_STORY_OVERLAP`` content words (not in the SCENE) with every part from part 2 on (True = passed).
+
+    The story lives in the parts: a shared slot that repeats words of a later part is sent with every part and tells that part's events early.
+    """
+    own = _content_words(shared) - _content_words(scene)
+    return all(len(own & _content_words(part)) < SHARED_STORY_OVERLAP for part in parts[1:])
+
+
+def light_phases(text: str) -> set[str]:
+    """Return the ``LIGHT_PHASE_WORDS`` that *text* uses, lowercased."""
+    return {match.group(0).lower() for match in _LIGHT_PHASE_RE.finditer(text)}
+
+
+def light_steady(scene: str, idea: str, parts: tuple[str, ...]) -> bool:
+    """Return whether every time-of-day or light-phase word in a part is one the SCENE or the idea already uses (True = passed)."""
+    return all(light_phases(part) <= light_phases(f"{scene} {idea}") for part in parts)
+
+
+def chain_speech_lines(case: Case) -> tuple[str, ...]:
+    """Return the quoted lines of the idea of a video made in parts with audio, which are spoken; none for a silent video or another case."""
+    if not case.part_seconds or not case.context.get("audio"):
+        return ()
+    return quoted_texts(case.prompt)
+
+
+def speech_in_shared(lines: tuple[str, ...], scene: str, shared: str) -> bool | None:
+    """Return whether no quoted idea line is in the SCENE or the shared slot (CAMERA), where it would be spoken in every part (True = passed); None without lines."""
+    return None if not lines else len(missing_quotes(lines, f"{scene}\n{shared}")) == len(lines)
+
+
+def speech_all_lines(lines: tuple[str, ...], parts: tuple[str, ...]) -> bool | None:
+    """Return whether every quoted idea line appears in some part (True = passed); None without lines."""
+    return None if not lines else not missing_quotes(lines, "\n".join(parts))
+
+
+def chain_story_checks(case: Case, *, scene: str, output: str, part_lines: tuple[str, ...]) -> dict[str, bool | None]:
+    """Return the storytelling checks of one take of a video made in parts, or ``None`` for each when *case* is not one.
+
+    *output* is the action followed by one line per part (``part_lines``), as the runner stores it.
+    """
+    names = ("scene_no_events", "action_steady", "camera_one_owner", "light_steady", "shared_no_story", "shared_has_camera", "speech_in_shared", "speech_all_lines")
+    if not case.part_seconds or not part_lines:
+        return dict.fromkeys(names)
+    lines = output.split("\n")
+    action = "\n".join(lines[: max(0, len(lines) - len(part_lines))]).strip()
+    speech = chain_speech_lines(case)
+    return {
+        "scene_no_events": scene_no_events(scene),
+        "action_steady": action_steady(action),
+        "camera_one_owner": camera_one_owner(scene, action, part_lines),
+        "light_steady": light_steady(scene, case.prompt, part_lines),
+        "shared_no_story": shared_no_story(scene, action, part_lines),
+        "shared_has_camera": shared_has_camera(action),
+        "speech_in_shared": speech_in_shared(speech, scene, action),
+        "speech_all_lines": speech_all_lines(speech, part_lines),
+    }
+
+
+def parts_format(case: Case, first_raw: str) -> bool:
+    """Return whether the model's first reply to a chained idea has the PART format: a scene, an action and exactly one text for each part."""
+    return parse_idea_parts(first_raw, len(case.part_seconds)) is not None
+
+
 def measured_text(*, output: str, scene: str, measures: str) -> str:
     """Return the text the length plan measures: the action alone, the scene and action together, or the prompt."""
     return f"{scene} {output}".strip() if measures == "pair" else output
@@ -522,10 +686,12 @@ def score_output(
     plan: LengthPlan | None,
     measures: str,
     first_raw: str = "",
+    part_lines: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Return every check for one usable output, plus the measured word count and its ratio to the target.
 
-    *first_raw* is the model's first raw answer; the fill checks about what it wrote before any retry read it.
+    *first_raw* is the model's first raw answer; the fill checks about what it wrote before any retry read it. *part_lines* are the written parts of a video made in parts,
+    which the storytelling checks read.
     """
     text = caption_texts(output) if case.mode == "caption" else f"{scene}\n{output}".strip()
     text = text if text is not None else output
@@ -541,7 +707,17 @@ def score_output(
     return {
         "usable": True,
         "first_try": attempts == 1,
-        "format": fill_format(case, output) if fill else script_format(output) if script else lyrics_format(output) if lyrics else audio_format(case, output) if case.is_audio else format_ok,
+        "format": parts_format(case, first_raw)
+        if case.part_seconds
+        else fill_format(case, output)
+        if fill
+        else script_format(output)
+        if script
+        else lyrics_format(output)
+        if lyrics
+        else audio_format(case, output)
+        if case.is_audio
+        else format_ok,
         "length_in_range": in_range,
         "length_ratio": ratio,
         "words": words,
@@ -566,12 +742,20 @@ def score_output(
         "only_empty": only_empty(case, first_raw) if fill else None,
         "values_valid": values_valid(case, first_raw) if fill else None,
         "fill_tags": fill_tags(case, first_raw) if fill else None,
+        **chain_story_checks(case, scene=scene, output=output, part_lines=part_lines),
     }
 
 
-def failed_checks() -> dict[str, Any]:
-    """Return the checks of a case whose enhancement failed: not usable, everything else not measured."""
-    return {name: None for name in CHECK_NAMES} | {"usable": False, "length_ratio": None, "words": None}
+def failed_checks(case: Case, first_raw: str) -> dict[str, Any]:
+    """Return the checks of a case whose enhancement failed: not usable, everything else not measured.
+
+    A case made in parts still reports its first try, so the first-try rate counts its failures: it did not pass, and its
+    format is read from *first_raw*, the model's first reply.
+    """
+    checks = {name: None for name in CHECK_NAMES} | {"usable": False, "length_ratio": None, "words": None}
+    if case.part_seconds:
+        checks |= {"first_try": False, "format": parts_format(case, first_raw)}
+    return checks
 
 
 def case_score(checks: dict[str, Any]) -> float:

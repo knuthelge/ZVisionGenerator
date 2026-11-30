@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 
 from zvisiongenerator.utils.safetensors_stream import read_header_and_metadata
-from zvisiongenerator.web import lora_index
-from zvisiongenerator.web.lora_index import LoraFamilyInfo, lookup
+from zvisiongenerator.utils import lora_index
+from zvisiongenerator.utils.lora_index import LoraFamilyInfo, lookup
 
 KLEIN = LoraFamilyInfo("flux2_klein", "4b")
 UNKNOWN = LoraFamilyInfo(None, None)

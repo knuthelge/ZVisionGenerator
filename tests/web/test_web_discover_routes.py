@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 import pytest
 import yaml
 
-from tests.web._helpers import COMMIT, SHA, FakeHub, model_json, safetensors_bytes
+from tests._factories import safetensors_bytes
+from tests.web._helpers import COMMIT, SHA, FakeHub, model_json
 from zvisiongenerator.downloads.ensure import READY
 from zvisiongenerator.downloads.flights import DownloadFlights
 from zvisiongenerator.utils.curated_loras import curated_for_family
@@ -24,7 +25,7 @@ from zvisiongenerator.web.download_lane import DownloadLane
 from zvisiongenerator.web.lora_details import describe_installed
 from zvisiongenerator.web.lora_download import LoraInstaller
 from zvisiongenerator.web.lora_download import LoraSource
-from zvisiongenerator.web.lora_sources import SOURCES, LoraSourceRow
+from zvisiongenerator.utils.lora_sources import SOURCES, LoraSourceRow
 
 _PAYLOAD = b"lora-bytes" * 20
 _PAYLOAD_SHA = hashlib.sha256(_PAYLOAD).hexdigest()

@@ -2043,6 +2043,15 @@ class TestVideoCliIdea:
         assert captured["args"].enhance == EnhanceSettings()
         assert captured["preflight"].call_args.args[0] == {"prompt": [("a fox in the snow", None)]}
 
+    def test_the_loras_reach_the_preflight_that_keeps_their_trigger_words(self, monkeypatch, tmp_path):
+        lora = tmp_path / "style.safetensors"
+        lora.write_bytes(b"x")
+
+        captured = self._main(monkeypatch, tmp_path, ["--idea", "ohwx woman", "--lora", f"{lora}:0.8"])
+
+        args = captured["preflight"].call_args.args[2]
+        assert args.idea is True and args.lora_paths == [str(lora)]
+
     def test_the_enhance_spec_note_and_model_guide_the_writing(self, monkeypatch, tmp_path):
         argv = ["--idea", "x", "--enhance", "style=film", "--enhance-note", "at night", "--enhance-model", "smart", "-r", "3"]
         args = self._main(monkeypatch, tmp_path, argv)["args"]

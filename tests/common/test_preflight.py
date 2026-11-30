@@ -24,7 +24,7 @@ from zvisiongenerator.utils.interactive import SkipSignal
 from zvisiongenerator.utils.licences import NOTICE_HEADER
 from zvisiongenerator.utils.prompt_enhance import EnhanceSettings, entry_scene, resolve_enhance_ceiling
 from zvisiongenerator.utils.prompt_enhance_video import CONTINUE_NATURALLY
-from zvisiongenerator.utils.prompt_idea import IDEA_NONE_WRITTEN_MESSAGE
+from zvisiongenerator.utils.prompt_idea import IDEA_NONE_WRITTEN_MESSAGE, IdeaResult
 
 
 def _plan(prompts_data, **overrides):
@@ -1018,6 +1018,156 @@ class TestIdeaVideoPreflight:
         assert plan.idea
         assert [it.enhanced_prompt for it in plan.iterations] == ["A red fox runs across it number 1.", "A red fox runs across it number 2."]
         assert plan.iterations[0].enhanced_scene == "A snowy field number 1 at dusk, soft light."
+
+
+class TestIdeaChainPreflight:
+    _PARTS = (ExtendPart(121, 121), ExtendPart(96, 121))
+
+    @staticmethod
+    def _stub(calls):
+        def _write(_enhancer, _idea, _settings, **kwargs):
+            number = len(calls) + 1
+            calls.append(kwargs)
+            return IdeaResult(scene=f"scene {number}", prompt=f"action {number}", part_lines=tuple(f"beat {number}.{k}" for k in (1, 2)))
+
+        return _write
+
+    def test_each_iteration_of_a_chained_idea_gets_its_own_part_seconds_and_beats(self):
+        calls: list[dict] = []
+        args = _idea_args(runs=2, fps=24, video_parts=self._PARTS)
+        with patch("zvisiongenerator.preflight.write_from_idea", side_effect=self._stub(calls)):
+            plan, *_ = _run(_IDEA, mode="video", args=args)
+        assert [c["part_seconds"] for c in calls] == [pytest.approx((121 / 24, 4.0))] * 2
+        assert [it.enhanced_part_lines for it in plan.iterations] == [("beat 1.1", "beat 1.2"), ("beat 2.1", "beat 2.2")]
+        assert [it.enhanced_prompt for it in plan.iterations] == ["action 1", "action 2"]
+
+    def test_a_one_clip_idea_passes_no_part_seconds_and_keeps_no_beats(self):
+        calls: list[dict] = []
+
+        def _write(_enhancer, _idea, _settings, **kwargs):
+            calls.append(kwargs)
+            return IdeaResult(scene="scene", prompt="action")
+
+        with patch("zvisiongenerator.preflight.write_from_idea", side_effect=_write):
+            plan, *_ = _run(_IDEA, mode="video", args=_idea_args(runs=1, fps=24))
+        assert calls[0]["part_seconds"] == ()
+        assert plan.iterations[0].enhanced_part_lines == ()
+
+    def test_a_chain_of_one_part_passes_no_part_seconds(self):
+        calls: list[dict] = []
+
+        def _write(_enhancer, _idea, _settings, **kwargs):
+            calls.append(kwargs)
+            return IdeaResult(scene="scene", prompt="action")
+
+        with patch("zvisiongenerator.preflight.write_from_idea", side_effect=_write):
+            _run(_IDEA, mode="video", args=_idea_args(runs=1, fps=24, video_parts=self._PARTS[:1]))
+        assert calls[0]["part_seconds"] == ()
+
+    def test_an_image_idea_passes_no_part_seconds(self):
+        calls: list[dict] = []
+
+        def _write(_enhancer, _idea, _settings, **kwargs):
+            calls.append(kwargs)
+            return IdeaResult(scene="", prompt="a fox")
+
+        with patch("zvisiongenerator.preflight.write_from_idea", side_effect=_write):
+            _run(_IDEA, mode="image", args=_idea_args(runs=1, fps=24, video_parts=self._PARTS))
+        assert calls[0]["part_seconds"] == ()
+
+    def test_a_chained_job_that_is_not_an_idea_never_writes_from_an_idea(self):
+        args = _args(runs=1, fps=24, video_parts=self._PARTS)
+        with patch("zvisiongenerator.preflight.write_from_idea") as write:
+            plan, *_ = _run(_IDEA, enhancer=_FakeEnhancer([], texts=[_pair(1)]), mode="video", args=args)
+        write.assert_not_called()
+        assert all(it.enhanced_part_lines == () for it in plan.iterations)
+
+
+class TestIdeaTriggers:
+    """Trigger words of the job's LoRAs that the idea holds are kept in every written prompt; no other is ever added."""
+
+    _PARTS = (ExtendPart(121, 121), ExtendPart(96, 121))
+    _PATHS = ["/l/a.safetensors", "/l/b.safetensors"]
+    _WORDS = ("ohwx", "red dress")
+    _WITH = {"a": [("ohwx woman in the snow", None)]}
+
+    @staticmethod
+    def _write(result):
+        return lambda _enhancer, _idea, _settings, **_kwargs: result
+
+    def _run_idea(self, result, *, mode, idea=None, words=_WORDS, **overrides):
+        args = _idea_args(runs=1, fps=24, lora_paths=self._PATHS, **overrides)
+        with (
+            patch("zvisiongenerator.preflight.job_triggers", return_value=words) as found,
+            patch("zvisiongenerator.preflight.write_from_idea", side_effect=self._write(result)),
+        ):
+            plan, *_ = _run(idea or self._WITH, mode=mode, args=args)
+        return plan, found
+
+    def test_an_image_prompt_gets_back_a_trigger_the_idea_holds(self):
+        plan, found = self._run_idea(IdeaResult(scene="", prompt="a woman in the snow"), mode="image")
+
+        found.assert_called_once_with(tuple(self._PATHS))
+        assert plan.iterations[0].enhanced_prompt == "ohwx, a woman in the snow"
+
+    def test_a_trigger_the_idea_does_not_hold_is_not_added(self):
+        plan, _found = self._run_idea(IdeaResult(scene="", prompt="a woman in the snow"), mode="image", words=("red dress", "other"))
+
+        assert plan.iterations[0].enhanced_prompt == "a woman in the snow"
+
+    def test_only_the_words_the_idea_holds_come_back_in_the_loras_order(self):
+        idea = {"a": [("Red Dress and OHWX, by the sea", None)]}
+        plan, _found = self._run_idea(IdeaResult(scene="", prompt="a woman by the sea"), mode="image", idea=idea, words=("ohwx", "other", "red dress"))
+
+        assert plan.iterations[0].enhanced_prompt == "ohwx, red dress, a woman by the sea"
+
+    def test_a_word_the_writer_kept_is_not_doubled(self):
+        plan, _found = self._run_idea(IdeaResult(scene="", prompt="OHWX in the snow"), mode="image")
+
+        assert plan.iterations[0].enhanced_prompt == "OHWX in the snow"
+
+    def test_a_video_scene_gets_it_and_the_action_and_beats_are_unchanged(self):
+        result = IdeaResult(scene="a field", prompt="it runs", part_lines=("one", "two"))
+        plan, _found = self._run_idea(result, mode="video", video_parts=self._PARTS)
+
+        (iteration,) = plan.iterations
+        assert (iteration.enhanced_scene, iteration.enhanced_prompt, iteration.enhanced_part_lines) == ("ohwx, a field", "it runs", ("one", "two"))
+
+    def test_a_video_with_no_scene_gets_it_at_the_start_of_the_action(self):
+        plan, _found = self._run_idea(IdeaResult(scene="", prompt="it runs"), mode="video")
+
+        assert (plan.iterations[0].enhanced_scene, plan.iterations[0].enhanced_prompt) == (None, "ohwx, it runs")
+
+    def test_each_iteration_keeps_the_words_of_its_own_idea(self):
+        idea = {"a": [("{ohwx|zxq} woman", None)]}
+        args = _idea_args(runs=2, seed=7, lora_paths=self._PATHS)
+        with (
+            patch("zvisiongenerator.preflight.job_triggers", return_value=("ohwx", "zxq")),
+            patch("zvisiongenerator.preflight.write_from_idea", side_effect=self._write(IdeaResult(scene="", prompt="a woman"))),
+        ):
+            plan, *_ = _run(idea, args=args)
+
+        words = {iteration.resolved_prompt.split()[0] for iteration in plan.iterations}
+        assert {iteration.enhanced_prompt for iteration in plan.iterations} == {f"{word}, a woman" for word in words}
+
+    def test_a_job_without_loras_changes_nothing(self):
+        args = _idea_args(runs=1, lora_paths=None)
+        with (
+            patch("zvisiongenerator.preflight.job_triggers", return_value=()) as found,
+            patch("zvisiongenerator.preflight.write_from_idea", side_effect=self._write(IdeaResult(scene="", prompt="a fox"))),
+        ):
+            plan, *_ = _run(_IDEA, args=args)
+
+        found.assert_called_once_with(())
+        assert plan.iterations[0].enhanced_prompt == "a fox"
+
+    def test_an_enhance_job_never_looks_up_triggers(self):
+        args = _args(runs=1, lora_paths=self._PATHS)
+        with patch("zvisiongenerator.preflight.job_triggers") as found:
+            plan, *_ = _run(self._WITH, enhancer=_FakeEnhancer([], texts=[_take(1)]), args=args)
+
+        found.assert_not_called()
+        assert "ohwx" not in plan.iterations[0].enhanced_prompt
 
 
 class TestIdeaCounts:

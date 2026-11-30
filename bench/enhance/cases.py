@@ -29,7 +29,7 @@ AUDIO_MODES = ("audio-sound", "audio-style", "audio-lyrics", "audio-script", "au
 IDEA_MODES = ("idea-image", "idea-video")
 CASE_MODES = ("image", "video", "caption", *IDEA_MODES, *AUDIO_MODES)
 DEFAULT_TAKES = 4
-CONTEXT_KEYS = frozenset({"ratio", "width", "height", "frames", "fps", "audio", "reference_image", "extends", "previous", "extract_from", "new_frames", "prompt_is_original"})
+CONTEXT_KEYS = frozenset({"ratio", "width", "height", "frames", "fps", "audio", "reference_image", "extends", "previous", "extract_from", "new_frames", "prompt_is_original", "part_seconds"})
 AUDIO_CONTEXT_KEYS = frozenset({"lyrics", "instrumental", "tempo", "key", "seconds", "sound_type"})
 LYRICS_CONTEXT_KEYS = frozenset({"style"})
 SCRIPT_CONTEXT_KEYS: frozenset[str] = frozenset()
@@ -71,6 +71,11 @@ class Case:
     def is_idea(self) -> bool:
         """Return whether the case writes prompts from an idea (``takes`` of them per seed) instead of rewriting a prompt."""
         return self.mode in IDEA_MODES
+
+    @property
+    def part_seconds(self) -> tuple[float, ...]:
+        """Return the length in seconds of each part of an idea video made in parts; empty for any other case (one clip)."""
+        return tuple(float(seconds) for seconds in self.context.get("part_seconds") or ())
 
     @property
     def is_audio(self) -> bool:
@@ -141,6 +146,8 @@ def parse_case(entry: Any) -> Case:
     if mode != "video" and scene:
         raise ValueError(f"Case '{case_id}': only video cases take a scene.")
     takes = _takes(case_id, entry, idea=mode in IDEA_MODES)
+    if "part_seconds" in context:
+        _check_part_seconds(case_id, mode, context["part_seconds"])
     if mode in IDEA_MODES and not prompt.strip():
         raise ValueError(f"Case '{case_id}': an idea case needs the idea in its prompt.")
     if mode in IDEA_MODES and context.get("extends"):
@@ -191,6 +198,18 @@ def parse_case(entry: Any) -> Case:
     )
 
 
+def _check_part_seconds(case_id: str, mode: str, value: Any) -> None:
+    """Check the ``part_seconds`` of a case's context: two or more positive lengths, and only for an ``idea-video`` case.
+
+    Raises:
+        ValueError: Naming the case, when the lengths are not a list of at least two positive numbers or the case is not an idea video.
+    """
+    if mode != "idea-video":
+        raise ValueError(f"Case '{case_id}': part_seconds applies only to an idea-video case.")
+    if not isinstance(value, list) or len(value) < 2 or not all(isinstance(item, (int, float)) and not isinstance(item, bool) and item > 0 for item in value):
+        raise ValueError(f"Case '{case_id}': part_seconds must be a list of at least two positive numbers.")
+
+
 def _takes(case_id: str, entry: dict[str, Any], *, idea: bool) -> int:
     """Return the prompts an idea case writes per seed (``DEFAULT_TAKES`` when unset).
 
@@ -233,6 +252,6 @@ def _audio_context(context: dict[str, Any]) -> AudioEnhanceContext:
     return AudioEnhanceContext(**context)
 
 
-def select_cases(cases: tuple[Case, ...], *, tags: set[str] | None = None, ids: set[str] | None = None) -> tuple[Case, ...]:
-    """Return the cases that carry any of *tags* and whose id is in *ids*; ``None`` means no filter."""
-    return tuple(case for case in cases if (not tags or tags & set(case.tags)) and (not ids or case.id in ids))
+def select_cases(cases: tuple[Case, ...], *, tags: set[str] | None = None, ids: set[str] | None = None, skip_tags: set[str] | None = None) -> tuple[Case, ...]:
+    """Return the cases that carry any of *tags*, whose id is in *ids* and that carry none of *skip_tags*; ``None`` means no filter."""
+    return tuple(case for case in cases if (not tags or tags & set(case.tags)) and (not ids or case.id in ids) and not (skip_tags and skip_tags & set(case.tags)))

@@ -46,7 +46,7 @@ from zvisiongenerator.web.config import WebUiConfig, preferred_option
 from zvisiongenerator.web.model_download_plan import KIND_MODEL, MATTE_ROW_NAME, enhancer_download_needed, matte_download_needed, row_download_needed
 from zvisiongenerator.web.first_run import first_run_payload
 from zvisiongenerator.web.lora_details import installed_details
-from zvisiongenerator.web.lora_index import lookup as lookup_lora_families
+from zvisiongenerator.utils.lora_index import lookup as lookup_lora_families
 from zvisiongenerator.web.defaults import resolve_image_ratio_size_defaults, resolve_video_ratio_size_defaults
 from zvisiongenerator.web.model_delete import (
     built_downloads_freed_with,
