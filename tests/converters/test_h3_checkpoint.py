@@ -62,14 +62,14 @@ def test_a_diffusers_file_passes_through(tmp_path):
     assert _equal(dict(diffusers_tensors(checkpoint)), state)
 
 
-def _pruned(tmp_path: Path, generator: torch.Generator, rank: int = 3) -> tuple[Path, dict[str, torch.Tensor], dict[str, torch.Tensor]]:
-    """Save a pruned tiny checkpoint whose curve is a rank-*rank* projection of the stock embedding; return it, its curve readers and stock's embedder."""
+def _pruned(tmp_path: Path, generator: torch.Generator, rank: int = 3, dtype: torch.dtype = torch.float32) -> tuple[Path, dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+    """Save a pruned tiny checkpoint whose curve is a rank-*rank* projection of the stock embedding, stored as *dtype*; return it, its curve readers and stock's embedder."""
     state = _diffusers_state(generator)
     embedder = {name.removeprefix("time_embedder."): tensor for name, tensor in state.items() if name.startswith("time_embedder.")}
     grid = torch.linspace(0, 1, 65, dtype=torch.float64)
     embedded = torch.nn.functional.silu(h3_checkpoint._time_embedding(grid, embedder))
     basis = torch.linalg.svd(embedded - embedded.mean(0), full_matrices=False).Vh[:rank]
-    curve = ((embedded - embedded.mean(0)) @ basis.T).float()
+    curve = ((embedded - embedded.mean(0)) @ basis.T).to(dtype)
     native = _native(state, interleave=False)
     for name in [name for name in native if name.startswith("time_embedder.")]:
         del native[name]
@@ -113,8 +113,17 @@ def test_a_pruned_checkpoint_needs_stocks_time_embedder(tmp_path):
         list(diffusers_tensors(inspect_h3(path)))
 
 
-def test_a_curve_that_is_no_projection_of_the_embedding_is_refused(tmp_path):
-    path, _readers, embedder = _pruned(tmp_path, torch.Generator().manual_seed(5))
+def test_a_curve_stored_in_bfloat16_is_unpruned(tmp_path):
+    path, _readers, embedder = _pruned(tmp_path, torch.Generator().manual_seed(7), dtype=torch.bfloat16)
+
+    found = dict(diffusers_tensors(inspect_h3(path), time_embedder=embedder))
+
+    assert {name: list(tensor.shape) for name, tensor in found.items()} == h3_checkpoint._expected_shapes(None)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_a_curve_that_is_no_projection_of_the_embedding_is_refused(tmp_path, dtype):
+    path, _readers, embedder = _pruned(tmp_path, torch.Generator().manual_seed(5), dtype=dtype)
     other = {name: torch.zeros_like(tensor) for name, tensor in embedder.items()}  # a constant embedding: no curve is its projection
 
     with pytest.raises(ValueError):

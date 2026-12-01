@@ -46,6 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Dragging a snippet onto a prompt.** Type `$` in the prompt to add one.
 
 ### Fixed
+- **Pruned MiniMax H3 checkpoints stored in bf16 convert.** They were refused with "pruned AdaLN curve is not a projection of stock's time embedding", because the check counted the rounding of bf16 as a mismatch.
 - **A tap brings back the viewer's controls on a tablet with the details open.** They could stay hidden until the details were closed.
 - **The Web UI added to a phone's Home Screen picks up an update.** It could keep loading the old version of the app for hours after an update, even when closed and opened again.
 - **Sliders, checkboxes and path boxes are finger-sized on touch screens.** The larger touch sizes were being overridden by the desktop ones.

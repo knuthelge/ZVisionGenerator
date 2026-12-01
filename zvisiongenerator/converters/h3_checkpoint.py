@@ -485,7 +485,8 @@ def curve_projection(table: torch.Tensor, time_embedder: dict[str, torch.Tensor]
     """Return ``(P, q)``, the affine map with ``curve(t) = P silu(temb(t)) + q`` on the curve *table*'s grid, from stock's *time_embedder*.
 
     Fitted by least squares in float64 over every grid point, leaving out the embedding's directions that carry only
-    rounding noise (so the widened weights stay as small as stock's), and returned in float32.
+    rounding noise (so the widened weights stay as small as stock's), and returned in float32. The fit is checked at
+    the table's own precision: a curve stored in bfloat16 is off from any exact projection by its rounding alone.
 
     Raises:
         ValueError: When the curve is not such a projection (a fine-tuned time embedder), naming *label*.
@@ -497,7 +498,8 @@ def curve_projection(table: torch.Tensor, time_embedder: dict[str, torch.Tensor]
     design = torch.cat([embedded, torch.ones(embedded.shape[0], 1, dtype=torch.float64)], dim=1)
     curve = table.double()
     solution = torch.linalg.lstsq(design, curve, rcond=_CURVE_FIT_RCOND, driver="gelsd").solution
-    residual = ((design @ solution - curve).norm() / curve.norm()).item()
+    stored = (design @ solution).to(table.dtype).double()
+    residual = ((stored - curve).norm() / curve.norm()).item()
     if residual > _CURVE_FIT_TOLERANCE:
         raise ValueError(f"{label}'s pruned AdaLN curve is not a projection of stock's time embedding (fit error {residual:.1e}), so it can't be un-pruned.")
     return solution[:-1].T.contiguous().float(), solution[-1].float()
