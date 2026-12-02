@@ -520,7 +520,7 @@ class TestEnhanceImages:
             frames = _frames(client.post("/api/prompt/enhance", data={"request": request}, files=files))
         assert frames[-1]["type"] == "done" and frames[-1]["warning"] == "Could not look at image 1; the prompts are written without it."
         assert len(enhancer.described) == 1
-        assert any("image 2: A dog." in message["content"] for message in enhancer.messages[0])
+        assert any("<Reference 2>: A dog." in message["content"] for message in enhancer.messages[0])
 
     def test_a_model_that_cannot_see_says_so_not_which_image_was_unreadable(self, monkeypatch, enhance_site, tmp_path):
         enhancer = _FakeEnhancer(["A fox."])
@@ -1487,48 +1487,46 @@ class TestWorkspaceContract:
         return SimpleNamespace(app_config={"prompt_enhancer": section})
 
     def test_not_downloaded(self):
-        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False)
+        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False)
         assert contract["model"] == "a/b" and contract["revision"] == "r"
         assert contract["downloaded"] is False and contract["download_size_label"] == "9 GB"
         assert contract["matrix"]["defaults"]["length"] == "same"
         assert contract["default_max_words"] == 300
 
     def test_the_audio_option_matrix_is_served_beside_the_image_one(self):
-        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False)
+        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False)
 
         assert [axis["key"] for axis in contract["audio_matrix"]["axes"]] == ["genre", "music_mood", "instruments", "without", "singer", "production", "space", "distance", "over_time", "movement"]
         assert contract["audio_matrix"]["defaults"]["genre"] == "keep"
         assert "genre" not in {axis["key"] for axis in contract["matrix"]["axes"]}
 
     def test_the_audio_option_matrix_is_served_even_without_an_enhancer_model(self):
-        contract = workspace_api_module.build_prompt_enhancer_contract(SimpleNamespace(app_config={}), downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False)
+        contract = workspace_api_module.build_prompt_enhancer_contract(SimpleNamespace(app_config={}), downloaded=lambda repo, rev: False)
 
         assert contract["audio_matrix"]["axes"]
 
     def test_downloaded_hides_size(self, tmp_path):
-        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: True, weights_present=lambda repo, rev: True)
+        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: True)
         assert contract["downloaded"] is True and contract["download_size_label"] is None
 
     def test_custom_model_has_no_default_size_label(self):
         config = self._config(user_model="someone/bigger-llm")
-        contract = workspace_api_module.build_prompt_enhancer_contract(config, downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False)
+        contract = workspace_api_module.build_prompt_enhancer_contract(config, downloaded=lambda repo, rev: False)
         assert contract["model"] == "someone/bigger-llm" and contract["download_size_label"] is None
 
     def test_smart_reports_size_and_availability(self):
-        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False, budget_bytes=lambda: 6 * 2**30)
+        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: False, budget_bytes=lambda: 6 * 2**30)
         assert contract["smart"] == {"downloaded": False, "download_size_label": "19 GB", "unavailable": "Needs about 9 GB of memory; this machine has 6 GB."}
-        fits = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: True, weights_present=lambda repo, rev: True, budget_bytes=lambda: 16 * 2**30)
+        fits = workspace_api_module.build_prompt_enhancer_contract(self._config(), downloaded=lambda repo, rev: True, budget_bytes=lambda: 16 * 2**30)
         assert fits["smart"] == {"downloaded": True, "download_size_label": None, "unavailable": None}
 
     def test_custom_model_has_no_tiers(self):
-        contract = workspace_api_module.build_prompt_enhancer_contract(
-            self._config(user_model="me/mine"), downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False, budget_bytes=lambda: None
-        )
+        contract = workspace_api_module.build_prompt_enhancer_contract(self._config(user_model="me/mine"), downloaded=lambda repo, rev: False, budget_bytes=lambda: None)
         assert contract["smart"] is None
 
     def test_a_malformed_user_model_reports_error(self):
         config = SimpleNamespace(app_config={"prompt_enhancer": {"user_model": "a/b@"}})
-        contract = workspace_api_module.build_prompt_enhancer_contract(config, downloaded=lambda repo, rev: False, weights_present=lambda repo, rev: False)
+        contract = workspace_api_module.build_prompt_enhancer_contract(config, downloaded=lambda repo, rev: False)
         assert contract["model"] is None and "Invalid enhancer model" in contract["error"]
 
     def test_workflows_expose_enhance_controls(self):

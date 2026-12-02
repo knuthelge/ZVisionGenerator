@@ -3,25 +3,35 @@
 from __future__ import annotations
 
 import warnings
-from dataclasses import replace
 
 import pytest
 
 from zvisiongenerator.utils.prompt_enhance import (
     ENHANCE_AXES,
+    FIRST_FRAME_RULES,
+    FIRST_LAST_FRAME_RULES,
+    FORM_PAIR,
+    FORM_PARTS,
     KEEP,
     LENGTH_AXIS,
     PRESERVATION_RULES,
     QUOTES_CHANGED_WARNING,
+    START_PICTURE_RULE,
     STYLE_AXIS,
     EnhanceContext,
     EnhanceSettings,
-    context_rules,
+    ImageNotes,
+    frame_rule,
     plan_length,
+    references_rule,
     resolve_enhance_ceiling,
 )
-from zvisiongenerator.utils.prompt_enhance_video import FIRST_FRAME_PAIR_RULE, PAIR_REPLY_FORMAT, SCENE_ROLE_RULE, action_role_rule, plan_pair_length
+from zvisiongenerator.utils.prompt_enhance_video import PAIR_REPLY_FORMAT, REFERENCE_SCENE_ROLE_RULE, SCENE_ROLE_RULE, action_role_rule, plan_pair_length
 from zvisiongenerator.utils.prompt_idea import (
+    _COPY_NAMES_RULE,
+    _ENGLISH_RULE,
+    _freedom_rule,
+    _variation,
     IDEA_BASE_WORDS,
     IDEA_BEAT_FLOOR_WORDS,
     IDEA_CAMERA_MAX_WORDS,
@@ -51,8 +61,8 @@ _IDEA = "cosy cabins in the snow at dusk"
 _PAIR = "SCENE: A cabin in deep snow, warm windows.\nACTION: Smoke curls from the chimney as snow falls."
 _PARTS_SCENE = "SCENE: who and where, the look, the style and the light. No actions, no events, no camera."
 _PARTS_CAMERA = "CAMERA: the camera's setup and its one move through the whole video, sent with every part; no people, no actions, no events."
-_START_IMAGE = EnhanceContext(reference_image=True)
-_REFERENCES = EnhanceContext(references=2)
+_START_IMAGE = EnhanceContext(reference_image=True, notes=ImageNotes(start="A snowy street."))
+_REFERENCES = EnhanceContext(references=2, notes=ImageNotes(references=("A woman.", "A street.")))
 
 
 class _FakeEnhancer:
@@ -134,7 +144,7 @@ class TestImageMessages:
     def test_a_fresh_idea_may_invent_subject_details_and_setting(self):
         system = _system()
         assert "Invent the subject's details, the setting, the composition and the light" in system
-        assert "Copy names and quoted words" in system and "in English" in system
+        assert _COPY_NAMES_RULE in system and _ENGLISH_RULE in system
 
     def test_keep_adds_no_style_or_mood_rule(self):
         system = _system()
@@ -149,18 +159,18 @@ class TestImageMessages:
         assert '"OPEN 24H"' in system and "copy it exactly" in system
 
     def test_the_frame_shape_is_applied(self):
-        assert "landscape frame" in _system(context=EnhanceContext(orientation="landscape"))
+        assert frame_rule("landscape") in _system(context=EnhanceContext(orientation="landscape"))
 
     def test_references_are_named_and_the_subjects_come_from_them(self):
         system = _system(context=_REFERENCES)
-        assert '"image 1" and "image 2"' in system
-        assert "The reference images supply the subjects" in system
+        assert references_rule(2, video=False, text="idea", seen=True) in system
+        assert _freedom_rule(_variation("image", _REFERENCES)) in system
         assert "another subject" not in system and "setting" not in system
 
-    def test_a_start_image_fixes_subjects_and_layout(self):
+    def test_a_start_picture_has_one_rule_for_what_stays_and_the_idea_invents_the_rest(self):
         system = _system(context=_START_IMAGE)
-        assert "The start image fixes the subjects and layout" in system
-        assert "; invent the style, mood, light and detail" in system
+        assert START_PICTURE_RULE.format(text="idea") in system
+        assert _freedom_rule(_variation("image", _START_IMAGE)) in system
         assert "another subject" not in system and "setting" not in system
 
     def test_a_direction_note_is_carried(self):
@@ -203,34 +213,31 @@ class TestVideoMessages:
     def test_the_start_image_variant_varies_the_action(self):
         system = _pair_system(context=_START_IMAGE)
         assert "The first frame fixes who and where" in system
-        assert "; invent the action, the camera move and the moment" in system
-        assert FIRST_FRAME_PAIR_RULE in system
+        assert _freedom_rule(_variation("video", _START_IMAGE)) in system
+        assert FIRST_FRAME_RULES[FORM_PAIR] in system
         assert "another subject" not in system
 
-    def test_a_start_image_keeps_the_scene_short_as_enhance_does(self):
+    def test_a_first_frame_says_who_and_where_in_a_few_words_as_enhance_does(self):
         with_frame = _pair_system(context=_START_IMAGE)
-        assert FIRST_FRAME_PAIR_RULE in with_frame and SCENE_ROLE_RULE not in with_frame
+        assert FIRST_FRAME_RULES[FORM_PAIR] in with_frame and SCENE_ROLE_RULE not in with_frame
         without = _pair_system()
-        assert SCENE_ROLE_RULE in without and FIRST_FRAME_PAIR_RULE not in without
+        assert SCENE_ROLE_RULE in without and FIRST_FRAME_RULES[FORM_PAIR] not in without
 
     def test_the_references_variant(self):
         system = _pair_system(context=_REFERENCES)
-        assert "The reference images supply who appears" in system
-        assert '"<Picture 1>" and "<Picture 2>"' in system
+        assert _freedom_rule(_variation("video", _REFERENCES)) in system
+        assert references_rule(2, video=True, text="idea", seen=True) in system and "<Picture" not in system
+        assert REFERENCE_SCENE_ROLE_RULE in system and SCENE_ROLE_RULE not in system
         assert "another subject" not in system
 
     def test_the_first_frame_rule_is_stated_once(self):
-        context = EnhanceContext(reference_image=True)
-        duplicate = set(context_rules("video", context)) - set(context_rules("video", replace(context, reference_image=False)))
-        assert duplicate
-        system = _pair_system(context=context)
-        assert FIRST_FRAME_PAIR_RULE in system
-        assert not any(rule in system for rule in duplicate)
+        system = _pair_system(context=EnhanceContext(reference_image=True, notes=ImageNotes(start="A cafe.")))
+        assert system.count(FIRST_FRAME_RULES[FORM_PAIR]) == 1
 
-    def test_the_last_frame_rule_is_kept(self):
-        context = EnhanceContext(reference_image=True, end_image=True)
-        (last_frame_rule,) = set(context_rules("video", context)) - set(context_rules("video", replace(context, reference_image=False)))
-        assert last_frame_rule in _pair_system(context=context)
+    def test_the_first_and_last_frame_rule_is_one_rule(self):
+        context = EnhanceContext(reference_image=True, end_image=True, notes=ImageNotes(start="A cafe.", end="An empty cafe."))
+        system = _pair_system(context=context)
+        assert system.count(FIRST_LAST_FRAME_RULES[FORM_PAIR]) == 1 and FIRST_FRAME_RULES[FORM_PAIR] not in system
 
     def test_scene_guidance_is_led_and_the_direction_covers_both_parts(self):
         system = _pair_system(EnhanceSettings(style="film", note="rain"))
@@ -276,7 +283,7 @@ class TestWriteImage:
 
     def test_the_context_shapes_the_messages(self):
         _, enhancer = _write(["Snow-covered cabins glow at dusk."], context=_START_IMAGE)
-        assert "The start image fixes the subjects and layout" in enhancer.calls[0]["messages"][0]["content"]
+        assert START_PICTURE_RULE.format(text="idea") in enhancer.calls[0]["messages"][0]["content"]
 
     @pytest.mark.parametrize("idea", ["", "   \n"])
     def test_a_blank_idea_is_refused(self, idea):
@@ -489,9 +496,9 @@ class TestPartsMessages:
         assert "Describe each speaker's voice and the steady ambient sound in the SCENE." in with_audio
         assert "ACTION" not in with_audio
 
-    def test_a_start_image_uses_the_first_frame_scene_rule(self):
+    def test_a_start_image_uses_the_first_frame_parts_rule(self):
         with_frame = _parts_system(context=_START_IMAGE)
-        assert "The first frame is supplied as an image. Keep the SCENE short" in with_frame
+        assert FIRST_FRAME_RULES[FORM_PARTS] in with_frame
         assert SCENE_ROLE_RULE not in with_frame and _PARTS_SCENE not in with_frame
         assert "The first frame fixes who and where" in with_frame
         assert _PARTS_SCENE in _parts_system()

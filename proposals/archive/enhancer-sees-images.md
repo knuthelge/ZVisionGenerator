@@ -1,6 +1,12 @@
 # Let the prompt enhancer see the images
 
-**Status:** Proposed (2026-11-30; spike first, ship only if it clearly helps and both platforms can ship together)
+**Status:** Done (2026-12-02; built on `feat/enhancer-vision`, unreleased): the loaded enhancer looks at each image once per job on macOS and on Windows and Linux together, and the spike's plan below was followed.
+
+## Outcome
+
+- **Both platforms ship together.** Windows and Linux load the enhancers with their vision part; macOS loads vision models through mlx-vlm, and Fast there moved to `TheCluster/Qwen3.5-4B-Heretic-MLX-mxfp4`.
+- **Frames get a short description, a reference only a plain name.** The writer puts `image N` (Klein) or `<Picture N>` (H3) after its own word for each reference and says nothing about how the referenced thing looks, since the model takes that from the picture. A start image gets a full description of the finished picture; a first frame is where the clip starts and a last frame where it ends.
+- **The enhancer reads descriptions, not pixels,** as planned, and a model that can't see works without them.
 
 ## Problem
 
@@ -16,7 +22,7 @@ LTX's own image-to-video enhancer prompts show the intent: `gemma_i2v_system_pro
 
 ## History
 
-[Prompt enhancer v2](archive/prompt-enhancer-v2.md) item 3b, "Vision (spike first)", was rejected as too much for the gain. That judged Enhance, where the user's prompt already says most of what the image shows. Idea mode changes the balance: the prompt is written from a one-line idea, so the gap is larger and the user can't fix it by editing a prompt they never wrote.
+[Prompt enhancer v2](prompt-enhancer-v2.md) item 3b, "Vision (spike first)", was rejected as too much for the gain. That judged Enhance, where the user's prompt already says most of what the image shows. Idea mode changes the balance: the prompt is written from a one-line idea, so the gap is larger and the user can't fix it by editing a prompt they never wrote.
 
 ## What the user sees
 

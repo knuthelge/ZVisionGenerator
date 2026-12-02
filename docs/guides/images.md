@@ -48,6 +48,8 @@ Prompt: A watercolour of the same harbour at dusk
 
 The image is resized to the target size, a photo is turned upright by its orientation tag, and transparent areas are filled with white. Ideogram 4 doesn't take a start image.
 
+To change a picture you made while keeping the same person or place, use the [Edit](#edit) kind, or put the picture in [References](#references) instead. A start image keeps the layout and colours and redraws the rest.
+
 The start image stays until you remove it. To start from a picture you already made, open it in the viewer and choose **Use as** → **Start image** (++e++), which also brings its prompt; see [Use as](../web-ui/gallery.md#use-as).
 
 ## Keep a person, object or style { #references }
@@ -57,7 +59,7 @@ A start image sets the layout. A **reference** is different: its *content* is re
 Only FLUX.2 Klein 4B and 9B (`klein4b`, `klein9b`) take references. Pick one of them and a **References** group appears in the **Images** section; on other models it is not shown. **On a phone,** references are in the **Images** chip.
 
 1. Add each image to **References**. A row's position is its number: the first is "image 1", the second "image 2".
-2. Name them in your prompt, in order, and say which image supplies what: "the woman from image 1 wearing the backpack from image 2, on a rainy street". The [prompt enhancer](../concepts/prompt-enhancer.md#what-the-enhancer-knows-about-the-job) keeps these phrases.
+2. Name them in your prompt, in order, and say which image supplies what: "the woman from image 1 wearing the backpack from image 2, on a rainy street". The [prompt enhancer](../concepts/prompt-enhancer.md#what-the-enhancer-knows-about-the-job) looks at the images and keeps these phrases.
 
 To add an image you made, use **Use as** → **Reference** in the viewer.
 

@@ -23,7 +23,9 @@ if TYPE_CHECKING:
 NOTE_MAX_PIXELS = 262_144
 NOTE_MAX_TOKENS = 160
 FRAME_NOTE_INSTRUCTION = "Describe this image for a prompt writer in 1-3 plain sentences: who or what is in it, what they wear or look like, where it is, the light. No guessing, no story."
-REFERENCE_NOTE_INSTRUCTION = "Describe this image in one short sentence (at most 20 words): who or what is in it and where. No guessing, no story."
+REFERENCE_NOTE_INSTRUCTION = (
+    "Name what this picture shows in a few words: the main person, animal or thing, and the kind of place if it shows one. Leave out pose, action, light and weather. No sentence, no guessing."
+)
 CANCELLED_MESSAGE = "Prompt enhancement was cancelled."
 CANT_SEE_MESSAGE = "The enhancer model can't see images, so the prompts are written without them."
 NOTE_FRAME = "frame"

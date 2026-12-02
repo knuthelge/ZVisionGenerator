@@ -14,6 +14,9 @@ from zvisiongenerator.utils.prompt_enhance import (
     DEFAULT_TEMPERATURE,
     MOOD_AXIS,
     NO_USABLE_MESSAGE,
+    FORM_ACTION,
+    FORM_PAIR,
+    PICTURE_PRESERVATION_RULES,
     PRESERVATION_RULES,
     QUOTES_CHANGED_WARNING,
     REFERENCES_DROPPED_WARNING,
@@ -25,22 +28,28 @@ from zvisiongenerator.utils.prompt_enhance import (
     clean_output,
     context_rules,
     described_references,
-    drops_reference,
-    detail_rules,
     direction_rules,
     duration_beats,
     enforced_quotes,
     frame_rule,
+    frames_seen,
     generate_raw,
+    has_pictures,
     is_unusable,
     length_instruction,
+    missing_references,
     normalize_text,
     notes_text,
     perception_rule,
+    picture_detail_rules,
     plan_length,
     quote_rules,
+    reference_restorer,
+    reference_retry_messages,
+    reference_text,
     references_rule,
     resolve_parts,
+    speech_rules,
     strip_reasoning,
     system_message,
     framing_rules,
@@ -48,6 +57,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     theme_rules,
     validate_settings,
     with_notes,
+    with_reference_length,
     word_count,
 )
 from zvisiongenerator.utils.prompt_quotes import contains_text, missing_quotes, quoted_texts
@@ -61,10 +71,8 @@ SCENE_HEAVY_WARNING = "The scene uses most of the word budget; the action may be
 PARTS_FALLBACK_WARNING = "parts=action needs a scene to keep; with no scene the prompt is split into scene and action (parts=both)."
 PAIR_FALLBACK_WARNING = "The enhancer did not return a scene and an action in the requested format; its rewrite is used as the action and the scene is left as written."
 SCENE_ROLE_RULE = "SCENE: who and where, their look, the style and the camera setup. No events, no camera moves, no quoted speech."
-FIRST_FRAME_PAIR_RULE = (
-    "The first frame is supplied as an image. Keep the SCENE short: the style and what the image does not show, without re-describing what it shows. "
-    "Make the ACTION the motion, camera movement and changes over time."
-)
+# With reference pictures the pictures supply the look, and each reference's token has its place in the scene.
+REFERENCE_SCENE_ROLE_RULE = "SCENE: who and where, each with its token, the style and the camera setup. No events, no camera moves, no quoted speech."
 PAIR_REPLY_FORMAT = "Reply with `SCENE:` then `ACTION:`, each followed by plain prose: no preamble, no headings, no quotes around a part."
 
 # A marker starts a line or follows whitespace, ``*``, ``#`` or ``-`` (so ``**Scene:**`` and ``## Scene:`` both count).
@@ -89,7 +97,7 @@ _MIN_CONTAINED_LINE_WORDS = 3
 ACTION_PRESERVATION_RULES = ("Keep the user's intent and every element they mention.", PRESERVATION_RULES[1])
 # Action-only rewrites see the scene as context; small models tend to repeat its details unless told exactly how to refer to it.
 _KEEP_SCENE_OUT_RULE = (
-    'Refer to people and things already in the scene by a pronoun or a short reference ("she", "the dog"). Never repeat their clothing, appearance or the setting; the scene already says it.'
+    "Refer to people and things already in the scene by a pronoun or a short name, as the scene does. Never repeat their clothing, appearance or the setting; the scene already says it."
 )
 
 
@@ -183,22 +191,28 @@ def build_pair_messages(scene: str, prompt: str, settings: EnhanceSettings, *, p
     """
     context = context or EnhanceContext()
     shorter = settings.length == "shorter" and not plan.total.clamped
+    pictures = has_pictures(context)
     rules = [
-        *PRESERVATION_RULES,
+        *(PICTURE_PRESERVATION_RULES if pictures else PRESERVATION_RULES),
         *quote_rules(_pair_quotes(scene, prompt, context)),
+        *speech_rules("prompt", audio=context.audio, spans=_pair_quotes(scene, prompt, context)),
         perception_rule("video", context),
         *context_rules(
-            "video", replace(context, reference_image=False, references=0 if context.extends else context.references, seconds=None if context.extends else context.seconds), pace=settings.pace
+            "video",
+            replace(context, references=0 if context.extends else context.references, seconds=None if context.extends else context.seconds),
+            pace=settings.pace,
+            text="prompt",
+            form=FORM_PAIR,
         ),
-        SCENE_ROLE_RULE,
+        *scene_role_rules(context),
         action_role_rule(context),
-        *(_extend_pair_rules(context, scene=scene, pace=settings.pace) if context.extends else [_pair_workflow_rule(context)]),
+        *(_extend_pair_rules(context, scene=scene, pace=settings.pace) if context.extends else pair_workflow_rules(context)),
         f"For the SCENE: {STYLE_AXIS.option(settings.style).instruction}",
         f"For the SCENE: {MOOD_AXIS.option(settings.mood).instruction}",
         *theme_rules(settings, lead="For the SCENE: "),
         *framing_rules(settings, lead="For the SCENE: "),
         *palette_rules(settings, lead="For the SCENE: "),
-        *detail_rules(settings, shorter=shorter, lead="For the SCENE: "),
+        *picture_detail_rules(settings, context, shorter=shorter, lead="For the SCENE: "),
     ]
     rules.extend(action_rules(settings, context, for_pair=True))
     rules.extend(direction_rules(settings, both_parts=True))
@@ -206,7 +220,7 @@ def build_pair_messages(scene: str, prompt: str, settings: EnhanceSettings, *, p
         rules.append("The Prompt is (none): write an ACTION that suits the scene.")
     rules.append(length_instruction(plan.scene, "SCENE length"))
     rules.append(length_instruction(plan.action, "ACTION length"))
-    if settings.length == "same" or plan.total.clamped:
+    if (settings.length == "same" or plan.total.clamped) and not pictures:
         rules.append("Apply the options above; don't return the input unchanged.")
     system = system_message(
         "You rewrite prompts for a text-to-video model. The user gives a Scene and a Prompt; you write a SCENE and an ACTION.",
@@ -214,9 +228,9 @@ def build_pair_messages(scene: str, prompt: str, settings: EnhanceSettings, *, p
         PAIR_REPLY_FORMAT,
     )
     if context.extends and scene.strip():
-        user = f"Scene: {scene.strip()}\nWhat happens next: {_extend_user_message(prompt, context)}"
+        user = reference_text(f"Scene: {scene.strip()}\nWhat happens next: {_extend_user_message(prompt, context)}", context.references, video=True)
     elif context.extends:
-        user = _extend_user_message(prompt, context)
+        user = reference_text(_extend_user_message(prompt, context), context.references, video=True)
     else:
         user = with_notes(f"Scene: {scene.strip() or '(none)'}\nPrompt: {prompt.strip() or '(none)'}", context, mode="video")
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -251,7 +265,7 @@ def _previous_rule(context: EnhanceContext) -> str | None:
     """Return the "what just happened" line for an extension, or None without a previous prompt."""
     if not (context.previous or "").strip():
         return None
-    return f"What just happened (do not repeat its actions or quoted lines): {context.previous.strip()}"
+    return f"What just happened (do not repeat its actions or quoted lines): {reference_text(context.previous.strip(), context.references, video=True)}"
 
 
 def _extend_rules(context: EnhanceContext, *, pace: str = "keep") -> list[str]:
@@ -269,7 +283,7 @@ def _extend_rules(context: EnhanceContext, *, pace: str = "keep") -> list[str]:
     else:
         rules.append("Write the next action in time order.")
     if context.references > 0:
-        rules.append(references_rule(context.references, video=True))
+        rules.append(references_rule(context.references, video=True, text="prompt", seen=False))
     return rules
 
 
@@ -281,7 +295,7 @@ def _extend_pair_rules(context: EnhanceContext, *, scene: str = "", pace: str = 
         rules.append("The user's Scene is the clip's scene: rewrite it, keeping its facts, and write the ACTION for what happens next. Do not repeat the earlier action or quoted lines.")
     elif context.extract_from:
         rules.append(
-            f"Extract the scene (who, where, look, style, camera) from this earlier prompt: {context.extract_from.strip()}. "
+            f"Extract the scene (who, where, look, style, camera) from this earlier prompt: {reference_text(context.extract_from.strip(), context.references, video=True)}. "
             "Write the action for what happens next. Do not repeat the earlier prompt's actions or quoted lines."
         )
     previous = _previous_rule(context)
@@ -304,6 +318,7 @@ def _action_only_messages(
     rules = [
         *ACTION_PRESERVATION_RULES,
         *quote_rules(quotes),
+        *speech_rules("prompt", audio=context.audio, spans=quotes),
         _KEEP_SCENE_OUT_RULE,
         perception_rule("video", context),
         *situation,
@@ -324,13 +339,14 @@ def build_extend_messages(scene: str, prompt: str, settings: EnhanceSettings, *,
     """
     preamble = [
         "You write only the action for the next part of a clip for a text-to-video model. The user tells you what happens next.",
-        f"The scene (kept as is, do not restate): {scene.strip()}",
+        f"The scene (kept as is, do not restate): {reference_text(scene.strip(), context.references, video=True)}",
     ]
     previous = _previous_rule(context)
     if previous is not None:
         preamble.append(previous)
     quotes = _action_quotes(prompt, context)
-    return _action_only_messages(preamble, _extend_rules(context, pace=settings.pace), settings, plan, context, _extend_user_message(prompt, context), quotes=quotes)
+    user = reference_text(_extend_user_message(prompt, context), context.references, video=True)
+    return _action_only_messages(preamble, _extend_rules(context, pace=settings.pace), settings, plan, context, user, quotes=quotes)
 
 
 def build_action_messages(scene: str, prompt: str, settings: EnhanceSettings, *, plan: LengthPlan, context: EnhanceContext) -> list[dict[str, str]]:
@@ -343,9 +359,9 @@ def build_action_messages(scene: str, prompt: str, settings: EnhanceSettings, *,
     """
     preamble = [
         "You write only the action of a clip for a text-to-video model. The user tells you what happens.",
-        f"The scene (kept exactly as written, do not restate or change it): {scene.strip()}",
+        f"The scene (kept exactly as written, do not restate or change it): {reference_text(scene.strip(), context.references, video=True)}",
     ]
-    situation = [*context_rules("video", context, pace=settings.pace), "Write what happens in time order, fitted to the scene."]
+    situation = [*context_rules("video", context, pace=settings.pace, text="prompt", form=FORM_ACTION), "Write what happens in time order, fitted to the scene."]
     user = with_notes(prompt.strip() or "(none): write an action that suits the scene.", context, mode="video")
     return _action_only_messages(preamble, situation, settings, plan, context, user, quotes=_action_quotes(prompt, context))
 
@@ -355,14 +371,21 @@ def _action_quotes(prompt: str, context: EnhanceContext) -> tuple[str, ...]:
     return enforced_quotes(_own_prompt(prompt, context), mode="video", context=context)
 
 
-def _pair_workflow_rule(context: EnhanceContext) -> str:
-    """Return the rule on how the user's text maps onto scene and action for this workflow."""
-    if context.reference_image:
-        return FIRST_FRAME_PAIR_RULE
-    return (
+def scene_role_rules(context: EnhanceContext) -> list[str]:
+    """Return the rule that says what the SCENE part holds: none when a seen first frame's rule already says it, and without "their look" when references supply it."""
+    if frames_seen(context):
+        return []
+    return [REFERENCE_SCENE_ROLE_RULE if context.references > 0 and not context.extends else SCENE_ROLE_RULE]
+
+
+def pair_workflow_rules(context: EnhanceContext) -> list[str]:
+    """Return the rule on how the user's text maps onto scene and action; none when a seen first frame's rule already says it."""
+    if frames_seen(context):
+        return []
+    return [
         "Sort the user's text: who, where, look, style and camera setup go in the SCENE; events, camera moves and sound go in the ACTION. "
         "The user may have written everything in the Prompt, or mixed both boxes: split it, keep the Scene's facts, and expand both parts."
-    )
+    ]
 
 
 def parse_scene_action(text: str) -> tuple[str, str] | None:
@@ -514,6 +537,7 @@ def enhance_video_prompt(
     extends = context.extends
     if not extends and not scene and not prompt:
         raise ValueError("Enter a scene or a prompt to enhance.")
+    settings = with_reference_length(settings, context, in_words=sum(_pair_word_counts(scene, prompt, context)), ceiling=ceiling, length_cfg=length_cfg)
     validate_settings(settings, mode="video")
     if resolve_parts(settings, scene=scene, extends=extends, reference_image=context.reference_image) == "action":
         return _enhance_action_only(
@@ -606,15 +630,21 @@ def run_pair_rewrite(
     """
     raw = ""
     flawed: tuple[str, tuple[str, str], str] | None = None
+    current = messages
     for attempt in range(2):
-        raw = generate_raw(enhancer, messages, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=on_text, cancelled=cancelled)
+        raw = generate_raw(
+            enhancer, current, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=on_text, cancelled=cancelled, restore=reference_restorer(context.references, video=True)
+        )
         pair = _accept_pair(raw, user_scene, echo, previous=previous, allow_new_quotes=allow_new_quotes, notes=notes_text(context))
         if pair is None:
             continue
-        problem = rewrite_problem(spans, f"{user_scene}\n{echo}", f"{pair[0]}\n{pair[1]}", context)
+        source, written = f"{user_scene}\n{echo}", f"{pair[0]}\n{pair[1]}"
+        problem = rewrite_problem(spans, source, written, context)
         if problem is None:
             _report(on_text, clean_output(raw))
             return PairAttempt(scene=pair[0], action=pair[1])
+        if problem == REFERENCES_DROPPED_WARNING:
+            current = reference_retry_messages(messages, raw, _missing(source, written, context), video=True)
         flawed = (raw, pair, problem)
     if flawed is not None:
         _report(on_text, clean_output(flawed[0]))
@@ -626,6 +656,11 @@ def run_pair_rewrite(
     return PairAttempt(scene="", action=action, format_fallback=True)
 
 
+def _missing(source: str, output: str, context: EnhanceContext, *, kept: str = "") -> tuple[int, ...]:
+    """Return the ``<Picture N>`` references that *source* names or that have a note and that *kept* and *output* together lack."""
+    return missing_references(source, f"{kept}\n{output}" if kept else output, context.references, video=True, required=described_references(context))
+
+
 def rewrite_problem(spans: tuple[str, ...], source: str, output: str, context: EnhanceContext, *, kept: str = "") -> str | None:
     """Return the warning for a usable *output* that changed a quoted text of *spans* or dropped a ``<Picture N>`` that *source* names or that has a note, or ``None`` when it is sound.
 
@@ -633,7 +668,7 @@ def rewrite_problem(spans: tuple[str, ...], source: str, output: str, context: E
     """
     if missing_quotes(spans, output):
         return QUOTES_CHANGED_WARNING
-    if drops_reference(source, f"{kept}\n{output}" if kept else output, context.references, video=True, required=described_references(context)):
+    if _missing(source, output, context, kept=kept):
         return REFERENCES_DROPPED_WARNING
     return None
 
@@ -727,15 +762,21 @@ def _enhance_action_only(
     messages = build(scene, prompt, settings, plan=plan, context=context)
     spans = _action_quotes(prompt, context)
     flawed: tuple[str, str] | None = None
+    current = messages
     for attempt in range(2):
-        raw = generate_raw(enhancer, messages, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=on_text, cancelled=cancelled)
+        raw = generate_raw(
+            enhancer, current, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=on_text, cancelled=cancelled, restore=reference_restorer(context.references, video=True)
+        )
         output = _action_only_output(raw)
         if is_unusable(output, prompt) or _repeats(output, context.previous):
             continue
-        problem = rewrite_problem(spans, _own_prompt(prompt, context), output, context, kept=scene)
+        own = _own_prompt(prompt, context)
+        problem = rewrite_problem(spans, own, output, context, kept=scene)
         if problem is None:
             _report(on_text, output)
             return EnhancePairResult(scene="", prompt=output, clamped=plan.clamped, warning=warning)
+        if problem == REFERENCES_DROPPED_WARNING:
+            current = reference_retry_messages(messages, raw, _missing(own, output, context, kept=scene), video=True)
         flawed = (output, problem)
     if flawed is None:
         raise RuntimeError(NO_USABLE_MESSAGE)

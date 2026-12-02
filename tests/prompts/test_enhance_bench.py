@@ -962,7 +962,7 @@ def _system_messages(enhancer: RecordingEnhancer) -> list[str]:
 
 class TestIdeaCases:
     def test_shipped_idea_cases_are_a_small_tagged_set(self):
-        cases = [case for case in load_cases() if case.is_idea and "vision" not in case.tags]
+        cases = [case for case in load_cases() if case.is_idea and not {"vision", "see"} & set(case.tags)]
 
         assert 8 <= len(cases) <= 16
         assert all("idea" in case.tags for case in cases)
@@ -971,7 +971,7 @@ class TestIdeaCases:
         assert max(case.takes for case in cases) == 8 and min(case.takes for case in cases) == 4
 
     def test_shipped_idea_cases_cover_both_palettes_and_both_start_images(self):
-        cases = {case.id: case for case in load_cases() if case.is_idea and "vision" not in case.tags}
+        cases = {case.id: case for case in load_cases() if case.is_idea and not {"vision", "see"} & set(case.tags)}
 
         assert {case.settings.palette for case in cases.values()} >= {"sunset", "custom"}
         assert any(case.settings.colors and case.keep for case in cases.values())
@@ -1580,12 +1580,12 @@ class TestVisionCases:
 
         assert len(cases) == 12
         assert {case.id for case in cases if "refs" in case.tags} == {
-            "vision-refs-idea-image",
-            "vision-refs-enhance-image",
-            "vision-refs-idea-video",
-            "vision-refs-swapped-idea-image",
-            "vision-refs-swapped-enhance-image",
-            "vision-refs-swapped-idea-video",
+            "vision-r1-dog-room",
+            "vision-r2-man-alley-idea-image",
+            "vision-r2-man-alley-idea-video",
+            "vision-r2-man-alley-enhance-image",
+            "vision-r3-bicycle-library",
+            "vision-r4-storm-alley",
         }
         assert all(not case.images.empty and case.keep for case in cases)
         names = {name for case in cases for name in (case.images.start, case.images.end, *case.images.references) if name}
@@ -1598,23 +1598,26 @@ class TestVisionCases:
         cases = {case.id: case for case in load_cases() if "vision" in case.tags}
 
         assert cases["vision-cafe-first-last"].images == CaseImages(start="first.jpg", end="last.jpg")
-        assert cases["vision-refs-idea-video"].media == "video" and cases["vision-refs-idea-image"].media == "image"
-        assert cases["vision-refs-swapped-idea-video"].media == "video" and cases["vision-refs-swapped-idea-image"].media == "image"
+        assert cases["vision-r2-man-alley-idea-video"].media == "video" and cases["vision-r2-man-alley-idea-image"].media == "image"
         sign = cases["vision-img2vid-sign"]
         assert sign.mode == "video" and not sign.scene and sign.keep == ("bakery",)
         assert cases["vision-img2vid-action"].scene and cases["vision-img2img-idea"].mode == "idea-image"
 
-    def test_the_swapped_reference_cases_use_the_two_images_in_the_opposite_roles(self):
+    def test_the_reference_cases_pair_the_images_as_planned(self):
         cases = {case.id: case for case in load_cases() if "refs" in case.tags}
 
-        assert cases["vision-refs-idea-image"].images.references == ("ref-dog.jpg", "ref-room.jpg")
+        assert cases["vision-r1-dog-room"].images.references == ("ref-dog.jpg", "ref-room.jpg")
         for name in ("idea-image", "idea-video", "enhance-image"):
-            assert cases[f"vision-refs-swapped-{name}"].images.references == ("object.jpg", "face.jpg")
-            assert len(cases[f"vision-refs-swapped-{name}"].keep) == 2
+            assert cases[f"vision-r2-man-alley-{name}"].images.references == ("object.jpg", "face.jpg")
+        assert cases["vision-r3-bicycle-library"].images.references == ("object.jpg", "ref-room.jpg")
+        assert cases["vision-r4-storm-alley"].images.references == ("object.jpg",)
+        assert all(len(case.keep) == 2 for case in cases.values())
+        assert all(case.forbid for case in cases.values())
 
-    @pytest.mark.parametrize("video", [False, True])
-    def test_the_reference_rule_examples_name_nothing_a_reference_case_shows(self, video):
-        rule = references_rule(2, video=video, described=True)
+    @pytest.mark.parametrize("described", [False, True])
+    def test_the_reference_rule_examples_name_nothing_a_reference_case_shows(self, described):
+        # The "such as" clause lists the words a writer must resolve to a picture; only the worked examples must stay clear of the cases' content.
+        rule = re.sub(r"such as .*? and write", "and write", references_rule(2, video=False, text="idea", seen=described))
         words = {alternative for case in load_cases() if "refs" in case.tags for item in case.keep for alternative in item.split("|")}
 
         assert words and not [word for word in sorted(words) if re.search(rf"\b{re.escape(word)}", rule, re.I)]
@@ -1746,17 +1749,26 @@ class TestVisionRun:
         recorder = RecordingEnhancer(_SeeingEnhancer([_REFS_IMAGE_REPLY]))
         record = run_case(recorder, case, 12345678, config=_CONFIG, options=_OPTIONS, take=1, notes=_notes(("A scruffy dog.", "A quiet library.")))
 
-        assert "image 1: A scruffy dog." in record["user_message"] and "image 2: A quiet library." in record["user_message"]
+        assert "<Reference 1>: A scruffy dog." in record["user_message"] and "<Reference 2>: A quiet library." in record["user_message"]
         assert record["notes"] == {"start": "", "end": "", "references": ["A scruffy dog.", "A quiet library."]}
         assert record["describe_seconds"] == {"references": [1.5, 1.5]}
         assert record["checks"]["references_kept"] is True and record["checks"]["references_first_try"] is True
         assert record["checks"]["notes_copied"] is False
 
+    def test_a_reply_in_reference_tokens_counts_as_naming_the_references_on_the_first_try(self, tmp_path):
+        case = _vision_case(_images(tmp_path, "a.jpg", "b.jpg"))
+        reply = "The dog from <Reference 1> sits calmly in <Reference 2>, a warm fire glowing beside it."
+        record = run_case(RecordingEnhancer(_SeeingEnhancer([reply])), case, 12345678, config=_CONFIG, options=_OPTIONS, take=1, notes=_notes(("A dog.", "A room.")))
+
+        assert record["output"] == "The dog from image 1 sits calmly in image 2, a warm fire glowing beside it."
+        assert record["attempts"][0]["raw"].strip() == reply
+        assert record["checks"]["references_kept"] is True and record["checks"]["references_first_try"] is True
+
     def test_a_case_without_notes_still_has_its_image_flags_but_no_notes(self, tmp_path):
         record = run_case(RecordingEnhancer(_SeeingEnhancer([_REFS_IMAGE_REPLY])), _vision_case(_images(tmp_path, "a.jpg", "b.jpg")), 12345678, config=_CONFIG, options=_OPTIONS, take=1)
 
-        assert "Notes on the supplied images" not in record["user_message"]
-        assert "2 reference images" in record["system_prompt"]
+        assert "shows:" not in record["user_message"] and "Which picture is which" not in record["user_message"]
+        assert "2 reference pictures" in record["system_prompt"]
         assert record["notes"] is None and record["describe_seconds"] is None
         assert [record["checks"][name] for name in ("references_kept", "references_first_try", "notes_copied")] == [None, None, None]
 
@@ -1783,11 +1795,11 @@ class TestVisionRun:
 
         assert record["checks"]["references_kept"] is False and record["checks"]["references_first_try"] is False
 
-    def test_a_video_idea_with_references_is_judged_on_picture_n(self, tmp_path):
+    def test_a_video_idea_with_references_is_labelled_with_tokens_and_judged_on_picture_n(self, tmp_path):
         case = _vision_case(_images(tmp_path, "a.jpg", "b.jpg"), mode="idea-video", context={"frames": 97, "fps": 24, "images": {"references": ["a.jpg", "b.jpg"]}})
         record = run_case(RecordingEnhancer(_SeeingEnhancer([_REFS_VIDEO_REPLY])), case, 12345678, config=_CONFIG, options=_OPTIONS, take=1, notes=_notes(("A dog.", "A room.")))
 
-        assert "<Picture 1>: A dog." in record["user_message"]
+        assert "<Reference 1>: A dog." in record["user_message"]
         assert record["checks"]["references_kept"] is True and record["checks"]["references_first_try"] is True
 
     def test_a_copied_note_is_reported(self, tmp_path):
@@ -1910,7 +1922,7 @@ class TestVisionBench:
 
         assert len(fake.described) == 2  # a.jpg and b.jpg, shared by both cases and all six results
         assert len(run.records) == 6 and all(record["notes"]["references"] == ["Note number 1 shows a quiet plain scene.", "Note number 2 shows a quiet plain scene."] for record in run.records)
-        assert all(record["describe_seconds"]["references"] and "image 1: Note number 1" in record["user_message"] for record in run.records)
+        assert all(record["describe_seconds"]["references"] and "<Reference 1>: Note number 1" in record["user_message"] for record in run.records)
 
     def test_the_run_records_the_descriptions(self, tmp_path):
         out, _fake, lines = self._bench(tmp_path)
@@ -1932,7 +1944,7 @@ class TestVisionBench:
 
         assert fake.described == []
         assert json.loads((out / META_FILE).read_text(encoding="utf-8"))["notes"] is False
-        assert all(record["notes"] is None and "Notes on the supplied images" not in record["user_message"] and "2 reference images" in record["system_prompt"] for record in run.records)
+        assert all(record["notes"] is None and "Which picture is which" not in record["user_message"] and "2 reference pictures" in record["system_prompt"] for record in run.records)
 
     def test_the_same_seeds_run_with_and_without_notes(self, tmp_path):
         with_notes, _fake, _lines = self._bench(tmp_path, label="with")

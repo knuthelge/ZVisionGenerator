@@ -68,7 +68,7 @@ Add the starting image as the **First frame** in the **Images** section of **Vid
 
 The image is scaled to cover the video size, keeping its shape, and whatever overflows is cut from the centre. Pick a **Ratio** close to the image's shape to keep all of it.
 
-Describe what the image shows in **Scene** and what happens in **Action**. The [enhancer looks at the image](../concepts/prompt-enhancer.md#what-the-enhancer-knows-about-the-job) before it writes, so for image to video it writes about motion and change.
+Describe what the image shows in **Scene** and what happens in **Action**. The [enhancer looks at the image](../concepts/prompt-enhancer.md#what-the-enhancer-knows-about-the-job) before it writes, so it makes the scene match the first frame and writes the action as motion and change.
 
 ### First and last frame { #first-and-last-frame }
 

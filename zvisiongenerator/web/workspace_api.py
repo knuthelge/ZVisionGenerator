@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from zvisiongenerator.backends import accelerator_memory_budget_or_none as memory_budget, get_backend_name, supports_stored_quants, supports_video_audio, video_capabilities
-from zvisiongenerator.backends.prompt_enhancer_session import is_model_downloaded as enhancer_weights_present
 from zvisiongenerator.converters.list_assets import list_loras
 from zvisiongenerator.downloads.presence import target_present_offline
+from zvisiongenerator.backends.prompt_enhancer_session import is_model_downloaded
 from zvisiongenerator.utils.prompt_idea import idea_contract
 from zvisiongenerator.utils.model_metadata import alias_map, model_display_name, model_download_size_label
 from zvisiongenerator.utils.enhancer_models import ENHANCER_TIERS, enhancer_model_id, enhancer_tier_models, smart_unavailable
@@ -198,23 +198,10 @@ def build_workspace_response(
     }
 
 
-def _enhancer_downloaded(repo: str, revision: str | None) -> bool:
-    """Return whether the whole download plan of the enhancer model is on disk: the weights and, for Fast on Windows and Linux, its image-processor files."""
-    return not enhancer_download_needed(repo, revision, unavailable=None)
-
-
-def _enhancer_size_label(tier: str, repo: str, revision: str | None, weights_present: Callable[[str, str | None], bool]) -> str | None:
-    """Return the first-download size of an enhancer tier, or ``None`` once its main weights are on disk (a few small files may still be missing)."""
-    if weights_present(repo, revision):
-        return None
-    return model_download_size_label(enhancer_model_id(tier), sys.platform)
-
-
 def build_prompt_enhancer_contract(
     web_config: WebUiConfig,
     *,
-    downloaded: Callable[[str, str | None], bool] = _enhancer_downloaded,
-    weights_present: Callable[[str, str | None], bool] = enhancer_weights_present,
+    downloaded: Callable[[str, str | None], bool] = is_model_downloaded,
     budget_bytes: Callable[[], int | None] | None = None,
 ) -> dict[str, Any]:
     """Describe the prompt enhancer for the SPA: option matrix, the audio option matrix (``audio_matrix``), effective (Fast or custom) model, download state, and Smart.
@@ -222,12 +209,7 @@ def build_prompt_enhancer_contract(
     ``smart`` is ``None`` when a custom model is configured (no Fast/Smart choice); otherwise it holds whether the Smart
     model is ``downloaded``, its first-download size label (``None`` once downloaded) and ``unavailable``, the reason it cannot run here, or ``None``.
 
-    The size labels are ``None`` once a model's main weights are on disk, even while ``downloaded`` is still False
-    because small files of its download plan are missing.
-
     Args:
-        downloaded: Tells whether a model's whole download plan is on disk.
-        weights_present: Tells whether a model's main weights are on disk.
         budget_bytes: Returns the machine's accelerator memory, or ``None`` when unknown.
     """
     app_config = web_config.app_config
@@ -238,7 +220,7 @@ def build_prompt_enhancer_contract(
         "model": None,
         "revision": None,
         "downloaded": False,
-        "download_size_label": None,
+        "download_size_label": model_download_size_label(enhancer_model_id("fast"), sys.platform),
         "default_max_words": resolve_enhance_ceiling(app_config, family=None, mode="image"),
         "idea": idea_contract(app_config),
         "video_audio": supports_video_audio(),
@@ -253,14 +235,14 @@ def build_prompt_enhancer_contract(
     contract["model"], contract["revision"] = repo, revision
     contract["downloaded"] = downloaded(repo, revision)
     # The size label describes the built-in default; a custom model's size is unknown.
-    contract["download_size_label"] = None if section.get("user_model") else _enhancer_size_label("fast", repo, revision, weights_present)
+    if contract["downloaded"] or section.get("user_model"):
+        contract["download_size_label"] = None
     if not section.get("user_model"):
-        smart_repo, smart_revision = enhancer_tier_models(platform_key=sys.platform)["smart"]
-        smart_downloaded = downloaded(smart_repo, smart_revision)
+        smart_downloaded = downloaded(*enhancer_tier_models(platform_key=sys.platform)["smart"])
         budget = (budget_bytes or _gpu_budget_bytes)()
         contract["smart"] = {
             "downloaded": smart_downloaded,
-            "download_size_label": _enhancer_size_label("smart", smart_repo, smart_revision, weights_present),
+            "download_size_label": None if smart_downloaded else model_download_size_label(enhancer_model_id("smart"), sys.platform),
             "unavailable": smart_unavailable(platform_key=sys.platform, budget_bytes=budget),
         }
     return contract
@@ -394,16 +376,15 @@ def _seedvr2_model_rows(setup: SeedVR2Setup | None, models_dir: Path) -> list[di
 def _enhancer_model_rows(
     app_config: dict[str, Any],
     *,
-    weights_present: Callable[[str, str | None], bool] = enhancer_weights_present,
+    downloaded: Callable[[str, str | None], bool] = is_model_downloaded,
     budget_bytes: Callable[[], int | None] | None = None,
     present: Callable[[DownloadTarget], bool] = target_present_offline,
 ) -> list[dict[str, Any]]:
     """Return one Models-page row per configured enhancer tier, with its disk use, whether it can be deleted and whether it needs a download.
 
     Args:
-        weights_present: Tells whether a model's main weights are on disk, which hides the download size.
         budget_bytes: Returns the machine's accelerator memory, for Smart's ``unavailable`` reason.
-        present: Tells whether a download target is fully on disk without using the network; a row is downloaded when its whole plan is.
+        present: Tells whether a download target is fully on disk without using the network.
     """
     rows = []
     licences = load_licences()
@@ -411,31 +392,30 @@ def _enhancer_model_rows(
         target = enhancer_delete_target(repo)
         disk_bytes = repo_disk_bytes(target.path) if target is not None else 0
         unavailable = smart_unavailable(platform_key=sys.platform, budget_bytes=(budget_bytes or _gpu_budget_bytes)()) if tier == "smart" else None
-        missing = _enhancer_plan_missing(tier, repo, revision, present)
         rows.append(
             {
                 "tier": tier,
                 "repo": repo,
                 "revision": revision,
-                "downloaded": missing is False,
+                "downloaded": downloaded(repo, revision),
                 "disk_size_label": disk_size_label(disk_bytes) if disk_bytes else None,
-                "download_size_label": _enhancer_size_label(tier, repo, revision, weights_present) if tier in ENHANCER_TIERS else None,
+                "download_size_label": model_download_size_label(enhancer_model_id(tier), sys.platform) if tier in ENHANCER_TIERS else None,
                 "unavailable": unavailable,
                 "deletable": target is not None,
-                "download_needed": bool(missing) and not unavailable,
+                "download_needed": _enhancer_download_needed(tier, repo, revision, unavailable, present),
                 "licences": licence_payload(licences, enhancer_model_id(tier)),
             }
         )
     return rows
 
 
-def _enhancer_plan_missing(tier: str, repo: str, revision: str | None, present: Callable[[DownloadTarget], bool]) -> bool | None:
-    """Return whether the enhancer model still has files to download, or ``None`` (with a warning) when its plan cannot be made."""
+def _enhancer_download_needed(tier: str, repo: str, revision: str | None, unavailable: str | None, present: Callable[[DownloadTarget], bool]) -> bool:
+    """Return an enhancer row's ``download_needed``; a tier that cannot be planned warns and needs none."""
     try:
-        return enhancer_download_needed(repo, revision, unavailable=None, present=present)
+        return enhancer_download_needed(repo, revision, unavailable=unavailable, present=present)
     except Exception as exc:  # noqa: BLE001 - one unreadable row must not break the whole listing
         warnings.warn(f"Could not determine whether the '{tier}' enhancer model needs a download: {exc}", stacklevel=2)
-        return None
+        return False
 
 
 def _background_removal_row(*, present: Callable[[DownloadTarget], bool] = target_present_offline) -> dict[str, Any]:

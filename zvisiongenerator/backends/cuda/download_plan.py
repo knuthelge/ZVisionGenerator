@@ -201,16 +201,8 @@ def h3_download_plan(
     return tuple(targets)
 
 
-def enhancer_download_plan(repo: str, revision: str | None, *, processor: DownloadTarget | None = None) -> tuple[DownloadTarget, ...]:
-    """Return the download of the transformers prompt-enhancer model *repo*, then its declared *processor* target (a local folder needs none).
-
-    Args:
-        repo: A local folder or a Hugging Face repo id.
-        revision: The revision of *repo*, or ``None``.
-        processor: The declared image-processor target of a built-in model that ships none itself
-            (``enhancer_processor_target`` gives it).
-    """
+def enhancer_download_plan(repo: str, revision: str | None) -> tuple[DownloadTarget, ...]:
+    """Return the download of the transformers prompt-enhancer model *repo* (a local folder needs none)."""
     if Path(repo).expanduser().is_dir():
         return ()
-    model = DownloadTarget(repo, revision, TRANSFORMERS_ALLOW_PATTERNS)
-    return (model,) if processor is None else (model, processor)
+    return (DownloadTarget(repo, revision, TRANSFORMERS_ALLOW_PATTERNS),)

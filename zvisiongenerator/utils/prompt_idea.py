@@ -23,9 +23,12 @@ from zvisiongenerator.utils.prompt_enhance import (
     LENGTH_AXIS,
     MOOD_AXIS,
     STYLE_AXIS,
+    FORM_PAIR,
+    FORM_PARTS,
     EnhanceContext,
     EnhanceSettings,
     QUOTES_CHANGED_WARNING,
+    REFERENCES_DROPPED_WARNING,
     LengthPlan,
     clean_output,
     context_rules,
@@ -34,30 +37,34 @@ from zvisiongenerator.utils.prompt_enhance import (
     direction_rules,
     duration_beats,
     enforced_quotes,
+    frames_seen,
     framing_rules,
     generate_raw,
     is_unusable,
     length_config,
     length_instruction,
+    missing_references,
     palette_rules,
     perception_rule,
     plan_length,
     quote_rules,
     resolve_enhance_ceiling,
+    reference_restorer,
+    reference_retry_messages,
     run_rewrite,
     strip_reasoning,
+    speech_rules,
     system_message,
     theme_rules,
     validate_settings,
     with_notes,
+    with_reference_length,
     word_count,
 )
 from zvisiongenerator.utils.prompt_enhance_video import (
-    FIRST_FRAME_PAIR_RULE,
     MARKER_LEAD,
     MARKER_TAIL,
     PAIR_REPLY_FORMAT,
-    SCENE_ROLE_RULE,
     PairAttempt,
     PairLengthPlan,
     action_role_rule,
@@ -66,6 +73,7 @@ from zvisiongenerator.utils.prompt_enhance_video import (
     plan_pair_length,
     rewrite_problem,
     run_pair_rewrite,
+    scene_role_rules,
 )
 from zvisiongenerator.utils.prompt_quotes import missing_quotes, quoted_texts
 
@@ -117,9 +125,7 @@ _INTRO_VIDEO = "You write prompts for a text-to-video model. The user gives an I
 _COPY_NAMES_RULE = "Copy names and quoted words from the idea exactly as written."
 _ENGLISH_RULE = "Write the prompt in English; keep quoted text exactly as it is."
 _SCENE_LEAD = "For the SCENE: "
-_FIRST_FRAME_SCENE_RULE = "The first frame is supplied as an image. Keep the SCENE short: the style and what the image does not show, without re-describing what it shows."
-_PARTS_SCENE_RULE = "SCENE: who and where, the look, the style and the light. No actions, no events, no camera."
-_PARTS_SCENE_AUDIO_RULE = "SCENE: who and where, the look, the style and the light, the voices and the steady ambient sound. No actions, no events, no camera."
+_PARTS_SCENE_RULE = "SCENE: who and where, {look}the style and the light{voices}. No actions, no events, no camera."
 _PARTS_CAMERA_RULE = "CAMERA: the camera's setup and its one move through the whole video, sent with every part; no people, no actions, no events."
 _PARTS_SPEECH_RULE = "Put each line of quoted speech in the PART where it is said, never in the SCENE or the CAMERA. Describe each speaker's voice and the steady ambient sound in the SCENE."
 _REPLY_WORDS_PER_TOKEN = 0.7
@@ -222,16 +228,19 @@ def plan_idea_parts_length(
 
 
 def _variation(mode: str, context: EnhanceContext) -> _Variation:
-    """Return what may vary for a job: free subject and setting, a start image's style and light, references' composition, or a clip's action."""
+    """Return what may vary for a job: free subject and setting, a start picture's style and light, references' composition, or a clip's action.
+
+    What a start picture or first frame fixes is said by the rule of the picture itself (``frame_rules``); a start picture leaves the writer the style, mood, light and detail.
+    """
     video = mode == "video"
     if context.reference_image:
         if video:
-            return _Variation("The first frame fixes who and where", "the action, the camera move and the moment")
-        return _Variation("The start image fixes the subjects and layout", "the style, mood, light and detail")
+            return _Variation("The first frame fixes who and where", "the action and the moment")
+        return _Variation(None, "the style, mood, light and detail")
     if context.references > 0:
         if video:
-            return _Variation("The reference images supply who appears", "the action, the camera move and the moment")
-        return _Variation("The reference images supply the subjects", "the composition, pose, light, mood and detail around them")
+            return _Variation("The idea says what each reference picture supplies", "the action, the camera move and the moment")
+        return _Variation("The idea says what each reference picture supplies", "the composition, pose, light, mood and detail around them")
     invent = "who and where, what happens, the composition and the light" if video else "the subject's details, the setting, the composition and the light"
     return _Variation(None, invent)
 
@@ -270,7 +279,7 @@ def build_idea_messages(idea: str, settings: EnhanceSettings, *, plan: LengthPla
         _COPY_NAMES_RULE,
         *quote_rules(enforced_quotes(idea, mode="image", context=context)),
         perception_rule("image", context),
-        *context_rules("image", context),
+        *context_rules("image", context, text="idea"),
         *_guidance_rules(settings, shorter=settings.length == "shorter" and not plan.clamped),
         *direction_rules(settings),
         _ENGLISH_RULE,
@@ -283,8 +292,8 @@ def build_idea_pair_messages(idea: str, settings: EnhanceSettings, *, plan: Pair
     """Build the system + user chat messages that ask for a ``SCENE:`` and an ``ACTION:`` part written from *idea*.
 
     Style, mood and details shape the scene; motion, camera, pace and sound shape the action; the direction applies to both.
-    With a first frame the scene stays short and the action describes the change, as in Enhance; that rule is stated once
-    (``FIRST_FRAME_PAIR_RULE``), except that a last frame keeps its own first-and-last-frames rule.
+    With a first frame the scene says who and where in a few words and the action describes the change, as in Enhance; that rule is stated once
+    (``frame_rules``), for the first frame alone or with a last frame.
     """
     context = context or EnhanceContext()
     variation = _variation("video", context)
@@ -292,9 +301,10 @@ def build_idea_pair_messages(idea: str, settings: EnhanceSettings, *, plan: Pair
         _freedom_rule(variation),
         _COPY_NAMES_RULE,
         *quote_rules(enforced_quotes(idea, mode="video", context=context)),
+        *speech_rules("idea", audio=context.audio, spans=enforced_quotes(idea, mode="video", context=context)),
         perception_rule("video", context),
-        *context_rules("video", replace(context, reference_image=context.reference_image and context.end_image), pace=settings.pace),
-        FIRST_FRAME_PAIR_RULE if context.reference_image else SCENE_ROLE_RULE,
+        *context_rules("video", context, pace=settings.pace, text="idea", form=FORM_PAIR),
+        *scene_role_rules(context),
         action_role_rule(context),
         *_guidance_rules(settings, shorter=settings.length == "shorter" and not plan.total.clamped, lead=_SCENE_LEAD),
         *action_rules(settings, context, for_pair=True),
@@ -328,9 +338,10 @@ def build_idea_parts_messages(
         _freedom_rule(variation),
         _COPY_NAMES_RULE,
         *quote_rules(enforced_quotes(idea, mode="video", context=context)),
+        *speech_rules("idea", audio=context.audio, spans=enforced_quotes(idea, mode="video", context=context)),
         perception_rule("video", context),
-        *context_rules("video", replace(context, reference_image=False, seconds=None), pace=settings.pace),
-        _FIRST_FRAME_SCENE_RULE if context.reference_image else (_PARTS_SCENE_AUDIO_RULE if context.audio else _PARTS_SCENE_RULE),
+        *context_rules("video", replace(context, seconds=None), pace=settings.pace, text="idea", form=FORM_PARTS),
+        *_parts_scene_rules(context),
         _PARTS_CAMERA_RULE,
         f"PART 1 to PART {count}: what happens in that part only, in time order, following on from the part before, keeping the SCENE's light and time of day. Never repeat an earlier part's events or lines.",
     ]
@@ -354,6 +365,14 @@ def build_idea_parts_messages(
     )
     closing = f"Reply with `SCENE:`, then `CAMERA:`, then `PART 1:` to `PART {count}:`, each on a new line and followed by plain prose: no preamble, no headings, no quotes around a part."
     return _messages(system_message(intro, rules, closing), idea, context, mode="video")
+
+
+def _parts_scene_rules(context: EnhanceContext) -> list[str]:
+    """Return the rule that says what the SCENE of a video made in parts holds: none when a seen first frame's rule already says it, and without "the look" when pictures supply it."""
+    if frames_seen(context):
+        return []
+    look = "" if context.references > 0 else "the look, "
+    return [_PARTS_SCENE_RULE.format(look=look, voices=", the voices and the steady ambient sound" if context.audio else "")]
 
 
 def _parse_scene_camera(text: str) -> tuple[str, str] | None:
@@ -468,6 +487,7 @@ def write_from_idea(
     context = context or EnhanceContext()
     if context.extends:
         raise ValueError("An idea can't extend a clip.")
+    settings = with_reference_length(settings, context, in_words=max(IDEA_BASE_WORDS, word_count(idea)), ceiling=ceiling, length_cfg=length_cfg)
     idea = idea.strip()
     spans = enforced_quotes(idea, mode=mode, context=context)
     if mode == "video" and len(part_seconds) >= 2:
@@ -641,8 +661,11 @@ def _run_video_parts(
     plan = plan_idea_parts_length(idea, settings.length, part_seconds=part_seconds, ceiling=ceiling, max_tokens=max_tokens, length_cfg=length_cfg)
     messages = build_idea_parts_messages(idea, settings, plan=plan, part_seconds=part_seconds, context=context)
     flawed: tuple[IdeaResult, str, int] | None = None
+    current = messages
     for attempt in range(2):
-        raw = generate_raw(enhancer, messages, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=None, cancelled=cancelled)
+        raw = generate_raw(
+            enhancer, current, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=None, cancelled=cancelled, restore=reference_restorer(context.references, video=True)
+        )
         parsed = _accept_parts(raw, idea, len(part_seconds))
         if parsed is not None and context.audio:
             parsed = move_speech_to_part_one(*parsed)
@@ -653,6 +676,10 @@ def _run_video_parts(
         problem, lost = _parts_problem(spans, idea, result, context)
         if problem is None:
             return result, None
+        if problem == REFERENCES_DROPPED_WARNING:
+            written = "\n".join((scene, camera, *beats))
+            missing = missing_references(idea, written, context.references, video=True, required=described_references(context))
+            current = reference_retry_messages(messages, raw, missing, video=True)
         if flawed is None or lost <= flawed[2]:
             flawed = (result, problem, lost)
     if flawed is None:

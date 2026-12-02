@@ -344,7 +344,7 @@ class TestModelsResponse:
     def test_an_unavailable_enhancer_tier_needs_no_download(self, env, monkeypatch):
         rows = workspace_api_module._enhancer_model_rows(
             {},
-            weights_present=lambda repo, revision: False,
+            downloaded=lambda repo, revision: False,
             budget_bytes=lambda: None,
             present=lambda target: False,
         )

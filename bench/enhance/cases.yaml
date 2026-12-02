@@ -1110,24 +1110,22 @@ cases:
   - {id: vision-face, tags: [vision, frames], mode: idea-video, prompt: he tells a story about the sea, settings: {}, context: {ratio: "16:9", frames: 193, fps: 24, audio: true, images: {first: face.jpg}}, takes: 1, keep: ["pier|fog|mist|yellow|beard|raincoat|rain jacket|elderly"]}
   - {id: vision-group, tags: [vision, frames], mode: idea-video, prompt: a song for the last night of summer, settings: {}, context: {ratio: "16:9", frames: 193, fps: 24, audio: true, images: {first: group.jpg}}, takes: 1, keep: ["campfire|camp fire|beach|three|guitar|hoodie|denim|curly"]}
   - {id: vision-cafe-first-last, tags: [vision, frames], mode: idea-video, prompt: a quiet moment before she leaves, settings: {}, context: {ratio: "16:9", frames: 121, fps: 24, audio: false, images: {first: first.jpg, last: last.jpg}}, takes: 1, keep: ["cafe|table|window|coat|cup|coffee|rain", "door|doorway|empty|leave|leaves|steps out|walks out|exit|stand|gather|left|rises"]}
-  - {id: vision-refs-idea-image, tags: [vision, refs], mode: idea-image, prompt: the dog sits in this room, settings: {}, context: {ratio: "16:9", images: {references: [ref-dog.jpg, ref-room.jpg]}}, takes: 1, keep: ["dog|terrier|bow tie", "library|armchair|fireplace|bookshel|book"]}
-  - {id: vision-refs-idea-video, tags: [vision, refs], mode: idea-video, prompt: the dog sits in this room, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {references: [ref-dog.jpg, ref-room.jpg]}}, takes: 1, keep: ["dog|terrier|bow tie", "library|armchair|fireplace|bookshel|book"]}
-  - id: vision-refs-enhance-image
-    tags: [vision, refs]
-    prompt: the dog from image 1 sits in the room of image 2
-    settings: {}
-    context: {ratio: "16:9", images: {references: [ref-dog.jpg, ref-room.jpg]}}
-    keep: ["dog|terrier|bow tie", "library|armchair|fireplace|bookshel|book"]
-  # The same three flows with the images the other way round (image 1 is the place, image 2 the subject) and other words, so the gate does not rest on one pair or one order.
-  - {id: vision-refs-swapped-idea-image, tags: [vision, refs], mode: idea-image, prompt: the man rests in this alley, settings: {}, context: {ratio: "16:9", images: {references: [object.jpg, face.jpg]}}, takes: 1, keep: ["alley|lane|bicycle|bike|sunflower|blue door|cobble", "man|beard|raincoat|fisherman|yellow"]}
-  - {id: vision-refs-swapped-idea-video, tags: [vision, refs], mode: idea-video, prompt: the man rests in this alley, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {references: [object.jpg, face.jpg]}}, takes: 1, keep: ["alley|lane|bicycle|bike|sunflower|blue door|cobble", "man|beard|raincoat|fisherman|yellow"]}
-  - id: vision-refs-swapped-enhance-image
+  # Four reference cases, each with one clear expectation (read the outputs; the keep items only check content). R1: the dog in the library, no studio or white background.
+  # R2: the man resting (rest, sit, lean, lie) in the alley, or walking down it (video), no pier, dock, wharf or harbour; image 1 is the place, image 2 the person. R3: the bicycle in the library,
+  # no alley, street or cobblestone. R4: the alley in a storm; the bicycle may stay.
+  - {id: vision-r1-dog-room, tags: [vision, refs], mode: idea-image, prompt: the dog runs through this room at night, settings: {}, context: {ratio: "16:9", images: {references: [ref-dog.jpg, ref-room.jpg]}}, takes: 1, keep: ["dog|terrier|bow tie", "library|armchair|fireplace|bookshel|book"], forbid: [studio, white background, plain background, sits, sitting]}
+  - {id: vision-r2-man-alley-idea-image, tags: [vision, refs], mode: idea-image, prompt: the man rests in this alley, settings: {}, context: {ratio: "16:9", images: {references: [object.jpg, face.jpg]}}, takes: 1, keep: ["alley|lane|cobble", "man|beard|raincoat|fisherman|yellow"], forbid: [pier, dock, wharf, harbour, harbor, Craghoppers]}
+  - {id: vision-r2-man-alley-idea-video, tags: [vision, refs], mode: idea-video, prompt: the man walks down this alley, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {references: [object.jpg, face.jpg]}}, takes: 1, keep: ["alley|lane|cobble", "man|beard|raincoat|fisherman|yellow"], forbid: [pier, dock, wharf, harbour, harbor, Craghoppers]}
+  - id: vision-r2-man-alley-enhance-image
     tags: [vision, refs]
     prompt: the man from image 2 rests in the alley of image 1
     settings: {}
     context: {ratio: "16:9", images: {references: [object.jpg, face.jpg]}}
-    keep: ["alley|lane|bicycle|bike|sunflower|blue door|cobble", "man|beard|raincoat|fisherman|yellow"]
-  - {id: vision-img2img-idea, tags: [vision, frames], mode: idea-image, prompt: the same alley at golden hour with a cat on the step, settings: {}, context: {ratio: "16:9", images: {start: object.jpg}}, takes: 1, keep: ["alley|street", "cat", "golden"]}
+    keep: ["alley|lane|cobble", "man|beard|raincoat|fisherman|yellow"]
+    forbid: [pier, dock, wharf, harbour, harbor, Craghoppers]
+  - {id: vision-r3-bicycle-library, tags: [vision, refs], mode: idea-image, prompt: the bicycle stands in this library, settings: {}, context: {ratio: "16:9", images: {references: [object.jpg, ref-room.jpg]}}, takes: 1, keep: ["bicycle|bike", "library|armchair|fireplace|bookshel|book"], forbid: [alley, street, cobble, cobblestone, blue door, sunlit, sunlight]}
+  - {id: vision-r4-storm-alley, tags: [vision, refs], mode: idea-image, prompt: a storm rolls into this alley, settings: {}, context: {ratio: "16:9", images: {references: [object.jpg]}}, takes: 1, keep: ["alley|lane|cobble", "storm|thunder|lightning|rain|dark cloud"], forbid: [sunlit, sunny, sunlight]}
+  - {id: vision-img2img-idea, tags: [vision, frames], mode: idea-image, prompt: "the same alley at night in the rain, with a cat on the step", settings: {}, context: {ratio: "16:9", images: {start: object.jpg}}, takes: 1, keep: ["alley|street", "cat", "night|rain"], forbid: [sunlit, sunlight, sunny]}
   - id: vision-img2vid-action
     tags: [vision, frames]
     mode: video
@@ -1143,3 +1141,28 @@ cases:
     settings: {}
     context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {first: sign.jpg}}
     keep: [bakery]
+
+  # --- See: the writers learn what the job's pictures show (tag see) --------------------------------------------------------
+  # Each case has one clear picture-to-word binding; the keep items check content only, so read the outputs.
+  # K: Klein reference pictures, S: Klein start picture, H: H3 references (<Picture N>), L: LTX first and last frames. Forbid lists the other pictures' places so a leak shows.
+  - {id: see-k1, tags: [see], mode: idea-image, prompt: she dances, settings: {}, context: {ratio: "16:9", images: {references: [see-woman.jpg]}}, takes: 1, keep: ["danc"], forbid: [street, kitchen, beach, dog]}
+  - {id: see-k2, tags: [see], mode: idea-image, prompt: she dances in this street, settings: {}, context: {ratio: "16:9", images: {references: [see-woman.jpg, see-street.jpg]}}, takes: 1, keep: ["danc", "street"], forbid: [kitchen, beach, dog]}
+  - {id: see-k3, tags: [see], mode: idea-image, prompt: he cooks dinner here, settings: {}, context: {ratio: "16:9", images: {references: [see-man.jpg, see-kitchen.jpg]}}, takes: 1, keep: ["cook|dinner", "kitchen"], forbid: [street, beach, dog]}
+  - {id: see-k4, tags: [see], mode: idea-image, prompt: the dog runs along the beach at sunset, settings: {}, context: {ratio: "16:9", images: {references: [see-dog.jpg, see-beach.jpg]}}, takes: 1, keep: ["dog", "beach", "sunset"], forbid: [kitchen, street, car]}
+  - {id: see-k5, tags: [see], mode: idea-image, prompt: parked in a snowy forest, settings: {}, context: {ratio: "16:9", images: {references: [see-car.jpg]}}, takes: 1, keep: ["car|vehicle", "snow", "forest"], forbid: [kitchen, beach, dog]}
+  - {id: see-k6, tags: [see], mode: idea-image, prompt: they dance together, settings: {}, context: {ratio: "16:9", images: {references: [see-woman.jpg, see-man.jpg]}}, takes: 1, keep: ["danc", "woman", "man"], forbid: [kitchen, street, beach, dog]}
+  - id: see-k7
+    tags: [see]
+    prompt: the woman from image 1 sits at the table in the kitchen of image 2
+    settings: {}
+    context: {ratio: "16:9", images: {references: [see-woman.jpg, see-kitchen.jpg]}}
+    keep: ["sit", "table", "kitchen"]
+    forbid: [street, beach, dog]
+  - {id: see-k8, tags: [see], mode: idea-image, prompt: a parade passes through this street, settings: {}, context: {ratio: "16:9", images: {references: [see-street.jpg]}}, takes: 1, keep: ["parade", "street"], forbid: [kitchen, beach, dog]}
+  - {id: see-s1, tags: [see], mode: idea-image, prompt: "the same street in winter, with snow falling", settings: {}, context: {ratio: "16:9", images: {start: see-street.jpg}}, takes: 1, keep: ["street", "snow", "winter"], forbid: [kitchen, beach, dog, sunlit, sunny]}
+  - {id: see-s2, tags: [see], mode: idea-image, prompt: "she laughs, lit by golden evening sun", settings: {}, context: {ratio: "16:9", images: {start: see-woman.jpg}}, takes: 1, keep: ["laugh", "golden"], forbid: [kitchen, street, beach, dog]}
+  - {id: see-l1, tags: [see], mode: idea-video, prompt: she dances, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {first: see-woman.jpg}}, takes: 1, keep: ["danc"], forbid: [street, kitchen, beach, dog]}
+  - {id: see-l2, tags: [see], mode: idea-video, prompt: he comes home and puts down his bag, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {first: see-kitchen.jpg, last: see-kitchen-last.jpg}}, takes: 1, keep: ["bag", "kitchen|counter"], forbid: [street, beach, dog]}
+  - {id: see-l3, tags: [see], mode: idea-video, prompt: he tells a joke, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: true, images: {first: see-man.jpg}}, takes: 1, keep: ["joke|laugh|smile|grin"], forbid: [street, kitchen, beach, dog]}
+  - {id: see-h1, tags: [see], mode: idea-video, prompt: she walks down this street, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {references: [see-woman.jpg, see-street.jpg]}}, takes: 1, keep: ["walk", "street"], forbid: [kitchen, beach, dog]}
+  - {id: see-h2, tags: [see], mode: idea-video, prompt: the dog plays with a ball, settings: {}, context: {ratio: "16:9", frames: 97, fps: 24, audio: false, images: {references: [see-dog.jpg]}}, takes: 1, keep: ["dog", "ball"], forbid: [street, kitchen, beach]}

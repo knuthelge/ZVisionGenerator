@@ -18,7 +18,7 @@ from zvisiongenerator.utils.audio_writers import WRITER_TASKS, FillResult, rende
 from PIL import Image
 
 from zvisiongenerator.utils.image_notes import NoteSources, describe_sources, load_note_image
-from zvisiongenerator.utils.prompt_enhance import EnhanceContext, ImageNotes, enhance_context, enhance_prompt, resolve_enhance_ceiling, word_count
+from zvisiongenerator.utils.prompt_enhance import EnhanceContext, ImageNotes, enhance_context, enhance_prompt, reference_restorer, resolve_enhance_ceiling, word_count
 from zvisiongenerator.utils.prompt_enhance_audio import enhance_audio_caption
 from zvisiongenerator.utils.prompt_enhance_caption import enhance_caption
 from zvisiongenerator.utils.prompt_enhance_video import enhance_video_prompt
@@ -341,9 +341,10 @@ def _score(
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Return the checks of one result and the length plan they measured against (None for captions and failures).
 
-    *first_raw* is the model's first raw answer, which the fill checks and the PART format of a video made in parts read to tell what it got right before any retry.
+    *first_raw* is the model's first raw answer (its reference tokens read as the phrases of the case's mode, as the writers do), which the fill checks, the reference check and the PART format of a video made in parts read to tell what it got right before any retry.
     *part_lines* are the written parts of a video made in parts, which its storytelling checks read. *notes* are what the enhancer saw in the case's images.
     """
+    first_raw = reference_restorer(case.context.get("references", 0), video=case.media == "video")(first_raw)
     if error is not None:
         return failed_checks(case, first_raw), None
     plan, measures = length_plan(case, ceiling=ceiling, length_cfg=options["length"], max_tokens=options["max_new_tokens"])

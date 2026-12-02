@@ -682,14 +682,11 @@ def enhancer_download_plan(repo: str, revision: str | None) -> "tuple[DownloadTa
     """
     if sys.platform == "darwin":
         from zvisiongenerator.backends.mac.download_plan import enhancer_download_plan as plan
-
-        return plan(repo, revision)
-    if sys.platform in ("win32", "linux"):
-        from zvisiongenerator.backends.cuda.download_plan import enhancer_download_plan as cuda_plan
-        from zvisiongenerator.utils.enhancer_models import enhancer_processor_target
-
-        return cuda_plan(repo, revision, processor=enhancer_processor_target(repo, revision, platform_key=sys.platform))
-    raise RuntimeError(f"Unsupported platform: {sys.platform}. Prompt enhancement supports macOS, Windows, and Linux.")
+    elif sys.platform in ("win32", "linux"):
+        from zvisiongenerator.backends.cuda.download_plan import enhancer_download_plan as plan
+    else:
+        raise RuntimeError(f"Unsupported platform: {sys.platform}. Prompt enhancement supports macOS, Windows, and Linux.")
+    return plan(repo, revision)
 
 
 # --- Prompt enhancer ---
@@ -703,9 +700,8 @@ def create_prompt_enhancer(repo: str, revision: str | None) -> "PromptEnhancer":
         return MlxPromptEnhancer(repo, revision)
     if sys.platform in ("win32", "linux"):
         from zvisiongenerator.backends.cuda.prompt_enhancer import TransformersPromptEnhancer
-        from zvisiongenerator.utils.enhancer_models import enhancer_processor_target
 
-        return TransformersPromptEnhancer(repo, revision, processor=enhancer_processor_target(repo, revision, platform_key=sys.platform))
+        return TransformersPromptEnhancer(repo, revision)
     raise RuntimeError(f"Unsupported platform: {sys.platform}. Prompt enhancement supports macOS, Windows, and Linux.")
 
 

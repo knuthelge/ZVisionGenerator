@@ -13,6 +13,8 @@ from zvisiongenerator.utils.prompt_enhance import (
     KEEP,
     DEFAULT_LENGTH_CONFIG,
     DETAILS_AXIS,
+    FIRST_FRAME_RULES,
+    FORM_PAIR,
     MOOD_AXIS,
     MOTION_AXIS,
     PACE_AXIS,
@@ -27,6 +29,8 @@ from zvisiongenerator.utils.prompt_enhance import (
     THEME_AXIS,
     EnhanceContext,
     EnhanceSettings,
+    ImageNotes,
+    UNSEEN_FIRST_FRAME_RULE,
     action_rules,
     build_messages,
     clean_output,
@@ -53,6 +57,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     perception_rule,
     plan_length,
     prompt_rule,
+    reference_token,
     references_rule,
     resolve_enhance_ceiling,
     resolve_parts,
@@ -67,17 +72,19 @@ from zvisiongenerator.utils.prompt_enhance_video import (
     CONTINUE_NATURALLY,
     SCENE_HEAVY_WARNING,
     PAIR_REPLY_FORMAT,
+    REFERENCE_SCENE_ROLE_RULE,
     SCENE_ROLE_RULE,
     EnhancePairResult,
     PairAttempt,
     PairLengthPlan,
     _extend_pair_rules,
     _extend_rules,
-    _pair_workflow_rule,
     action_role_rule,
     build_extend_messages,
     build_pair_messages,
     enhance_video_prompt,
+    pair_workflow_rules,
+    scene_role_rules,
     parse_scene_action,
     plan_pair_length,
     repeats_source,
@@ -812,13 +819,25 @@ class TestPairMessages:
         assert f"ACTION length: {plan.action.lo}-{plan.action.hi} words." in system
 
     def test_text_to_video_splits_and_expands(self):
-        assert _pair_workflow_rule(EnhanceContext()) in _pair_system()
+        [rule] = pair_workflow_rules(EnhanceContext())
+        assert rule in _pair_system()
 
-    def test_image_to_video_keeps_the_scene_short(self):
-        reference = EnhanceContext(reference_image=True)
-        system = _pair_system(context=reference)
-        assert _pair_workflow_rule(reference) in system
-        assert _pair_workflow_rule(EnhanceContext()) not in system
+    def test_a_seen_first_frame_has_one_rule_for_the_scene_and_the_action(self):
+        seen = EnhanceContext(reference_image=True, notes=ImageNotes(start="A woman by a window."))
+        system = _pair_system(context=seen)
+        assert FIRST_FRAME_RULES[FORM_PAIR] in system
+        assert pair_workflow_rules(seen) == [] and scene_role_rules(seen) == []
+        assert SCENE_ROLE_RULE not in system and pair_workflow_rules(EnhanceContext())[0] not in system
+
+    def test_a_first_frame_the_writer_cannot_see_keeps_the_text_to_video_rules(self):
+        blind = EnhanceContext(reference_image=True)
+        system = _pair_system(context=blind)
+        assert UNSEEN_FIRST_FRAME_RULE in system and SCENE_ROLE_RULE in system
+        assert pair_workflow_rules(blind) == pair_workflow_rules(EnhanceContext())
+
+    def test_references_give_the_scene_their_tokens_instead_of_their_look(self):
+        system = _pair_system(context=EnhanceContext(references=1, notes=ImageNotes(references=("A dog.",))))
+        assert REFERENCE_SCENE_ROLE_RULE in system and SCENE_ROLE_RULE not in system
 
     def test_scene_and_action_each_have_a_role_rule(self):
         system = _pair_system()
@@ -1050,7 +1069,7 @@ class TestEnhanceVideoPrompt:
 
     def test_image_to_video_context_reaches_the_prompt(self):
         _, enhancer = _pair_run(["SCENE: A castle.\nACTION: A knight gallops in."], context=EnhanceContext(reference_image=True))
-        assert "Keep the SCENE short" in enhancer.calls[0]["messages"][0]["content"]
+        assert UNSEEN_FIRST_FRAME_RULE in enhancer.calls[0]["messages"][0]["content"]
 
 
 # ── Extending a clip ────────────────────────────────────────────────────────
@@ -1603,17 +1622,15 @@ _DROPS_PICTURE = "A man hands a cup from <Picture 2> to her across a sunlit kitc
 
 
 class TestVideoReferences:
-    def test_video_mode_names_the_pictures_and_image_mode_keeps_its_wording(self):
-        video = references_rule(2, video=True)
-        image = references_rule(2)
+    def test_both_modes_name_the_references_with_the_same_tokens(self):
+        rule = references_rule(2, video=True, text="prompt", seen=False)
 
-        assert '"<Picture 1>" and "<Picture 2>"' in video and "image 1" not in video
-        assert '"image 1" and "image 2"' in image and "<Picture" not in image
-        assert references_rule(2) == references_rule(2, video=False)
+        assert reference_token(1) in rule and reference_token(2) in rule and reference_token(3) not in rule
+        assert "<Picture" not in rule and "image 1" not in rule
 
-    def test_the_video_rule_is_the_one_a_video_job_sends(self):
-        assert context_rules("video", EnhanceContext(references=2)) == [references_rule(2, video=True)]
-        assert context_rules("image", EnhanceContext(references=2)) == [references_rule(2)]
+    def test_a_job_names_its_model_in_the_rule(self):
+        assert context_rules("video", EnhanceContext(references=2)) == [references_rule(2, video=True, text="prompt", seen=False)]
+        assert context_rules("image", EnhanceContext(references=2)) == [references_rule(2, video=False, text="prompt", seen=False)]
 
     def test_a_video_rewrite_that_drops_a_picture_is_retried_then_returned_with_the_warning(self):
         enhancer = _FakeEnhancer([_DROPS_PICTURE, _DROPS_PICTURE])
@@ -1649,17 +1666,18 @@ class TestVideoReferences:
     def test_the_extend_messages_name_the_pictures(self):
         messages = build_extend_messages("A kitchen.", "He waves at <Picture 1>.", EnhanceSettings(), plan=plan_length(5, "same", ceiling=300), context=_extend_context(references=1))
 
-        assert '"<Picture 1>"' in messages[0]["content"]
+        assert references_rule(1, video=True, text="prompt", seen=False) in messages[0]["content"]
+        assert "He waves at <Reference 1>." == messages[1]["content"]
 
     def test_the_extend_messages_have_no_picture_rule_without_references(self):
         messages = build_extend_messages("A kitchen.", "He waves.", EnhanceSettings(), plan=plan_length(5, "same", ceiling=300), context=_extend_context())
 
-        assert "<Picture" not in messages[0]["content"]
+        assert "<Picture" not in messages[0]["content"] and "<Reference" not in messages[0]["content"]
 
     def test_the_extend_pair_messages_name_the_pictures_once(self):
         system = _pair_system(scene="A kitchen.", prompt="He waves at <Picture 1>.", context=_extend_context(references=1))
 
-        assert system.count('"<Picture 1>"') == 1
+        assert system.count(references_rule(1, video=True, text="prompt", seen=False)) == 1
 
     def test_a_pair_that_drops_a_picture_is_retried_once_then_returned_with_the_warning(self):
         context = enhance_context(mode="video", frames=97, fps=24.0, references=2)
@@ -1698,7 +1716,7 @@ class TestVideoReferences:
         result = enhance_video_prompt(enhancer, _KEPT_SCENE, _PICTURE_PROMPT, _ACTION_ONLY, seed=10, ceiling=300, context=enhance_context(mode="video", frames=121, fps=24.0, references=2))
 
         assert len(enhancer.calls) == 1 and result.warning is None
-        assert '"<Picture 1>"' in _sent_system(enhancer)
+        assert references_rule(2, video=True, text="prompt", seen=False) in _sent_system(enhancer)
 
     def test_a_quote_and_a_picture_share_the_one_retry(self):
         context = _extend_context(references=1)

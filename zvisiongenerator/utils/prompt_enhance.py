@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 import time
 import warnings
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 
@@ -33,6 +33,7 @@ TEXT_UPDATE_INTERVAL_SECONDS = 0.1
 _WORD_RE = re.compile(r"\w+")
 _THINK_RE = re.compile(r"<think>.*?(?:</think>|$)", re.S)
 _SPECIAL_TOKEN_RE = re.compile(r"<\|[^|>]*\|>")
+_META_NOTE_RE = re.compile(r"\s*\(Note\b(?:(?!\(Note\b).)*\)\s*$", re.S)
 _LABEL_RE = re.compile(r"^\s*(?:rewritten prompt|enhanced prompt|prompt)\s*:\s*", re.I)
 _REFUSAL_RE = re.compile(r"^\s*(?:I can['’]t|I cannot|I won['’]t|I'm sorry|I’m sorry|I am sorry|As an AI)\b", re.I)
 # Only double quotes: single quotes double as apostrophes ("Moe's"), so stripping them would cut real text.
@@ -41,10 +42,17 @@ PRESERVATION_RULES = (
     "EVERY DETAIL IS IMPORTANT: keep the user's subject, intent and every element they mention.",
     "Never add new people, animals, characters or major objects.",
 )
+# A job with pictures keeps the user's subject and intent without the shouted "every detail", which pulls toward re-describing what the pictures show.
+PICTURE_PRESERVATION_RULES = ("Keep the user's subject, intent and every element they mention.", PRESERVATION_RULES[1])
 QUOTES_CHANGED_WARNING = "A quoted text was changed in the rewrite."
 REFERENCES_DROPPED_WARNING = "A reference image was left out of the rewrite."
 _REFERENCE_MENTION_RE = re.compile(r"\bimage\s+(\d+)\b", re.I)
 _PICTURE_MENTION_RE = re.compile(r"<Picture\s*(\d+)>")
+# A reference phrase next to the word "token" or "label" ("image 1 token", "label of <Picture 1>"): the writer talked about the mechanism instead of naming the picture.
+_IMAGE_MECHANISM_RE = re.compile(r"\bimage\s+\d+\s+(?:token|label)s?\b|\b(?:token|label)s?\s+(?:of\s+)?image\s+\d+\b", re.I)
+_PICTURE_MECHANISM_RE = re.compile(r"<Picture\s*\d+>\s+(?:token|label)s?\b|\b(?:token|label)s?\s+(?:of\s+)?<Picture\s*\d+>", re.I)
+# What a writer may make of the "<Reference N>" token: any case, spaces inside the brackets or none between the word and the number.
+_REFERENCE_TOKEN_RE = re.compile(r"<\s*reference\s*(\d+)\s*>", re.I)
 NO_USABLE_MESSAGE = "The enhancer returned no usable rewrite (empty, unchanged, or a refusal). Try different settings."
 
 
@@ -487,6 +495,15 @@ class ImageNotes:
     start: str = ""
     end: str = ""
     references: tuple[str, ...] = ()
+
+    @property
+    def has_start(self) -> bool:
+        """Whether the start image (a video's first frame) was described."""
+        return bool(self.start.strip())
+
+    def has_reference(self, number: int) -> bool:
+        """Whether reference *number* (counted from 1) was described."""
+        return number <= len(self.references) and bool(self.references[number - 1].strip())
 
 
 @dataclass(frozen=True)
@@ -949,6 +966,17 @@ def enhancement_requested(*, disabled: bool, override: EnhanceSettings | None, e
     return override is not None or any(entry is not None for entries in (enhance_by_set or {}).values() for entry in entries)
 
 
+def with_reference_length(settings: EnhanceSettings, context: EnhanceContext, *, in_words: int, ceiling: int, length_cfg: dict[str, Any] | None = None) -> EnhanceSettings:
+    """Return *settings* with Length Shorter when the job has references, Length is at its default and Shorter would cut the text.
+
+    Reference pictures supply the look, so a long text only adds filler. Shorter cuts when its word cap is below the *in_words* of the user's text;
+    a short text, whose Shorter band still holds it, keeps the default Length rather than being told to shorten what it can't.
+    """
+    if context.references > 0 and not context.extends and settings.length == LENGTH_AXIS.default[0] and plan_length(in_words, "shorter", ceiling=ceiling, length_cfg=length_cfg).hi < in_words:
+        return replace(settings, length="shorter")
+    return settings
+
+
 def plan_length(in_words: int, length: str, *, ceiling: int, length_cfg: dict[str, Any] | None = None) -> LengthPlan:
     """Turn a Length choice into a word target and range (percent of input, floors, ceiling, clamp-to-same).
 
@@ -987,8 +1015,15 @@ def word_count(text: str) -> int:
 
 
 def strip_reasoning(text: str) -> str:
-    """Return *text* without ``<think>`` reasoning blocks, including one that is still open."""
+    """Return *text* without reasoning: only what follows the last ``</think>``, and no ``<think>`` block, including one that is still open."""
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[1]
     return _THINK_RE.sub("", text)
+
+
+def strip_meta_note(text: str) -> str:
+    """Return *text* without a trailing parenthetical note to the user that starts with ``(Note``."""
+    return _META_NOTE_RE.sub("", text)
 
 
 def duration_beats(seconds: float, pace: str = KEEP) -> str:
@@ -1001,11 +1036,11 @@ def duration_beats(seconds: float, pace: str = KEEP) -> str:
 
 
 def clean_output(text: str) -> str:
-    """Strip reasoning blocks, special tokens, leading labels, and wrapping quotes from model output."""
+    """Strip reasoning, special tokens, leading labels, a trailing ``(Note ...)`` and wrapping quotes from model output."""
     text = strip_reasoning(text)
     text = _SPECIAL_TOKEN_RE.sub("", text)
     text = _LABEL_RE.sub("", text.strip())
-    return strip_wrapping_quotes(text.strip())
+    return strip_wrapping_quotes(strip_meta_note(text.strip()).strip())
 
 
 def strip_wrapping_quotes(text: str) -> str:
@@ -1058,6 +1093,17 @@ def perception_rule(mode: str, context: EnhanceContext) -> str:
     return f"{visible}: no sounds, smells, temperatures felt, thoughts, backstory or narrative commentary."
 
 
+def speech_rules(text: str, *, audio: bool, spans: tuple[str, ...]) -> list[str]:
+    """Return the rule that has the writer write the words someone speaks or sings, in double quotes; none without an audio track or when *text* already has quoted words.
+
+    Args:
+        text: What the user's text is called in the rule: ``"idea"`` or ``"prompt"``.
+        audio: Whether the clip has an audio track.
+        spans: The quoted texts of the user's text (what ``quote_rules`` lists); any of them means the user wrote the words.
+    """
+    return [f"When the {text} says someone speaks or sings, write the words in double quotes."] if audio and not spans else []
+
+
 def enforced_quotes(text: str, *, mode: str, context: EnhanceContext) -> tuple[str, ...]:
     """Return the quoted texts of *text* a rewrite must copy exactly; a silent video keeps lettering only, not speech."""
     return lettering_spans(text) if mode == "video" and not context.audio else quoted_texts(text)
@@ -1071,64 +1117,193 @@ def quote_rules(spans: tuple[str, ...]) -> list[str]:
     return [f"Text in quotes is lettering or speech: copy it exactly, with its case, punctuation and quote marks: {listed}."]
 
 
-def references_rule(count: int, *, video: bool = False, described: bool = False) -> str:
-    """Return the rule for *count* reference images: keep the prompt's reference phrases ("image N", or "<Picture N>" for a video) and describe the new scene, not the references.
+def reference_token(number: int) -> str:
+    """Return the token that stands for reference *number* (counted from 1) in a writer's messages and replies: ``"<Reference 2>"``."""
+    return f"<Reference {number}>"
 
-    With *described* the user's message carries notes on what the references show: the writer uses them only to decide each reference's role and calls each by its exact phrase.
+
+def to_reference_tokens(text: str, *, video: bool) -> str:
+    """Return *text* with each reference phrase ("image N", or "<Picture N>" when *video*) written as its ``<Reference N>`` token."""
+    pattern = _PICTURE_MENTION_RE if video else _REFERENCE_MENTION_RE
+    return pattern.sub(lambda match: reference_token(int(match.group(1))), text)
+
+
+def from_reference_tokens(text: str, *, video: bool) -> str:
+    """Return *text* with each ``<Reference N>`` token (any case, spaces inside the brackets allowed) written as the phrase the model reads: "image N", or "<Picture N>" when *video*.
+
+    A bare "Reference 1" without brackets is plain text and stays.
     """
-    names = [f'"<Picture {number}>"' if video else f'"image {number}"' for number in range(1, count + 1)]
-    listed = names[0] if count == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-    head = f"{count} reference image{'s are' if count > 1 else ' is'} supplied, which the prompt names {listed}. "
-    if described:
-        first, second = (f"<Picture {number}>" if video else f"image {number}" for number in (1, 2))
-        examples = f'"the kite from {first}"' if count == 1 else f'"the kite from {first}" or "{second}\'s meadow"'
-        return (
-            head + f"Every reference must appear in your text under its exact phrase ({listed}), inside a phrase such as {examples}; "
-            'never write the plain noun alone, such as "a red kite" or "the meadow". '
-            "Notes on what the references show are in the user's message: use them only to tell the references apart and decide each one's role in the scene. "
-            "Never describe a reference or copy the notes."
+    return _REFERENCE_TOKEN_RE.sub(lambda match: f"<Picture {match.group(1)}>" if video else f"image {match.group(1)}", text)
+
+
+def reference_text(text: str, references: int, *, video: bool) -> str:
+    """Return *text* as a writer reads it: its reference phrases as tokens when the job has *references*, else unchanged."""
+    return to_reference_tokens(text, video=video) if references else text
+
+
+def reference_restorer(references: int, *, video: bool) -> Callable[[str], str]:
+    """Return the function that turns a writer's tokens back into reference phrases: ``from_reference_tokens`` when the job has *references*, else the identity."""
+    if not references:
+        return lambda text: text
+    return lambda text: from_reference_tokens(text, video=video)
+
+
+def _listed_tokens(numbers: Sequence[int]) -> str:
+    """Return the ``<Reference N>`` tokens of *numbers* as a list: ``"<Reference 1>"``, ``"<Reference 1> and <Reference 2>"``, ``"<Reference 1>, <Reference 2> and <Reference 3>"``."""
+    tokens = [reference_token(number) for number in numbers]
+    return tokens[0] if len(tokens) == 1 else f"{', '.join(tokens[:-1])} and {tokens[-1]}"
+
+
+def references_rule(count: int, *, video: bool, text: str, seen: bool) -> str:
+    """Return the rule for *count* reference pictures: write each one's ``<Reference N>`` token right after a plain noun for it and spend the rest of the reply on what the user's text adds.
+
+    With *seen* the writer can tell which picture each of the user's words means (it gets a note on each picture);
+    without, the user's own words carry the tokens and the rule only says where to keep them.
+
+    Args:
+        video: Whether the model is a video model (its reply also covers the action, the camera move and the light).
+        text: What the user's text is called in the rule: ``"idea"`` or ``"prompt"``.
+        seen: Whether the writer sees the pictures.
+    """
+    numbers = range(1, count + 1)
+    listed = _listed_tokens(numbers)
+    kind = "video" if video else "image"
+    head = (
+        f"The {kind} model also receives {count} reference picture{'s' if count > 1 else ''}, {listed}, and takes how the people, animals, things and places in them look from the pictures themselves."
+    )
+    rest = "the action, the camera move and the light" if video else "the action, the pose, the light, the weather and the composition"
+    if not seen:
+        return f"{head} Keep each token in your reply right after the noun the {text} gives it. Spend the rest of the reply on what the {text} adds: {rest}."
+    example = (
+        f'with a picture of a violinist, "he plays on this bridge" becomes "the violinist from {reference_token(1)} plays on the bridge of {reference_token(2)}"'
+        if count > 1
+        else (
+            f'with a picture of a violinist, "he plays on a bridge" becomes "the violinist from {reference_token(1)} plays on a bridge"; '
+            f'with a picture of a meadow, "a kite drifts over this meadow" becomes "a kite drifts over the meadow of {reference_token(1)}"'
         )
-    return head + "Keep those phrases exactly as written. You can't see the references, so don't describe what they show: describe the new scene, action and composition around them."
+    )
+    return (
+        f'{head} Work out which picture each word of the {text} means, such as "he", "the horse" or "this bridge", and write that picture\'s token right after a plain noun for it: '
+        f"{example}. "
+        f"Each picture supplies only what the {text} uses it for: the violinist from a portrait, not the stage behind him. "
+        f"A picture the {text} does not mention supplies what it most plainly shows. "
+        f"Spend the rest of the reply on what the {text} adds: {rest}."
+    )
+
+
+def reference_closing(numbers: Sequence[int]) -> str:
+    """Return the closing line of a writer's user message that asks for the tokens of the references *numbers*."""
+    return f"Write {_listed_tokens(numbers)} in your reply, with the angle brackets."
+
+
+def reference_retry_messages(messages: list[dict[str, str]], reply: str, missing: Sequence[int], *, video: bool) -> list[dict[str, str]]:
+    """Return *messages* extended by the flawed *reply* and a correction that names the *missing* reference tokens; with nothing missing, *messages* unchanged.
+
+    *reply* is written back in tokens (``to_reference_tokens``), the form the writer produced it in.
+    """
+    if not missing:
+        return messages
+    place = "right after the noun for that picture" if len(missing) == 1 else "each right after the noun for its picture"
+    example = f'"the bridge of {reference_token(1)}"'
+    correction = f"That reply does not contain {_listed_tokens(missing)}. Write a new version of it with {_listed_tokens(missing)} {place}, as in {example}."
+    return [*messages, {"role": "assistant", "content": to_reference_tokens(reply, video=video)}, {"role": "user", "content": correction}]
 
 
 def described_references(context: EnhanceContext) -> tuple[int, ...]:
     """Return the 1-based numbers of the references that have a note in *context*, in order."""
-    return tuple(number for number, note in enumerate(context.notes.references, start=1) if note.strip())
+    return tuple(number for number in range(1, len(context.notes.references) + 1) if context.notes.has_reference(number))
 
 
-def drops_reference(prompt: str, output: str, count: int, *, video: bool = False, required: tuple[int, ...] = ()) -> bool:
-    """Return whether *output* lacks a reference from 1 to *count* (as "image N", or "<Picture N>" for a video) that *prompt* names or that *required* lists."""
+def missing_references(prompt: str, output: str, count: int, *, video: bool = False, required: tuple[int, ...] = ()) -> tuple[int, ...]:
+    """Return the references from 1 to *count* (as "image N", or "<Picture N>" for a video) that *prompt* names or that *required* lists and *output* lacks, in order.
+
+    A phrase of *output* that sits next to the word "token" or "label" does not name its reference.
+    """
     pattern = _PICTURE_MENTION_RE if video else _REFERENCE_MENTION_RE
+    mechanism = _PICTURE_MECHANISM_RE if video else _IMAGE_MECHANISM_RE
 
     def named(text: str) -> set[int]:
         return {number for number in map(int, pattern.findall(text)) if 1 <= number <= count}
 
-    return not (named(prompt) | {number for number in required if 1 <= number <= count}) <= named(output)
+    return tuple(sorted((named(prompt) | {number for number in required if 1 <= number <= count}) - named(mechanism.sub("", output))))
+
+
+def drops_reference(prompt: str, output: str, count: int, *, video: bool = False, required: tuple[int, ...] = ()) -> bool:
+    """Return whether *output* lacks a reference from 1 to *count* (as "image N", or "<Picture N>" for a video) that *prompt* names or that *required* lists."""
+    return bool(missing_references(prompt, output, count, video=video, required=required))
 
 
 def frame_rule(orientation: str) -> str:
-    """Return the rule that fits the composition to a ``portrait``, ``landscape`` or ``square`` frame without naming it."""
-    return f"Compose for a {orientation} frame; never mention the frame or its shape."
+    """Return the rule that fits the composition to a ``portrait``, ``landscape`` or ``square`` shot without naming its shape."""
+    return f"Compose for a {orientation} shot; don't mention its shape."
 
 
-def context_rules(mode: str, context: EnhanceContext, *, pace: str = KEEP) -> list[str]:
-    """Return the rules for the start image, references, frame shape and clip length (how much action fits depends on *pace*)."""
-    rules: list[str] = []
-    if context.reference_image:
-        if mode == "video" and context.end_image:
-            rules.append(
-                "The first and last frames are supplied as images. Describe the motion, camera movement and changes that lead from the first to the last; "
-                "refer to the subject briefly, don't add appearance details the images show, and don't invent a different ending."
-            )
-        elif mode == "video":
-            rules.append(
-                "The first frame is supplied as an image. Describe the motion, camera movement and changes over time; "
-                "refer to the subject briefly and don't add appearance details the image already shows."
-            )
-        else:
-            rules.append("A start image supplies the layout and colours. Refer to what it shows briefly; apply the style and mood without re-describing its appearance.")
+# How a video writer's reply is laid out, which decides how the first-frame rule says what the writer writes.
+FORM_PAIR = "pair"
+FORM_ACTION = "action"
+FORM_PARTS = "parts"
+START_PICTURE_RULE = (
+    "The new image is an edit of the start picture. Write the finished picture in full: the subjects, the place and the layout that stay, with the {text}'s changes, as one scene with its light. "
+    "Where the {text} changes something, write only the {text}'s version."
+)
+FIRST_FRAME_RULES = {
+    FORM_PAIR: "The clip starts at the first frame. In the SCENE, say who and where so it matches the first frame, and the style; the ACTION is what moves and changes from there.",
+    FORM_ACTION: "The clip starts at the first frame. Write what moves and changes from it.",
+    FORM_PARTS: "The clip starts at the first frame. In the SCENE, say who and where so it matches the first frame, and the style; what moves and changes from there goes in the PARTs.",
+}
+FIRST_LAST_FRAME_RULES = {
+    FORM_PAIR: (
+        "The clip starts at the first frame and ends at the last frame. In the SCENE, say who and where so it matches the first frame, and the style; "
+        "the ACTION is how it gets from the first frame to the last."
+    ),
+    FORM_ACTION: "The clip starts at the first frame and ends at the last frame. Write how it gets from the first frame to the last.",
+    FORM_PARTS: FIRST_FRAME_RULES[FORM_PARTS],
+}
+# What the writer is told about a start picture or frames it cannot see.
+UNSEEN_START_PICTURE_RULE = "The new image is an edit of the start picture, which you cannot see. Write only what the {text} changes or adds."
+UNSEEN_FIRST_FRAME_RULE = "The clip starts at the first frame, which you cannot see. Write what moves and changes from it."
+UNSEEN_FIRST_LAST_FRAME_RULE = "The clip starts at the first frame and ends at the last frame, which you cannot see. Write how it gets from the first frame to the last."
+
+
+def has_pictures(context: EnhanceContext) -> bool:
+    """Return whether the job supplies pictures the writer works from: a start image or first frame, a last frame or references (a clip extension supplies none)."""
+    return not context.extends and (context.reference_image or context.end_image or context.references > 0)
+
+
+def frames_seen(context: EnhanceContext) -> bool:
+    """Return whether the writer sees the job's start image or first frame."""
+    return context.reference_image and context.notes.has_start
+
+
+def frame_rules(mode: str, context: EnhanceContext, *, text: str, form: str = FORM_PAIR) -> list[str]:
+    """Return the one rule for the job's start image (image) or first frame and last frame (video), or none without a start image.
+
+    A writer that sees the picture is told what the picture fixes and what it writes; one that cannot see it is told that and to write only what changes.
+
+    Args:
+        text: What the user's text is called in the rule: ``"idea"`` or ``"prompt"``.
+        form: How a video's reply is laid out: ``FORM_PAIR`` (SCENE and ACTION), ``FORM_ACTION`` (the action beside a kept scene) or ``FORM_PARTS`` (SCENE, CAMERA and PARTs).
+    """
+    if not context.reference_image:
+        return []
+    seen = frames_seen(context)
+    if mode != "video":
+        return [(START_PICTURE_RULE if seen else UNSEEN_START_PICTURE_RULE).format(text=text)]
+    if context.end_image:
+        return [FIRST_LAST_FRAME_RULES[form] if seen else UNSEEN_FIRST_LAST_FRAME_RULE]
+    return [FIRST_FRAME_RULES[form] if seen else UNSEEN_FIRST_FRAME_RULE]
+
+
+def context_rules(mode: str, context: EnhanceContext, *, pace: str = KEEP, text: str = "prompt", form: str = FORM_PAIR) -> list[str]:
+    """Return the rules for the start image or frames, references, frame shape and clip length (how much action fits depends on *pace*).
+
+    Args:
+        text: What the user's text is called in the rules: ``"idea"`` or ``"prompt"``.
+        form: How a video's reply is laid out (see ``frame_rules``).
+    """
+    rules = frame_rules(mode, context, text=text, form=form)
     if context.references:
-        rules.append(references_rule(context.references, video=mode == "video", described=bool(described_references(context))))
+        rules.append(references_rule(context.references, video=mode == "video", text=text, seen=bool(described_references(context))))
     if context.orientation is not None:
         rules.append(frame_rule(context.orientation))
     if mode == "video" and context.seconds is not None:
@@ -1242,38 +1417,36 @@ def note_rules(note: str, *, both_parts: bool = False) -> list[str]:
     return [f"Direction from the user (follow it{' in both parts' if both_parts else ''}): {note}"]
 
 
-NOTES_HEAD = "Notes on the supplied images (only so you can tell them apart; never copy them into the prompt, and name each image by its label):"
-
-
 def notes_block(context: EnhanceContext, *, mode: str) -> str:
-    """Return the notes block of a writer's user message: ``NOTES_HEAD`` and one line per described image, or ``""`` without notes.
+    """Return the notes of a writer's user message, or ``""`` without notes.
 
-    The lines are ``Start image`` (image mode) or ``First frame`` then ``Last frame`` (video only), then ``image N`` (image mode) or ``<Picture N>`` (video), in order.
+    The lines are ``The start picture shows: ...`` (image mode) or ``The first frame shows: ...`` and ``The last frame shows: ...`` (video only),
+    then ``Which picture is which:`` with one ``<Reference N>: ...`` line per described reference.
     """
     video = mode == "video"
     notes = context.notes
-    lines = [("First frame" if video else "Start image", notes.start)]
+    lines = [(f"The {'first frame' if video else 'start picture'} shows", notes.start)]
     if video:
-        lines.append(("Last frame", notes.end))
-    lines.extend((f"<Picture {number}>" if video else f"image {number}", note) for number, note in enumerate(notes.references, start=1))
+        lines.append(("The last frame shows", notes.end))
     shown = [f"{label}: {' '.join(note.split())}" for label, note in lines if note.strip()]
-    return "\n".join((NOTES_HEAD, *shown)) if shown else ""
+    references = [f"{reference_token(number)}: {' '.join(note.split())}" for number, note in enumerate(notes.references, start=1) if note.strip()]
+    if references:
+        shown.extend(("Which picture is which:", *references))
+    return "\n".join(shown)
 
 
 def with_notes(user: str, context: EnhanceContext, *, mode: str) -> str:
-    """Return the user message *user* behind the notes block, or *user* itself when there are no notes.
+    """Return the user message of a writer: *user* (its reference phrases as tokens) behind the notes on the job's images, or *user* itself when there are no notes.
 
-    When references are described, a closing line after *user* repeats the phrases that name them.
+    When references are described, a closing line after *user* asks for their tokens.
     """
+    user = reference_text(user, context.references, video=mode == "video")
     block = notes_block(context, mode=mode)
     if not block:
         return user
     numbers = described_references(context)
-    if not numbers:
-        return f"{block}\n\n{user}"
-    names = [f"<Picture {number}>" if mode == "video" else f"image {number}" for number in numbers]
-    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-    return f"{block}\n\n{user}\n\nIn your text, name the references as {listed}."
+    closing = f"\n\n{reference_closing(numbers)}" if numbers else ""
+    return f"{block}\n\n{user}{closing}"
 
 
 def notes_text(context: EnhanceContext) -> str:
@@ -1288,31 +1461,45 @@ def system_message(intro: str, rules: list[str], closing: str) -> str:
 
 
 def build_messages(prompt: str, settings: EnhanceSettings, *, mode: str, plan: LengthPlan, context: EnhanceContext | None = None) -> list[dict[str, str]]:
-    """Build the system + user chat messages for one enhancement."""
+    """Build the system + user chat messages for one enhancement.
+
+    A job with pictures reads them as the new image's (or clip's) starting point, so it gets no add-detail rule unless Focus on picks one,
+    and no rule to change the input.
+    """
     _check_mode(mode)
     context = context or EnhanceContext()
     kind = "text-to-video" if mode == "video" else "text-to-image"
+    pictures = has_pictures(context)
+    quotes = enforced_quotes(prompt, mode=mode, context=context)
     rules = [
-        prompt_rule("the clip" if mode == "video" else "the image"),
-        *PRESERVATION_RULES,
-        *quote_rules(enforced_quotes(prompt, mode=mode, context=context)),
+        prompt_rule("the new image" if pictures and mode == "image" else "the clip" if mode == "video" else "the image"),
+        *(PICTURE_PRESERVATION_RULES if pictures else PRESERVATION_RULES),
+        *quote_rules(quotes),
+        *speech_rules("prompt", audio=mode == "video" and context.audio, spans=quotes),
         perception_rule(mode, context),
-        *context_rules(mode, context, pace=settings.pace),
+        *context_rules(mode, context, pace=settings.pace, text="prompt"),
     ]
     rules.append(STYLE_AXIS.option(settings.style).instruction)
     rules.append(MOOD_AXIS.option(settings.mood).instruction)
     rules.extend(theme_rules(settings))
     rules.extend(framing_rules(settings))
     rules.extend(palette_rules(settings))
-    rules.extend(detail_rules(settings, shorter=plan.length == "shorter" and not plan.clamped))
+    rules.extend(picture_detail_rules(settings, context, shorter=plan.length == "shorter" and not plan.clamped))
     if mode == "video":
         rules.extend(action_rules(settings, context))
     rules.extend(direction_rules(settings))
     rules.append(length_instruction(plan))
-    if plan.length == "same" or plan.clamped:
+    if (plan.length == "same" or plan.clamped) and not pictures:
         rules.append("Apply the options above; don't return the input unchanged.")
     system = system_message(f"You rewrite prompts for a {kind} model.", rules, "Output only the rewritten prompt as plain prose: no preamble, no headings, no quotes around it.")
     return [{"role": "system", "content": system}, {"role": "user", "content": with_notes(labelled_prompt(prompt), context, mode=mode)}]
+
+
+def picture_detail_rules(settings: EnhanceSettings, context: EnhanceContext, *, shorter: bool, lead: str = "") -> list[str]:
+    """Return the Focus on rule like ``detail_rules``, but with no general add-detail rule when the job has pictures: they supply the subject and the setting."""
+    if has_pictures(context) and not settings.details:
+        return []
+    return detail_rules(settings, shorter=shorter, lead=lead)
 
 
 def prompt_rule(subject: str) -> str:
@@ -1358,10 +1545,11 @@ def enhance_prompt(
     """
     if not prompt.strip():
         raise ValueError("Enter a prompt to enhance.")
+    context = context or EnhanceContext()
+    settings = with_reference_length(settings, context, in_words=word_count(prompt), ceiling=ceiling, length_cfg=length_cfg)
     validate_settings(settings, mode=mode)
     plan = plan_length(word_count(prompt), settings.length, ceiling=ceiling, length_cfg=length_cfg)
     messages = build_messages(prompt, settings, mode=mode, plan=plan, context=context)
-    context = context or EnhanceContext()
     spans = enforced_quotes(prompt, mode=mode, context=context)
     output, problem = run_rewrite(
         enhancer,
@@ -1419,15 +1607,20 @@ def run_rewrite(
         RuntimeError: When cancelled, or with *failure* when both attempts are unusable.
     """
     flawed: tuple[str, str] | None = None
+    current = messages
     for attempt in range(2):
-        raw = generate_raw(enhancer, messages, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=on_text, cancelled=cancelled)
+        raw = generate_raw(
+            enhancer, current, seed=seed + attempt, max_tokens=max_tokens, temperature=temperature, on_text=on_text, cancelled=cancelled, restore=reference_restorer(references, video=video)
+        )
         output = clean_output(raw)
         if is_unusable(output, source):
             continue
+        missing = missing_references(source, output, references, video=video, required=required)
         if missing_quotes(spans, output):
             problem = QUOTES_CHANGED_WARNING
-        elif drops_reference(source, output, references, video=video, required=required):
+        elif missing:
             problem = REFERENCES_DROPPED_WARNING
+            current = reference_retry_messages(messages, output, missing, video=video)
         else:
             return output, None
         flawed = (output, problem)
@@ -1453,8 +1646,11 @@ def generate_raw(
     on_text: Callable[[str], None] | None,
     cancelled: Callable[[], bool] | None,
     clean: Callable[[str], str] = clean_output,
+    restore: Callable[[str], str] | None = None,
 ) -> str:
     """Stream one generation, reporting throttled text cleaned by *clean* to *on_text*, and return the raw text.
+
+    *restore* (``reference_restorer``) turns the writer's reference tokens back into reference phrases, in what is reported and in the text returned.
 
     Raises:
         RuntimeError: When *cancelled* returns True.
@@ -1468,7 +1664,7 @@ def generate_raw(
         now = time.monotonic()
         if on_text is not None and now - last_update >= TEXT_UPDATE_INTERVAL_SECONDS:
             last_update = now
-            on_text(clean(raw))
+            on_text(clean(restore(raw) if restore else raw))
     if cancelled is not None and cancelled():
         raise RuntimeError("Prompt enhancement was cancelled.")
-    return raw
+    return restore(raw) if restore else raw

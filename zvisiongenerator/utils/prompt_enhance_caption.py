@@ -27,6 +27,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     framing_rules,
     framing_view,
     generate_raw,
+    reference_restorer,
     labelled_prompt,
     palette_colors,
     palette_rules,
@@ -243,9 +244,11 @@ def enhance_caption(
     if not prompt.strip():
         raise ValueError("Enter a prompt to enhance.")
     lettering = _lettering(prompt, settings.note)
-    messages = _messages(prompt, settings, lettering=lettering, target=_target_words(prompt, settings, ceiling, length_cfg), context=context or EnhanceContext())
+    context = context or EnhanceContext()
+    messages = _messages(prompt, settings, lettering=lettering, target=_target_words(prompt, settings, ceiling, length_cfg), context=context)
+    restore = reference_restorer(context.references, video=False)
     for attempt in range(2):
-        raw = generate_raw(enhancer, messages, seed=seed + attempt, max_tokens=max(max_tokens, _CAPTION_MAX_TOKENS), temperature=temperature, on_text=on_text, cancelled=cancelled)
+        raw = generate_raw(enhancer, messages, seed=seed + attempt, max_tokens=max(max_tokens, _CAPTION_MAX_TOKENS), temperature=temperature, on_text=on_text, cancelled=cancelled, restore=restore)
         draft = _parse(raw)
         if draft.summary and draft.background and draft.items:
             return EnhanceResult(prompt=compact_caption(_assemble(draft, prompt, settings, lettering)), clamped=False)
@@ -325,7 +328,7 @@ def _messages(prompt: str, settings: EnhanceSettings, *, lettering: _Lettering, 
         f"({_OBJECT_LINES[0]} to {_OBJECT_LINES[1]} lines in total). Never add new people, animals, characters or objects.",
         _lettering_rule(lettering),
         perception_rule("image", context),
-        *context_rules("image", context),
+        *context_rules("image", context, text="prompt"),
         STYLE_AXIS.option(settings.style).instruction,
         "Write a CAMERA line: " + ("camera angle, lens and depth of field." if camera else "camera angle and lens in a few words.")
         if branch == "photo"
@@ -441,7 +444,7 @@ def _elements(draft: _Draft, lettering: _Lettering) -> list[dict[str, Any]]:
     """Return the caption elements: the model's objects and the lettering the prompt allows, with every user quote present."""
     by_key = {_key(words): words for words in lettering.quotes}
     used: set[str] = set()
-    elements: list[dict[str, Any]] = []
+    elements: list[dict[str, str]] = []
     invented = 0
     for item in draft.items:
         if item[0] == "obj":

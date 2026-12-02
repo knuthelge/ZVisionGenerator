@@ -20,23 +20,25 @@ make enhance-bench ARGS="compare idea-fast idea-smart"            # variety and 
 make enhance-bench ARGS="run --label vision-fast --tags vision --seeds 6"                          # the vision cases with notes
 make enhance-bench ARGS="run --label vision-fast-plain --tags vision --seeds 6 --no-notes"         # the same cases and seeds without notes
 make enhance-bench ARGS="run --label nonvision --skip-tags vision"                                 # every case without images
+make enhance-bench ARGS="run --label see-fast --tags see --seeds 3"                                # the see cases
 ```
 
 - **Cases** live in `bench/enhance/cases.yaml`: a prompt (and a scene for video), the `enhance:` settings, the job context (ratio, frames, fps, audio, reference image, the extend source's prompt) and optional expectations (`keep`, `count`, `forbid`). Seeds come from the case id, so a run repeats with the same model, platform and settings.
 - **A run** loads the enhancer once and calls the same functions preflight uses (`enhance_prompt`, `enhance_video_prompt`, `enhance_caption`, `enhance_audio_caption`, `improve_lyrics`, `edit_script`, `fill_in`). It writes `results.jsonl` (one line per case and seed, with the system prompt, the output, every model call and the checks) and `meta.json` (commit, model, revision, temperature) to `bench/enhance/runs/<label>/`, which is ignored by version control.
 - **Vision cases** (tag `vision`; the reference cases also `refs`) list their images under `context.images` as file names in `bench/enhance/images/`: `first` (or `start`), `last` (or `end`) and `references`. The files set `reference_image`, `end_image` and `references`, so a case that lists images sets none of those itself; a case may also set the three flags without images. The committed JPEGs are larger than the notes cap and were made with the app for this purpose.
   - **Describing.** Right after the load, a run describes each image once with the loaded enhancer (a frame and a reference have their own instruction, so one file can be described as both), shrunk to the app's cap (262,144 pixels). Every result keeps the `notes` the writers got and the `describe_seconds`; `meta.json` keeps the descriptions made and whether notes were used. `--no-notes` keeps the image flags and leaves the notes out, with the same seeds, so a with and a without run compare case by case. A model that can't see images runs the vision cases without notes and says so.
+  - **See cases** (tag `see`, `see-k1` to `see-l3`) run on `see-*.jpg` pictures made with the app for these cases: `k` Klein reference pictures, `s` a Klein start picture, `l` an LTX first (and last) frame, `h` H3 reference pictures. Each binds a word of the idea ("she", "the dog", "this street") to one picture, and `forbid` lists the other pictures' places so a leak shows. With reference pictures the default Length works as Shorter when Shorter would cut the text (`with_reference_length`; an idea always counts from its 50 base words), and the bench length check follows it.
   - **Case set.** The keeps follow the images: the first item is what the first frame (or first reference) shows and the second what the last frame (or second reference) shows.
 
 | Case | Mode | Images | Gates |
 |---|---|---|---|
 | `vision-face`, `vision-group` | Idea video | first frame | the first frame's subject in the prompt |
 | `vision-cafe-first-last` | Idea video | first and last frame | the first frame's subject and the last frame's end state |
-| `vision-refs-idea-image` | Idea image | two references | `image N` phrases, each reference's role |
-| `vision-refs-idea-video` | Idea video | two references | `<Picture N>` phrases, each reference's role |
-| `vision-refs-enhance-image` | Enhance image | two references | the phrases the prompt names, each reference's role |
-| `vision-refs-swapped-idea-image`, `-idea-video`, `-enhance-image` | as above | the same two roles with other images, in the opposite order (image 1 is the place) | the same |
-| `vision-img2img-idea` | Idea image | start image | the idea applied to the start image |
+| `vision-r1-dog-room` | Idea image | two references (a dog, a room) | `image N` phrases, the dog running through the room at night, not a studio |
+| `vision-r2-man-alley-idea-image`, `-idea-video`, `-enhance-image` | Idea image, idea video, enhance image | two references, the place first and the person second | `image N` or `<Picture N>` phrases, the man resting in (video: walking down) the alley, not the pier of his own photo |
+| `vision-r3-bicycle-library` | Idea image | two references (an object, a room) | the object in the room, not in its own surroundings |
+| `vision-r4-storm-alley` | Idea image | one reference (a place) | the place in a storm |
+| `vision-img2img-idea` | Idea image | start image | the idea (alley at night in the rain, a cat on the step) applied to the start image, not its sunlight |
 | `vision-img2vid-action` | Enhance video, action only | first frame | the action fits the frame; the scene is kept |
 | `vision-img2vid-sign` | Enhance video, blank scene | first frame with lettering | a scene and action pair, not the format fallback; lettering quoted exactly or left out |
 

@@ -10,7 +10,6 @@ import zvisiongenerator.backends as backends
 from zvisiongenerator.backends.cuda import download_plan as cuda_plan
 from zvisiongenerator.backends.mac import download_plan as mac_plan
 from zvisiongenerator.downloads.target import DownloadTarget
-from zvisiongenerator.utils.enhancer_models import enhancer_tier_models
 from zvisiongenerator.downloads.target import HubFiles
 from zvisiongenerator.utils.ltx_facts import SEPARATE_TRANSFORMER_IGNORE
 
@@ -27,20 +26,6 @@ def test_cuda_platforms_dispatch_to_the_cuda_planner(monkeypatch: pytest.MonkeyP
     assert image.ignore_patterns == cuda_plan.DIFFUSERS_IGNORE
     assert video == (DownloadTarget("owner/ltx", ignore_patterns=SEPARATE_TRANSFORMER_IGNORE), DownloadTarget("a/b", allow_patterns=("t.safetensors",)))
     assert enhancer == (DownloadTarget("owner/llm", "rev", cuda_plan.TRANSFORMERS_ALLOW_PATTERNS),)
-
-
-@pytest.mark.parametrize("platform", ["linux", "win32"])
-def test_the_cuda_fast_enhancer_plan_lists_the_model_and_its_processor_files(monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
-    monkeypatch.setattr(backends.sys, "platform", platform)
-    repo, revision = enhancer_tier_models(platform_key=platform)["fast"]
-    smart_repo, smart_revision = enhancer_tier_models(platform_key=platform)["smart"]
-
-    fast = backends.enhancer_download_plan(repo, revision)
-    smart = backends.enhancer_download_plan(smart_repo, smart_revision)
-
-    assert [target.repo_id for target in fast] == [repo, "Qwen/Qwen3.5-4B"]
-    assert fast[1].allow_patterns == ("preprocessor_config.json", "video_preprocessor_config.json")
-    assert [target.repo_id for target in smart] == [smart_repo]
 
 
 def test_cuda_dispatch_forwards_the_repo_ignore_and_keeps_the_revision(monkeypatch: pytest.MonkeyPatch) -> None:

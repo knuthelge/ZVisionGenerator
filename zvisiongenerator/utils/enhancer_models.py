@@ -2,15 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from zvisiongenerator.downloads.declaration import model_targets, role_targets
+from zvisiongenerator.downloads.declaration import model_targets
 from zvisiongenerator.utils.model_metadata import for_platform, model_entry
 
-if TYPE_CHECKING:
-    from zvisiongenerator.downloads.target import DownloadTarget
-
-__all__ = ["ENHANCER_TIERS", "enhancer_model_id", "enhancer_processor_target", "enhancer_tier_models", "smart_unavailable"]
+__all__ = ["ENHANCER_TIERS", "enhancer_model_id", "enhancer_tier_models", "smart_unavailable"]
 
 ENHANCER_TIERS = ("fast", "smart")
 _GIB = 2**30
@@ -28,20 +23,6 @@ def enhancer_tier_models(*, platform_key: str) -> dict[str, tuple[str, str | Non
         target = model_targets(enhancer_model_id(tier), platform_key)[0][1]
         models[tier] = (target.repo_id, target.revision)
     return models
-
-
-def enhancer_processor_target(repo: str, revision: str | None, *, platform_key: str) -> DownloadTarget | None:
-    """Return the declared image-processor target of the enhancer model ``(repo, revision)``, or ``None`` when it has none.
-
-    Only a built-in tier's own model carries one (Fast on Windows and Linux, whose repo ships no processor files); a custom
-    repo, a local folder and a model that brings its own processor files never do.
-    """
-    for tier in ENHANCER_TIERS:
-        pairs = model_targets(enhancer_model_id(tier), platform_key) or ()
-        model = role_targets(pairs, "model")
-        if model and (model[0].repo_id, model[0].revision) == (repo, revision):
-            return next(iter(role_targets(pairs, "processor")), None)
-    return None
 
 
 def smart_unavailable(*, platform_key: str, budget_bytes: int | None) -> str | None:

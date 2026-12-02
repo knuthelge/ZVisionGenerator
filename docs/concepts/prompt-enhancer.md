@@ -28,7 +28,7 @@ There are two built-in enhancer models. **Fast** is the default. **Smart** is la
 Both are uncensored variants of Qwen3.5, because small instruction-tuned models often refuse or tone down ordinary creative prompts, such as a battle scene, a horror shot or a villain's portrait.
 
 - **When Smart doesn't fit,** the Web UI says why and Fast runs; the command line warns and uses Fast.
-- **The download** happens the first time a model is needed (the Web UI asks first, with its size), or ahead of time from the [Models page](../web-ui/models.md). Fast on Windows and Linux also fetches two small image-processor files, so an existing install is asked once more.
+- **The download** happens the first time a model is needed (the Web UI asks first, with its size), or ahead of time from the [Models page](../web-ui/models.md).
 - **Memory:** see [Memory](memory.md#the-prompt-enhancer).
 - **Without a CUDA GPU,** Windows and Linux run only the enhancer on the CPU (image and video generation still need the GPU). It works, but each rewrite can take a few minutes and about 10 GB of memory.
 
@@ -44,7 +44,7 @@ Options are Style, Mood, Theme, Shot, Angle, Palette, Focus on and Length, plus 
 
 ### Length
 
-When you pick no Length, **Same** applies. Length is a target, not a guarantee: **Same** grows a very short prompt a little, **Shorter** keeps every element you named, so a prompt full of named things shrinks only a little, and results are capped. The numbers are the [`prompt_enhancer.length` settings](../reference/configuration.md#prompt_enhancer).
+When you pick no Length, **Same** applies, except that with reference pictures the default Length shortens a long text and leaves a short one about as it is: the pictures supply the look, so a long text only adds filler. Length is a target, not a guarantee: **Same** grows a very short prompt a little, **Shorter** keeps every element you named, so a prompt full of named things shrinks only a little, and results are capped. The numbers are the [`prompt_enhancer.length` settings](../reference/configuration.md#prompt_enhancer).
 
 ## What it keeps and knows
 
@@ -52,17 +52,18 @@ This is what **Enhance** promises, for a prompt you wrote. An idea is written di
 
 The enhancer keeps your subject and every detail you describe. It adds only things that can be seen, no smells or story, and never adds new people, animals or major objects.
 
-- **Quoted text is copied exactly.** Text in quotes, such as a sign's `"OPEN 24 HOURS"` or a line of dialogue, stays word for word. If a rewrite changes it, the enhancer tries once more; if that also fails, the rewrite is used with a note (*A quoted text was changed in the rewrite*) so you can fix it.
+- **Names and quoted text are copied exactly.** A name, and text in quotes such as a sign's `"OPEN 24 HOURS"` or a line of dialogue, stay word for word. If a rewrite changes it, the enhancer tries once more; if that also fails, the rewrite is used with a note (*A quoted text was changed in the rewrite*) so you can fix it.
 - **Random choices are picked first.** A `{a|b}` in your prompt is resolved before the rewrite, so the rewrite has none left. Enhance again for a different pick. See [Prompt syntax](prompt-syntax.md#random-choices).
 
 ### Sound { #sound }
 
 For video with audio on:
 
-- Every sound and quoted line of speech you wrote is kept, word for word.
-- With no Sound option picked, no new sounds are added.
+- Every sound and quoted line of speech you wrote is kept, word for word. Spoken and sung words are written in double quotes.
+- When your text says someone speaks or sings ("he tells a joke", "a song for the last night of summer"), the enhancer writes the words itself, in quotes. This holds for every video, with or without images, and whichever Sound options are picked.
+- With no Sound option picked, no other sounds are added.
 - **Ambience** and **Sound effects** describe the setting's soundscape and sounds that match the action. **Music** describes music in the scene or a score.
-- **Dialogue** keeps your quoted lines. If you wrote none, it writes short lines that fit the scene, spoken only by people already in it.
+- **Dialogue** also writes short lines that fit the scene when your text doesn't mention anyone speaking, says who speaks and in what voice, and lets only people already in the scene talk.
 
 With audio off, and for images, no sounds are described. In a silent video, quoted speech may be dropped, but quoted lettering is kept.
 
@@ -70,11 +71,14 @@ With audio off, and for images, no sounds are described. In a silent video, quot
 
 The enhancer knows the frame's shape, the clip length, whether there is a start or last image, and any [references](../guides/images.md#references).
 
-It also looks at the images. With a start image or first frame, a last frame or references, it describes each image once, before it writes, and writes prompts that match what it saw. This takes a few seconds per image, and the status reads *Looking at the images*. It applies to **Enhance** and **Idea**, in the Web UI and on the command line, and to the Workspace **Enhance** button. In the Web UI the button and the jobs you start share what the enhancer saw, so an image you haven't changed is not described again. A job without images is unchanged, and so is a video that extends a clip.
+It also looks at the images. With a start image or first frame, a last frame or references, it looks at each image once, before it writes, and writes the prompt with what it saw. This takes a few seconds per image, and the status reads *Looking at the images*. It applies to **Enhance** and **Idea**, in the Web UI and on the command line, and to the Workspace **Enhance** button. In the Web UI the button and the jobs you start share what the enhancer saw, so an image you haven't changed is not looked at again. A job without images looks at nothing, and neither does a video that extends a clip.
 
-- **References keep their names.** Phrases such as "image 1" (`<Picture 1>` in a video prompt) stay as you wrote them, and the enhancer uses what it saw to decide what each reference is for. If a rewrite drops one, it tries once more, then uses the rewrite and warns you.
+- **A start image** gets a full description of the finished picture: what stays, with the changes you ask for.
+- **A first frame** is where the clip starts, so the scene matches it and the action carries what moves and changes. With a **last frame**, the clip ends there, and the action says how it gets from one to the other.
+- **References** are given a plain name, such as "woman" or "street", and the enhancer writes "image 1" (`<Picture 1>` in a video prompt) right after its own word for each one. It doesn't describe how a referenced person or thing looks, because the model takes that from the picture. So with a picture of a woman, "she dances" is enough, and with a woman and a street, "she dances in this street" works.
+- **Picture numbers you write are kept.** Phrases such as "image 1" stay as you wrote them. If a rewrite drops one, the enhancer tries once more, then uses the rewrite and warns you.
 - **What it can't tell, you still say.** The enhancer sees a picture, not what should happen next, so name the action or the change you want in your own words.
-- **If it can't look,** because your own enhancer model can't see images or because one image can't be read or described, the prompts are written without it and a warning says so on the command line and on the **Enhance** button. See [Troubleshooting](../reference/troubleshooting.md#prompt-enhancer).
+- **If it can't look,** because your own enhancer model can't see images or because one image can't be read, the prompts are written without it and a warning says so on the command line and on the **Enhance** button. See [Troubleshooting](../reference/troubleshooting.md#prompt-enhancer).
 
 ## Video: scene and action { #video-scene-and-action }
 

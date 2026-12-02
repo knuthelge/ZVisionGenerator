@@ -11,7 +11,6 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from zvisiongenerator.backends.cuda import prompt_enhancer  # noqa: E402
-from zvisiongenerator.downloads.target import DownloadTarget  # noqa: E402
 
 _PROMPT = [5, 6, 7]
 
@@ -47,9 +46,6 @@ def fake_transformers(monkeypatch):
     module.AutoModelForImageTextToText = types.SimpleNamespace(from_pretrained=MagicMock())
     module.AutoConfig = types.SimpleNamespace(from_pretrained=MagicMock(return_value=types.SimpleNamespace(vision_config=None)))
     module.AutoProcessor = types.SimpleNamespace(from_pretrained=MagicMock())
-    module.AutoImageProcessor = types.SimpleNamespace(from_pretrained=MagicMock())
-    module.AutoVideoProcessor = types.SimpleNamespace(from_pretrained=MagicMock())
-    module.Qwen3VLProcessor = MagicMock()
     monkeypatch.setitem(sys.modules, "transformers", module)
     return module
 
@@ -175,9 +171,6 @@ class TestGraphStreaming:
         model.generate.assert_not_called()
 
 
-_PROCESSOR_TARGET = DownloadTarget("Qwen/Qwen3.5-4B", "a" * 40, ("preprocessor_config.json", "video_preprocessor_config.json"))
-
-
 def _vision_config(fake_transformers):
     fake_transformers.AutoConfig.from_pretrained.return_value = types.SimpleNamespace(vision_config=object())
 
@@ -239,7 +232,7 @@ class TestLoad:
         monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
         monkeypatch.setattr(torch.version, "cuda", None)
         fake_transformers.AutoModelForCausalLM.from_pretrained.return_value = model
-        enhancer = prompt_enhancer.TransformersPromptEnhancer("owner/repo", None, processor=_PROCESSOR_TARGET)
+        enhancer = prompt_enhancer.TransformersPromptEnhancer("owner/repo", None)
         assert enhancer.sees_images is False
         assert enhancer._model is model
         assert enhancer._text_model is model
@@ -257,40 +250,25 @@ class TestLoad:
     def test_a_processor_that_cannot_be_built_is_logged_with_the_model_and_the_reason(self, vision_parts, caplog):
         vision_parts.transformers.AutoProcessor.from_pretrained.side_effect = OSError("no preprocessor_config.json")
         with caplog.at_level("WARNING", logger=prompt_enhancer.logger.name):
-            assert prompt_enhancer._load_processor("owner/repo", None, None, vision_parts.tokenizer) is None
+            assert prompt_enhancer._load_processor("owner/repo", None) is None
         assert [(record.levelname, "owner/repo" in record.getMessage(), "no preprocessor_config.json" in record.getMessage()) for record in caplog.records] == [("WARNING", True, True)]
 
     def test_a_processor_that_is_only_a_tokenizer_counts_as_none(self, vision_parts):
         vision_parts.transformers.AutoProcessor.from_pretrained.return_value = types.SimpleNamespace(image_processor=None)
-        assert prompt_enhancer._load_processor("owner/repo", None, None, vision_parts.tokenizer) is None
+        assert prompt_enhancer._load_processor("owner/repo", None) is None
 
 
 class TestLoadProcessor:
     def test_a_repo_without_vision_config_has_no_processor(self, fake_transformers):
-        assert prompt_enhancer._load_processor("owner/repo", None, _PROCESSOR_TARGET, MagicMock()) is None
+        assert prompt_enhancer._load_processor("owner/repo", None) is None
         fake_transformers.AutoProcessor.from_pretrained.assert_not_called()
 
-    def test_without_a_target_the_repo_builds_it(self, fake_transformers):
+    def test_the_repo_builds_its_own_processor_at_its_revision(self, fake_transformers):
         _vision_config(fake_transformers)
         built = MagicMock()
         fake_transformers.AutoProcessor.from_pretrained.return_value = built
-        assert prompt_enhancer._load_processor("owner/repo", "rev", None, MagicMock()) is built
+        assert prompt_enhancer._load_processor("owner/repo", "rev") is built
         fake_transformers.AutoProcessor.from_pretrained.assert_called_once_with("owner/repo", revision="rev")
-
-    def test_the_target_gives_the_image_and_video_processors_and_the_repo_the_tokenizer_and_template(self, fake_transformers):
-        _vision_config(fake_transformers)
-        tokenizer = MagicMock()
-        tokenizer.chat_template = "template"
-        image_processor, video_processor = object(), object()
-        fake_transformers.AutoImageProcessor.from_pretrained.return_value = image_processor
-        fake_transformers.AutoVideoProcessor.from_pretrained.return_value = video_processor
-        built = prompt_enhancer._load_processor("coder3101/fast", "rev", _PROCESSOR_TARGET, tokenizer)
-        source = {"pretrained_model_name_or_path": "Qwen/Qwen3.5-4B", "revision": "a" * 40}
-        fake_transformers.AutoImageProcessor.from_pretrained.assert_called_once_with(**source)
-        fake_transformers.AutoVideoProcessor.from_pretrained.assert_called_once_with(**source)
-        fake_transformers.Qwen3VLProcessor.assert_called_once_with(image_processor=image_processor, tokenizer=tokenizer, video_processor=video_processor, chat_template="template")
-        assert built is fake_transformers.Qwen3VLProcessor.return_value
-        fake_transformers.AutoProcessor.from_pretrained.assert_not_called()
 
 
 class TestDescribe:

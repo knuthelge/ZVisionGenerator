@@ -10,8 +10,19 @@ from typing import Any
 
 from zvisiongenerator.utils.audio_settings import MARKS, reading_characters
 from zvisiongenerator.utils.audio_writers import lyric_quotes, parse_fill_answer, parse_song
-from zvisiongenerator.utils.prompt_enhance import DEFAULT_MAX_NEW_TOKENS, EnhanceContext, ImageNotes, LengthPlan, described_references, drops_reference, plan_length, resolve_parts, word_count
-from zvisiongenerator.utils.prompt_idea import parse_idea_parts, plan_idea_length, plan_idea_pair_length, plan_idea_parts_length
+from zvisiongenerator.utils.prompt_enhance import (
+    DEFAULT_MAX_NEW_TOKENS,
+    EnhanceContext,
+    ImageNotes,
+    LengthPlan,
+    described_references,
+    drops_reference,
+    plan_length,
+    resolve_parts,
+    with_reference_length,
+    word_count,
+)
+from zvisiongenerator.utils.prompt_idea import IDEA_BASE_WORDS, parse_idea_parts, plan_idea_length, plan_idea_pair_length, plan_idea_parts_length
 from zvisiongenerator.utils.prompt_quotes import lettering_spans, missing_quotes, quoted_texts
 from zvisiongenerator.utils.prompt_enhance_audio import CaptionRules, caption_rules
 from zvisiongenerator.utils.prompt_enhance_video import _kept_scene_action_plan, _pair_word_counts, plan_pair_length, repeats_source
@@ -89,6 +100,16 @@ def length_plan(case: Case, *, ceiling: int, length_cfg: dict[str, Any] | None, 
     reply budget the part plans are sized for.
     """
     settings, context = case.settings, case.context
+    if not case.is_audio:
+        job = EnhanceContext(references=int(context.get("references") or 0), extends=bool(context.get("extends")))
+        in_words = (
+            max(IDEA_BASE_WORDS, word_count(case.prompt))
+            if case.is_idea
+            else sum(_pair_word_counts(case.scene.strip(), case.prompt.strip(), _enhance_context(context)))
+            if case.media == "video"
+            else word_count(case.prompt)
+        )
+        settings = with_reference_length(settings, job, in_words=in_words, ceiling=ceiling, length_cfg=length_cfg)
     if case.is_audio:
         # Lyrics have no word range: their structure is what is scored.
         # Lyrics and scripts have no word range: their structure, words and reading time are what is scored.

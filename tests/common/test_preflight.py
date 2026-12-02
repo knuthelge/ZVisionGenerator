@@ -145,7 +145,7 @@ class _FakeEnhancer:
 
     def generate(self, messages, *, seed, max_tokens, temperature, cancelled=None):
         self.calls.append(seed)
-        self.prompts.append(messages[-1]["content"])
+        self.prompts.append(next(message["content"] for message in messages if message["role"] == "user"))
         self.systems.append(messages[0]["content"])
         hook = self.during.pop(0) if self.during else None
         # Each step is followed by a cancellation poll, like the per-token poll of a real LLM;
@@ -1225,7 +1225,7 @@ class _SeeingEnhancer(_FakeEnhancer):
         return f"Note on {image}."
 
 
-_NOTES_HEAD = "Notes on the supplied images"
+_SHOWS = "shows:"
 
 
 def _read(path):
@@ -1261,20 +1261,20 @@ class TestImageNotes:
         _run(enhancer=enhancer, args=_image_args(runs=2), read_image=_read)
         assert len(enhancer.prompts) == 4
         for prompt in enhancer.prompts:
-            assert _NOTES_HEAD in prompt and "Note on /none/start.png." in prompt and "image 2: Note on /none/b.png." in prompt
+            assert "The start picture shows: Note on /none/start.png." in prompt and "<Reference 2>: Note on /none/b.png." in prompt
 
     def test_an_idea_writer_gets_the_notes_too(self):
         enhancer = _SeeingEnhancer([], texts=[_take(1), _take(2)])
         _run(_IDEA, enhancer=enhancer, args=_image_args(idea=True, runs=2), read_image=_read)
         assert enhancer.described == ["/none/start.png", "/none/a.png", "/none/b.png"]
-        assert all(_NOTES_HEAD in prompt for prompt in enhancer.prompts)
+        assert all(_SHOWS in prompt for prompt in enhancer.prompts)
 
     def test_a_video_describes_the_first_and_last_frame(self):
         enhancer = _SeeingEnhancer([], texts=[_PAIR_TEXT])
         args = _args(image_path="/none/first.png", end_image_path="/none/last.png")
         _run({"a": [("a red fox", None)]}, enhancer=enhancer, args=args, mode="video", read_image=_read)
         assert enhancer.described == ["/none/first.png", "/none/last.png"]
-        assert "First frame: Note on /none/first.png." in enhancer.prompts[0] and "Last frame: Note on /none/last.png." in enhancer.prompts[0]
+        assert "The first frame shows: Note on /none/first.png." in enhancer.prompts[0] and "The last frame shows: Note on /none/last.png." in enhancer.prompts[0]
 
     def test_an_enhancer_that_cant_see_warns_once_and_still_writes(self):
         enhancer = _FakeEnhancer([])
@@ -1283,7 +1283,7 @@ class TestImageNotes:
         assert len([w for w in caught if "can't see images" in str(w.message)]) == 1
         assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.ENHANCED] * 4
         assert "describing" not in _phases(events)
-        assert all(_NOTES_HEAD not in prompt for prompt in enhancer.prompts)
+        assert all(_SHOWS not in prompt for prompt in enhancer.prompts)
 
     def test_an_image_that_fails_warns_once_and_the_others_are_still_described(self):
         enhancer = _SeeingEnhancer([], broken=("/none/a.png",))
@@ -1291,7 +1291,7 @@ class TestImageNotes:
             plan, *_ = _run(enhancer=enhancer, args=_image_args(runs=2), read_image=_read)
         assert len([w for w in caught if "Could not look at" in str(w.message)]) == 1
         assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.ENHANCED] * 4
-        assert all("image 2: Note on /none/b.png." in prompt and "image 1:" not in prompt for prompt in enhancer.prompts)
+        assert all("<Reference 2>: Note on /none/b.png." in prompt and "<Reference 1>:" not in prompt for prompt in enhancer.prompts)
 
     def test_a_note_memory_lets_the_next_job_skip_the_images_it_has_seen(self):
         notes: dict[tuple[str, str], str] = {}
@@ -1313,7 +1313,7 @@ class TestImageNotes:
         _run(enhancer=second, args=_image_args(), read_image=_read, note_memory=memory_for)
         assert first.described == ["/none/start.png", "/none/a.png", "/none/b.png"] and second.described == []
         assert asked[0] == asked[1] and asked[0][0]
-        assert all("image 2: Note on /none/b.png." in prompt for prompt in second.prompts)
+        assert all("<Reference 2>: Note on /none/b.png." in prompt for prompt in second.prompts)
 
     def test_without_a_note_memory_every_job_describes_its_images(self):
         first, second = _SeeingEnhancer([]), _SeeingEnhancer([])
@@ -1327,7 +1327,7 @@ class TestImageNotes:
         assert enhancer.described == []
         assert _types(events) == ["preflight_started", "enhancer_loading", "prompts_enhancing", "prompts_enhancing", "preflight_finished"]
         assert _phases(events) == ["downloading"]
-        assert all(_NOTES_HEAD not in prompt for prompt in enhancer.prompts)
+        assert all(_SHOWS not in prompt for prompt in enhancer.prompts)
 
     def test_extend_never_describes(self):
         enhancer = _SeeingEnhancer([], texts=[_PAIR_TEXT])
@@ -1335,4 +1335,4 @@ class TestImageNotes:
         args = _args(extend_source=source, extend_frames=48, width=source.width, height=source.height, num_frames=73, no_audio=False, image_path="/none/first.png", end_image_path="/none/last.png")
         _run({"a": [("she walks away", None)]}, enhancer=enhancer, args=args, mode="video", read_image=_read)
         assert enhancer.described == []
-        assert all(_NOTES_HEAD not in prompt for prompt in enhancer.prompts)
+        assert all(_SHOWS not in prompt for prompt in enhancer.prompts)

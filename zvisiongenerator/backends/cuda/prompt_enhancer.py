@@ -6,12 +6,9 @@ import logging
 import threading
 import warnings
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from zvisiongenerator.utils.paths import join_huggingface_revision
-
-if TYPE_CHECKING:
-    from zvisiongenerator.downloads.target import DownloadTarget
 
 logger = logging.getLogger(__name__)
 
@@ -33,17 +30,12 @@ def _uses_graph_decode(model_type: str | None, repo_quantized: bool, generation_
     return model_type == "qwen3_5_text" and not repo_quantized and set(generation_config.to_diff_dict()) <= _NEUTRAL_GENERATION_KEYS
 
 
-def _load_processor(repo: str, revision: str | None, processor: DownloadTarget | None, tokenizer: Any) -> Any | None:
-    """Return the multimodal processor of the enhancer model, or ``None`` when it cannot read images.
-
-    The processor comes from the repo itself. When *processor* is given, the image and video processors come from that
-    target's files and the tokenizer and chat template from the repo's own *tokenizer*.
+def _load_processor(repo: str, revision: str | None) -> Any | None:
+    """Return the multimodal processor of the enhancer model, built from the repo itself, or ``None`` when it cannot read images.
 
     Args:
         repo: A local folder or a Hugging Face repo id.
         revision: The revision of *repo*, or ``None``.
-        processor: The declared target that holds the image and video processor files the repo lacks, or ``None``.
-        tokenizer: The repo's tokenizer.
 
     Returns:
         The processor, or ``None`` when the config has no ``vision_config`` or no processor can be built.
@@ -53,20 +45,10 @@ def _load_processor(repo: str, revision: str | None, processor: DownloadTarget |
     try:
         if getattr(AutoConfig.from_pretrained(repo, revision=revision), "vision_config", None) is None:
             return None
-        if processor is None:
-            from transformers import AutoProcessor
+        from transformers import AutoProcessor
 
-            built = AutoProcessor.from_pretrained(repo, revision=revision)
-            return built if getattr(built, "image_processor", None) is not None else None
-        from transformers import AutoImageProcessor, AutoVideoProcessor, Qwen3VLProcessor
-
-        source = {"pretrained_model_name_or_path": processor.repo_id, "revision": processor.revision}
-        return Qwen3VLProcessor(
-            image_processor=AutoImageProcessor.from_pretrained(**source),
-            tokenizer=tokenizer,
-            video_processor=AutoVideoProcessor.from_pretrained(**source),
-            chat_template=tokenizer.chat_template,
-        )
+        built = AutoProcessor.from_pretrained(repo, revision=revision)
+        return built if getattr(built, "image_processor", None) is not None else None
     except Exception as exc:  # noqa: BLE001 - a repo whose processor cannot be built is used as a text-only model
         logger.warning("Could not build the image processor of %s; it is used as a text-only model: %s", repo, exc)
         return None
@@ -142,13 +124,12 @@ class TransformersPromptEnhancer:
         sees_images: Whether the loaded model reads images (``describe`` works).
     """
 
-    def __init__(self, repo: str, revision: str | None, *, processor: DownloadTarget | None = None) -> None:
+    def __init__(self, repo: str, revision: str | None) -> None:
         """Load the model of *repo*, as a multimodal model when it can see images.
 
         Args:
             repo: A local folder or a Hugging Face repo id.
             revision: The revision of *repo*, or ``None``.
-            processor: The declared target with the image and video processor files a built-in repo lacks, or ``None``.
         """
         import torch
         from transformers import AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer
@@ -169,7 +150,7 @@ class TransformersPromptEnhancer:
 
                 kwargs["quantization_config"] = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
                 kwargs["device_map"] = "cuda"
-            self._processor = _load_processor(repo, revision, processor, self._tokenizer)
+            self._processor = _load_processor(repo, revision)
             self._model = (AutoModelForImageTextToText if self._processor is not None else AutoModelForCausalLM).from_pretrained(repo, **kwargs)
         except Exception as exc:  # noqa: BLE001 - surface any loader failure with the model name
             raise RuntimeError(f"Could not load prompt enhancer model {join_huggingface_revision(repo, revision)}: {exc}") from exc

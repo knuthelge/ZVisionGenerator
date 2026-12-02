@@ -26,7 +26,7 @@ _PIN = re.compile(r"[0-9a-f]{40}")
 # The two SeedVR2 weight repos stay unpinned: their files are chosen by name, not by revision.
 _SEEDVR2_REPOS = {"numz/SeedVR2_comfyUI", "AInVFX/SeedVR2_comfyUI"}
 _LTX_IDS = [model_id for model_id in model_ids("video") if model_entry(model_id)["family"] == "ltx"]
-_ROLES = {"model", "transformer", "latent_upsampler", "text_encoder", "lora", "components", "sft", "turbo_lora", "voice", "design", "birefnet", "vitmatte", "ref2va", "ref2va_lora", "processor"}
+_ROLES = {"model", "transformer", "latent_upsampler", "text_encoder", "lora", "components", "sft", "turbo_lora", "voice", "design", "birefnet", "vitmatte", "ref2va", "ref2va_lora"}
 
 
 @pytest.mark.parametrize("platform_key", _PLATFORMS)
@@ -51,23 +51,6 @@ def test_every_target_is_pinned_to_a_commit_unless_the_loader_resolves_it() -> N
                     unpinned.add((model_id, target.repo_id))
 
     assert not unpinned, f"unpinned targets that are not image targets with files_from: loader: {sorted(unpinned)}"
-
-
-@pytest.mark.parametrize("platform_key", ["linux", "win32"])
-def test_the_cuda_fast_enhancer_declares_its_model_then_a_pinned_processor_target_of_two_files(platform_key: str) -> None:
-    pairs = model_targets("enhancer-fast", platform_key)
-
-    assert [role for role, _ in pairs] == ["model", "processor"]
-    (processor,) = role_targets(pairs, "processor")
-    assert processor.revision is not None and _PIN.fullmatch(processor.revision)
-    assert len(processor.allow_patterns) == 2
-
-
-@pytest.mark.parametrize("model_id", ["enhancer-smart", "enhancer-fast"])
-def test_the_other_enhancer_declarations_have_only_a_model_target(model_id: str) -> None:
-    platforms = ["darwin", "linux", "win32"] if model_id == "enhancer-smart" else ["darwin"]
-    for platform_key in platforms:
-        assert [role for role, _ in model_targets(model_id, platform_key)] == ["model"]
 
 
 def test_every_distilled_lora_is_pinned_and_names_a_licence_record() -> None:
