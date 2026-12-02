@@ -109,6 +109,7 @@ from zvisiongenerator.utils.upscale import VIDEO_UPSCALE_FACTOR
 from zvisiongenerator.utils.voice_candidates import candidate_file, candidates_dir, clear_candidates
 from zvisiongenerator.utils.voice_library import delete_voice, list_voices, rename_voice, voice_by_slug
 from zvisiongenerator.utils.seedvr2 import SeedVR2Setup, seedvr2_row_name, seedvr2_tier_label
+from zvisiongenerator.cutout_runner import CutoutCheck, check_cutout_source
 from zvisiongenerator.upscale_runner import read_upscale_source
 from zvisiongenerator.video_file_upscale_runner import read_video_file_source, read_video_upscale_source
 from zvisiongenerator.utils.auto_chain import auto_chain
@@ -138,6 +139,7 @@ from zvisiongenerator.web.discover_api import build_curated, check_json, hf_sour
 from zvisiongenerator.web.discover_hub import RepoDetail, check_family, list_adapters, read_repo
 from zvisiongenerator.web.listing_filter import ListingFilter, content_filter_level, listing_filter_for, packaged_listing_filter
 from zvisiongenerator.web.download_lane import DownloadLane
+from zvisiongenerator.web.cutout_api import cutout_job_context, cutout_json_request
 from zvisiongenerator.web.hdr_api import hdr_json_request, plan_video_hdr
 from zvisiongenerator.web.extend_api import EXTEND_UNAVAILABLE_MESSAGE, extend_context_from_body, extend_source_response, load_source_video, requested_extend_frames
 from zvisiongenerator.web.gallery import (
@@ -177,7 +179,7 @@ from zvisiongenerator.web.lora_details import describe_installed
 from zvisiongenerator.web.lora_download import LoraInstaller, import_source
 from zvisiongenerator.utils.lora_sources import SOURCES, LoraSourcesError
 from zvisiongenerator.web.recent_prompts import RECENT_MODES, RecentPrompts, RecentPromptsError, recent_prompt_entry
-from zvisiongenerator.web.job_downloads import JobDownloadPart, audio_design_part, audio_model_part, job_download_parts, job_model_part, planned_targets
+from zvisiongenerator.web.job_downloads import JobDownloadPart, audio_design_part, audio_model_part, job_download_parts, job_model_part, matte_part, planned_targets
 from zvisiongenerator.web.model_download_plan import parts_summary, row_plan
 from zvisiongenerator.web.path_browser import (
     AUDIO_TRACK_EXTENSIONS,
@@ -216,7 +218,7 @@ from zvisiongenerator.web.model_delete import (
     seedvr2_delete_target,
 )
 from zvisiongenerator.review import review_enabled
-from zvisiongenerator.web.job_contract import HDR_SUPPORTED_CONTROLS, UPSCALE_SUPPORTED_CONTROLS, generation_supported_controls
+from zvisiongenerator.web.job_contract import CUTOUT_SUPPORTED_CONTROLS, HDR_SUPPORTED_CONTROLS, UPSCALE_SUPPORTED_CONTROLS, generation_supported_controls
 from zvisiongenerator.web.web_runner import JobConflictError, UnsupportedJobControlError, WebRunner, worker_runtime_context
 from zvisiongenerator.web.workspace_api import build_models_response, build_workspace_bootstrap_view, build_workspace_response, find_other_downloads
 from zvisiongenerator.utils.hf_cache import free_stranded_shared_files
@@ -1257,6 +1259,72 @@ def _hdr_from_body(body: Any) -> JSONResponse:
     except JobConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return _job_response(job_id, context, HDR_SUPPORTED_CONTROLS)
+
+
+@app.post("/api/cutout/plan")
+async def cutout_plan(request: Request) -> dict[str, Any]:
+    """Return what removing the background of a gallery image would download before it runs: the missing models, their sizes and the free space."""
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Request body must be JSON.") from exc
+    return await run_in_threadpool(_cutout_plan_from_body, body)
+
+
+@app.post("/api/cutout")
+async def cutout(request: Request) -> JSONResponse:
+    """Queue a job that saves a copy of an existing gallery image with its background removed, beside it."""
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Request body must be JSON.") from exc
+    return await run_in_threadpool(_cutout_from_body, body)
+
+
+def _cutout_plan_from_body(body: Any) -> dict[str, Any]:
+    """Check the image like a submit does and summarise the downloads its cut-out would start; runs off the event loop."""
+    _parse_cutout_body(body)
+    return _summarize_job_parts((matte_part(),))
+
+
+def _cutout_from_body(body: Any) -> JSONResponse:
+    """Validate a Remove background request, check the image and submit the job; runs off the event loop."""
+    check = _parse_cutout_body(body)
+    context = cutout_job_context(check, load_web_config())
+    try:
+        job_id = web_runner.submit_cutout_job(
+            source=check.path,
+            planned_targets=planned_targets((matte_part(),)),
+            admission_check=_reject_while_busy,
+            context=context,
+        )
+    except JobConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _job_response(job_id, context, CUTOUT_SUPPORTED_CONTROLS)
+
+
+def _parse_cutout_body(body: Any) -> CutoutCheck:
+    """Validate a Remove background body and check the image from its header, without decoding its pixels.
+
+    Raises:
+        HTTPException: With the status that tells why the request was refused.
+    """
+    try:
+        asset_id = cutout_json_request(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    source_path = resolve_output_asset_path(_media_output_root(), asset_id)
+    if source_path is None:
+        raise HTTPException(status_code=422, detail="The file must be inside the output folder.")
+    unknown = HTTPException(status_code=404, detail=f"Unknown image: {asset_id}")
+    if source_path.suffix.lower() not in IMAGE_EXTENSIONS or not source_path.is_file():
+        raise unknown
+    try:
+        return check_cutout_source(source_path)
+    except FileNotFoundError as exc:
+        raise unknown from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/adjust")

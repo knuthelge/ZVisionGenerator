@@ -64,3 +64,24 @@ describe('the adjust shortcut', () => {
     expect(VIEWER_SHORTCUTS.filter((entry) => entry.keys.includes('A'))).toEqual([{ keys: ['A'], label: 'Adjust' }]);
   });
 });
+
+describe('the cut out shortcut', () => {
+  const key = (k: string, init: Partial<Parameters<typeof viewerActionFor>[0]> = {}) => viewerActionFor({ key: k, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, ...init });
+  const rows = (media: 'image' | 'video' | 'audio') => viewerShortcutsFor(media).filter((entry) => entry.keys.includes('B'));
+
+  it('maps B in either case to cutout, and leaves modified B alone', () => {
+    expect(key('b')).toBe('cutout');
+    expect(key('B', { shiftKey: true })).toBe('cutout');
+    expect(key('b', { ctrlKey: true })).toBeNull();
+    expect(key('b', { metaKey: true })).toBeNull();
+    expect(key('b', { altKey: true })).toBeNull();
+  });
+
+  it('lists one B row after Adjust for an image, and none for a video or a take', () => {
+    expect(rows('image')).toEqual([{ keys: ['B'], label: 'Cut out (remove the background)' }]);
+    const labels = viewerShortcutsFor('image').map((entry) => entry.label);
+    expect(labels.indexOf('Cut out (remove the background)')).toBe(labels.indexOf('Adjust') + 1);
+    expect(rows('video')).toEqual([]);
+    expect(rows('audio')).toEqual([]);
+  });
+});

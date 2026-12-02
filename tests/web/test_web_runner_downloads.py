@@ -1030,3 +1030,110 @@ class TestMacH3VideoJob:
         assert loaded[0] == "h3"
         model = loaded[1]
         assert (model.mode, model.verbose, model.turbo_lora_alpha) == (mode, False, 0.0625 * 4)
+
+
+class TestCutoutJob:
+    """A Remove background job downloads only the matte models, then cuts the subject out."""
+
+    @staticmethod
+    def _batch_completed(*_a, progress_callback, **_kw) -> None:
+        progress_callback({"type": "batch_completed", "mode": "image", "completed_iterations": 1, "total_iterations": 1})
+
+    def test_the_matte_download_comes_before_the_cut_out(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(job_downloads_module, "matte_plan", lambda: (TestMatteDownloads._MATTE_TARGET,))
+        _fake_ensure(monkeypatch, run=_child_that_reports(1))
+        order: list[str] = []
+        monkeypatch.setattr(web_runner_module, "run_cutout", lambda source, **kw: (order.append("run_cutout"), self._batch_completed(**kw))[1])
+        runner = _runner()
+        events = TestMatteDownloads._record_published(runner)
+        publish = runner._publish_event
+        runner._publish_event = lambda job_id, event: (order.append(event["type"]), publish(job_id, event))[1]
+        try:
+            job_id = runner.submit_cutout_job(source=tmp_path / "a.png", context={"output_dir": str(tmp_path)})
+            wait_for_status(runner, job_id, "completed")
+        finally:
+            runner.shutdown()
+
+        assert ("matte", "Background removal") in TestMatteDownloads._roles(events)
+        assert order.index(DOWNLOADING_EVENT) < order.index("run_cutout")
+
+    def test_the_source_and_the_job_s_signal_go_to_the_runner(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(job_downloads_module, "matte_plan", lambda: None)
+        seen: dict = {}
+        started, finish = threading.Event(), threading.Event()
+
+        def run_cutout(source, *, progress_callback, skip_signal, **_kw):
+            seen.update(source=source)
+            started.set()
+            finish.wait(2.0)
+            seen["quit_pending"] = skip_signal.pending() == "quit"
+            progress_callback({"type": "batch_cancelled", "mode": "image", "completed_iterations": 0, "total_iterations": 1})
+
+        monkeypatch.setattr(web_runner_module, "run_cutout", run_cutout)
+        runner = _runner()
+        try:
+            job_id = runner.submit_cutout_job(source=tmp_path / "a.png", context={"output_dir": str(tmp_path)})
+            assert started.wait(2.0)
+            runner.queue_job_control(job_id, "quit")
+            finish.set()
+            wait_for_status(runner, job_id, "cancelled")
+        finally:
+            finish.set()
+            runner.shutdown()
+
+        assert seen == {"source": tmp_path / "a.png", "quit_pending": True}
+
+    def test_a_stop_during_the_download_cancels_the_job_without_a_cut_out(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(job_downloads_module, "matte_plan", lambda: (TestMatteDownloads._MATTE_TARGET,))
+        monkeypatch.setattr(web_runner_module, "ensure_downloaded", lambda *_a, **_kw: STOPPED)
+        monkeypatch.setattr(web_runner_module, "run_cutout", MagicMock(side_effect=AssertionError("no cut-out after a stopped download")))
+        runner = _runner()
+        try:
+            job_id = runner.submit_cutout_job(source=tmp_path / "a.png", context={"output_dir": str(tmp_path)})
+            wait_for_status(runner, job_id, "cancelled")
+            last = _history(runner, job_id)[-1]
+        finally:
+            runner.shutdown()
+
+        assert last["type"] == "job_cancelled"
+        assert (last["total_iterations"], last["download"]) == (1, "stopped")
+
+    def test_a_stop_already_pending_cancels_the_job_before_any_download_or_cut_out(self, monkeypatch, tmp_path):
+        ensure = MagicMock(side_effect=AssertionError("no download after a stop"))
+        monkeypatch.setattr(web_runner_module, "ensure_downloaded", ensure)
+        monkeypatch.setattr(web_runner_module, "run_cutout", MagicMock(side_effect=AssertionError("no cut-out after a stop")))
+        runner = _runner()
+        signal = SkipSignal()
+        signal.queue_action("quit")
+        events: list[dict] = []
+        try:
+            runner._run_cutout_request(source=tmp_path / "a.png", progress_callback=events.append, control_signal=signal)
+        finally:
+            runner.shutdown()
+
+        assert events == [{"type": "batch_cancelled", "mode": "image", "completed_iterations": 0, "total_iterations": 1}]
+
+    def test_a_resident_prompt_enhancer_is_released_before_the_models_load(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(job_downloads_module, "matte_plan", lambda: None)
+        order: list[str] = []
+        monkeypatch.setattr(web_runner_module.prompt_enhancer_session, "release_resident_enhancer", lambda: order.append("release"))
+        monkeypatch.setattr(web_runner_module, "run_cutout", lambda source, **_kw: order.append("run_cutout"))
+        runner = _runner()
+        try:
+            runner._run_cutout_request(source=tmp_path / "a.png", progress_callback=lambda _e: None, control_signal=SkipSignal())
+        finally:
+            runner.shutdown()
+
+        assert order == ["release", "run_cutout"]
+
+    def test_the_job_is_exclusive_and_only_quits(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(job_downloads_module, "matte_plan", lambda: None)
+        monkeypatch.setattr(web_runner_module, "run_cutout", lambda source, **kw: self._batch_completed(**kw))
+        runner = _runner()
+        try:
+            job_id = runner.submit_cutout_job(source=tmp_path / "a.png", context={"output_dir": str(tmp_path)})
+            snapshot = wait_for_status(runner, job_id, "completed")
+        finally:
+            runner.shutdown()
+
+        assert snapshot["supported_controls"] == ["quit"]

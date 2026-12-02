@@ -98,6 +98,7 @@
     onextend,
     onuseframe,
     onedit,
+    oncutout,
     onupscale,
     onhdr,
     onuseaudio,
@@ -159,7 +160,7 @@
     if (asset && isAudio) audioPeaks.ensure(asset);
   });
   // The file panel's own list of actions: the toolbar, the menus and the keys all read it. Extend means from the end here, as the E key does.
-  const panelHandlers = $derived({ onreuse, onreference, onextend, onedit, onadjust: () => void startAdjust(), onupscale, onhdr, onuseaudio, ondelete, onstar });
+  const panelHandlers = $derived({ onreuse, onreference, onextend, onedit, onadjust: () => void startAdjust(), oncutout, onupscale, onhdr, onuseaudio, ondelete, onstar });
   // An HDR copy on a screen that can't show HDR: one line under the picture says so.
   const hdrNote = $derived(asset !== null && isHdrCopy(asset) && !hdrScreen.high);
   const panel = $derived(asset ? assetPanel(asset, panelHandlers, { deleting, useAs, openMove: onmove ? () => openPopup('move', buttonFor('move') ?? buttonFor('more')) : undefined }) : null);
@@ -752,6 +753,8 @@
         return runKey('edit');
       case 'adjust':
         return runKey('adjust');
+      case 'cutout':
+        return runKey('cutout');
       case 'copy':
         return runKey('copy-prompt');
       case 'fullscreen':
@@ -1294,27 +1297,30 @@
   @media (hover: none) { .viewer-star:active:not(:disabled), .viewer-star[aria-pressed='true']:active:not(:disabled) { background: var(--color-bg-control-hover); } }
 
   /* The label steps, measured on the bar's own width (the window minus the viewer's 48px inset and the bar's 24px of padding):
-     Details, then the File group, then the Make group after Reuse, then Reuse's second word, then two rows. Delete keeps its word. */
-  @container viewer-bar (max-width: 1344px) {
+     Details, then the File group, then the Make group after Reuse, then Reuse's second word, then two rows. Delete keeps its word.
+     An image with every action (Reuse, Edit, Adjust, Cut out, Use as, Upscale, then the file row) needs 1409px for full labels,
+     1263px without Details' word, 1051px with the File labels gone, 789px with the Make labels gone and 740px without Reuse's tail;
+     each step sits about 23px above that, for the font and rounding differences between machines. */
+  @container viewer-bar (max-width: 1432px) {
     .viewer-bar[data-bar='toolbar'] .vb-title { --name-w: 150px; }
     .viewer-bar[data-bar='toolbar'] .vb-details-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .viewer-bar[data-bar='toolbar'] .vb-details { width: var(--spacing-control); padding: 0; }
   }
-  @container viewer-bar (max-width: 1199px) {
+  @container viewer-bar (max-width: 1287px) {
     .viewer-bar[data-bar='toolbar'] .vb-actions :global([data-group='file'] .vb-label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .viewer-bar[data-bar='toolbar'] .vb-actions :global([data-group='file']:not([data-menu])) { width: var(--spacing-control); padding: 0; }
     .viewer-bar[data-bar='toolbar'] .vb-actions :global([data-group='file'][data-menu]) { padding: 0 var(--sp-6); }
   }
-  @container viewer-bar (max-width: 987px) {
+  @container viewer-bar (max-width: 1075px) {
     .viewer-bar[data-bar='toolbar'] .vb-actions :global([data-group='make'] .vb-label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .viewer-bar[data-bar='toolbar'] .vb-actions :global([data-group='make']:not([data-menu])) { width: var(--spacing-control); padding: 0; }
     .viewer-bar[data-bar='toolbar'] .vb-actions :global([data-group='make'][data-menu]) { padding: 0 var(--sp-6); }
   }
-  @container viewer-bar (max-width: 787px) {
+  @container viewer-bar (max-width: 821px) {
     .viewer-bar[data-bar='toolbar'] .vb-actions :global(.vb-tail) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
   /* Two rows: the name, Details, ? and ✕ (still at the top right), then the actions. */
-  @container viewer-bar (max-width: 737px) {
+  @container viewer-bar (max-width: 771px) {
     .viewer-bar[data-bar='toolbar'] .vb { flex-wrap: wrap; row-gap: var(--sp-6); }
     .viewer-bar[data-bar='toolbar'] .vb-title { --name-w: 200px; }
     .viewer-bar[data-bar='toolbar'] .vb-head { order: 0; flex: 1 1 0; }

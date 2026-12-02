@@ -3,6 +3,7 @@ import {
   type AssetActionHandlers, type ReferenceTarget, type UseAsState,
 } from '$lib/state/assetActions';
 import { canAdjust } from '$lib/state/adjustState';
+import { canCutOut } from '$lib/state/cutoutState';
 import { kindFact } from '$lib/state/audioAsset';
 import { formatClock } from '$lib/state/clock';
 import { copyPrompt, copyableText } from '$lib/state/copyPrompt';
@@ -17,7 +18,7 @@ import { extendEntry, frameEntries } from './frameMenu';
 export interface PanelItem extends ActionMenuItem {
   /** The teal primary: Reuse settings. */
   primary?: boolean;
-  /** The only choice of its section: it spans the whole row. */
+  /** The choice spans the whole row. The panel sets it for the last choice of a section with an odd count, and for Reuse above a row of cells. */
   span?: boolean;
   /** A warning on the name, in amber: `high memory`, `very slow`. */
   warn?: string;
@@ -62,6 +63,7 @@ const REUSE_HINT = 'Load its settings';
 const REUSE_UNAVAILABLE = 'Reusable settings unavailable';
 const EDIT_HINT = 'Paint over part of it';
 const ADJUST_HINT = 'Crop, light and colour';
+const CUTOUT_HINT = 'Remove the background';
 const NO_PROMPT = 'No prompt recorded';
 
 /**
@@ -72,7 +74,7 @@ const NO_PROMPT = 'No prompt recorded';
  * its hint; the reason is also its tooltip, which a touch shows as a toast. Move is offered when `openMove` is given.
  */
 export function assetPanel(asset: GalleryAsset, handlers: AssetActionHandlers, options: PanelOptions = {}): AssetPanel {
-  const { onreuse, onreference, onextend, onedit, onadjust, onuseframe, onupscale, onhdr, onuseaudio, ondelete, onstar } = handlers;
+  const { onreuse, onreference, onextend, onedit, onadjust, oncutout, onuseframe, onupscale, onhdr, onuseaudio, ondelete, onstar } = handlers;
   const { deleting = false, useAs = {}, openMove, point = null, onview } = options;
 
   const make: PanelItem[] = [];
@@ -88,6 +90,8 @@ export function assetPanel(asset: GalleryAsset, handlers: AssetActionHandlers, o
   if (onedit && canEdit(asset)) make.push({ kind: 'item', id: 'edit', label: 'Edit', icon: 'edit', hint: EDIT_HINT, onselect: () => onedit(asset) });
   // An image can also be adjusted by hand: cropped, rotated, flipped, or changed in light and colour.
   if (onadjust && canAdjust(asset)) make.push({ kind: 'item', id: 'adjust', label: 'Adjust', icon: 'sliders', hint: ADJUST_HINT, onselect: () => onadjust(asset) });
+  // An image without a transparent background can have it removed: a cut-out copy is saved beside it.
+  if (oncutout && canCutOut(asset)) make.push({ kind: 'item', id: 'cutout', label: 'Cut out', icon: 'scissors', hint: CUTOUT_HINT, onselect: () => oncutout(asset) });
   if (onuseaudio && asset.media_type === 'audio') {
     const track = audioTrackItem(asset, onuseaudio, useAs);
     if (track) make.push(track);
@@ -101,8 +105,6 @@ export function assetPanel(asset: GalleryAsset, handlers: AssetActionHandlers, o
     ...(onuseaudio && asset.media_type === 'audio' ? voiceItems(asset, onuseaudio, useAs) : []),
     ...(videoTrack ? [videoTrack] : []),
   ];
-  // A video's lone Audio track fills its row, as a single Upscale does.
-  if (videoTrack && useAsItems.length === 1) useAsItems[0] = { ...useAsItems[0], span: true };
   if (useAsItems.length > 0) sections.push({ id: 'use-as', label: 'Use as', items: useAsItems });
   if (onuseframe && point && canUseFrame(asset, point)) {
     sections.push({ id: 'frames', label: `Use frame at ${pointLabel(point)} as`, items: frameEntries(asset, point, onuseframe, useAs) });
@@ -250,7 +252,7 @@ export function upscaleItems(asset: GalleryAsset, onupscale: NonNullable<AssetAc
     onselect: () => onupscale(asset, option.factor, 'creative'),
   }));
   const items = [...plain, ...creative];
-  return items.length === 1 ? [{ ...items[0], label: `Upscale ${items[0].label}`, span: true }] : items;
+  return items.length === 1 ? [{ ...items[0], label: `Upscale ${items[0].label}` }] : items;
 }
 
 /** Build the HDR choices of a video: Natural, then Vivid, each a two-line choice with what it does as its hint. */

@@ -327,6 +327,14 @@ This model has no negative prompt, so yours was left out; the message may name w
 
 [Adjust](../guides/images.md#adjust) refused the picture, and said why after the colon. A pixel format it doesn't support (a 16-bit or floating-point image) and a file it can't read as an image are the usual reasons; the file may be damaged or not an image at all. Nothing was saved. Open the picture in another app and export it as a plain PNG or JPEG, then adjust that.
 
+### "… already has a transparent background"
+
+[Cut out](../guides/images.md#remove-background) was asked for a picture that already has transparent areas, such as a cut-out or an imported PNG with an alpha channel. Nothing was saved. The picture needs no cut-out; use it as it is.
+
+### "… can't have its background removed: …"
+
+[Cut out](../guides/images.md#remove-background) refused the picture, and said why after the colon: a pixel format it doesn't support (a 16-bit or floating-point image), a file it can't read as an image, or an error from the operating system. Nothing was saved. Open the picture in another app and export it as a plain PNG or JPEG, then remove its background.
+
 ### "Could not save …: …"
 
 The file couldn't be written, and the reason follows the colon: a full disk, a folder you can't write to, or, on Windows, a file another app has open. The original is untouched. Free space, fix the permissions or close the other app, then save again; Adjust stays open with your changes. See [Output files](data-folder.md#output-files).

@@ -45,14 +45,14 @@ describe('upscaleItems', () => {
     expect(items.some((item) => item.span)).toBe(false);
   });
 
-  it('gives a file with one choice that choice alone, spanning its row', () => {
+  it('gives a file with one choice that choice alone, named in full', () => {
     const onupscale = vi.fn();
     const video = { ...makeAsset({ factors: [], seedvr2: null, ltx: seedvr2([option(2)], { model: 'LTX-2.3 4-bit' }) }), media_type: 'video' as const };
 
     const items = upscaleItems(video, onupscale);
 
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ id: 'upscale-ltx-2', span: true });
+    expect(items[0]).toMatchObject({ id: 'upscale-ltx-2', label: 'Upscale 2×' });
     expect(items[0].hint).toBeTruthy();
     items[0].onselect?.();
     expect(onupscale).toHaveBeenCalledWith(video, 2, 'ltx');
@@ -194,15 +194,14 @@ describe('assetPanel', () => {
     expect(panel.make[0].hint).toBeTruthy();
   });
 
-  it('gives a video Reuse with Extend, Use as Audio track and one Upscale 2× that spans its row', () => {
+  it('gives a video Reuse with Extend, Use as Audio track and one Upscale 2×', () => {
     const panel = assetPanel(video(), everything());
 
     expect(ids(panel.make)).toEqual(['reuse', 'extend']);
     expect(panel.make[1].description).toBeTruthy();
     expect(sectionIds(panel)).toEqual(['use-as', 'upscale']);
     expect(ids(panel.sections[0].items)).toEqual(['use-audio-track']);
-    expect(panel.sections[0].items[0]).toMatchObject({ span: true });
-    expect(panel.sections[1].items[0]).toMatchObject({ span: true });
+    expect(panel.sections[1].items[0]).toMatchObject({ label: 'Upscale 2×' });
   });
 
   it('greys a video\'s Audio track where the Video model can not follow one, and leaves it out without a file', () => {
@@ -449,5 +448,37 @@ describe('assetPanel HDR', () => {
   it('has no Upscale section on a copy, as the server sends it with no upscale', () => {
     expect(copy().upscale).toBeNull();
     expect(sectionIds(assetPanel(copy(), handlers()))).toEqual([]);
+  });
+});
+
+describe('assetPanel cut out', () => {
+  const picture = (overrides: Partial<GalleryAsset> = {}): GalleryAsset => ({ ...makeAsset(undefined), file_path: '/outputs/out/a.png', ...overrides });
+
+  it('offers Cut out after Adjust for an opaque image, and runs it on the asset', () => {
+    const oncutout = vi.fn();
+    const asset = picture();
+    const panel = assetPanel(asset, { onedit: vi.fn(), onadjust: vi.fn(), oncutout });
+    expect(ids(panel.make)).toEqual(['edit', 'adjust', 'cutout']);
+    const item = panel.make[2];
+    expect(item).toMatchObject({ label: 'Cut out', hint: 'Remove the background', icon: 'scissors' });
+    item.onselect?.();
+    expect(oncutout).toHaveBeenCalledWith(asset);
+  });
+
+  it('offers it without Edit or Adjust, and not without a handler', () => {
+    expect(ids(assetPanel(picture(), { oncutout: vi.fn() }).make)).toEqual(['cutout']);
+    expect(ids(assetPanel(picture(), { onedit: vi.fn(), onadjust: vi.fn() }).make)).not.toContain('cutout');
+  });
+
+  it('offers none for a cut-out, a video, an audio take, or an image without a file', () => {
+    const handlers = { oncutout: vi.fn() };
+    expect(ids(assetPanel(picture({ transparent: true }), handlers).make)).not.toContain('cutout');
+    expect(ids(assetPanel(picture({ media_type: 'video', file_path: '/outputs/a.mp4' }), handlers).make)).not.toContain('cutout');
+    expect(ids(assetPanel(makeAudioAsset(), handlers).make)).not.toContain('cutout');
+    expect(ids(assetPanel(picture({ file_path: undefined }), handlers).make)).not.toContain('cutout');
+  });
+
+  it('offers it for an image whose transparent flag is false', () => {
+    expect(ids(assetPanel(picture({ transparent: false }), { oncutout: vi.fn() }).make)).toContain('cutout');
   });
 });

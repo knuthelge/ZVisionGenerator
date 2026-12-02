@@ -4,7 +4,7 @@
   import { formatClock } from '$lib/state/clock';
   import { barSubline, pendingNotice, promptText, shortHeadline } from '$lib/state/jobCaption';
   import { ringView, stepKey } from '$lib/state/jobRing';
-  import { etaLabel, headline, isActive, isHdrJob, isPaused, isVoiceDesignJob, jobControls, jobTone, outcome } from '$lib/state/jobView';
+  import { etaLabel, headline, isActive, isCutoutJob, isHdrJob, isPaused, isVoiceDesignJob, jobControls, jobTone, outcome } from '$lib/state/jobView';
   import { useStepTiming } from '$lib/state/stepClock.svelte';
   import { addToast } from '$lib/state/toasts.svelte';
   import type { ActiveJobState, JobControlAction } from '$lib/types';
@@ -67,7 +67,7 @@
     {#if active}
       {#if paused}
         <button type="button" class="ui-btn ui-btn-primary ui-btn-icon" aria-label="Resume" title="Resume" disabled={!available.has('resume') || offline || sending} onclick={() => void send('resume', onresume)}><Icon name="play" size={18} /></button>
-      {:else if !isVoiceDesignJob(job) && !isHdrJob(job)}
+      {:else if !isVoiceDesignJob(job) && !isHdrJob(job) && !isCutoutJob(job)}
         <button type="button" class="ui-btn ui-btn-icon" class:ui-btn-on={pending === 'pause'} aria-label={pending === 'pause' ? 'Pausing' : 'Pause'} aria-busy={pending === 'pause' ? 'true' : undefined} title="Pause" disabled={!available.has('pause') || offline || sending || !!pending} onclick={() => void send('pause', onpause)}><Icon name="pause" size={18} /></button>
       {/if}
     {/if}

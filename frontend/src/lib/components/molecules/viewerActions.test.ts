@@ -96,6 +96,27 @@ describe('viewerActs', () => {
   });
 });
 
+describe('the Cut out action', () => {
+  const withCutout = (asset: GalleryAsset) => {
+    const panel = assetPanel(asset, { ...handlers(), onadjust: vi.fn(), oncutout: vi.fn() }, { openMove: vi.fn() });
+    return viewerActs({ asset, panel, upscaleKeys: '2 or 4' });
+  };
+
+  it('sits in Make after Adjust, with its key in the title', () => {
+    const acts = withCutout(image);
+    expect(ids(acts.make).slice(0, 4)).toEqual(['reuse', 'edit', 'adjust', 'cutout']);
+    expect(acts.make.find((act) => act.id === 'cutout')).toMatchObject({ title: 'Cut out: remove the background (B)', group: 'make' });
+  });
+
+  it('is absent for a cut-out', () => {
+    expect(ids(withCutout({ ...image, transparent: true }).make)).not.toContain('cutout');
+  });
+
+  it('leaves the phone slots alone: it is in More', () => {
+    expect(ids(phoneActs(withCutout(image)))).toEqual(['reuse', 'edit', 'download', 'more']);
+  });
+});
+
 describe('phoneActs', () => {
   it('has four slots, Reuse, the kind\'s own action, Download and More, for every kind', () => {
     expect(ids(phoneActs(actsFor(image)))).toEqual(['reuse', 'edit', 'download', 'more']);

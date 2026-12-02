@@ -1,5 +1,5 @@
 import type { ActiveJobState } from '$lib/types';
-import { isHdrJob, isReviewing, isVoiceDesignJob, iterations, jobPhase, stepUnit, voiceDesignLine } from './jobView';
+import { isCutoutJob, isHdrJob, isReviewing, isVoiceDesignJob, iterations, jobPhase, stepUnit, voiceDesignLine } from './jobView';
 
 /** One short line of job state for a strip or a bar: Ready, Step 12 of 32 (Batch 3 of 28 for a video upscale, Voice 2 of 3 for a designed voice, HDR · 42% for an HDR copy), Review, 2 queued. */
 export function jobStatusLine(job: ActiveJobState | null, queuedCount: number): { text: string; tone: 'idle' | 'running' | 'review' } {
@@ -9,6 +9,7 @@ export function jobStatusLine(job: ActiveJobState | null, queuedCount: number): 
     const phase = jobPhase(job);
     if (phase === 'queue') return { text: 'Queued', tone: 'running' };
     if (phase === 'enhance') return { text: job.status === 'paused' ? 'Paused' : 'Enhancing…', tone: 'running' };
+    if (isCutoutJob(job)) return { text: phase === 'load' && job.download?.role === 'matte' ? 'Downloading…' : 'Removing background…', tone: 'running' };
     if (phase === 'load') return { text: 'Loading model…', tone: 'running' };
     if (job.status === 'paused') return { text: 'Paused', tone: 'running' };
     const items = iterations(job);

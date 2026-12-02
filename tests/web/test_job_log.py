@@ -114,6 +114,10 @@ class TestHelpers:
         assert is_loggable("hdr", 1.0) is True
         assert is_loggable("hdr", None) is False
 
+    def test_a_cutout_job_is_logged(self):
+        assert is_loggable("cutout", 1.0) is True
+        assert is_loggable("cutout", None) is False
+
     def test_status_filters_constant_lists_the_route_values(self):
         assert JOB_LOG_STATUS_FILTERS == ("all", "failed", "completed", "cancelled", "with_files", "without_files")
 

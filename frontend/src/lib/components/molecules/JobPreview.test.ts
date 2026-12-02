@@ -93,6 +93,27 @@ describe('JobPreview', () => {
     expect(downloading.target.textContent).not.toContain('Loading the model');
   });
 
+  describe('a background removal job', () => {
+    const cutoutJob = (overrides: Partial<ActiveJobState> = {}) => makeJob({ workflow: 'cutout', currentStep: 0, totalSteps: 0, stageName: 'matte', ...overrides });
+    const download = { role: 'matte', model: 'Background removal', repo: 'org/birefnet', part: 1, parts: 2, bytes_done: 10, bytes_total: 100, bytes_per_sec: null, download_eta_secs: null, shared: false } as ActiveJobState['download'];
+
+    it('says it removes the background while it runs, never promising a preview after a step', () => {
+      const { target } = mountComponent(JobPreview, { job: cutoutJob() });
+      expect(target.textContent).toContain('Removing background');
+      expect(target.textContent).not.toContain('First preview');
+    });
+
+    it('names no model before the run starts, and the download while it fetches', () => {
+      const starting = mountComponent(JobPreview, { job: cutoutJob({ phase: 'load' }) });
+      const downloading = mountComponent(JobPreview, { job: cutoutJob({ phase: 'load', download }) });
+
+      expect(starting.target.textContent).toContain('Removing background');
+      expect(starting.target.textContent).not.toContain('Loading the model');
+      expect(downloading.target.textContent).toContain('Downloading background removal');
+      expect(downloading.target.textContent).not.toContain('the model');
+    });
+  });
+
   describe('a voice design job', () => {
     const designJob = (overrides: Partial<ActiveJobState> = {}) => makeJob({
       workflow: 'voice_design', media_type: 'audio', width: null, height: null, runs: 3, audio: { phase: 'Design', step: 2, total: 3, part: 1, parts: 1 }, ...overrides,

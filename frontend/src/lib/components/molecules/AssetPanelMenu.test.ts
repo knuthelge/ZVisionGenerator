@@ -251,4 +251,104 @@ describe('AssetPanelMenu', () => {
       expect(props.onclose).toHaveBeenCalledOnce();
     });
   });
+
+  describe('the Make block', () => {
+    const handlersWithOwn = () => ({ ...handlers(), onadjust: vi.fn(), oncutout: vi.fn(), onextend: vi.fn() });
+    const video: GalleryAsset = { ...image, id: 'out/sea.mp4', filename: 'sea.mp4', media_type: 'video', file_path: '/outputs/out/sea.mp4', upscale: null, extend: { available: true, reason: null } };
+
+    function mountFor(asset: GalleryAsset, on: Record<string, unknown>) {
+      mountComponent(AssetPanelMenu, reactiveProps({ open: true, anchor: null as HTMLElement | null, asset, panel: assetPanel(asset, on as ReturnType<typeof handlers>), onclose: vi.fn() }));
+      flushSync();
+    }
+    /** The actions of each row of cells, by the row key the arrow keys stay inside. */
+    const rows = () => {
+      const byRow = new Map<string, string[]>();
+      for (const el of menu()!.querySelectorAll<HTMLElement>('[role^="menuitem"][data-row]')) byRow.set(el.dataset.row!, [...(byRow.get(el.dataset.row!) ?? []), el.dataset.action!]);
+      return byRow;
+    };
+
+    it('gives Reuse its own row, then one row of cells for the three own actions of an image', () => {
+      mountFor(image, handlersWithOwn());
+
+      expect(rows().get('make-0')).toEqual(['reuse']);
+      expect(rows().get('make-own')).toEqual(['edit', 'adjust', 'cutout']);
+      expect(order().filter((action) => ['reuse', 'edit', 'adjust', 'cutout'].includes(action!))).toEqual(['reuse', 'edit', 'adjust', 'cutout']);
+    });
+
+    it('has two cells for a cut-out image, which is offered no Cut out', () => {
+      mountFor({ ...image, transparent: true }, handlersWithOwn());
+
+      expect(rows().get('make-0')).toEqual(['reuse']);
+      expect(rows().get('make-own')).toEqual(['edit', 'adjust']);
+    });
+
+    it('pairs the one own action of a video with Reuse, with no row of cells', () => {
+      mountFor(video, handlersWithOwn());
+
+      expect(rows().get('make-0')).toEqual(['reuse', 'extend']);
+      expect(rows().has('make-own')).toBe(false);
+    });
+
+    it('pairs a single own action with Reuse too', () => {
+      mountFor(image, handlers());
+
+      expect(rows().get('make-0')).toEqual(['reuse', 'edit']);
+      expect(rows().has('make-own')).toBe(false);
+    });
+
+    it('names each cell by its action and what it does, with the hint as its tooltip, and runs it on a click', () => {
+      const on = handlersWithOwn();
+      mountFor(image, on);
+
+      expect(item('edit')?.getAttribute('aria-label')).toBe('Edit, paint over part of it');
+      expect(item('adjust')?.getAttribute('aria-label')).toBe('Adjust, crop, light and colour');
+      expect(item('cutout')?.getAttribute('aria-label')).toBe('Cut out, remove the background');
+      expect(item('cutout')?.title).toBe('Remove the background');
+      expect(item('cutout')?.textContent?.trim()).toBe('Cut out');
+      flushSync(() => item('cutout')!.click());
+      expect(on.oncutout).toHaveBeenCalledWith(image);
+    });
+
+    it('moves along the cells with Left and Right, and from them with Up and Down', () => {
+      mountFor(image, handlersWithOwn());
+      item('edit')!.focus();
+
+      keydown('ArrowRight');
+      expect(document.activeElement).toBe(item('adjust'));
+      keydown('ArrowRight');
+      keydown('ArrowRight');
+      expect(document.activeElement).toBe(item('cutout'));
+      keydown('ArrowLeft');
+      expect(document.activeElement).toBe(item('adjust'));
+      keydown('ArrowUp');
+      expect(document.activeElement).toBe(item('edit'));
+    });
+
+    it('starts the keys on Reuse', async () => {
+      mountFor(image, handlersWithOwn());
+      await settle();
+
+      expect(document.activeElement).toBe(item('reuse'));
+    });
+
+    it('gives a section with an odd count its last choice alone in a row, and a lone choice the same', () => {
+      const asset: GalleryAsset = { ...image, upscale: { factors: [{ factor: 2, width: 2048, height: 2048, allowed: true, reason: null, warning: null }], seedvr2: { options: [2, 4].map((factor) => ({ factor: factor as 2 | 4, width: 1024 * factor, height: 1024 * factor, allowed: true, reason: null, warning: null })), model: 'SeedVR2', downloaded: true, download_size_label: null } } };
+      mountFor(asset, handlers());
+
+      const upscale = [...rows()].filter(([row]) => row.startsWith('upscale'));
+      expect(upscale.map(([, actions]) => actions)).toEqual([['upscale-seedvr2-2', 'upscale-seedvr2-4'], ['upscale-creative-2']]);
+    });
+
+    it('leaves the even count in pairs', () => {
+      mountFor(image, handlers());
+
+      expect([...rows()].filter(([row]) => row.startsWith('upscale')).map(([, actions]) => actions)).toEqual([['upscale-creative-2', 'upscale-creative-4']]);
+    });
+
+    it('fills the row with a video\'s lone Audio track', () => {
+      mountFor(video, { ...handlers(), onuseaudio: vi.fn() });
+
+      expect([...rows()].filter(([row]) => row.startsWith('use-as')).map(([, actions]) => actions)).toEqual([['use-audio-track']]);
+    });
+  });
 });

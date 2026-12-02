@@ -159,6 +159,10 @@ It cuts out the main subject, so a scene without one (a landscape, a pattern) ha
     - **`--upscale-save-pre`** saves the small image as an ordinary opaque image, before the cut-out.
     - The cut-out models load beside the image model for the rest of the job. See [Memory](../concepts/memory.md#background-removal).
 
+### Remove the background of an image you have { #remove-background }
+
+Open an image in the viewer and choose **Cut out** (key `B`), or use the **⋯** menu of its file. The job saves `<name>_cutout.png` next to the original, transparent, and leaves the original as it was. For an image made here, Upscale and Edit keep the transparency, and **Reuse settings** turns **Transparent** on. It uses the [same cut-out models and limits](#transparent-background), downloaded on first use after you confirm. An image that already has transparent areas is refused.
+
 ## Use Ideogram 4's controls
 
 Ideogram 4 Instant adds two things to the Workspace; see [Ideogram 4 Instant](../reference/models.md#ideogram-4-instant) for the model itself.

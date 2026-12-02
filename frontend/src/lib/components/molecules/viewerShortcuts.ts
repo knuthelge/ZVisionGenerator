@@ -2,7 +2,7 @@ import { isPlainKey, stepChord, type ChordStep, type ShortcutEntry } from '$lib/
 import type { UpscaleFactor } from '$lib/types';
 
 export type ViewerAction =
-  | 'close' | 'prev' | 'next' | 'first' | 'last' | 'details' | 'reuse' | 'reference' | 'edit' | 'adjust'
+  | 'close' | 'prev' | 'next' | 'first' | 'last' | 'details' | 'reuse' | 'reference' | 'edit' | 'adjust' | 'cutout'
   | 'download' | 'star' | 'copy' | 'delete' | 'delete-now' | 'help' | 'fullscreen';
 
 type KeyInput = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'altKey'>;
@@ -13,6 +13,9 @@ const FRAME_STEP_SHORTCUT: ShortcutEntry = { keys: ['←', '→'], label: 'After
 /** Adjust opens for an image only. */
 const ADJUST_SHORTCUT: ShortcutEntry = { keys: ['A'], label: 'Adjust' };
 
+/** Cut out is for an image only. */
+const CUTOUT_SHORTCUT: ShortcutEntry = { keys: ['B'], label: 'Cut out (remove the background)' };
+
 /** Shortcuts shown in the viewer's help panel, in display order. */
 export const VIEWER_SHORTCUTS: readonly ShortcutEntry[] = [
   { keys: ['←', '→'], label: 'Previous / next file' },
@@ -22,6 +25,7 @@ export const VIEWER_SHORTCUTS: readonly ShortcutEntry[] = [
   { keys: ['E'], label: 'Use as (image), extend (video), audio track (audio)' },
   { keys: ['M'], label: 'Edit image' },
   ADJUST_SHORTCUT,
+  CUTOUT_SHORTCUT,
   { keys: ['X → 2'], label: 'Upscale 2×' },
   { keys: ['X → 4'], label: 'Upscale 4×' },
   { keys: ['D'], label: 'Download' },
@@ -35,11 +39,11 @@ export const VIEWER_SHORTCUTS: readonly ShortcutEntry[] = [
   { keys: ['Esc'], label: 'Leave full screen, then close' },
 ];
 
-/** The shortcuts the viewer lists for an asset: a take cannot be upscaled, edited or adjusted, so it has no X chord, M or A, a video has no A, and only a video steps by frames. */
+/** The shortcuts the viewer lists for an asset: a take cannot be upscaled, edited or adjusted, so it has no X chord, M or A, a video has no A or B, and only a video steps by frames. */
 export function viewerShortcutsFor(media: 'image' | 'video' | 'audio'): readonly ShortcutEntry[] {
   return VIEWER_SHORTCUTS.filter((entry) => {
     if (entry === FRAME_STEP_SHORTCUT) return media === 'video';
-    if (entry === ADJUST_SHORTCUT) return media === 'image';
+    if (entry === ADJUST_SHORTCUT || entry === CUTOUT_SHORTCUT) return media === 'image';
     return media !== 'audio' || (!entry.keys[0].startsWith('X') && entry.keys[0] !== 'M');
   });
 }
@@ -56,6 +60,7 @@ const KEY_ACTIONS: Record<string, ViewerAction> = {
   e: 'reference',
   m: 'edit',
   a: 'adjust',
+  b: 'cutout',
   d: 'download',
   s: 'star',
   c: 'copy',

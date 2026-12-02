@@ -49,6 +49,7 @@ from zvisiongenerator.image_runner import run_batch
 from zvisiongenerator.preflight import run_preflight
 from zvisiongenerator.review import review_enabled
 from zvisiongenerator.seedvr2_loader import load_seedvr2
+from zvisiongenerator.cutout_runner import run_cutout
 from zvisiongenerator.upscale_runner import run_upscale, upscale_prompts
 from zvisiongenerator.video_file_upscale_runner import run_ltx_video_upscale, run_video_file_upscale
 from zvisiongenerator.video_hdr_runner import run_video_hdr
@@ -86,6 +87,7 @@ from zvisiongenerator.web.job_contract import (
     CANCELLED_TERMINAL_EVENT,
     DOWNLOADING_EVENT,
     FAILED_TERMINAL_EVENT,
+    CUTOUT_SUPPORTED_CONTROLS,
     HDR_SUPPORTED_CONTROLS,
     MEMORY_EVENT,
     QUEUED_STATUS,
@@ -582,6 +584,27 @@ class WebRunner:
             context=dict(context or {}),
             admission_check=admission_check,
             target_factory=lambda progress_callback: self._run_video_hdr_request(request=request, progress_callback=progress_callback, control_signal=control_signal),
+        )
+
+    def submit_cutout_job(
+        self,
+        *,
+        source: Path,
+        planned_targets: Sequence[DownloadTarget] = (),
+        admission_check: Callable[[], None] | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> str:
+        """Queue the job that saves a background-removed copy of the existing image *source*; the worker downloads the matte models it misses, then cuts the subject out."""
+        control_signal = SkipSignal()
+        return self._submit_job(
+            job_type="cutout",
+            exclusive=True,
+            control_signal=control_signal,
+            supported_controls=CUTOUT_SUPPORTED_CONTROLS,
+            context=dict(context or {}),
+            planned_targets=planned_targets,
+            admission_check=admission_check,
+            target_factory=lambda progress_callback: self._run_cutout_request(source=source, progress_callback=progress_callback, control_signal=control_signal),
         )
 
     def submit_dummy_job(self, *, total_steps: int = 5, delay_seconds: float = 0.25) -> str:
@@ -1093,6 +1116,17 @@ class WebRunner:
         # An enhancer an on-demand Enhance left resident: this job does not run preflight, which would reuse it, so it is freed before the frames take the device.
         prompt_enhancer_session.release_resident_enhancer()
         run_video_hdr(request, device=hdr_device(), progress_callback=progress_callback, skip_signal=control_signal)
+
+    def _run_cutout_request(self, *, source: Path, progress_callback: Callable[[EventPayload], None], control_signal: SkipSignal) -> None:
+        """Download the background removal models inside the worker thread, then cut the subject out of *source*; a Stop during the download cancels the job."""
+        if control_signal.pending() == "quit":
+            progress_callback({"type": "batch_cancelled", "mode": "image", "completed_iterations": 0, "total_iterations": 1})
+            return
+        # An enhancer an on-demand Enhance left resident: this job does not run preflight, which would reuse it, so it is freed before the models load.
+        prompt_enhancer_session.release_resident_enhancer()
+        if not self._ensure_downloads(matte_part(), mode="image", total_iterations=1, progress_callback=progress_callback, control_signal=control_signal):
+            return
+        run_cutout(source, progress_callback=progress_callback, skip_signal=control_signal)
 
     def _run_ltx_video_upscale_request(
         self,

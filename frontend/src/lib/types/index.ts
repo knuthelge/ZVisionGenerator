@@ -76,7 +76,7 @@ export interface AudioSettingsVocabulary {
 export type WorkspaceWorkflow = Workflow | AudioWorkflow;
 
 /** Workflow of a job: a Workspace workflow, an upscale of an existing image, an HDR copy of a video, or the kind of an audio job. */
-export type JobWorkflow = Workflow | 'upscale' | 'hdr' | AudioWorkflow | 'voice_design';
+export type JobWorkflow = Workflow | 'upscale' | 'hdr' | 'cutout' | AudioWorkflow | 'voice_design';
 
 /** How an HDR copy of a video looks: the same colours, brighter (Natural), or richer colours too (Vivid). */
 export type HdrLook = 'natural' | 'vivid';

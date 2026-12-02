@@ -58,6 +58,7 @@
     onuseframe,
     onedit,
     onadjust,
+    oncutout,
     onupscale,
     onhdr,
     onuseaudio,
@@ -98,7 +99,7 @@
   // The panel the ⋯, a right-click and a press and hold open: built when it is read, which is when the menu opens.
   const panel = $derived(assetPanel(
     asset,
-    { onreuse, onreference, onextend, onedit, onadjust: onadjust ? (picked) => onadjust(picked, moreButton) : undefined, onuseframe, onupscale, onhdr, onuseaudio, ondelete, onstar },
+    { onreuse, onreference, onextend, onedit, onadjust: onadjust ? (picked) => onadjust(picked, moreButton) : undefined, oncutout, onuseframe, onupscale, onhdr, onuseaudio, ondelete, onstar },
     { deleting, useAs, openMove: onmove ? () => { moveOpen = true; } : undefined, point, onview: viewInPanel ? viewFromPanel : undefined }
   ));
   // Stage videos play inline, so previewing goes through the expand action instead of the media.

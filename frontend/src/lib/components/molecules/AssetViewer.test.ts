@@ -1702,3 +1702,60 @@ describe('AssetViewer details band', () => {
     });
   });
 });
+
+describe('AssetViewer cut out', () => {
+  const oncutout = vi.fn();
+  const button = (): HTMLButtonElement | null => document.querySelector('.viewer-bar [data-action="cutout"]');
+
+  function press(key: string): void {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    flushSync();
+  }
+
+  async function mountViewer(asset: GalleryAsset): Promise<void> {
+    mountComponent(AssetViewer, { assets: [asset], currentId: asset.id, open: true, onclose: vi.fn(), onnavigate: vi.fn(), oncutout });
+    await settle();
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    touch.compact = false;
+    touch.coarse = false;
+    oncutout.mockReset();
+  });
+
+  it('runs on B for an image, and from its toolbar button', async () => {
+    const asset = makeAsset();
+    await mountViewer(asset);
+    expect(button()!.title).toBe('Cut out: remove the background (B)');
+    expect(button()!.textContent?.trim()).toBe('Cut out');
+    press('b');
+    expect(oncutout).toHaveBeenCalledTimes(1);
+    expect(oncutout).toHaveBeenCalledWith(asset);
+    button()!.click();
+    expect(oncutout).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing on B for a cut-out, and shows no button', async () => {
+    await mountViewer(makeAsset({ transparent: true }));
+    expect(button()).toBeNull();
+    press('b');
+    expect(oncutout).not.toHaveBeenCalled();
+  });
+
+  it('does nothing on B for a video', async () => {
+    await mountViewer(makeAsset({ media_type: 'video', file_path: '/out/a.mp4' }));
+    press('b');
+    expect(oncutout).not.toHaveBeenCalled();
+  });
+
+  it('is listed in the actions menu on a phone, with no toolbar button', async () => {
+    touch.compact = true;
+    touch.coarse = true;
+    await mountViewer(makeAsset());
+    expect(button()).toBeNull();
+    document.querySelector<HTMLButtonElement>('button[data-action="more"]')!.click();
+    await settle();
+    expect(document.querySelector('[role="menu"] [data-action="cutout"]')).not.toBeNull();
+  });
+});

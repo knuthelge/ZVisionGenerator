@@ -1,5 +1,5 @@
 import { workflowLabel } from '$lib/state/assetActions';
-import { isHdrJob, isVoiceDesignJob } from '$lib/state/jobView';
+import { isCutoutJob, isHdrJob, isVoiceDesignJob } from '$lib/state/jobView';
 import type { JobSnapshot } from '$lib/types';
 
 /** The height of one expanded queue row, in px. The queue folds only when more than this much of it would be hidden. */
@@ -20,6 +20,8 @@ export function queueMetaParts(job: JobSnapshot): string[] {
   const parts = [workflowLabel(job.workflow)];
   // An HDR copy has no runs and no model: its look is all there is to say.
   if (isHdrJob(job)) return [...parts, job.meta ?? ''].filter(Boolean);
+  // A background removal has no runs and no model: its name is all there is to say.
+  if (isCutoutJob(job)) return parts;
   // A design job is not a run of a workflow: its meta says how many voices.
   if (!isVoiceDesignJob(job)) parts.push(`${job.runs} ${job.runs === 1 ? 'run' : 'runs'}`);
   parts.push(job.model_label || job.model);

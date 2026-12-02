@@ -209,6 +209,11 @@ describe('jobView', () => {
       expect(livePreviewNote(job({ currentStep: 2 }))).toBe('No live preview for this model');
     });
 
+    it('says a background removal removes the background, at any step count', () => {
+      expect(livePreviewNote(job({ workflow: 'cutout', currentStep: 0, totalSteps: 0 }))).toBe('Removing background');
+      expect(livePreviewNote(job({ workflow: 'cutout', currentStep: 5 }))).toBe('Removing background');
+    });
+
     it('says the image is finishing once the steps are done', () => {
       expect(livePreviewNote(job({ currentStep: 28 }))).toBe(finishingLabel(job({ currentStep: 28 })));
     });

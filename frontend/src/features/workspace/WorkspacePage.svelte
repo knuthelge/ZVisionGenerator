@@ -120,6 +120,7 @@
   import { referenceEditor } from './referenceEditor';
   import { acceptsPageShortcut, hasOpenModal, isCommandKey } from '$lib/keyboard';
   import { layout } from '$lib/state/layoutMode.svelte';
+  import { startCutout } from '$lib/state/cutout';
   import { startHdr } from '$lib/state/hdr';
   import { startUpscale } from '$lib/state/upscale';
   import { hasPendingJobSettings, takeJobSettings } from '$lib/state/pendingJobSettings.svelte';
@@ -1001,6 +1002,13 @@
   async function upscaleAsset(asset: GalleryAsset, factor: UpscaleFactor, method: UpscaleMethod): Promise<void> {
     // Like Generate, an upscale joins the queue while another job runs.
     const job = await startUpscale(asset, factor, method);
+    if (job?.queue_position) react('nodding');
+    if (job) closeLightbox();
+  }
+
+  /** Remove the background of an image: like an upscale, it joins the queue and its job card is on this page. */
+  async function cutoutAsset(asset: GalleryAsset): Promise<void> {
+    const job = await startCutout(asset);
     if (job?.queue_position) react('nodding');
     if (job) closeLightbox();
   }
@@ -2147,6 +2155,7 @@
                   onedit={editAsset}
                   onadjust={adjustOutputAsset}
                   onupscale={upscaleAsset}
+                  oncutout={cutoutAsset}
                   onhdr={hdrAsset}
                   {useAs}
                   ondelete={deleteWorkspaceAsset}
@@ -2205,6 +2214,7 @@
                       onedit={editAsset}
                       onadjust={adjustOutputAsset}
                       onupscale={upscaleAsset}
+                      oncutout={cutoutAsset}
                       onhdr={hdrAsset}
                       {useAs}
                       ondelete={deleteWorkspaceAsset}
@@ -2277,6 +2287,7 @@
               onedit={editAsset}
               onadjust={adjustHistoryAsset}
               onupscale={upscaleAsset}
+              oncutout={cutoutAsset}
               onhdr={hdrAsset}
               {useAs}
               ondelete={deleteWorkspaceAsset}
@@ -2337,6 +2348,7 @@
           onedit={editAsset}
           onadjust={adjustHistoryAsset}
           onupscale={upscaleAsset}
+          oncutout={cutoutAsset}
           onhdr={hdrAsset}
           {useAs}
           ondelete={deleteWorkspaceAsset}
@@ -2580,6 +2592,7 @@
   audioModels={context?.audio_models}
   audioVocabulary={context?.audio_settings}
   onupscale={upscaleAsset}
+  oncutout={cutoutAsset}
   onhdr={hdrAsset}
   ondelete={deleteWorkspaceAsset}
   onmove={moveWorkspaceAsset}

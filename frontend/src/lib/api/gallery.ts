@@ -83,9 +83,19 @@ export function submitHdr(assetId: string, look: HdrLook): Promise<JobContext> {
   return api.post<JobContext>('/api/hdr', { asset_id: assetId, look });
 }
 
+/** Queue a job that removes the background of an existing image; resolves to the job, like a generate. */
+export function submitCutout(assetId: string): Promise<JobContext> {
+  return api.post<JobContext>('/api/cutout', { asset_id: assetId });
+}
+
 /** What `submitUpscale` of the same file would download: the missing models, their sizes and the free space. */
 export function planUpscale(assetId: string, factor: UpscaleFactor, method: UpscaleMethod): Promise<JobDownloadPlan> {
   return api.post<JobDownloadPlan>('/api/upscale/plan', { asset_id: assetId, factor, method });
+}
+
+/** What `submitCutout` of the same file would download: the missing matte models, their sizes and the free space. */
+export function planCutout(assetId: string): Promise<JobDownloadPlan> {
+  return api.post<JobDownloadPlan>('/api/cutout/plan', { asset_id: assetId });
 }
 
 /** The waveform peaks (100 values, 0 to 255) of an audio file; the server decodes the file on the first request only. */

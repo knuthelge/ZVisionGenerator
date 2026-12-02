@@ -1,7 +1,7 @@
 import type { ActiveJobState, JobControlAction, JobInput } from '$lib/types';
 import { jobStatusLine } from './jobStatusLine';
 import {
-  activeDownload, audioRows, downloadView, enhanceProgress, finishingLabel, headline, isActive, isAudioJob, isFileJob, isHdrJob, isPaused, isVoiceDesignJob, itemActivity, itemNoun, iterations,
+  activeDownload, audioRows, downloadView, enhanceProgress, finishingLabel, headline, isActive, isAudioJob, isCutoutJob, isFileJob, isHdrJob, isPaused, isVoiceDesignJob, itemActivity, itemNoun, iterations,
   jobPhase, jobTone, loadBody, outcome, stageBars, stepUnit, voiceDesignProgress,
 } from './jobView';
 
@@ -72,6 +72,8 @@ function _caption(job: ActiveJobState): Caption | null {
     const others = rows.filter((row) => row !== current).map((row) => `${row.text}${row.state === 'done' ? ' ✓' : ''}`);
     return parts([current?.text ?? 'Starting…'], rows.length > 1 ? others : []);
   }
+  // A background removal reports no steps or stages: the headline says what it does.
+  if (isCutoutJob(job)) return null;
   const activity = itemActivity(job);
   if (activity === 'finishing') return parts([finishingLabel(job)]);
   // An HDR copy counts no frames or steps on the card: its look is what it says while the ring fills.

@@ -22,6 +22,7 @@
   import { heldUploads } from '$lib/state/heldUploads.svelte';
   import { withAdjustedCopy, type PinnedCopy } from '$lib/state/adjustState';
   import { requestReference } from '$lib/state/pendingReference.svelte';
+  import { startCutout } from '$lib/state/cutout';
   import { startHdr } from '$lib/state/hdr';
   import { startUpscale } from '$lib/state/upscale';
   import type { GalleryAsset, HdrLook, MoveResult, RemovedAsset, UpscaleFactor, UpscaleMethod, WorkspaceContext } from '$lib/types';
@@ -817,6 +818,11 @@
     if (await startUpscale(asset, factor, method)) router.navigate('workspace');
   }
 
+  /** Remove the background of an image; the job runs in the Workspace, which opens, as for an upscale. */
+  async function cutoutAsset(asset: GalleryAsset): Promise<void> {
+    if (await startCutout(asset)) router.navigate('workspace');
+  }
+
   /** Make an HDR copy of a video; the job runs in the Workspace, which opens, as for an upscale. */
   async function hdrAsset(asset: GalleryAsset, look: HdrLook): Promise<void> {
     if (await startHdr(asset, look)) router.navigate('workspace');
@@ -1057,6 +1063,7 @@
               onedit={editAsset}
               onadjust={adjustAsset}
               onupscale={upscaleAsset}
+              oncutout={cutoutAsset}
               onhdr={hdrAsset}
               ondelete={deleteSingle}
               onmove={moveSingle}
@@ -1146,6 +1153,7 @@
   onuseframe={useFrame}
   onedit={editAsset}
   onupscale={upscaleAsset}
+  oncutout={cutoutAsset}
   onhdr={hdrAsset}
   ondelete={deleteSingle}
   onmove={moveSingle}

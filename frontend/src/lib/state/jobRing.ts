@@ -1,6 +1,6 @@
 import type { ActiveJobState } from '$lib/types';
 import {
-  activeDownload, downloadFraction, downloadView, enhanceProgress, headline, isActive, isAudioJob, isHdrJob, isPaused, isVoiceDesignJob, itemActivity, itemFraction,
+  activeDownload, downloadFraction, downloadView, enhanceProgress, headline, isActive, isAudioJob, isCutoutJob, isHdrJob, isPaused, isVoiceDesignJob, itemActivity, itemFraction,
   itemNoun, iterations, jobPhase, jobTone, stageBars, stepFraction, stepUnit,
 } from './jobView';
 import { headAngles, RING_SPECS, type RingSize } from './ringGeom';
@@ -128,6 +128,8 @@ function phaseShape(job: ActiveJobState, stepMs: number | null): Shape {
     };
   }
   if (active && phase === 'load') return paused ? resting('Paused') : sweep(headline(job));
+  // A background removal reports no steps, so its one item sweeps instead of sitting at 0%.
+  if (active && phase === 'generate' && isCutoutJob(job)) return paused ? resting('Paused') : sweep(headline(job));
 
   // Ended before generating: no arc to freeze, only the outcome mark.
   if (!active && phase !== 'generate') return resting(headline(job), tone === 'completed' ? 100 : 0);

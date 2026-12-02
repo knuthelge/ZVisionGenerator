@@ -3,7 +3,7 @@
   import { Icon, Waveform } from '$lib/components/atoms';
   import { jobPartUrl } from '$lib/api/workspace';
   import { PEAK_COUNT } from '$lib/components/atoms/Waveform.svelte';
-  import { activeDownload, headline, isActive, isAudioJob, isPaused, isVideo, isVoiceDesignJob, jobPhase, livePreviewNote, outputAspect, stepFraction } from '$lib/state/jobView';
+  import { activeDownload, headline, isActive, isAudioJob, isCutoutJob, isPaused, isVideo, isVoiceDesignJob, jobPhase, livePreviewNote, outputAspect, stepFraction } from '$lib/state/jobView';
   import type { ActiveJobState, AudioWorkflow } from '$lib/types';
   import AudioAurora from './AudioAurora.svelte';
   import MediaPlayer from './MediaPlayer.svelte';
@@ -42,7 +42,8 @@
   const stopped = $derived(!isActive(job) && job.status !== 'completed');
   const live = $derived(audio && !stopped && ((phase === 'generate' && !!job.audio) || waiting));
   // The load step is a download first on a model's first use: say so, as the job card does.
-  const loadNote = $derived(activeDownload(job) ? 'Downloading the model' : 'Loading the model');
+  // A background removal loads its models inside the run, so past the download there is no load to name.
+  const loadNote = $derived(isCutoutJob(job) ? (activeDownload(job) ? 'Downloading background removal' : 'Removing background') : activeDownload(job) ? 'Downloading the model' : 'Loading the model');
   const waitingNote = $derived(phase === 'enhance' ? 'Enhancing the prompt' : phase === 'load' ? loadNote : 'Starting');
   // The outputs the job had when the current take began: a take that is skipped or fails adds none, and has no waveform to land on.
   let outputsBefore = $state(0);

@@ -139,9 +139,14 @@ export function isHdrJob(job: { workflow?: string }): boolean {
   return job.workflow === 'hdr';
 }
 
-/** Whether the job works on one existing file (an upscale or an HDR copy): it leads with its source file and loads no prompt enhancer. */
+/** Whether the job removes the background of an image file: it loads no generation model, and counts no steps. */
+export function isCutoutJob(job: { workflow?: string }): boolean {
+  return job.workflow === 'cutout';
+}
+
+/** Whether the job works on one existing file (an upscale, an HDR copy or a background removal): it leads with its source file and loads no prompt enhancer. */
 export function isFileJob(job: { workflow?: string }): boolean {
-  return job.workflow === 'upscale' || isHdrJob(job);
+  return job.workflow === 'upscale' || isHdrJob(job) || isCutoutJob(job);
 }
 
 /** Whether the job is a video upscale whose progress counts batches of frames (SeedVR2); the LTX upscale counts steps. */
@@ -299,6 +304,8 @@ export function iterations(job: ActiveJobState): Iterations {
  * After the last step the preview is dropped, so the slot says what the job is doing until the image arrives.
  */
 export function livePreviewNote(job: ActiveJobState): string {
+  // A background removal renders no preview and counts no steps: the slot says what it does.
+  if (isCutoutJob(job)) return 'Removing background';
   const activity = itemActivity(job);
   if (activity === 'finishing') return finishingLabel(job);
   return activity === 'stepping' && job.currentStep >= 2 ? 'No live preview for this model' : 'First preview after the first step';
@@ -423,12 +430,15 @@ export function headline(job: ActiveJobState): string {
   }
   if (phase === 'load') {
     if (job.download?.role === 'matte') return 'Downloading background removal';
+    // A background removal loads its models inside the run: past the download, setup is just the job starting.
+    if (isCutoutJob(job)) return 'Removing background';
     if (job.download?.role === 'model' || job.loadPhase === 'downloading') return `Downloading ${job.model_label || job.model}`;
     if (job.loadPhase === 'building') return `Building ${job.model_label || job.model}`;
     return job.loadQuant ? 'Preparing the model' : 'Loading the model';
   }
   if (job.workflow === 'upscale') return isVideo(job) ? 'Upscaling video' : 'Upscaling';
   if (isHdrJob(job)) return 'Making HDR video';
+  if (isCutoutJob(job)) return 'Removing background';
   if (isAudioJob(job)) return total > 1 ? `Take ${index + 1} of ${total}` : 'Making the take';
   const verb = job.stageName === 'upscale' && !job.itemFinished ? 'Upscaling' : 'Generating';
   return total > 1 ? `${verb} ${noun} ${index + 1} of ${total}` : `${verb} ${noun}`;
@@ -537,6 +547,7 @@ export function documentTitle(base: string, reviewing: boolean): string {
 function generateLabel(job: ActiveJobState): string {
   if (job.workflow === 'upscale') return 'Upscale';
   if (isHdrJob(job)) return 'Convert to HDR';
+  if (isCutoutJob(job)) return 'Remove background';
   if (isVoiceDesignJob(job)) return 'Make voices';
   return isVideo(job) ? 'Generate video' : 'Generate';
 }
@@ -556,6 +567,8 @@ export function phaseRows(job: ActiveJobState): PhaseRow[] {
     if (key === 'enhance' && (isFileJob(job) || (!enhances && phase !== 'enhance'))) continue;
     // An HDR copy loads no model.
     if (key === 'load' && isHdrJob(job)) continue;
+    // A background removal has a setup row only for its download: its models load inside the run.
+    if (key === 'load' && isCutoutJob(job) && !hasMatteDownload(job)) continue;
     let status: PhaseRowStatus;
     if (key === 'enhance' && !enhances && position !== at) status = 'skipped';
     else if (position < at) status = 'done';
@@ -575,6 +588,7 @@ export function phaseRows(job: ActiveJobState): PhaseRow[] {
 
 /** The explanation under the model-load row: what the load is doing and why it only happens the first time. */
 export function loadBody(job: ActiveJobState): string {
+  if (isCutoutJob(job)) return 'Cutting out the subject.';
   if (job.loadPhase === 'downloading') return 'Downloading the model files. Only the first time; later upscales start from the saved copy.';
   if (job.loadPhase === 'building') return 'Converting the model files for this machine. Only the first time you use this model.';
   if (job.loadQuant && job.loadReplacesDownload) return 'Saving an 8-bit copy and removing the downloaded files to save disk. Only the first time.';
@@ -582,8 +596,13 @@ export function loadBody(job: ActiveJobState): string {
   return `Loading ${job.model_label || job.model} into memory.`;
 }
 
+/** Whether a background removal downloaded its models: the download is live, or its mark stays after the download ended. */
+function hasMatteDownload(job: ActiveJobState): boolean {
+  return job.phaseMarks?.load?.start !== undefined || job.download?.role === 'matte';
+}
+
 function loadLabel(job: ActiveJobState): string {
-  if (job.download?.role === 'matte') return downloadLabel('matte');
+  if (job.download?.role === 'matte' || isCutoutJob(job)) return downloadLabel('matte');
   if (job.loadPhase === 'downloading' || job.download?.role === 'model') return 'Download model';
   if (job.loadPhase === 'building') return 'Build model';
   return job.loadQuant ? 'Prepare model' : 'Load model';
@@ -598,7 +617,7 @@ function rowDetail(job: ActiveJobState, key: JobPhase, status: PhaseRowStatus, t
     return job.enhanceTotal ? `${job.enhanceTotal} prompt${job.enhanceTotal === 1 ? '' : 's'}` : '';
   }
   if (key === 'load') {
-    if (job.download?.role === 'matte') return '';
+    if (job.download?.role === 'matte' || isCutoutJob(job)) return '';
     if (job.loadPhase === 'building') return 'first use only';
     return job.loadQuant ? `q${job.loadQuant} copy · first use only` : job.model_label || job.model;
   }
@@ -621,7 +640,9 @@ export function readySummary(job: ActiveJobState): { parts: string[]; secs: numb
   // An idea has no prompt of its own to fall back on: its item is not made.
   const warn = job.enhanceStatus === 'failed' ? (isIdeaSettings(job.settings) ? 'prompt not written, not made' : 'enhancer failed, original prompt used') : null;
   if ((job.enhanceTotal ?? 0) > 0 && warn === null) add('enhance', `${job.enhanceTotal} prompt${job.enhanceTotal === 1 ? '' : 's'} ${isIdeaSettings(job.settings) ? 'written' : 'enhanced'}`);
-  if (!isHdrJob(job)) add('load', job.loadQuant ? 'model prepared' : 'model loaded');
+  if (isCutoutJob(job)) {
+    if (hasMatteDownload(job)) add('load', 'downloaded');
+  } else if (!isHdrJob(job)) add('load', job.loadQuant ? 'model prepared' : 'model loaded');
   return { parts, secs, warn };
 }
 

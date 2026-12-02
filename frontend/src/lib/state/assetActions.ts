@@ -45,6 +45,8 @@ export interface AssetActionHandlers {
   onedit?: (asset: GalleryAsset) => void;
   /** An image opens in the viewer's Adjust editor (crop, rotate, flip, light and colour); a tile passes the element the viewer grows out of. */
   onadjust?: (asset: GalleryAsset, trigger?: HTMLElement | null) => void;
+  /** An image is saved again with its background removed (a transparent PNG), as a job. */
+  oncutout?: (asset: GalleryAsset) => void;
   /** An audio take becomes the Video tab's audio track or the Speech tab's voice. */
   onuseaudio?: (asset: GalleryAsset, target: AudioUseTarget) => void;
   onupscale?: (asset: GalleryAsset, factor: UpscaleFactor, method: UpscaleMethod) => void;
@@ -72,6 +74,7 @@ const WORKFLOW_LABELS: Record<JobWorkflow, string> = {
   extend: 'Extend video',
   upscale: 'Upscale',
   hdr: 'HDR',
+  cutout: 'Remove background',
   music: 'Music',
   speech: 'Speech',
   sound: 'Sound',

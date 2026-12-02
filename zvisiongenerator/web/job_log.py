@@ -12,7 +12,7 @@ from zvisiongenerator.utils import app_db
 
 JOB_LOG_PAGE_SIZE = 50
 JOB_LOG_PROMPT_LIMIT = 500
-LOGGED_JOB_TYPES = frozenset({"image", "video", "audio", "upscale", "hdr"})
+LOGGED_JOB_TYPES = frozenset({"image", "video", "audio", "upscale", "hdr", "cutout"})
 JOB_LOG_STATUS_FILTERS = ("all", "failed", "completed", "cancelled", "with_files", "without_files")
 _FILE_FILTERS = frozenset({"with_files", "without_files"})
 
