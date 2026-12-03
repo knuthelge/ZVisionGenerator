@@ -67,12 +67,11 @@ from zvisiongenerator.utils.prompt_idea import (
     _ENGLISH_RULE,
     build_idea_messages,
     build_idea_pair_messages,
-    build_idea_parts_messages,
     plan_idea_length,
     plan_idea_pair_length,
-    plan_idea_parts_length,
     write_from_idea,
 )
+from zvisiongenerator.utils.prompt_parts import PARTS_BASE_WORDS, PartsInput, build_parts_messages, plan_parts_length
 
 _FRAME = "A woman in a grey coat sits at a cafe table."
 _LAST = "An empty table by a rain-streaked window."
@@ -183,8 +182,8 @@ def _builders():
         return build_idea_pair_messages("a fox", settings, plan=plan_idea_pair_length("a fox", "same", ceiling=300), context=context)
 
     def idea_parts(context):
-        plan = plan_idea_parts_length("a fox", "same", part_seconds=_SECONDS, ceiling=300, max_tokens=700, length_cfg=None)
-        return build_idea_parts_messages("a fox", settings, plan=plan, part_seconds=_SECONDS, context=context)
+        plan = plan_parts_length(PARTS_BASE_WORDS, "same", part_seconds=_SECONDS, ceiling=300, max_tokens=700, length_cfg=None)
+        return build_parts_messages(PartsInput(idea="a fox"), settings, plan=plan, part_seconds=_SECONDS, context=context)
 
     return [
         ("enhance image", "image", enhance_image, "Prompt: a fox"),
@@ -392,11 +391,11 @@ class TestVideoRetention:
         assert (len(enhancer.calls), result.prompt) == (2, _PICTURES)
 
     def test_the_idea_parts_loop_requires_the_phrases(self):
-        bare = "SCENE: A hall.\nCAMERA: A slow push-in.\nPART 1: A terrier trots.\nPART 2: It sits down."
-        good = f"SCENE: A hall.\nCAMERA: A slow push-in.\nPART 1: {_PICTURES}\nPART 2: It sits down."
+        bare = "SCENE: A hall.\nPART 1: A terrier trots.\nPART 2: It sits down."
+        good = f"SCENE: A hall.\nPART 1: {_PICTURES}\nPART 2: It sits down."
         enhancer = _FakeEnhancer([bare, good])
         result = write_from_idea(enhancer, "a dog trots", EnhanceSettings(), mode="video", seed=1, ceiling=300, context=_VIDEO, part_seconds=_SECONDS)
-        assert (len(enhancer.calls), result.next_parts[0]) == (2, _PICTURES)
+        assert (len(enhancer.calls), result.prompt) == (2, _PICTURES)
 
     def test_without_notes_a_phraseless_pair_is_accepted_as_before(self):
         enhancer = _FakeEnhancer([_PAIR_NO_PHRASE])
@@ -454,10 +453,10 @@ class TestTokenReplies:
         assert result.prompt == "<Picture 1> trots through <Picture 2>."
 
     def test_an_idea_parts_reply_gets_picture_phrases(self):
-        reply = f"SCENE: A hall.\nCAMERA: A slow push-in.\nPART 1: {_TOKENS}\nPART 2: It sits down."
+        reply = f"SCENE: A hall.\nPART 1: {_TOKENS}\nPART 2: It sits down."
         enhancer = _FakeEnhancer([reply])
         result = write_from_idea(enhancer, "a dog trots", EnhanceSettings(), mode="video", seed=1, ceiling=300, context=_VIDEO, part_seconds=_SECONDS)
-        assert (len(enhancer.calls), result.next_parts[0]) == (1, "<Picture 1> trots through <Picture 2>.")
+        assert (len(enhancer.calls), result.prompt) == (1, "<Picture 1> trots through <Picture 2>.")
 
     def test_a_job_without_references_leaves_a_reply_alone(self):
         enhancer = _FakeEnhancer(["A <Reference 1> fox."])
@@ -580,8 +579,8 @@ class TestInformedRetry:
         assert _retry_tail(enhancer.calls[1], enhancer.calls[0])[1] == {"role": "user", "content": _CORRECTION}
 
     def test_the_idea_parts_retry_carries_the_correction_for_the_missing_reference_only(self):
-        bare = "SCENE: A hall.\nCAMERA: A slow push-in.\nPART 1: <Picture 1> trots.\nPART 2: It sits down."
-        good = f"SCENE: A hall.\nCAMERA: A slow push-in.\nPART 1: {_PICTURES}\nPART 2: It sits down."
+        bare = "SCENE: A hall.\nPART 1: <Picture 1> trots.\nPART 2: It sits down."
+        good = f"SCENE: A hall.\nPART 1: {_PICTURES}\nPART 2: It sits down."
         enhancer = _FakeEnhancer([bare, good])
         write_from_idea(enhancer, "a dog trots", EnhanceSettings(), mode="video", seed=1, ceiling=300, context=_VIDEO, part_seconds=_SECONDS)
         tail = _retry_tail(enhancer.calls[1], enhancer.calls[0])
@@ -666,8 +665,8 @@ class TestSpeechRule:
             assert [rule in text for text in (pair, action, enhance)] == [expected] * 3
         for idea, expected in (("a chef talks to the cook", True), ('a chef says "Order up!"', False)):
             pair = build_idea_pair_messages(idea, settings, plan=plan_idea_pair_length(idea, "same", ceiling=300), context=context)[0]["content"]
-            parts_plan = plan_idea_parts_length(idea, "same", part_seconds=_SECONDS, ceiling=300, max_tokens=700, length_cfg=None)
-            parts = build_idea_parts_messages(idea, settings, plan=parts_plan, part_seconds=_SECONDS, context=context)[0]["content"]
+            parts_plan = plan_parts_length(PARTS_BASE_WORDS, "same", part_seconds=_SECONDS, ceiling=300, max_tokens=700, length_cfg=None)
+            parts = build_parts_messages(PartsInput(idea=idea), settings, plan=parts_plan, part_seconds=_SECONDS, context=context)[0]["content"]
             assert [idea_rule in text for text in (pair, parts)] == [expected] * 2
 
     @pytest.mark.parametrize(("name", "mode", "build", "today"), [row for row in _BUILDERS if row[0] != "caption"], ids=[row[0] for row in _BUILDERS if row[0] != "caption"])

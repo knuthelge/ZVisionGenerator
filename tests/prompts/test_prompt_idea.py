@@ -11,7 +11,6 @@ from zvisiongenerator.utils.prompt_enhance import (
     FIRST_FRAME_RULES,
     FIRST_LAST_FRAME_RULES,
     FORM_PAIR,
-    FORM_PARTS,
     KEEP,
     LENGTH_AXIS,
     PRESERVATION_RULES,
@@ -33,8 +32,6 @@ from zvisiongenerator.utils.prompt_idea import (
     _freedom_rule,
     _variation,
     IDEA_BASE_WORDS,
-    IDEA_BEAT_FLOOR_WORDS,
-    IDEA_CAMERA_MAX_WORDS,
     IDEA_FAILED_MESSAGE,
     IDEA_PARTS_FAILED_MESSAGE,
     IDEA_KEEP_DESCRIPTION,
@@ -42,14 +39,10 @@ from zvisiongenerator.utils.prompt_idea import (
     IdeaResult,
     build_idea_messages,
     build_idea_pair_messages,
-    build_idea_parts_messages,
     idea_contract,
     idea_triggers,
-    move_speech_to_part_one,
-    parse_idea_parts,
     plan_idea_length,
     plan_idea_pair_length,
-    plan_idea_parts_length,
     with_idea_triggers,
     write_from_idea,
 )
@@ -59,8 +52,6 @@ _MAX_TOKENS = 700
 _SPEECH_IDEA = 'a street musician starts a song and says "Thank you all"'
 _IDEA = "cosy cabins in the snow at dusk"
 _PAIR = "SCENE: A cabin in deep snow, warm windows.\nACTION: Smoke curls from the chimney as snow falls."
-_PARTS_SCENE = "SCENE: who and where, the look, the style and the light. No actions, no events, no camera."
-_PARTS_CAMERA = "CAMERA: the camera's setup and its one move through the whole video, sent with every part; no people, no actions, no events."
 _START_IMAGE = EnhanceContext(reference_image=True, notes=ImageNotes(start="A snowy street."))
 _REFERENCES = EnhanceContext(references=2, notes=ImageNotes(references=("A woman.", "A street.")))
 
@@ -374,220 +365,9 @@ class TestWriteVideo:
 _SECONDS = (5.0, 4.0, 4.0)
 
 
-def _parts_reply(count: int = 3, *, scene: str = "A busker on a cobbled square.", camera: str = "A slow push-in on a steady tripod.") -> str:
-    beats = "\n".join(f"PART {number}: Beat {number} follows on." for number in range(1, count + 1))
-    return f"SCENE: {scene}\nCAMERA: {camera}\n{beats}"
-
-
-def _parts_plan(length: str = "same", seconds: tuple[float, ...] = _SECONDS, idea: str = _IDEA):
-    return plan_idea_parts_length(idea, length, part_seconds=seconds, ceiling=_CEILING, max_tokens=_MAX_TOKENS)
-
-
-def _parts_system(settings: EnhanceSettings | None = None, *, seconds: tuple[float, ...] = _SECONDS, idea: str = _IDEA, context: EnhanceContext | None = None) -> str:
-    settings = settings or EnhanceSettings()
-    plan = _parts_plan(settings.length, seconds, idea)
-    return build_idea_parts_messages(idea, settings, plan=plan, part_seconds=seconds, context=context)[0]["content"]
-
-
-class TestPartsLengthPlan:
-    def test_one_parts_prompt_aims_at_a_one_clip_total(self):
-        idea = _words(IDEA_BASE_WORDS)
-        plan = _parts_plan("same", (4.0, 4.0, 4.0), idea)
-        pair = plan_idea_pair_length(idea, "same", ceiling=_CEILING)
-        assert plan.total == pair.total
-        assert plan.scene == pair.scene
-        assert plan.scene.target + plan.camera.target + plan.beats[0].target == pair.total.target
-
-    def test_the_camera_gets_a_third_of_a_one_clip_actions_share(self):
-        plan = _parts_plan()
-        pair = plan_idea_pair_length(_IDEA, "same", ceiling=_CEILING)
-        assert plan.camera.target == round(pair.action.target / 3)
-        assert IDEA_BEAT_FLOOR_WORDS <= plan.camera.target <= IDEA_CAMERA_MAX_WORDS
-
-    @pytest.mark.parametrize("length", ["shorter", "same", "longer", "extra"])
-    def test_the_camera_stays_small_and_the_beats_get_the_rest(self, length):
-        plan = _parts_plan(length, (5.0, 5.0, 5.0), _words(120))
-        assert IDEA_BEAT_FLOOR_WORDS <= plan.camera.target <= IDEA_CAMERA_MAX_WORDS
-        assert plan.beats[0].target > plan.camera.target
-
-    def test_a_shorter_part_gets_a_shorter_beat(self):
-        beats = _parts_plan().beats
-        assert beats[0].target > beats[1].target == beats[2].target >= IDEA_BEAT_FLOOR_WORDS
-
-    def test_a_beat_never_goes_below_the_floor(self):
-        plan = _parts_plan("shorter", (8.0, 1.0, 1.0))
-        assert IDEA_BEAT_FLOOR_WORDS == 8
-        assert all(beat.target >= 8 for beat in plan.beats)
-
-    @pytest.mark.parametrize("length", ["same", "longer", "extra"])
-    def test_each_parts_upper_bounds_stay_within_the_ceiling(self, length):
-        plan = _parts_plan(length, (5.0,) * 7)
-        assert all(plan.scene.hi + plan.camera.hi + beat.hi <= _CEILING for beat in plan.beats)
-
-    @pytest.mark.parametrize("count", [5, 6, 7])
-    def test_the_whole_replys_upper_bounds_fit_the_token_budget(self, count):
-        plan = _parts_plan("extra", (5.0,) * count)
-        assert plan.scene.hi + plan.camera.hi + sum(beat.hi for beat in plan.beats) <= int(_MAX_TOKENS * 0.7)
-
-    def test_the_budget_caps_the_beats_only_for_five_extra_parts_and_more(self):
-        four, five = _parts_plan("extra", (5.0,) * 4), _parts_plan("extra", (5.0,) * 5)
-        assert all(beat.hi == beat.target + max(3, round(beat.target * 0.15)) for beat in four.beats)
-        assert all(beat.hi < beat.target + max(3, round(beat.target * 0.15)) for beat in five.beats)
-
-    def test_a_longer_parts_beat_gets_a_larger_share_of_the_cap(self):
-        plan = _parts_plan("extra", (8.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0))
-        assert plan.beats[0].hi > plan.beats[1].hi
-
-
-class TestPartsMessages:
-    def test_the_roles_and_the_idea_label(self):
-        plan = _parts_plan()
-        messages = build_idea_parts_messages(_IDEA, EnhanceSettings(), plan=plan, part_seconds=_SECONDS)
-        assert [m["role"] for m in messages] == ["system", "user"]
-        assert messages[1]["content"] == f"Idea: {_IDEA}"
-
-    def test_the_intro_names_the_part_count(self):
-        assert "one video in 3 parts" in _parts_system()
-        assert "a SCENE, a CAMERA and one PART for each part" in _parts_system()
-        assert "one video in 6 parts" in _parts_system(seconds=(4.0,) * 6)
-
-    def test_the_closing_names_every_part_label(self):
-        system = _parts_system(seconds=(4.0,) * 4)
-        assert system.endswith("`PART 1:` to `PART 4:`, each on a new line and followed by plain prose: no preamble, no headings, no quotes around a part.")
-        assert "`SCENE:`, then `CAMERA:`" in system.splitlines()[-1]
-
-    def test_each_part_has_its_own_duration_line(self):
-        system = _parts_system()
-        for number, seconds in enumerate((5, 4, 4), start=1):
-            assert f"Part {number} lasts about {seconds} seconds:" in system
-            assert f"Part {number} length:" in system
-        assert "Part 4 lasts" not in system
-
-    def test_the_job_wide_duration_rule_is_dropped(self):
-        assert "Duration:" not in _parts_system(context=EnhanceContext(seconds=5.0))
-
-    def test_the_camera_is_the_shared_slot_with_no_story(self):
-        system = _parts_system()
-        assert _PARTS_CAMERA in system
-        assert "its one move through the whole video, sent with every part; no people, no actions, no events." in system
-        assert "ACTION" not in system
-        assert "no single events" not in system.lower()
-
-    def test_the_scene_has_no_actions_and_no_camera(self):
-        system = _parts_system()
-        assert _PARTS_SCENE in system
-        assert "No actions, no events, no camera." in system
-        assert SCENE_ROLE_RULE not in system
-
-    def test_the_scene_holds_the_voices_and_ambient_sound_only_with_audio(self):
-        assert "steady ambient sound" not in _parts_system(context=EnhanceContext(audio=False))
-        with_audio = _parts_system(context=EnhanceContext(audio=True))
-        assert "the voices and the steady ambient sound" in with_audio
-        assert "No actions, no events, no camera." in with_audio
-
-    def test_a_part_keeps_the_scenes_light_and_time_of_day(self):
-        assert "keeping the SCENE's light and time of day" in _parts_system()
-
-    def test_the_speech_rule_appears_only_with_audio(self):
-        assert "Put each line of quoted speech in the PART where it is said" not in _parts_system(idea=_SPEECH_IDEA, context=EnhanceContext(audio=False))
-        with_audio = _parts_system(idea=_SPEECH_IDEA, context=EnhanceContext(audio=True))
-        assert "Put each line of quoted speech in the PART where it is said" in with_audio
-        assert "never in the SCENE or the CAMERA" in with_audio
-        assert "Describe each speaker's voice and the steady ambient sound in the SCENE." in with_audio
-        assert "ACTION" not in with_audio
-
-    def test_a_start_image_uses_the_first_frame_parts_rule(self):
-        with_frame = _parts_system(context=_START_IMAGE)
-        assert FIRST_FRAME_RULES[FORM_PARTS] in with_frame
-        assert SCENE_ROLE_RULE not in with_frame and _PARTS_SCENE not in with_frame
-        assert "The first frame fixes who and where" in with_frame
-        assert _PARTS_SCENE in _parts_system()
-
-    def test_the_length_labels_name_the_scene_and_the_camera(self):
-        system = _parts_system()
-        assert "SCENE length:" in system and "CAMERA length:" in system
-        assert "ACTION length:" not in system
-
-    def test_the_one_clip_reply_format_is_absent(self):
-        assert PAIR_REPLY_FORMAT not in _parts_system()
-
-    def test_the_direction_does_not_say_both_parts(self):
-        system = _parts_system(EnhanceSettings(note="rain"))
-        assert "Direction from the user (follow it): rain" in system
-        assert "both parts" not in system
-
-    def test_the_action_rules_use_neutral_leads(self):
-        system = _parts_system(EnhanceSettings(camera="push-in", motion=("action",)), context=EnhanceContext(audio=True))
-        assert "Camera:" in system and "Motion:" in system
-        assert "For the ACTION" not in system
-
-    def test_the_one_clip_messages_are_unchanged(self):
-        system = _pair_system()
-        assert system.endswith(PAIR_REPLY_FORMAT)
-        assert "PART" not in system and "CAMERA" not in system
-        assert SCENE_ROLE_RULE in system and action_role_rule(EnhanceContext()) in system
-        assert "ACTION length:" in system
-
-
-class TestParseIdeaParts:
-    def test_a_valid_reply_parses(self):
-        assert parse_idea_parts(_parts_reply(), 3) == (
-            "A busker on a cobbled square.",
-            "A slow push-in on a steady tripod.",
-            ("Beat 1 follows on.", "Beat 2 follows on.", "Beat 3 follows on."),
-        )
-
-    def test_bold_and_heading_markers_parse(self):
-        reply = "**SCENE:** A square.\n**CAMERA:** She plays.\n**PART 1:** One.\n## PART 2:\nTwo.\n- **Part 3**: Three."
-        assert parse_idea_parts(reply, 3) == ("A square.", "She plays.", ("One.", "Two.", "Three."))
-
-    def test_action_names_the_shared_slot_too(self):
-        reply = "SCENE: A square.\nACTION: She plays on.\nPART 1: One.\nPART 2: Two."
-        assert parse_idea_parts(reply, 2) == ("A square.", "She plays on.", ("One.", "Two."))
-        assert parse_idea_parts("**SCENE:** A square.\n**Action:** She plays on.\nPART 1: One.\nPART 2: Two.", 2) == ("A square.", "She plays on.", ("One.", "Two."))
-
-    def test_the_camera_text_may_follow_the_scene_on_the_same_line(self):
-        assert parse_idea_parts("SCENE: A square. CAMERA: Tripod, static.\nPART 1: One.\nPART 2: Two.", 2) == ("A square.", "Tripod, static.", ("One.", "Two."))
-
-    def test_a_short_parenthetical_before_the_colon_parses(self):
-        reply = "SCENE: A square.\nCAMERA: Static.\nPART 1 (5 seconds): One.\nPART 2 (4 seconds): Two."
-        assert parse_idea_parts(reply, 2) == ("A square.", "Static.", ("One.", "Two."))
-
-    def test_a_long_parenthetical_fails(self):
-        reply = f"SCENE: A square.\nCAMERA: She plays.\nPART 1 ({'x' * 31}): One.\nPART 2: Two."
-        assert parse_idea_parts(reply, 2) is None
-
-    @pytest.mark.parametrize(
-        "reply",
-        [
-            "SCENE: A square.\nCAMERA: She plays.\nPART 1: One.",
-            "SCENE: A square.\nCAMERA: She plays.\nPART 1: One.\nPART 2: Two.\nPART 3: Three.",
-            "SCENE: A square.\nCAMERA: She plays.\nPART 2: Two.\nPART 1: One.",
-            "SCENE: A square.\nCAMERA: She plays.\nPART 2: Two.\nPART 3: Three.",
-            "SCENE: A square.\nCAMERA: She plays.\nPART 1: One.\nPART 1: Again.",
-        ],
-        ids=["missing", "extra", "out-of-order", "renumbered", "repeated"],
-    )
-    def test_a_wrong_set_of_labels_fails(self, reply):
-        assert parse_idea_parts(reply, 2) is None
-
-    def test_an_empty_beat_fails(self):
-        assert parse_idea_parts("SCENE: A square.\nCAMERA: She plays.\nPART 1:\nPART 2: Two.", 2) is None
-
-    def test_a_part_before_the_camera_fails(self):
-        assert parse_idea_parts("SCENE: A square.\nPART 1: One.\nCAMERA: She plays.\nPART 2: Two.", 2) is None
-
-    def test_a_missing_scene_or_camera_fails(self):
-        assert parse_idea_parts("CAMERA: She plays.\nPART 1: One.\nPART 2: Two.", 2) is None
-        assert parse_idea_parts("SCENE: A square.\nPART 1: One.\nPART 2: Two.", 2) is None
-
-    def test_a_think_block_is_dropped(self):
-        reply = "<think>PART 9: nonsense</think>" + _parts_reply(2)
-        assert parse_idea_parts(reply, 2) is not None
-
-    def test_a_word_that_only_starts_with_part_is_text(self):
-        reply = "SCENE: A square.\nCAMERA: She plays, partly hidden.\nPART 1: Part of the crowd claps.\nPART 2: Two."
-        assert parse_idea_parts(reply, 2) == ("A square.", "She plays, partly hidden.", ("Part of the crowd claps.", "Two."))
+def _parts_reply(count: int = 3, *, scene: str = "A busker on a cobbled square.") -> str:
+    parts = "\n".join(f"PART {number}: Part {number} follows on." for number in range(1, count + 1))
+    return f"SCENE: {scene}\n{parts}"
 
 
 def _write_parts(outputs: list[str], *, idea: str = _IDEA, seconds: tuple[float, ...] = _SECONDS, **kwargs):
@@ -595,73 +375,40 @@ def _write_parts(outputs: list[str], *, idea: str = _IDEA, seconds: tuple[float,
 
 
 class TestWriteVideoParts:
-    def test_a_clean_first_reply_is_one_call(self):
+    def test_a_chain_returns_the_scene_part_one_as_the_prompt_and_the_later_parts(self):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             result, enhancer = _write_parts([_parts_reply()])
-        assert result == IdeaResult(
-            scene="A busker on a cobbled square.",
-            prompt="A slow push-in on a steady tripod.",
-            next_parts=("Beat 1 follows on.", "Beat 2 follows on.", "Beat 3 follows on."),
-        )
-        assert len(enhancer.calls) == 1
-        assert "one video in 3 parts" in enhancer.calls[0]["messages"][0]["content"]
-
-    def test_an_action_label_is_taken_as_the_camera_text(self):
-        reply = _parts_reply().replace("CAMERA:", "ACTION:")
-        result, enhancer = _write_parts([reply])
-        assert result.prompt == "A slow push-in on a steady tripod."
+        assert result == IdeaResult(scene="A busker on a cobbled square.", prompt="Part 1 follows on.", next_parts=("Part 2 follows on.", "Part 3 follows on."))
         assert len(enhancer.calls) == 1
 
-    def test_a_wrong_part_count_is_retried_with_the_next_seed(self):
-        result, enhancer = _write_parts([_parts_reply(2), _parts_reply(3)])
-        assert len(result.next_parts) == 3
-        assert [call["seed"] for call in enhancer.calls] == [10, 11]
+    def test_a_chain_has_no_camera_text(self):
+        _, enhancer = _write_parts([_parts_reply()])
+        assert "CAMERA" not in enhancer.calls[0]["messages"][0]["content"]
 
-    def test_two_wrong_replies_fail_with_no_fallback(self):
+    def test_the_writer_gets_the_idea_and_the_part_lengths(self):
+        _, enhancer = _write_parts([_parts_reply(6)], seconds=(4.0,) * 6)
+        assert enhancer.calls[0]["messages"][1]["content"] == f"Idea: {_IDEA}"
+        assert "Part 6 lasts" in enhancer.calls[0]["messages"][0]["content"]
+
+    def test_two_wrong_replies_fail_with_the_idea_message_and_no_fallback(self):
         with pytest.raises(RuntimeError) as raised:
             _write_parts([_parts_reply(2), _PAIR])
         assert str(raised.value) == IDEA_PARTS_FAILED_MESSAGE
 
-    def test_a_reply_that_repeats_the_idea_as_its_camera_text_is_not_usable(self):
-        echo = _parts_reply(camera=_IDEA)
-        with pytest.raises(RuntimeError) as raised:
-            _write_parts([echo, echo])
-        assert str(raised.value) == IDEA_PARTS_FAILED_MESSAGE
-
-    def test_a_refused_camera_text_is_not_usable(self):
-        refusal = _parts_reply(camera="I'm sorry, but I can't help with that.")
-        with pytest.raises(RuntimeError) as raised:
-            _write_parts([refusal, refusal])
-        assert str(raised.value) == IDEA_PARTS_FAILED_MESSAGE
-
-    def test_an_empty_beat_is_retried(self):
-        broken = "SCENE: A square.\nCAMERA: She plays.\nPART 1:\nPART 2: Two.\nPART 3: Three."
-        result, enhancer = _write_parts([broken, _parts_reply()])
-        assert len(enhancer.calls) == 2
-        assert result.next_parts[0] == "Beat 1 follows on."
-
-    def test_a_changed_required_quote_is_kept_with_a_warning(self):
-        flawed = _parts_reply(camera="Static tripod.").replace("Beat 2 follows on.", "She says thanks.")
+    def test_a_flawed_best_attempt_is_warned_from_the_caller(self):
+        flawed = _parts_reply().replace("Part 2 follows on.", "She says thanks.")
         with pytest.warns(UserWarning, match=QUOTES_CHANGED_WARNING) as record:
-            result, enhancer = _write_parts([flawed, flawed], idea=_SPEECH_IDEA, context=EnhanceContext(audio=True))
-        assert result.next_parts[1] == "She says thanks."
-        assert len(enhancer.calls) == 2
+            result, _ = _write_parts([flawed, flawed], idea=_SPEECH_IDEA, context=EnhanceContext(audio=True))
+        assert result.next_parts[0] == "She says thanks."
         assert record[0].filename == __file__
 
-    def test_a_clean_second_reply_beats_a_flawed_first(self):
-        flawed = _parts_reply()
-        clean = _parts_reply().replace("Beat 2 follows on.", 'She says "Thank you all".')
+    def test_an_idea_with_a_required_quote_keeps_it_in_a_part(self):
+        reply = _parts_reply().replace("Part 2 follows on.", 'She says "Thank you all".')
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            result, _ = _write_parts([flawed, clean], idea=_SPEECH_IDEA, context=EnhanceContext(audio=True))
-        assert result.next_parts[1] == 'She says "Thank you all".'
-
-    def test_a_flawed_attempt_is_not_lost_to_an_unusable_one(self):
-        flawed = _parts_reply()
-        with pytest.warns(UserWarning, match=QUOTES_CHANGED_WARNING):
-            result, _ = _write_parts([flawed, _parts_reply(2)], idea=_SPEECH_IDEA, context=EnhanceContext(audio=True))
-        assert len(result.next_parts) == 3
+            result, _ = _write_parts([reply], idea=_SPEECH_IDEA, context=EnhanceContext(audio=True))
+        assert result.next_parts[0] == 'She says "Thank you all".'
 
     @pytest.mark.parametrize("seconds", [(), (5.0,)])
     def test_fewer_than_two_parts_take_the_one_clip_path(self, seconds):
@@ -679,144 +426,14 @@ class TestWriteVideoParts:
         assert result.next_parts == ()
         assert len(enhancer.calls) == 1
 
-    def test_the_writer_budgets_the_reply_with_its_own_token_limit(self):
-        enhancer = _FakeEnhancer([_parts_reply(6)])
-        seconds = (5.0,) * 6
-        write_from_idea(enhancer, _IDEA, EnhanceSettings(length="extra"), mode="video", seed=10, ceiling=_CEILING, part_seconds=seconds, max_tokens=300)
-        plan = plan_idea_parts_length(_IDEA, "extra", part_seconds=seconds, ceiling=_CEILING, max_tokens=300)
-        assert f"Part 1 length: {plan.beats[0].lo}-{plan.beats[0].hi} words." in enhancer.calls[0]["messages"][0]["content"]
-
-
-_ASK = 'He asks "Will you marry me?"'
-_YES = 'She says "Yes!"'
-_ASK_IDEA = 'a man kneels and asks "Will you marry me?"'
-_PROPOSAL_IDEA = 'a man kneels and asks "Will you marry me?", she covers her mouth, then says "Yes!" and they hug'
-_AUDIO = EnhanceContext(audio=True)
-
-
-def _chain(scene: str, camera: str, *beats: str) -> str:
-    """Return a chain reply with the given scene, camera text and one PART per beat."""
-    lines = "\n".join(f"PART {number}: {beat}" for number, beat in enumerate(beats, 1))
-    return f"SCENE: {scene}\nCAMERA: {camera}\n{lines}"
-
-
-class TestMoveSpeechToPartOne:
-    def test_text_without_a_quote_comes_back_as_it_is(self):
-        beats = ("One.", "Two.")
-        assert move_speech_to_part_one("A park.", "A static shot.", beats) == ("A park.", "A static shot.", beats)
-
-    def test_a_line_a_beat_holds_is_dropped_from_the_scene(self):
-        result = move_speech_to_part_one(f"A park at dusk. {_ASK}", "A static shot.", (f"He kneels. {_ASK}", "They hug."))
-        assert result == ("A park at dusk.", "A static shot.", (f"He kneels. {_ASK}", "They hug."))
-
-    def test_a_line_only_the_scene_holds_goes_in_front_of_part_one(self):
-        result = move_speech_to_part_one(f"A park at dusk. {_ASK}", "A static shot.", ("He kneels.", "They hug."))
-        assert result == ("A park at dusk.", "A static shot.", (f"{_ASK} He kneels.", "They hug."))
-
-    def test_a_line_in_the_camera_text_moves_the_same_way(self):
-        result = move_speech_to_part_one("A park at dusk.", f"A static shot. {_YES}", ("He kneels.", "They hug."))
-        assert result == ("A park at dusk.", "A static shot.", (f"{_YES} He kneels.", "They hug."))
-
-    def test_the_comparison_ignores_case_and_a_line_in_both_slots_moves_once(self):
-        result = move_speech_to_part_one(f"A park. {_ASK}", f"A static shot. {_ASK}", ("He kneels.", 'He says "will you marry me?"'))
-        assert result == ("A park.", "A static shot.", ("He kneels.", 'He says "will you marry me?"'))
-        result = move_speech_to_part_one(f"A park. {_ASK}", f"A static shot. {_ASK}", ("He kneels.", "They hug."))
-        assert result == ("A park.", "A static shot.", (f"{_ASK} He kneels.", "They hug."))
-
-    def test_lines_that_move_keep_their_order(self):
-        result = move_speech_to_part_one(f"A park. {_YES}", f"A static shot. {_ASK}", ("He kneels.",))
-        assert result == ("A park.", "A static shot.", (f"{_YES} {_ASK} He kneels.",))
-
-    @pytest.mark.parametrize(("scene", "camera"), [(_ASK, "A static shot."), ("A park.", _YES)])
-    def test_a_slot_left_empty_makes_the_reply_unusable(self, scene, camera):
-        assert move_speech_to_part_one(scene, camera, ("He kneels.", "They hug.")) is None
-
-
-class TestSpeechInTheSharedSlots:
-    def test_a_line_in_the_scene_that_a_part_holds_is_removed(self):
-        reply = _chain(f"A park at dusk. {_ASK}", "A static shot.", f"He kneels. {_ASK}", "They hug.", "The end.")
+    def test_a_quote_the_scene_holds_moves_to_the_first_part(self):
+        ask = 'He asks "Will you marry me?"'
+        reply = f"SCENE: A park at dusk. {ask}\nPART 1: He kneels.\nPART 2: They hug.\nPART 3: The end."
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            result, enhancer = _write_parts([reply], idea=_ASK_IDEA, context=_AUDIO)
-        assert result == IdeaResult(scene="A park at dusk.", prompt="A static shot.", next_parts=(f"He kneels. {_ASK}", "They hug.", "The end."))
-        assert len(enhancer.calls) == 1
-
-    def test_a_line_only_in_the_scene_moves_to_part_one(self):
-        reply = _chain(f"A park at dusk. {_ASK}", "A static shot.", "He kneels.", "They hug.", "The end.")
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            result, enhancer = _write_parts([reply], idea=_ASK_IDEA, context=_AUDIO)
+            result, _ = _write_parts([reply], idea='a man kneels and asks "Will you marry me?"', context=EnhanceContext(audio=True))
         assert result.scene == "A park at dusk."
-        assert result.next_parts == (f"{_ASK} He kneels.", "They hug.", "The end.")
-        assert len(enhancer.calls) == 1
-
-    def test_a_line_in_the_camera_text_moves_to_part_one(self):
-        reply = _chain("A park at dusk.", f"A static shot. {_ASK}", "He kneels.", "They hug.", "The end.")
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            result, _ = _write_parts([reply], idea=_ASK_IDEA, context=_AUDIO)
-        assert result.prompt == "A static shot."
-        assert result.next_parts[0] == f"{_ASK} He kneels."
-
-    def test_a_scene_that_is_only_a_line_is_not_usable(self):
-        broken = _chain(_ASK, "A static shot.", "He kneels.", "They hug.", "The end.")
-        good = _chain("A park at dusk.", "A static shot.", f"He kneels. {_ASK}", "They hug.", "The end.")
-        result, enhancer = _write_parts([broken, good], idea=_ASK_IDEA, context=_AUDIO)
-        assert result.scene == "A park at dusk."
-        assert [call["seed"] for call in enhancer.calls] == [10, 11]
-
-    def test_a_silent_idea_is_left_alone(self):
-        idea = 'a shop with a sign reading "OPEN"'
-        reply = _chain('A shop with a sign reading "OPEN".', "A static shot.", "A man walks by.", "He waves.", "The end.")
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            result, enhancer = _write_parts([reply], idea=idea, context=EnhanceContext(audio=False))
-        assert result.scene == 'A shop with a sign reading "OPEN".'
-        assert result.next_parts[0] == "A man walks by."
-        assert len(enhancer.calls) == 1
-
-    def test_a_dropped_line_is_retried_and_the_second_try_is_used(self):
-        dropped = _chain("A park at dusk.", "A static shot.", f"He kneels. {_ASK}", "They hug.", "The end.")
-        kept = _chain("A park at dusk.", "A static shot.", f"He kneels. {_ASK}", f"She covers her mouth. {_YES}", "They hug.")
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            result, enhancer = _write_parts([dropped, kept], idea=_PROPOSAL_IDEA, context=_AUDIO)
-        assert result.next_parts[1] == f"She covers her mouth. {_YES}"
-        assert [call["seed"] for call in enhancer.calls] == [10, 11]
-
-    def test_a_line_that_stayed_in_the_scene_still_counts_as_kept_after_it_moves(self):
-        first = _chain(f"A park at dusk. {_YES}", "A static shot.", f"He kneels. {_ASK}", "They hug.", "The end.")
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            result, enhancer = _write_parts([first], idea=_PROPOSAL_IDEA, context=_AUDIO)
-        assert result.next_parts[0] == f"{_YES} He kneels. {_ASK}"
-        assert len(enhancer.calls) == 1
-
-    def test_when_both_tries_drop_a_line_the_one_that_lost_fewer_is_used_with_the_warning(self):
-        lost_both = _chain("A park at dusk.", "A static shot.", "He kneels.", "They hug.", "The end.")
-        lost_one = _chain("A park at dusk.", "A static shot.", f"He kneels. {_ASK}", "They hug.", "The end.")
-        with pytest.warns(UserWarning, match=QUOTES_CHANGED_WARNING):
-            result, enhancer = _write_parts([lost_both, lost_one], idea=_PROPOSAL_IDEA, context=_AUDIO)
-        assert result.next_parts[0] == f"He kneels. {_ASK}"
-        assert len(enhancer.calls) == 2
-        with pytest.warns(UserWarning, match=QUOTES_CHANGED_WARNING):
-            result, _ = _write_parts([lost_one, lost_both], idea=_PROPOSAL_IDEA, context=_AUDIO)
-        assert result.next_parts[0] == f"He kneels. {_ASK}"
-
-    def test_with_the_same_loss_the_later_try_is_used(self):
-        first = _chain("A park at dusk.", "A static shot.", f"He kneels. {_ASK}", "They hug.", "The end.")
-        second = first.replace("A park at dusk.", "A park at dawn.")
-        with pytest.warns(UserWarning, match=QUOTES_CHANGED_WARNING):
-            result, _ = _write_parts([first, second], idea=_PROPOSAL_IDEA, context=_AUDIO)
-        assert result.scene == "A park at dawn."
-
-    def test_the_one_clip_path_keeps_a_line_in_its_scene(self):
-        reply = f"SCENE: A park at dusk. {_ASK}\nACTION: He kneels."
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            result, enhancer = _write([reply], idea=_ASK_IDEA, mode="video", context=_AUDIO)
-        assert result == IdeaResult(scene=f"A park at dusk. {_ASK}", prompt="He kneels.")
-        assert len(enhancer.calls) == 1
+        assert result.prompt == f"{ask} He kneels."
 
 
 class TestIdeaContract:
@@ -868,8 +485,18 @@ class TestWithIdeaTriggers:
 
         assert (result.scene, result.prompt) == ("", "ohwx, She walks.")
 
-    def test_a_word_in_the_action_is_held_for_every_part_and_not_added_again(self):
-        result = IdeaResult(scene="A beach.", prompt="ohwx walks.", next_parts=("a", "b"))
+    def test_a_word_in_a_one_clip_action_is_held_and_not_added_again(self):
+        result = IdeaResult(scene="A beach.", prompt="ohwx walks.")
+
+        assert with_idea_triggers(result, ("ohwx",)) == result
+
+    def test_a_word_only_in_part_ones_action_is_added_to_the_scene_of_a_chain(self):
+        result = with_idea_triggers(IdeaResult(scene="A beach.", prompt="ohwx walks.", next_parts=("a", "b")), ("ohwx",))
+
+        assert (result.scene, result.prompt, result.next_parts) == ("ohwx, A beach.", "ohwx walks.", ("a", "b"))
+
+    def test_a_word_in_the_scene_of_a_chain_is_held_and_not_added_again(self):
+        result = IdeaResult(scene="ohwx on a beach.", prompt="She walks.", next_parts=("a", "b"))
 
         assert with_idea_triggers(result, ("ohwx",)) == result
 
@@ -888,7 +515,7 @@ class TestWithIdeaTriggers:
 
         assert result.prompt == "ohwx, The ohwxes gather."
 
-    def test_a_word_only_in_a_beat_is_still_added(self):
+    def test_a_word_only_in_a_later_part_is_still_added(self):
         result = with_idea_triggers(IdeaResult(scene="A beach.", prompt="She walks.", next_parts=("ohwx waves.", "b")), ("ohwx",))
 
         assert result.scene == "ohwx, A beach."

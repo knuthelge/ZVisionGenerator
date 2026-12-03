@@ -247,7 +247,7 @@ def run_case(
 
     An audio case runs through ``enhance_audio_caption`` with the token budget of its family's caption rules; a lyrics case runs the lyrics task with
     the budget of its length. An idea case writes one prompt from its idea with ``write_from_idea``, seeded for its 1-based *take*, which the record carries;
-    a video made in parts (``part_seconds`` in its context) also records the written ``part_lines``, and its output is the action followed by each part's text.
+    a video made in parts (``part_seconds`` in its context) also records the written ``part_lines`` (one action per part), and its output is each part's text on its own line.
     """
     ceiling = _ceiling(case, config)
     shared = dict(
@@ -273,7 +273,8 @@ def run_case(
             elif case.is_idea:
                 mode = "video" if case.media == "video" else "image"
                 written = write_from_idea(enhancer, case.prompt, case.settings, mode=mode, part_seconds=case.part_seconds, **{**shared, "seed": take_seed(seed, take or 1)})
-                output, scene, part_lines = "\n".join((written.prompt, *written.next_parts)), written.scene, written.next_parts
+                part_lines = (written.prompt, *written.next_parts) if case.part_seconds else ()
+                output, scene = "\n".join(part_lines) if part_lines else written.prompt, written.scene
                 format_ok = bool(scene) if mode == "video" else None
             elif case.mode == "video":
                 pair = enhance_video_prompt(enhancer, case.scene, case.prompt, case.settings, **shared)

@@ -22,7 +22,8 @@ from zvisiongenerator.utils.prompt_enhance import (
     with_reference_length,
     word_count,
 )
-from zvisiongenerator.utils.prompt_idea import IDEA_BASE_WORDS, parse_idea_parts, plan_idea_length, plan_idea_pair_length, plan_idea_parts_length
+from zvisiongenerator.utils.prompt_idea import IDEA_BASE_WORDS, plan_idea_length, plan_idea_pair_length
+from zvisiongenerator.utils.prompt_parts import parse_parts, plan_parts_length
 from zvisiongenerator.utils.prompt_quotes import lettering_spans, missing_quotes, quoted_texts
 from zvisiongenerator.utils.prompt_enhance_audio import CaptionRules, caption_rules
 from zvisiongenerator.utils.prompt_enhance_video import _kept_scene_action_plan, _pair_word_counts, plan_pair_length, repeats_source
@@ -96,7 +97,7 @@ _NON_WORD_RE = re.compile(r"[^\w\s]+")
 def length_plan(case: Case, *, ceiling: int, length_cfg: dict[str, Any] | None, max_tokens: int = DEFAULT_MAX_NEW_TOKENS) -> tuple[LengthPlan | None, str]:
     """Return the word plan production uses for *case*, and what it measures: ``prompt``, ``action``, ``pair`` or ``audio``; no plan for captions.
 
-    An idea video made in parts measures its scene, shared slot (camera text) and every part's text (``pair``) against the sum of their plans; *max_tokens* is the
+    An idea video made in parts measures its scene and every part's text (``pair``) against the sum of their plans; *max_tokens* is the
     reply budget the part plans are sized for.
     """
     settings, context = case.settings, case.context
@@ -118,8 +119,8 @@ def length_plan(case: Case, *, ceiling: int, length_cfg: dict[str, Any] | None, 
         return None, "caption"
     if case.is_idea:
         if case.part_seconds:
-            parts = plan_idea_parts_length(case.prompt, settings.length, part_seconds=case.part_seconds, ceiling=ceiling, max_tokens=max_tokens, length_cfg=length_cfg)
-            plans = (parts.scene, parts.camera, *parts.beats)
+            parts = plan_parts_length(max(IDEA_BASE_WORDS, word_count(case.prompt)), settings.length, part_seconds=case.part_seconds, ceiling=ceiling, max_tokens=max_tokens, length_cfg=length_cfg)
+            plans = (parts.scene, *parts.beats)
             return LengthPlan(length=settings.length, target=sum(p.target for p in plans), lo=sum(p.lo for p in plans), hi=sum(p.hi for p in plans), clamped=parts.total.clamped), "pair"
         if case.media == "video":
             return plan_idea_pair_length(case.prompt, settings.length, ceiling=ceiling, length_cfg=length_cfg).total, "pair"
@@ -530,7 +531,8 @@ def chain_story_checks(case: Case, *, scene: str, output: str, part_lines: tuple
 
 def parts_format(case: Case, first_raw: str) -> bool:
     """Return whether the model's first reply to a chained idea has the PART format: a scene, an action and exactly one text for each part."""
-    return parse_idea_parts(first_raw, len(case.part_seconds)) is not None
+    count = len(case.part_seconds)
+    return parse_parts(first_raw, tuple(range(1, count + 1)), count) is not None
 
 
 def measured_text(*, output: str, scene: str, measures: str) -> str:

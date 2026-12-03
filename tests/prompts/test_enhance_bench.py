@@ -1006,11 +1006,10 @@ class TestIdeaCases:
 
 
 _CHAIN_REPLY = (
-    "SCENE: A busker in a worn green coat on a cobbled square at dusk, her voice warm and low, passers-by with shopping bags nearby.\n"
-    "CAMERA: A slow push-in on a steady tripod, the camera drifting closer to her guitar.\n"
-    "PART 1: She strums the first chords and a few people stop to listen beside the fountain.\n"
-    "PART 2: The crowd grows around her and she sings the chorus while a child starts to clap.\n"
-    'PART 3: She says "Thank you all" and bows as everyone claps and coins drop into the case.'
+    "SCENE: A busker in a worn green coat on a cobbled square at dusk; a stone fountain and passers-by with shopping bags; soft film grain, warm lamp light; her voice warm and low.\n"
+    "PART 1: She strums the first chords on her guitar and a few people stop to listen beside the fountain, nodding along while the camera holds steady on her face.\n"
+    "PART 2: The crowd grows around her and she sings the chorus while a child starts to clap, the camera drifting slowly to the side across the listening faces.\n"
+    'PART 3: She says "Thank you all" and bows as everyone claps and coins drop into the open guitar case at her feet, the camera pulling back over the square.'
 )
 _CHAIN_KEEP = {"keep": ["busker"]}
 
@@ -1080,7 +1079,7 @@ class TestIdeaChainCases:
         assert record["checks"]["quotes_kept"] is True and record["checks"]["keep"] == 1.0
         assert record["checks"]["length_in_range"] is True
         assert len(record["part_lines"]) == 3 and record["part_lines"][2].startswith('She says "Thank you all"')
-        assert record["output"].splitlines() == [record["output"].splitlines()[0], *record["part_lines"]]
+        assert record["output"].splitlines() == record["part_lines"]
         assert record["scene"].startswith("A busker in a worn green coat")
         assert record["plan"]["measures"] == "pair"
 
@@ -1304,32 +1303,23 @@ class TestChainStoryChecks:
     def test_run_case_scores_a_take_of_a_chain(self):
         record = run_case(_idea_enhancer([_CHAIN_REPLY]), _chain_case(), 12345678, config=_CONFIG, options=_OPTIONS, take=1)
 
-        assert {
-            name: record["checks"][name]
-            for name in ("scene_no_events", "action_steady", "camera_one_owner", "light_steady", "shared_no_story", "shared_has_camera", "speech_in_shared", "speech_all_lines")
-        } == {
+        assert {name: record["checks"][name] for name in ("scene_no_events", "light_steady", "speech_in_shared", "speech_all_lines")} == {
             "scene_no_events": True,
-            "action_steady": True,
-            "camera_one_owner": True,
             "light_steady": True,
-            "shared_no_story": True,
-            "shared_has_camera": True,
             "speech_in_shared": True,
             "speech_all_lines": True,
         }
 
     def test_run_case_fails_a_take_that_tells_a_story_in_the_wrong_place(self):
         reply = (
-            "SCENE: A busker begins to play on a cobbled square at dusk.\n"
-            "ACTION: She plays on as a crowd gathers and the camera pans left.\n"
+            "SCENE: A busker begins to play on a cobbled square at dusk, and a crowd gathers.\n"
             "PART 1: She strums the first chords while the camera tilts up to the rooftops.\n"
             "PART 2: The morning sun climbs over the fountain as she sings the chorus.\n"
             'PART 3: She says "Thank you all" and bows as everyone claps.'
         )
         record = run_case(_idea_enhancer([reply]), _chain_case(), 12345678, config=_CONFIG, options=_OPTIONS, take=1)
 
-        assert record["checks"]["scene_no_events"] is False and record["checks"]["action_steady"] is False
-        assert record["checks"]["camera_one_owner"] is False and record["checks"]["light_steady"] is False
+        assert record["checks"]["scene_no_events"] is False and record["checks"]["camera_one_owner"] is False and record["checks"]["light_steady"] is False
 
     def test_a_failed_take_has_none_of_the_checks(self):
         record = run_case(_idea_enhancer(["no parts here", "none here either"]), _chain_case(), 12345678, config=_CONFIG, options=_OPTIONS, take=1)

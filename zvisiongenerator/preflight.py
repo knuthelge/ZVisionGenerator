@@ -452,8 +452,8 @@ def _make_idea_writer(
     The writer issues no warnings of its own (``write_from_idea`` does) and never falls back to the idea.
     Each iteration writes with its own seed: its drawn seed, spaced by its run index (``write_from_idea`` uses a seed and
     the next one for its two attempts), so a fixed ``--seed`` still gives every iteration a different prompt.
-    *part_seconds* is the length in seconds of each part of a video made in parts (two or more); each iteration then also
-    carries one written text for each part after the first in ``enhanced_next_parts``. Empty for an image and a one-clip video.
+    *part_seconds* is the length in seconds of each part of a video made in parts (two or more); each iteration then carries the scene,
+    part 1's action as its prompt and one written action for each later part in ``enhanced_next_parts``. Empty for an image and a one-clip video.
     *triggers* are the trigger words of the job's LoRAs; each one the iteration's idea holds and the written text lacks is put
     at the start of the written prompt (an image) or scene (a video; its action when there is no scene), so every part of a chain has it.
     """
@@ -479,9 +479,6 @@ def _make_idea_writer(
             )
         except Exception as exc:  # noqa: BLE001 - a failed write is reported per item; the idea is never used as the prompt
             return iteration, str(exc) or type(exc).__name__
-        if result.next_parts:
-            # The writer's camera text is not sent: part 1 is its first beat and the later parts are the others.
-            result = replace(result, prompt=result.next_parts[0], next_parts=result.next_parts[1:])
         result = with_idea_triggers(result, idea_triggers(iteration.resolved_prompt, triggers))
         return (
             replace(

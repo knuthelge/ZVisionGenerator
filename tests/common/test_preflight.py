@@ -1031,18 +1031,19 @@ class TestIdeaChainPreflight:
         def _write(_enhancer, _idea, _settings, **kwargs):
             number = len(calls) + 1
             calls.append(kwargs)
-            return IdeaResult(scene=f"scene {number}", prompt=f"action {number}", next_parts=tuple(f"beat {number}.{k}" for k in (1, 2)))
+            return IdeaResult(scene=f"scene {number}", prompt=f"action {number}.1", next_parts=(f"action {number}.2",))
 
         return _write
 
-    def test_each_iteration_of_a_chained_idea_gets_its_own_part_seconds_and_beats(self):
+    def test_each_iteration_of_a_chained_idea_gets_its_own_part_seconds_and_actions(self):
         calls: list[dict] = []
         args = _idea_args(runs=2, fps=24, video_parts=self._PARTS)
         with patch("zvisiongenerator.preflight.write_from_idea", side_effect=self._stub(calls)):
             plan, *_ = _run(_IDEA, mode="video", args=args)
         assert [c["part_seconds"] for c in calls] == [pytest.approx((121 / 24, 4.0))] * 2
-        assert [it.enhanced_next_parts for it in plan.iterations] == [("beat 1.2",), ("beat 2.2",)]
-        assert [it.enhanced_prompt for it in plan.iterations] == ["beat 1.1", "beat 2.1"]
+        assert [it.enhanced_scene for it in plan.iterations] == ["scene 1", "scene 2"]
+        assert [it.enhanced_next_parts for it in plan.iterations] == [("action 1.2",), ("action 2.2",)]
+        assert [it.enhanced_prompt for it in plan.iterations] == ["action 1.1", "action 2.1"]
 
     def test_a_one_clip_idea_passes_no_part_seconds_and_keeps_no_beats(self):
         calls: list[dict] = []
@@ -1129,8 +1130,8 @@ class TestIdeaTriggers:
 
         assert plan.iterations[0].enhanced_prompt == "OHWX in the snow"
 
-    def test_a_video_scene_gets_it_and_the_action_and_later_parts_are_unchanged(self):
-        result = IdeaResult(scene="a field", prompt="a camera text", next_parts=("it runs", "two"))
+    def test_a_video_in_parts_gets_it_in_the_scene_and_no_action_changes(self):
+        result = IdeaResult(scene="a field", prompt="it runs", next_parts=("two",))
         plan, _found = self._run_idea(result, mode="video", video_parts=self._PARTS)
 
         (iteration,) = plan.iterations

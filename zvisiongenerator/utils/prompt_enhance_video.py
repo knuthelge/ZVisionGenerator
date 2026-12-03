@@ -261,7 +261,7 @@ def _extend_user_message(prompt: str, context: EnhanceContext) -> str:
     return CONTINUE_NATURALLY if _continues_naturally(prompt, context) else prompt.strip()
 
 
-def _previous_rule(context: EnhanceContext) -> str | None:
+def previous_rule(context: EnhanceContext) -> str | None:
     """Return the "what just happened" line for an extension, or None without a previous prompt."""
     if not (context.previous or "").strip():
         return None
@@ -298,7 +298,7 @@ def _extend_pair_rules(context: EnhanceContext, *, scene: str = "", pace: str = 
             f"Extract the scene (who, where, look, style, camera) from this earlier prompt: {reference_text(context.extract_from.strip(), context.references, video=True)}. "
             "Write the action for what happens next. Do not repeat the earlier prompt's actions or quoted lines."
         )
-    previous = _previous_rule(context)
+    previous = previous_rule(context)
     if previous is not None and (has_scene or (context.previous or "").strip() != (context.extract_from or "").strip()):
         rules.append(previous)
     return [*rules, *_extend_rules(context, pace=pace)]
@@ -341,7 +341,7 @@ def build_extend_messages(scene: str, prompt: str, settings: EnhanceSettings, *,
         "You write only the action for the next part of a clip for a text-to-video model. The user tells you what happens next.",
         f"The scene (kept as is, do not restate): {reference_text(scene.strip(), context.references, video=True)}",
     ]
-    previous = _previous_rule(context)
+    previous = previous_rule(context)
     if previous is not None:
         preamble.append(previous)
     quotes = _action_quotes(prompt, context)
