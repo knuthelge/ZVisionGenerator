@@ -94,6 +94,16 @@ The default depends on the workflow, and on whether a first frame is set. The ch
 
 Action only needs a scene: with a blank one, both parts are written, and the scene options have no effect with Action only. If the enhancer doesn't return both parts, its rewrite is used as the action and a warning says so.
 
+### Video made in parts { #enhance-for-parts }
+
+With [Auto chain](../guides/video.md#auto-chain), **Enhance** writes the Scene and a text for every part, and reads the boxes this way:
+
+- **Scene only:** the enhancer writes what happens in that Scene, one action per part, in order.
+- **Part 1 only** (every later box empty): your Action is the whole story, and it is spread over all the parts in order.
+- **Some later boxes filled:** each filled box, Part 1 included, is rewritten as its part and keeps its events and quoted lines. An empty box stays empty, and its part gets the Scene only.
+
+With **Scene and action** the Scene is rewritten to say only how things look; with **Action only** your Scene is kept as it is, and a blank Scene falls back to **Scene and action**. If the enhancer can't write a text for every part in two tries, nothing is replaced and your own texts are used; see [Troubleshooting](../reference/troubleshooting.md#parts-not-written). The boxes and what **Generate** sends are in [Give each part its own text](../guides/video.md#part-text).
+
 ## JSON captions (Ideogram 4) { #json-captions-ideogram-4 }
 
 [Ideogram 4](../reference/models.md#ideogram-4-instant) reads structured JSON captions. With `ideo`, **Write as: JSON** (`--enhance-format json`) writes a full caption from your prompt: a summary, the look, lighting and colours, the background, one element per thing you named, and the lettering you asked for.
@@ -115,7 +125,7 @@ Action only needs a scene: with a blank one, both parts are written, and the sce
 - **Options are guidance.** Style, Mood, Theme, Shot, Angle, Palette, Focus on, Length, Direction and, for video, Camera, Pace, Describe and Sound apply to every prompt. A choice left at Keep (*Left to the idea* in the panel) adds nothing, so the idea decides. Length counts from the idea's own length, or about 50 words when it is shorter. For a clip, one writing gives the scene and the action together, so there is no **Rewrite** choice.
 - **Prompts are in English,** whatever language the idea is in. Quoted text, names and "image 1" are copied as you wrote them.
 - **Trigger words in the idea are kept.** A LoRA trigger word that your idea contains is in every written prompt: if the writer drops it, it is put back at the start (at the start of a video's scene, so every part of a video made in parts has it). A trigger word the idea doesn't contain is never added.
-- **A video made in parts gets a text for each part.** With [Auto chain](../guides/video.md#auto-chain), one writing gives the scene (who and where, the look and the light), a camera text (the camera's setup and one move through the whole video) and a short text for each part, sized to that part. The scene and the camera text go into every part, so the story is only in the part texts, and each part's text is that part's events. Speech goes in the part where it is said: with a sound track, a quoted line in the scene or the camera text is moved to Part 1, or dropped when a part already says it. A try that loses a spoken line is made once more, then used with a warning. A reply without a text for every part counts as a failed try.
+- **A video made in parts gets a scene of looks and an action for each part.** With [Auto chain](../guides/video.md#auto-chain), one writing gives a scene that says only how things look (who and what they wear, each place, the light, the voices) and one action for each part, with that part's own camera. The scene goes into every part and each action is only that part's events, so no part acts out the others. Speech goes in the part where it is said: with a sound track, a quoted line in the scene is moved to Part 1, or dropped when a part already says it. A try that loses a spoken line is made once more, then used with a warning. A reply without an action for every part counts as a failed try.
 - **An item with no prompt isn't made.** A prompt that can't be written after two tries is never replaced by the idea itself. The other items go on; if none is written, the job fails before the model loads (see [Troubleshooting](../reference/troubleshooting.md#idea-prompt-not-written)). **Skip** while the prompts are written leaves the current item unmade too; if you skip every one and none failed, the job ends as stopped, not failed.
 
 On Ideogram 4, an idea is written as a plain text prompt, never a JSON caption: **JSON caption** isn't shown in Idea mode.
@@ -141,7 +151,7 @@ An entry with an [`enhance:` key](prompt-syntax.md#the-enhance-key) is enhanced 
 
 The enhanced prompt is what's stored in the image or video, so the Gallery shows and reuses the prompt that was actually used. The file also keeps your own prompt and how it was enhanced: the options, the enhancer model and Text or JSON. **Reuse settings** brings both back.
 
-A prompt written from an idea is stored the same way, without the idea: the file's own prompt is the written text, and **Details** reads *Fast · From an idea* (or *Smart*), followed by the options you picked. **Reuse settings** brings back that prompt as plain text, in **Prompt** mode. A video made in parts also keeps its camera text and each part's text, and **Reuse settings** puts the camera text in the **Action** box and the part texts in the **Parts** boxes. The idea itself isn't saved with the file or in **Recent prompts**; **Load settings** on the job in the [Job log](../web-ui/job-log.md) brings back the idea and its options.
+A prompt written from an idea is stored the same way, without the idea: the file's own prompt is the written text, and **Details** reads *Fast · From an idea* (or *Smart*), followed by the options you picked. **Reuse settings** brings back that prompt as plain text, in **Prompt** mode. A video made in parts also keeps the action of each part, and **Reuse settings** puts Part 1 in the **Action** box and the rest in the later part boxes. The idea itself isn't saved with the file or in **Recent prompts**; **Load settings** on the job in the [Job log](../web-ui/job-log.md) brings back the idea and its options.
 
 The command line prints the rewrite while prompts are enhanced and again before each image or clip.
 

@@ -150,7 +150,7 @@ Extend can also continue from a moment inside the clip instead of from its end. 
 
 - **Scene** is kept from the source, and you can edit it. **Use the clip's scene** puts the recorded one back.
 - **Action** starts empty: write only what happens next. An empty action continues naturally. **Use the clip's prompt** puts the source's own action there.
-- With the enhancer on, it writes only the action by default, using the previous clip's action as context without repeating it, so a chain of extensions keeps the same look.
+- With the enhancer on, it writes only the action by default, using the previous clip's action as context without repeating it, so a chain of extensions keeps the same look. For a clip made in parts, that is its last part's action.
 
 Extend a result again to make the clip longer still. Several runs or several prompts make separate extensions of the same source, each with a new seed.
 
@@ -180,7 +180,7 @@ A clip too large for your computer's memory can be made in parts: each part cont
 
 Auto chain acts only on a job the [memory tag](../concepts/memory.md#the-memory-tag) calls **Too large**, as you have set it. A job that is **Tight** or **Fits** is made as one clip.
 
-- **When a job can't be split,** the hint says why and the job is made as one clip: **Upscale** is on, a **Last frame** is set, or no part **Fits** comfortably on this computer (*No part fits comfortably on this computer, so this runs as one clip.*). Auto chain never changes **Low memory**: on LTX with it off, a job that has no part that fits but would with it on reads *Turn on Low memory to make it fit.* Turn it on yourself; see [Fit a clip in memory](#fit-a-clip-in-memory).
+- **When a job can't be split,** the hint says why and the job is made as one clip: **Upscale** is on, a **Last frame** is set, the prompts come from a **Prompt file** (*A prompt file runs each prompt as one clip.*), or no part **Fits** comfortably on this computer (*No part fits comfortably on this computer, so this runs as one clip.*). Auto chain never changes **Low memory**: on LTX with it off, a job that has no part that fits but would with it on reads *Turn on Low memory to make it fit.* Turn it on yourself; see [Fit a clip in memory](#fit-a-clip-in-memory).
 - **A chain has no time estimate.**
 
 ### How the parts are made
@@ -188,21 +188,57 @@ Auto chain acts only on a job the [memory tag](../concepts/memory.md#the-memory-
 - **New:** the first part is the longest clip that fits, then the fewest Extends that fit, split evenly.
 - **Extend:** the fewest Extends that fit, split evenly. The result is your clip followed by the new length, in one file; your clip itself is never changed or removed.
 - **The seed** of part *k* is your seed plus *k* − 1, so a locked seed makes the same video again.
-- **Scene and Action go into every part as written.** Write an action that can go on, as a camera move or a walk can. With the [enhancer](../concepts/prompt-enhancer.md) on, the prompt is rewritten once, for part 1's length. For text that belongs to one part, see [Give each part its own text](#part-text). From an **Idea**, the enhancer writes the scene, a camera line for the Action and each part's own text, and **Reuse settings** brings the camera line back in the **Action** box; see [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
+- **The Scene goes into every part, and each part has its own action.** Part *k* is sent the Scene and the action for its own seconds, so write the Scene as how things look and keep what happens out of it; see [Give each part its own text](#part-text).
+- **With the [enhancer](../concepts/prompt-enhancer.md) on,** it writes the Scene and the actions once, before the first part is made.
 
 ### Give each part its own text { #part-text }
 
-While Auto chain makes parts, a **Parts** group under **Action** has one box for each part. Part *k* is sent the Scene, the Action and box *k*, so a box holds what belongs to that part only: what happens, the mood, what is said.
+A long video needs a story that moves on, so each part is written for its own seconds. While Auto chain makes parts, **Compose** shows **Scene** and then one box for each part, **Part 1** to **Part *N***, each with the seconds it covers. Part 1 is the **Action**.
 
+- **The Scene says how things look:** who is in the video and what they wear, each place, the style, the light and the voices. It is sent with every part, so a lasting trait belongs here. Leave out events and camera moves, or every part acts them out again.
+- **A part's box says what happens in its seconds:** carry on from where the last part ended, say how the camera moves, and don't repeat earlier events.
+- **Part *k* is sent the Scene and box *k*.** An empty box sends the Scene only, so the part carries on from the last frames of the part before it.
+- **A box works like the Action:** `{a|b}` choices are picked again for each part.
 - **In an Extend,** the parts' times start after your clip.
-- **A box works like the Action:** `{a|b}` choices are picked again for each part. The enhancer never sees the boxes.
-- **Boxes past the last part join the last part.** A note under it says so, and each text goes back to its own box when the parts come back.
-- **With one clip there is nothing to fill in.** The group is hidden, and what is in the boxes is not used, when Auto chain is off, when the job fits as one clip, and with a **Prompt file**.
-- **In Idea mode the group is hidden;** each part's text is written from the idea.
-- **A line in quotes in the Action, or in the Enhanced text, is spoken in every part.** A warning says so and **Move to Part 1** moves the quoted sentences into Part 1's box.
+- **Boxes past the last part join the last part.** A note under the boxes says so, and each text goes back to its own box when the parts come back.
+
+```text title="Scene"
+A woman in a long red wool coat. A narrow wet cobbled street and a small warm café with a green door. Evening rain, cool blue street light, soft film grain.
+```
+
+```text title="Part 1 (Action)"
+She walks toward the café holding a closed umbrella; the camera tracks beside her at eye level as she opens the door.
+```
+
+```text title="Part 2"
+She steps inside, shakes the rain off her coat and sits by the window; the camera follows and settles beside the table.
+```
+
+```text title="Part 3"
+A waiter walks over and stops beside her; the camera holds a steady medium shot.
+```
+
+#### What Generate and Enhance do with the boxes { #part-reading }
+
+What happens depends on which boxes hold text:
+
+| What holds text | Generate sends | Enhance writes |
+|---|---|---|
+| **Scene only** | Every part the Scene alone | What happens in that Scene, one action per part, in order |
+| **Part 1 only** (every later box empty) | Part 1 the Scene and the Action; the other parts the Scene alone | The Action as the whole story, spread over all the parts in order |
+| **Some later boxes filled** | Each part the Scene and its box; an empty box, the Scene alone | Each filled box, Part 1 included, rewritten as its part, keeping its events and quoted lines. An empty box stays empty |
+
+- **With Part 1 only,** **Generate** sends the Action to part 1 only. To tell a story across the parts, press **Enhance** or fill the later boxes.
+- **With Rewrite on Scene and action,** Enhance writes a Scene of looks only, in every case. With **Action only** it keeps your Scene as it is; see [Video: scene and action](../concepts/prompt-enhancer.md#video-scene-and-action).
+- **Enhance fills the Enhanced tab,** with an Enhanced box for each part. **Generate** sends each box's Enhanced text when it has any, and yours otherwise; see [The prompt box](../web-ui/workspace.md#the-prompt-box).
+- **A note above Generate** says when parts would get only the Scene, and when there is no Scene to keep people and places the same. It never stops **Generate**.
+- **From an Idea,** the enhancer writes a Scene of looks and one action for every part, so the boxes are hidden; see [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
+
+**One clip has no parts.** The boxes are hidden, and **Generate** sends the Scene and the Action alone, when Auto chain is off, when the job fits as one clip, when **Upscale** is on, when a **Last frame** is set, and with a **Prompt file**, which runs each prompt as one clip. On a job that is **Too large**, the Auto chain hint says *A prompt file runs each prompt as one clip.*
 
 !!! tip "Speech across parts"
 
+    - Put a spoken line in the part where it is said. A line in quotes in the Scene is spoken in every part; a warning says so, and **Move to Part 1** moves the quoted sentences to the end of Part 1.
     - Describe each voice in the Scene, so it sounds the same in every part.
     - Keep a part's speech short and let it end before the part does.
     - A Mac running MiniMax H3 carries no sound across seams, so a voice can change at one.
@@ -222,7 +258,7 @@ While Auto chain makes parts, a **Parts** group under **Action** has one box for
 
 ### What the file records
 
-The file records the whole video and each part's own text, typed or written from an idea, so **Reuse settings** brings it back with **Auto chain** on and the boxes filled; see [Reuse settings](../web-ui/gallery.md#reuse-settings).
+The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. **Reuse settings** turns **Auto chain** on and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene and then **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings).
 
 ## Make an HDR copy { #hdr }
 

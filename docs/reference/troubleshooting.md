@@ -375,7 +375,7 @@ The line `Auto chain: A prompts file runs each prompt as one clip.` means `--aut
 
 ### "The enhancer could not write a text for each part. Try again." { #parts-not-written }
 
-In a video made in parts, `--enhance` asked the enhancer for the scene and a text for each part, and two tries gave nothing usable, such as a missing part or a scene copied from your own. It shows as `Prompt enhancement failed (…); using the original prompt.`, and the video is made with your own texts. Run it again, or change the texts or the options. See [Write the parts with --enhance](../cli/video.md#parts-enhance).
+In a video made in parts, **Enhance** in the Workspace or `--enhance` asked the enhancer for the scene and a text for each part, and two tries gave nothing usable, such as a missing part or a scene copied from your own. In the Workspace the message shows under the tools row and nothing is replaced. On the command line it shows as `Prompt enhancement failed (…); using the original prompt.`, and the video is made with your own texts. Run it again, or change the texts or the options. See [Give each part its own text](../guides/video.md#part-text) and [Write the parts with --enhance](../cli/video.md#parts-enhance).
 
 ### "Part … of … failed: …" { #a-part-failed }
 

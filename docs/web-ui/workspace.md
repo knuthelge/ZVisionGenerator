@@ -54,7 +54,7 @@ What a preset keeps and leaves alone, and where the files live, is in [Save a se
 
 For video, *Compose* has a **Scene** box above the **Action** box. A **Negative prompt** box appears for models that use one.
 
-**Generate** sends, for each part of the prompt, the [prompt enhancer](../concepts/prompt-enhancer.md)'s **Enhanced** text when there is any, and your own text otherwise. A video has one header and one stepper for its Scene and Action together.
+**Generate** sends, for each part of the prompt, the [prompt enhancer](../concepts/prompt-enhancer.md)'s **Enhanced** text when there is any, and your own text otherwise. A video has one header and one stepper for its Scene, Action and later parts together.
 
 - A **⚠** on the **Enhanced** tab means the Enhanced text is out of date, because your text or the model changed since it was written. It is still sent until you scratch it or enhance again.
 - **✕** after the tab scratches the Enhanced text, so **Generate** sends your text again, and **‹** brings it back.
@@ -66,9 +66,23 @@ With the JSON box on, or with **Enhance each image when generating** on, the hea
 
 - **Enhance** opens [the Enhance panel](#the-enhance-panel).
 - **JSON caption** swaps the prompt for a structured caption in a **Prompt (JSON)** box, and hides **Enhance** and **Save** while it is on.
-- **Clear** empties your text, the Enhanced text and its versions (with JSON on, the JSON prompt), and a video's Scene and Action together. **Undo** in the line under the box brings it back until your next edit or run there.
+- **Clear** empties your text, the Enhanced text and its versions (with JSON on, the JSON prompt), and a video's Scene and Action together, and the later parts' boxes too when any holds text. **Undo** in the line under the box brings it back until your next edit or run there.
 - **Triggers** puts a trigger word of a LoRA in use into the prompt (into the idea, in Idea mode). See [LoRAs](../concepts/loras.md#trigger-words).
 - **Save** appends the prompt to a prompt file, with **Prompt** only. See [Save a Workspace prompt](prompts.md#save-a-workspace-prompt).
+
+### Parts of a video { #parts }
+
+While [Auto chain](#auto-chain) makes a video in parts, *Compose* shows **Scene** and then one box for each part, **Part 1** (the Action) to **Part *N***, each labelled with the seconds it covers. The tools row sits under the last box and acts on the Scene and every part. How the boxes are read and what Enhance writes is in [Give each part its own text](../guides/video.md#part-text).
+
+- **A quote in the Scene** shows *Quotes here are spoken in every part.* with **Move to Part 1**, which moves the quoted sentences to the end of Part 1 on the same tab.
+- **An empty later box** reads *What happens next*; its part gets the Scene only.
+- **The Enhanced tab** has the Enhanced Scene and an Enhanced box for each part. A blank one reads *Not rewritten. Generate sends yours.*, and **Generate** sends each box's Enhanced text when it has any and yours otherwise. On your tab, a box whose Enhanced text is sent is greyed, as the Scene and Action are.
+- **While Enhance writes the parts,** the Enhanced Scene reads *Writing 4 parts…* and the part boxes stay empty until it finishes. If it can't, the line under the tools row reads *The enhancer could not write a text for each part. Try again.* (see [Troubleshooting](../reference/troubleshooting.md#parts-not-written)).
+- **A note above Generate** appears when the parts would get only the Scene (*Parts 2–4 get only the Scene. Enhance spreads Part 1 over all parts.* or *Every part gets only the Scene. Enhance writes what happens.*), or when there is no Scene (*Without a Scene, people and places may change between parts.*). It is worked out from the texts **Generate** would send, so it goes once Enhance has written every part. It sits above **Generate** on a computer, a tablet and a phone, and never stops it.
+- **Boxes past the last part** keep their text, and a note says where it is added, as *Part 5's text is added to Part 4.*
+- **When the video is made as one clip,** the boxes are hidden and **Generate** sends the Scene and Action only.
+- **Triggers** checks and inserts into the Scene, since the Action reaches part 1 only.
+- **A kind keeps its own boxes,** **Reset** keeps them, a [preset](#presets) does not hold them, and [Copy CLI command](#copy-as-a-command) writes them as `--next-part`.
 
 ### Idea mode { #idea-mode }
 
@@ -120,7 +134,7 @@ Groups and rows only show when the model and tab use them.
 In **Video**, in the **New** and **Extend** kinds, models that can extend have an **Auto chain** switch in **Sampling**, under **Duration (s)** in **New** and under **Total** in **Extend**. On a phone it is in the **Length** sheet. It makes a job that is too large for memory in parts that each continue the last; what it does and when is in [Make a long video in parts](../guides/video.md#auto-chain).
 
 - **Like Low memory,** it belongs to the job: each kind keeps its own, a dot marks it changed, **Reset** turns it off, a [preset](#presets) saves it, and **Load settings** and **Reuse settings** restore it.
-- **Parts** boxes sit under **Action** in the **Prompt** and **Enhanced** tabs while the job is made in parts; in Idea mode they are hidden and the parts' texts are written from the idea. See [Give each part its own text](../guides/video.md#part-text). A kind keeps its own boxes, **Reset** keeps them, a [preset](#presets) does not hold them, and **Copy CLI command** writes them as `--next-part`.
+- **Parts:** while the job is made in parts, each part has its own box; see [Parts of a video](#parts).
 - **The memory tag** judges one part while the job is made in parts; see [A video made in parts](../concepts/memory.md#the-tag-in-parts).
 
 ### Seed

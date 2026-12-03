@@ -10,7 +10,7 @@ Filter by kind and sort by date; with **All files** picked, the filter also offe
 
 ### Search { #search }
 
-The field under the title finds files by their prompt, scene, lyrics or file name; for an enhanced file it also looks at the words you typed. It combines with the kind filter, the **★** toggle and the project. <kbd>/</kbd> jumps to the field, and ++esc++ in it clears the search.
+The field under the title finds files by their prompt (every part's text of a video made in parts), scene, lyrics or file name; for an enhanced file it also looks at the words you typed. It combines with the kind filter, the **★** toggle and the project. <kbd>/</kbd> jumps to the field, and ++esc++ in it clears the search.
 
 Each tile's **⋯** opens the [file panel](#the-file-panel), with the same actions as the viewer. Right-click a tile with a mouse, or press and hold it on a touch screen, for the same panel. A long name is cut in the middle, with the full name as its tooltip. Transparent images show over a checkerboard, which is only a display aid; the file holds real transparency.
 
@@ -98,6 +98,7 @@ What each one does is in [Use a frame of a video](../guides/video.md#a-frame-of-
 
 **Details** shows how the file was made. The fields are in [Output files](../reference/data-folder.md#output-files).
 
+- **Scene and parts:** a video shows its Scene, then the action sent to each part, labelled **Part 1** to **Part *N*** when it was made in parts.
 - **Your prompt** below the band is what you typed. A file whose prompt was written from an idea has none, and its enhancer line reads *From an idea*.
 - **Size** is the size of the file itself, so it changes after an adjusted crop.
 - **Made from** lists the files it started from.
@@ -121,6 +122,7 @@ An audio file without this app's settings, such as one you copied into the outpu
 - For an enhanced prompt, **Prompt** gets what you typed, **Enhanced** gets the rewrite, and the enhance options come back too.
 - For a prompt written from an idea, the Workspace opens in **Prompt** mode with the written prompt in the box; see [What is recorded](../concepts/prompt-enhancer.md#what-is-recorded).
 - For a video, Scene and Action are filled. A video that was itself an extension comes back with its source.
+- For a video made in parts, **Auto chain** is turned on, Part 1 is in **Action** and each later part in its own box. For an enhanced one, your text goes in your boxes and the recorded text in the Enhanced boxes, box by box. See [Parts of a video](workspace.md#parts).
 - An adjusted copy comes back with its original's settings and size. The adjustment isn't part of them.
 - An edit comes back on the **Edit** kind with the same image, prompt and settings. The paint isn't saved, so the Workspace says *Paint the area again*.
 - For audio, it opens the **Audio** tab on the take's kind with the settings it was made with. A setting the take did not set, such as a song made without a Tempo, comes back on **Auto**.
