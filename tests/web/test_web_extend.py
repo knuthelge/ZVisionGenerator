@@ -825,6 +825,33 @@ def test_next_parts_on_a_clip_made_in_one_go_are_accepted_and_unused(new_clip, m
     assert not getattr(job["args"], "video_parts", None)
 
 
+def test_a_prompt_file_job_that_is_too_large_runs_as_one_clip(new_clip, monkeypatch, tmp_path):
+    _limit_memory(monkeypatch, new=161, extend=121)
+    path = tmp_path / "prompts.yaml"
+    path.write_text("shots:\n  - prompt: first\n  - prompt: second\n", encoding="utf-8")
+
+    response = _post_new({"auto_chain": "true", "prompt_source": "file", "prompts_file": str(path), "prompt_option_id": ["shots:0", "shots:1"]})
+
+    assert response.status_code == 200
+    (job,) = new_clip
+    assert not getattr(job["args"], "video_parts", None)
+    assert "parts" not in job["context"]["meta"]
+
+
+def test_later_parts_with_a_prompt_file_are_refused(new_clip, monkeypatch, tmp_path):
+    _limit_memory(monkeypatch, new=161, extend=121)
+    path = tmp_path / "prompts.yaml"
+    path.write_text("shots:\n  - prompt: first\n", encoding="utf-8")
+
+    response = _post_new({"auto_chain": "true", "prompt_source": "file", "prompts_file": str(path), "prompt_option_id": ["shots:0"], "next_part": ["", "She waves."]})
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Later parts need a typed prompt; a prompt file runs each prompt as one clip."
+    assert new_clip == []
+    # Empty boxes are not later parts.
+    assert _post_new({"auto_chain": "true", "prompt_source": "file", "prompts_file": str(path), "prompt_option_id": ["shots:0"], "next_part": ["", " "]}).status_code == 200
+
+
 def test_the_plan_is_the_servers_whatever_parts_the_form_carries(new_clip, monkeypatch):
     _limit_memory(monkeypatch, new=161, extend=121)
 

@@ -27,6 +27,7 @@ from zvisiongenerator.utils.audio_writers import FITTED_NOTHING_TO_ADD_NOTE, LYR
 from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, NOTE_FRAME, NOTE_REFERENCE, NoteSources, describe_sources
 from zvisiongenerator.utils.prompt_enhance import QUOTES_CHANGED_WARNING, EnhanceContext, EnhanceSettings
 from zvisiongenerator.utils.prompt_enhance_video import split_scene_action
+from zvisiongenerator.utils.prompt_parts import PARTS_FAILED_MESSAGE, PartsResult
 from zvisiongenerator.utils.video_extend import ExtendInspection, ExtendProblem
 from zvisiongenerator.web import audio_models as audio_models_module
 from zvisiongenerator.web import extend_api as extend_api_module
@@ -1751,3 +1752,112 @@ class TestExtendEnhance:
         assert response.status_code == 422
         assert "Source video not found" in response.json()["detail"]
         assert session.acquired == []
+
+
+# ── /api/prompt/enhance: a video made in parts ──────────────────────────────
+
+_PARTS_REPLY = "SCENE: A castle at dusk, banners in the wind.\nPART 1: A knight rides in.\nPART 2: He dismounts.\nPART 3: He knocks on the gate."
+
+
+def _parts_body(**overrides) -> dict:
+    body = {
+        "mode": "video",
+        "scene": "A castle at dusk.",
+        "prompt": "A knight rides in.",
+        "next_parts": ["He dismounts.", "He knocks."],
+        "settings": {"style": "cinematic"},
+        "context": {"part_seconds": [7.3, 6.4, 6.4]},
+    }
+    return {**body, **overrides}
+
+
+class TestPartsEnhance:
+    def test_part_seconds_and_the_fitted_texts_are_in_the_job(self):
+        job = web_server._validate_enhance_body(_parts_body())
+
+        assert job["part_seconds"] == (7.3, 6.4, 6.4)
+        assert job["next_parts"] == ("He dismounts.", "He knocks.")
+
+    def test_a_request_without_parts_has_none(self):
+        job = web_server._validate_enhance_body({"mode": "video", "scene": "A castle.", "prompt": "A knight.", "settings": {"style": "cinematic"}})
+
+        assert (job["part_seconds"], job["next_parts"]) == ((), ())
+
+    @pytest.mark.parametrize(
+        ("next_parts", "fitted"),
+        [
+            (["He dismounts."], ("He dismounts.", "")),
+            ([], ("", "")),
+            (["a", "", "c", "d"], ("a", "c d")),
+        ],
+    )
+    def test_a_count_that_differs_from_the_plan_is_fitted_not_refused(self, next_parts, fitted):
+        assert web_server._validate_enhance_body(_parts_body(next_parts=next_parts))["next_parts"] == fitted
+
+    @pytest.mark.parametrize("seconds", [[7.3], [], "7.3", [7.3, 0], [7.3, -1], [7.3, True], [7.3, "6"]])
+    def test_part_seconds_are_two_or_more_positive_numbers(self, seconds):
+        with pytest.raises(ValueError, match="part_seconds"):
+            web_server._validate_enhance_body(_parts_body(context={"part_seconds": seconds}))
+
+    def test_next_parts_must_be_a_list_of_strings(self):
+        for bad in ("He dismounts.", ["ok", 5]):
+            with pytest.raises(ValueError, match="next_parts"):
+                web_server._validate_enhance_body(_parts_body(next_parts=bad))
+
+    def test_next_parts_with_text_need_part_seconds(self):
+        with pytest.raises(ValueError, match="part_seconds"):
+            web_server._validate_enhance_body(_parts_body(context={}))
+        assert web_server._validate_enhance_body(_parts_body(next_parts=["", " "], context={}))["next_parts"] == ()
+
+    def test_parts_are_for_video_only(self):
+        with pytest.raises(ValueError, match="video"):
+            web_server._validate_enhance_body({"mode": "image", "prompt": "a fox", "context": {"part_seconds": [5, 5]}})
+
+    def test_an_extension_reads_its_part_seconds_too(self, clip):
+        body = _extend_body(clip, next_parts=["He nods."], context={"source_video": str(clip.path), "extend_frames": 48, "part_seconds": [1.0, 1.0]})
+
+        job = web_server._validate_enhance_body(body)
+
+        assert job["context"].extends is True
+        assert (job["part_seconds"], job["next_parts"]) == ((1.0, 1.0), ("He nods.",))
+
+    def test_the_stream_sends_status_frames_then_done_with_every_part(self, monkeypatch, no_active_job):
+        enhancer = _FakeEnhancer([_PARTS_REPLY])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", json=_parts_body(settings={"style": "cinematic", "parts": "both"})))
+
+        assert {frame["type"] for frame in frames[:-1]} == {"status"}
+        assert _without_model(frames[-1]) == {
+            "type": "done",
+            "scene": "A castle at dusk, banners in the wind.",
+            "prompt": "A knight rides in.",
+            "next_parts": ["He dismounts.", "He knocks on the gate."],
+            "clamped": False,
+        }
+        user = enhancer.messages[0][1]["content"]
+        assert "He dismounts." in user and "He knocks." in user
+
+    def test_a_kept_scene_comes_back_empty_and_an_empty_box_stays_empty(self, monkeypatch, no_active_job):
+        enhancer = _FakeEnhancer(["PART 1: A knight rides in, slow.\nPART 3: He knocks on the gate."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", json=_parts_body(next_parts=["", "He knocks."], settings={"style": "cinematic", "parts": "action"})))
+
+        done = frames[-1]
+        assert (done["scene"], done["prompt"], done["next_parts"]) == ("", "A knight rides in, slow.", ["", "He knocks on the gate."])
+
+    def test_a_failed_write_is_the_parts_error(self, monkeypatch, no_active_job):
+        enhancer = _FakeEnhancer(["no parts here", "still none"])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", json=_parts_body()))
+
+        assert frames[-1] == {"type": "error", "detail": PARTS_FAILED_MESSAGE}
+
+    def test_the_done_frame_carries_the_notices(self):
+        result = PartsResult(scene="A castle.", actions=("One.", "Two."), clamped=True, warning="careful")
+
+        frame = web_server._enhance_done_frame("video", result, model="org/m", unseen="Not looked at.")
+
+        assert frame == {"type": "done", "scene": "A castle.", "prompt": "One.", "next_parts": ["Two."], "clamped": True, "model": "org/m", "warning": "Not looked at. careful"}

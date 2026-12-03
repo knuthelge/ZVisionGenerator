@@ -114,7 +114,8 @@ from zvisiongenerator.cutout_runner import CutoutCheck, check_cutout_source
 from zvisiongenerator.upscale_runner import read_upscale_source
 from zvisiongenerator.video_file_upscale_runner import read_video_file_source, read_video_upscale_source
 from zvisiongenerator.utils.auto_chain import auto_chain
-from zvisiongenerator.utils.video_parts import clean_part_lines
+from zvisiongenerator.utils.prompt_parts import PartsResult, enhance_parts
+from zvisiongenerator.utils.video_parts import clean_part_lines, part_texts
 from zvisiongenerator.utils.video_extend import apply_extend_args, extend_step, require_extend_family
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
 from zvisiongenerator.utils.video_support import unsupported_video_request
@@ -794,6 +795,8 @@ def _validate_enhance_body(body: Any) -> dict[str, Any]:
     elif not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Enter a prompt to enhance.")
     context = _enhance_context_from_body(body.get("context"), mode=mode, prompt=prompt)
+    part_seconds = _part_seconds_from_body(body.get("context"), mode=mode)
+    next_parts = _next_parts_from_body(body.get("next_parts"), part_seconds)
     # Extending a clip may start from nothing: the enhancer then continues the scene naturally.
     if mode == "video" and not context.extends and not (prompt.strip() or scene.strip()):
         raise ValueError("Enter a scene or a prompt to enhance.")
@@ -816,12 +819,51 @@ def _validate_enhance_body(body: Any) -> dict[str, Any]:
         "caption": caption,
         "settings": settings,
         "context": context,
+        "part_seconds": part_seconds,
+        "next_parts": next_parts,
         "ceiling": max_words,
         "repo": repo,
         "revision": revision,
         "options": options,
         "idle_seconds": options["idle_release_seconds"],
     }
+
+
+def _part_seconds_from_body(raw: Any, *, mode: str) -> tuple[float, ...]:
+    """Return the length in seconds of each part of a video made in parts, from ``context.part_seconds``; empty when the request has none.
+
+    It is read apart from :func:`_enhance_context_from_body`, whose extension branch returns early, so an Extend in parts gets its part lengths too.
+
+    Raises:
+        ValueError: If ``part_seconds`` is sent for an image, or is not a list of two or more positive numbers.
+    """
+    value = raw.get("part_seconds") if isinstance(raw, dict) else None
+    if value is None:
+        return ()
+    if mode != "video":
+        raise ValueError("context.part_seconds applies to video only.")
+    if not isinstance(value, list) or len(value) < 2 or any(isinstance(item, bool) or not isinstance(item, (int, float)) or not item > 0 for item in value):
+        raise ValueError("context.part_seconds must be a list of two or more positive numbers.")
+    return tuple(float(item) for item in value)
+
+
+def _next_parts_from_body(raw: Any, part_seconds: tuple[float, ...]) -> tuple[str, ...]:
+    """Return the texts of parts 2..N fitted to the plan, from the request's ``next_parts`` (blank where a box is empty); empty without ``part_seconds``.
+
+    A count that differs from the plan is not an error: extra texts join the last part and missing ones are blank (see :func:`~zvisiongenerator.utils.video_parts.part_texts`).
+
+    Raises:
+        ValueError: If ``next_parts`` is not a list of strings, or holds text without ``context.part_seconds``.
+    """
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+        raise ValueError("next_parts must be a list of strings.")
+    if not part_seconds:
+        if any(item.strip() for item in raw):
+            raise ValueError("next_parts needs context.part_seconds.")
+        return ()
+    return part_texts(tuple(raw), len(part_seconds) - 1)
 
 
 def _validate_audio_enhance_body(body: dict[str, Any]) -> dict[str, Any]:
@@ -930,8 +972,11 @@ def _with_image_notes(job: dict[str, Any], enhancer: Any, frames: queue.Queue[di
     return {**job, "context": replace(job["context"], notes=outcome.notes)}, unseen_message(outcome)
 
 
-def _enhance_for_job(job: dict[str, Any], enhancer: Any, frames: queue.Queue[dict[str, Any]], cancelled: threading.Event) -> EnhanceResult | EnhancePairResult | FillResult:
-    """Run the enhancement for *job*, pushing ``text`` frames (video frames carry the split ``scene`` and ``prompt``, audio frames their ``fields``)."""
+def _enhance_for_job(job: dict[str, Any], enhancer: Any, frames: queue.Queue[dict[str, Any]], cancelled: threading.Event) -> EnhanceResult | EnhancePairResult | FillResult | PartsResult:
+    """Run the enhancement for *job*, pushing ``text`` frames (video frames carry the split ``scene`` and ``prompt``, audio frames their ``fields``).
+
+    A video made in parts (``part_seconds``) is written whole, so it pushes no ``text`` frames.
+    """
     options = job["options"]
     if job["mode"] == AUDIO_MODE:
         return run_audio_enhance(
@@ -956,6 +1001,9 @@ def _enhance_for_job(job: dict[str, Any], enhancer: Any, frames: queue.Queue[dic
         return rewrite(enhancer, expand_random_choices(job["prompt"]), job["settings"], on_text=lambda text: frames.put({"type": "text", "text": text}), **common)
     scene = expand_random_choices(job.get("scene", ""))
     context = job.get("context")
+    if job.get("part_seconds"):
+        actions = (expand_random_choices(job["prompt"]), *(expand_random_choices(text) for text in job["next_parts"]))
+        return enhance_parts(enhancer, scene, actions, job["settings"], part_seconds=job["part_seconds"], **common)
     # Only the action is written when the settings ask for it and there is a scene to keep: no scene text streams.
     action_only = resolve_parts(job["settings"], scene=scene, extends=bool(context is not None and context.extends), reference_image=bool(context is not None and context.reference_image)) == "action"
 
@@ -966,15 +1014,21 @@ def _enhance_for_job(job: dict[str, Any], enhancer: Any, frames: queue.Queue[dic
     return enhance_video_prompt(enhancer, scene, expand_random_choices(job["prompt"]), job["settings"], on_text=_on_text, **common)
 
 
-def _enhance_done_frame(mode: str, result: EnhanceResult | EnhancePairResult | FillResult, *, model: str, task: str | None = None, unseen: str | None = None) -> dict[str, Any]:
+def _enhance_done_frame(mode: str, result: EnhanceResult | EnhancePairResult | FillResult | PartsResult, *, model: str, task: str | None = None, unseen: str | None = None) -> dict[str, Any]:
     """Return the terminal ``done`` frame: ``{prompt, clamped, model, warning?}`` for images, plus ``scene`` for video, ``{task, fields, ...}`` for audio.
 
     ``model`` is the enhancer that wrote it (``REPO[@REVISION]``), which the client sends back with Generate so the asset
     records it. A video frame's ``scene`` is ``""`` when the scene was not rewritten (action only), so the client keeps the user's scene.
+    A video made in parts has ``{scene, prompt, next_parts, clamped, model, warning?}``: ``prompt`` is part 1's text and ``next_parts`` parts 2..N, a part the
+    user left empty coming back ``""``.
     ``unseen`` is the sentence for images the enhancer did not look at; it leads the frame's ``warning``.
     """
     if mode == AUDIO_MODE and task is not None:
         return audio_done_frame(task, result, model=model)
+    if isinstance(result, PartsResult):
+        frame = {"type": "done", "scene": result.scene, "prompt": result.actions[0], "next_parts": list(result.actions[1:]), "clamped": result.clamped, "model": model}
+        warning = " ".join(part for part in (unseen, result.warning) if part)
+        return {**frame, "warning": warning} if warning else frame
     frame: dict[str, Any] = {"type": "done", "prompt": result.prompt, "clamped": result.clamped, "model": model}
     if isinstance(result, EnhancePairResult):
         frame = {"type": "done", "scene": result.scene, **{key: frame[key] for key in ("prompt", "clamped", "model")}}
@@ -2190,7 +2244,9 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
     scene = optional_text(form, "scene")
     if source is not None and "scene" not in form:
         scene = source.scene
-    _prompt_source, prompt, _negative_prompt, prompts_data, enhance_by_set, scene_by_set = _resolve_prompt_submission_with_enhance(form, allow_empty_prompt=scene is not None or extend)
+    prompt_source, prompt, _negative_prompt, prompts_data, enhance_by_set, scene_by_set = _resolve_prompt_submission_with_enhance(form, allow_empty_prompt=scene is not None or extend)
+    if prompt_source == "file" and clean_part_lines(str(value) for value in _form_values(form, "next_part")):
+        raise HTTPException(status_code=400, detail=_PROMPT_FILE_NEXT_PART_MESSAGE)
     upscale = None if extend else _optional_int(form, "upscale")
     args = argparse.Namespace(
         model=model_name,
@@ -2274,7 +2330,7 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
         args.fps = model_info.default_fps
     _normalize_video_steps(args, app_config, model_info)
     if _checkbox(form, "auto_chain"):
-        auto_chain(args, app_config, model_info.family, model_name, resolved_model, memory_budget())
+        auto_chain(args, app_config, model_info.family, model_name, resolved_model, memory_budget(), prompt_file=prompt_source == "file")
 
     request = VideoGenerationRequest(
         backend=None,
@@ -2566,11 +2622,14 @@ def _is_idea_submit(form: Any) -> bool:
     return optional_text(form, "prompt_source") == IDEA_SOURCE
 
 
+_PROMPT_FILE_NEXT_PART_MESSAGE = "Later parts need a typed prompt; a prompt file runs each prompt as one clip."
+
+
 def _refuse_idea_conflicts(form: Any, *, workflow: str) -> None:
     """Refuse an Idea submit (``prompt_source=idea``) that cannot be written from an idea; any other submit passes.
 
     Raises:
-        ValueError: For a workflow without the Idea control, a blank idea, a scene, a JSON caption, auto-enhance or a JSON caption format.
+        ValueError: For a workflow without the Idea control, a blank idea, a scene, a later part, a JSON caption, auto-enhance or a JSON caption format.
     """
     if not _is_idea_submit(form):
         return
@@ -2580,6 +2639,7 @@ def _refuse_idea_conflicts(form: Any, *, workflow: str) -> None:
         raise ValueError("Write an idea first.")
     for field, given in (
         ("scene", optional_text(form, "scene") is not None),
+        ("next_part", bool(clean_part_lines(str(value) for value in _form_values(form, "next_part")))),
         ("json_prompt", optional_text(form, "json_prompt") is not None),
         ("enhance_auto", _checkbox(form, "enhance_auto")),
         ("enhance_format=json", optional_text(form, "enhance_format") == "json"),

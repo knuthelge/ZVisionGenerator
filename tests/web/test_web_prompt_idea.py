@@ -203,6 +203,7 @@ class TestRefusals:
         [
             ({"prompt": ""}, "Write an idea first."),
             ({"scene": "A pier."}, "scene can't be combined with an idea"),
+            ({"next_part": ["", "She waves."]}, "next_part can't be combined with an idea"),
             ({"enhance_auto": "true"}, "enhance_auto can't be combined with an idea"),
             ({"enhance_settings": json.dumps({"parts": "both"})}, "Rewrite doesn't apply to an idea."),
             ({"workflow": "extend"}, "Idea isn't available for extend."),

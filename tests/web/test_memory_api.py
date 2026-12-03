@@ -954,6 +954,38 @@ def test_a_clip_with_a_last_frame_cannot_be_split(chain_model, monkeypatch):
     assert _video({"model": "ltx-8", "image": True, "end_image": False})["rows"][0]["chain"]["parts"] == 6
 
 
+def test_a_clip_from_a_prompt_file_cannot_be_split(chain_model, monkeypatch):
+    MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8", "prompt_file": True})
+
+    assert [row["chain"] for row in answer["rows"]] == [None, None]
+    assert answer["parts_reason"] == "prompt_file"
+    assert _video({"model": "ltx-8", "prompt_file": False})["rows"][0]["chain"]["parts"] == 6
+
+
+def test_a_prompt_file_comes_before_the_other_reasons_and_applies_to_an_extension(chain_model, monkeypatch):
+    MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+    assert _video({"model": "ltx-8", "upscale": 2, "prompt_file": True})["parts_reason"] == "prompt_file"
+    answer = _video({**_extension(chain_model, monkeypatch), "prompt_file": True})
+    assert [row["chain"] for row in answer["rows"]] == [None, None]
+    assert answer["parts_reason"] == "prompt_file"
+
+
+def test_a_prompt_file_adds_nothing_to_a_job_that_fits(chain_model, monkeypatch):
+    MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8", "prompt_file": True})
+
+    assert all("chain" not in row for row in answer["rows"]) and "parts_reason" not in answer
+
+
+def test_a_bad_prompt_file_is_a_value_error(chain_model, monkeypatch):
+    with pytest.raises(ValueError, match="prompt_file"):
+        _video({"model": "ltx-8", "prompt_file": "yes"})
+
+
 @pytest.mark.parametrize("limits", [{"new": 10, "extend": 97}, {"new": 161, "extend": 20}])
 def test_a_clip_with_no_part_that_fits_has_no_chain_and_says_too_large(chain_model, monkeypatch, limits):
     MemoryLimits(**limits).install(monkeypatch)
