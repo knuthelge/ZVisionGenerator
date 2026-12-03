@@ -537,7 +537,7 @@ The enhancer wrote no prompt for any image or clip. Run it again, or change the 
 
 ### "--idea cannot be combined with …" { #idea-refused }
 
-`ziv-image` and `ziv-video` refuse `--idea` with a flag that gives the prompt itself or turns the enhancer off, before anything loads. The message names the flags: `--prompt`, `--json-prompt` and `--no-enhance`, and for video also `--scene`, `--extend` and `--part-line`. Keep one of them or the other. Three more refusals read:
+`ziv-image` and `ziv-video` refuse `--idea` with a flag that gives the prompt itself or turns the enhancer off, before anything loads. The message names the flags: `--prompt`, `--json-prompt` and `--no-enhance`, and for video also `--scene`, `--extend` and `--next-part`. Keep one of them or the other. Three more refusals read:
 
 - `--idea must not be empty`: give the idea as text.
 - `--idea writes plain text prompts, so --enhance-format json cannot be combined with it.`: leave `--enhance-format` out; an idea writes text, not an Ideogram 4 JSON caption.

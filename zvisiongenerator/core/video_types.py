@@ -233,9 +233,10 @@ class VideoGenerationRequest:
     # Extend: the clip to continue and the new frames to add; ``None`` for a plain generation
     extend: ExtendSpec | None = None
 
-    # Text the user typed for each part of a video made in parts (set on a chained job only; recorded), and this part's own text with
-    # ``{a|b}`` choices made (sent with the scene and action, never recorded).
-    part_lines: tuple[str, ...] = ()
+    # The texts of parts 2..N of a video made in parts, as sent (set on a chained job only; recorded), and the user's own text for each box when
+    # any was sent enhanced (recorded); and this part's own text with ``{a|b}`` choices made (sent with the scene and action, never recorded).
+    next_parts: tuple[str, ...] = ()
+    next_parts_input: tuple[str, ...] = ()
     part_line: str | None = None
 
     @property

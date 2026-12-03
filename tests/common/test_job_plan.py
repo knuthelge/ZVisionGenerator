@@ -46,14 +46,14 @@ class TestJobPlan:
             _iteration(enhance=EnhanceSettings(), enhanced_scene="A castle.", enhance_status=status)
 
     @pytest.mark.parametrize("status", [EnhanceStatus.OFF, EnhanceStatus.FAILED, EnhanceStatus.SKIPPED])
-    def test_enhanced_part_lines_need_the_enhanced_status(self, status):
-        with pytest.raises(ValueError, match="enhanced_part_lines"):
-            _iteration(enhance=EnhanceSettings(), enhanced_part_lines=("a beat",), enhance_status=status)
+    def test_enhanced_next_parts_need_the_enhanced_status(self, status):
+        with pytest.raises(ValueError, match="enhanced_next_parts"):
+            _iteration(enhance=EnhanceSettings(), enhanced_next_parts=("a beat",), enhance_status=status)
 
-    def test_enhanced_part_lines_default_to_none_and_ride_along_with_a_rewrite(self):
-        assert _iteration().enhanced_part_lines == ()
-        iteration = _iteration(enhance=EnhanceSettings(), enhanced_prompt="Action.", enhanced_part_lines=("one", "two"), enhance_status=EnhanceStatus.ENHANCED)
-        assert iteration.enhanced_part_lines == ("one", "two")
+    def test_enhanced_next_parts_default_to_none_and_ride_along_with_a_rewrite(self):
+        assert _iteration().enhanced_next_parts == ()
+        iteration = _iteration(enhance=EnhanceSettings(), enhanced_prompt="Action.", enhanced_next_parts=("one", "two"), enhance_status=EnhanceStatus.ENHANCED)
+        assert iteration.enhanced_next_parts == ("one", "two")
 
     def test_scene_fields_ride_along_with_a_rewrite(self):
         iteration = _iteration(

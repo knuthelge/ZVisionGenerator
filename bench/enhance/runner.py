@@ -273,7 +273,7 @@ def run_case(
             elif case.is_idea:
                 mode = "video" if case.media == "video" else "image"
                 written = write_from_idea(enhancer, case.prompt, case.settings, mode=mode, part_seconds=case.part_seconds, **{**shared, "seed": take_seed(seed, take or 1)})
-                output, scene, part_lines = "\n".join((written.prompt, *written.part_lines)), written.scene, written.part_lines
+                output, scene, part_lines = "\n".join((written.prompt, *written.next_parts)), written.scene, written.next_parts
                 format_ok = bool(scene) if mode == "video" else None
             elif case.mode == "video":
                 pair = enhance_video_prompt(enhancer, case.scene, case.prompt, case.settings, **shared)

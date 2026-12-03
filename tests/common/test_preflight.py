@@ -1031,7 +1031,7 @@ class TestIdeaChainPreflight:
         def _write(_enhancer, _idea, _settings, **kwargs):
             number = len(calls) + 1
             calls.append(kwargs)
-            return IdeaResult(scene=f"scene {number}", prompt=f"action {number}", part_lines=tuple(f"beat {number}.{k}" for k in (1, 2)))
+            return IdeaResult(scene=f"scene {number}", prompt=f"action {number}", next_parts=tuple(f"beat {number}.{k}" for k in (1, 2)))
 
         return _write
 
@@ -1041,8 +1041,8 @@ class TestIdeaChainPreflight:
         with patch("zvisiongenerator.preflight.write_from_idea", side_effect=self._stub(calls)):
             plan, *_ = _run(_IDEA, mode="video", args=args)
         assert [c["part_seconds"] for c in calls] == [pytest.approx((121 / 24, 4.0))] * 2
-        assert [it.enhanced_part_lines for it in plan.iterations] == [("beat 1.1", "beat 1.2"), ("beat 2.1", "beat 2.2")]
-        assert [it.enhanced_prompt for it in plan.iterations] == ["action 1", "action 2"]
+        assert [it.enhanced_next_parts for it in plan.iterations] == [("beat 1.2",), ("beat 2.2",)]
+        assert [it.enhanced_prompt for it in plan.iterations] == ["beat 1.1", "beat 2.1"]
 
     def test_a_one_clip_idea_passes_no_part_seconds_and_keeps_no_beats(self):
         calls: list[dict] = []
@@ -1054,7 +1054,7 @@ class TestIdeaChainPreflight:
         with patch("zvisiongenerator.preflight.write_from_idea", side_effect=_write):
             plan, *_ = _run(_IDEA, mode="video", args=_idea_args(runs=1, fps=24))
         assert calls[0]["part_seconds"] == ()
-        assert plan.iterations[0].enhanced_part_lines == ()
+        assert plan.iterations[0].enhanced_next_parts == ()
 
     def test_a_chain_of_one_part_passes_no_part_seconds(self):
         calls: list[dict] = []
@@ -1083,7 +1083,7 @@ class TestIdeaChainPreflight:
         with patch("zvisiongenerator.preflight.write_from_idea") as write:
             plan, *_ = _run(_IDEA, enhancer=_FakeEnhancer([], texts=[_pair(1)]), mode="video", args=args)
         write.assert_not_called()
-        assert all(it.enhanced_part_lines == () for it in plan.iterations)
+        assert all(it.enhanced_next_parts == () for it in plan.iterations)
 
 
 class TestIdeaTriggers:
@@ -1129,12 +1129,12 @@ class TestIdeaTriggers:
 
         assert plan.iterations[0].enhanced_prompt == "OHWX in the snow"
 
-    def test_a_video_scene_gets_it_and_the_action_and_beats_are_unchanged(self):
-        result = IdeaResult(scene="a field", prompt="it runs", part_lines=("one", "two"))
+    def test_a_video_scene_gets_it_and_the_action_and_later_parts_are_unchanged(self):
+        result = IdeaResult(scene="a field", prompt="a camera text", next_parts=("it runs", "two"))
         plan, _found = self._run_idea(result, mode="video", video_parts=self._PARTS)
 
         (iteration,) = plan.iterations
-        assert (iteration.enhanced_scene, iteration.enhanced_prompt, iteration.enhanced_part_lines) == ("ohwx, a field", "it runs", ("one", "two"))
+        assert (iteration.enhanced_scene, iteration.enhanced_prompt, iteration.enhanced_next_parts) == ("ohwx, a field", "it runs", ("two",))
 
     def test_a_video_with_no_scene_gets_it_at_the_start_of_the_action(self):
         plan, _found = self._run_idea(IdeaResult(scene="", prompt="it runs"), mode="video")

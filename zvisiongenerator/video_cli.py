@@ -135,12 +135,12 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         "Parts are planned at your --low-memory setting; with it off, the run says when --low-memory would make it fit. Not with --end-image or --upscale (the video is then made in one go).",
     )
     parser.add_argument(
-        "--part-line",
+        "--next-part",
         action="append",
-        dest="part_lines",
+        dest="next_parts",
         default=None,
         metavar="TEXT",
-        help="With --auto-chain: text for one part, added after the scene and prompt. The first --part-line goes into part 1, the next into part 2, and so on; "
+        help="With --auto-chain: text for one part after the first, added after the scene and prompt. The first --next-part goes into part 2, the next into part 3, and so on; "
         '"" keeps a place. Used only when the video is made in parts.',
     )
     parser.add_argument("--image", dest="image_path", type=str, default=None, help="First frame for image-to-video.")
@@ -679,9 +679,9 @@ def main(*, prog: str = "ziv-video") -> None:
 
     if args.auto_chain:
         _auto_chain(args, config)
-    args.part_lines = clean_part_lines(args.part_lines or ())
-    if args.part_lines and not getattr(args, "video_parts", None):
-        print("--part-line is used only when the video is made in parts.")
+    args.next_parts = clean_part_lines(args.next_parts or ())
+    if args.next_parts and not getattr(args, "video_parts", None):
+        print("--next-part is used only when the video is made in parts.")
     _warn_if_memory_tight(args, extending=source is not None, config=config)
 
     # Determine mode hint

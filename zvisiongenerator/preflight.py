@@ -150,7 +150,7 @@ def run_preflight(
             written from it, one after the other, and one that cannot be written is marked failed and never made.
             A trigger word of a LoRA in ``lora_paths`` that the idea holds is put back at the start of every written prompt that lacks it.
             An idea video made in two or more ``video_parts`` (Auto chain) also writes each part's own text, sized to
-            that part's frames at ``fps``; they are kept per iteration in ``IterationPlan.enhanced_part_lines``.
+            that part's frames at ``fps``; those of parts 2..N are kept per iteration in ``IterationPlan.enhanced_next_parts``.
         mode: ``"image"`` or ``"video"``.
         model_family: Generation model family, for the enhanced-prompt word ceiling.
         enhance_by_set: Per-entry prompt-file ``enhance:`` settings aligned with *prompts_data*.
@@ -453,7 +453,7 @@ def _make_idea_writer(
     Each iteration writes with its own seed: its drawn seed, spaced by its run index (``write_from_idea`` uses a seed and
     the next one for its two attempts), so a fixed ``--seed`` still gives every iteration a different prompt.
     *part_seconds* is the length in seconds of each part of a video made in parts (two or more); each iteration then also
-    carries one written text per part in ``enhanced_part_lines``. Empty for an image and a one-clip video.
+    carries one written text for each part after the first in ``enhanced_next_parts``. Empty for an image and a one-clip video.
     *triggers* are the trigger words of the job's LoRAs; each one the iteration's idea holds and the written text lacks is put
     at the start of the written prompt (an image) or scene (a video; its action when there is no scene), so every part of a chain has it.
     """
@@ -479,13 +479,16 @@ def _make_idea_writer(
             )
         except Exception as exc:  # noqa: BLE001 - a failed write is reported per item; the idea is never used as the prompt
             return iteration, str(exc) or type(exc).__name__
+        if result.next_parts:
+            # The writer's camera text is not sent: part 1 is its first beat and the later parts are the others.
+            result = replace(result, prompt=result.next_parts[0], next_parts=result.next_parts[1:])
         result = with_idea_triggers(result, idea_triggers(iteration.resolved_prompt, triggers))
         return (
             replace(
                 iteration,
                 enhanced_prompt=result.prompt,
                 enhanced_scene=result.scene or None,
-                enhanced_part_lines=result.part_lines,
+                enhanced_next_parts=result.next_parts,
                 enhance_status=EnhanceStatus.ENHANCED,
             ),
             None,

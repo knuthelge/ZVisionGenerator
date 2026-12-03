@@ -282,31 +282,54 @@ def _reuse_param_lists(payload: dict) -> dict[str, list[str]]:
     return parse_qs(query, keep_blank_values=True)
 
 
-def test_reuse_of_a_chained_clip_brings_back_the_part_lines_by_position(tmp_path, monkeypatch):
+def test_reuse_of_a_chained_clip_brings_back_the_next_parts_by_position(tmp_path, monkeypatch):
     monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
 
-    payload, params = _video_reuse(tmp_path, {"frame_count": 481, "parts": 3, "part_lines": ["one", "", "three"]})
+    payload, params = _video_reuse(tmp_path, {"frame_count": 481, "parts": 3, "next_parts": ["one", "", "three"]})
 
     assert params["auto_chain"] == "1"
-    assert _reuse_param_lists(payload)["part_line"] == ["one", "", "three"]
+    lists = _reuse_param_lists(payload)
+    assert lists["next_part"] == ["one", "", "three"]
+    assert "enhanced_next_part" not in lists
 
 
-def test_reuse_of_a_chained_extend_brings_back_the_part_lines(tmp_path, monkeypatch):
+def test_reuse_of_a_chained_extend_brings_back_the_next_parts(tmp_path, monkeypatch):
     monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
 
-    payload, params = _video_reuse(tmp_path, _extend_config(Path("/clips/walk.mp4"), parts=3, extend_frames=476, frame_count=600, part_lines=["one", "two"]))
+    payload, params = _video_reuse(tmp_path, _extend_config(Path("/clips/walk.mp4"), parts=3, extend_frames=476, frame_count=600, next_parts=["one", "two"]))
 
     assert params["workflow"] == "extend"
-    assert _reuse_param_lists(payload)["part_line"] == ["one", "two"]
+    assert _reuse_param_lists(payload)["next_part"] == ["one", "two"]
 
 
-@pytest.mark.parametrize("overrides", [{}, {"parts": 3}, {"parts": 3, "part_lines": []}, {"parts": 3, "part_lines": "one"}])
-def test_reuse_without_recorded_part_lines_adds_no_part_line(tmp_path, monkeypatch, overrides):
+def test_reuse_of_enhanced_next_parts_puts_your_text_in_your_boxes_and_the_sent_text_in_the_enhanced_ones(tmp_path, monkeypatch):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+    recorded = {"frame_count": 481, "parts": 3, "next_parts": ["written 2", "kept", "written 4"], "next_parts_input": ["mine 2", "kept"]}
+
+    payload, _ = _video_reuse(tmp_path, recorded)
+
+    lists = _reuse_param_lists(payload)
+    assert lists["next_part"] == ["mine 2", "kept", ""]
+    assert lists["enhanced_next_part"] == ["written 2", "", "written 4"]
+
+
+def test_reuse_of_next_parts_sent_as_typed_has_no_enhanced_boxes(tmp_path, monkeypatch):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+
+    payload, _ = _video_reuse(tmp_path, {"frame_count": 481, "parts": 3, "next_parts": ["one", "two"], "next_parts_input": ["one", "two"]})
+
+    lists = _reuse_param_lists(payload)
+    assert lists["next_part"] == ["one", "two"]
+    assert "enhanced_next_part" not in lists
+
+
+@pytest.mark.parametrize("overrides", [{}, {"parts": 3}, {"parts": 3, "next_parts": []}, {"parts": 3, "next_parts": "one"}])
+def test_reuse_without_recorded_next_parts_adds_no_next_part(tmp_path, monkeypatch, overrides):
     monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
 
     payload, _ = _video_reuse(tmp_path, {"frame_count": 481, **overrides})
 
-    assert "part_line" not in _reuse_param_lists(payload)
+    assert "next_part" not in _reuse_param_lists(payload)
 
 
 def test_reuse_of_a_video_made_in_parts_leaves_auto_chain_off_without_the_extend_capability(tmp_path, monkeypatch):
@@ -2014,7 +2037,7 @@ def test_an_image_without_settings_lists_an_empty_recorded_object_and_no_model_l
 
 
 def test_a_video_lists_its_whole_recorded_settings_its_file_size_and_its_frame_rate(tmp_path):
-    config = {"schema": "zvisiongenerator.config.v1", "workflow": "txt2vid", "model": "ltx-8", "prompt": "A fox.", "frame_count": 121, "parts": 3, "part_lines": ["a", "b"]}
+    config = {"schema": "zvisiongenerator.config.v1", "workflow": "txt2vid", "model": "ltx-8", "prompt": "A fox.", "frame_count": 121, "parts": 3, "next_parts": ["a", "b"]}
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"\x00" * 8)
 

@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from zvisiongenerator.core.job_plan import JobPlan
+from zvisiongenerator.core.job_plan import IterationPlan, JobPlan
 from zvisiongenerator.core.progress_events import ProgressCallback
 from zvisiongenerator.core.progress_events import emit_generation_finished as _emit_generation_finished
 from zvisiongenerator.core.progress_events import emit_progress as _emit_progress
@@ -321,6 +321,7 @@ def run_video_batch(
                         "prompt_index": prompt_idx,
                         "total_prompts": len(prompts),
                     }
+                    next_parts, next_parts_input = _chain_texts(planned, args, chained=chained, idea=plan.idea)
                     request = VideoGenerationRequest(
                         backend=backend,
                         model=model,
@@ -370,7 +371,8 @@ def run_video_batch(
                         prompt_input=getattr(args, "prompt_input", None),
                         enhance_record=planned_enhance_record(planned, plan.enhancer, mode="video", idea=plan.idea) or getattr(args, "enhance_record", None),
                         extend=extend,
-                        part_lines=(planned.enhanced_part_lines or tuple(getattr(args, "part_lines", None) or ())) if chained else (),
+                        next_parts=next_parts,
+                        next_parts_input=next_parts_input,
                         on_prompt_enhanced=_make_prompt_enhanced_callback(
                             progress_callback,
                             mode="video",
@@ -540,6 +542,21 @@ def _chain_frames(parts: tuple[ExtendPart, ...], extend: ExtendSpec | None) -> s
     return f"+{total}" if extend is not None else str(total)
 
 
+def _chain_texts(planned: IterationPlan, args: Any, *, chained: bool, idea: bool) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return the texts parts 2..N of a chained iteration send, and your own text for each box when they were enhanced; ``((), ())`` for one clip.
+
+    Texts written for the iteration (an idea's, or Enhance's at job time) are sent in place of the typed ``args.next_parts``, which are then
+    the own text, except for an idea, which has none. Otherwise the texts are ``args.next_parts`` with the ``args.next_parts_input`` the form
+    sent along with them.
+    """
+    if not chained:
+        return (), ()
+    typed = tuple(getattr(args, "next_parts", None) or ())
+    if planned.enhanced_next_parts:
+        return planned.enhanced_next_parts, () if idea else typed
+    return typed, tuple(getattr(args, "next_parts_input", None) or ())
+
+
 def _run_parts(
     parts: tuple[ExtendPart, ...],
     request: VideoGenerationRequest,
@@ -591,7 +608,7 @@ def _run_parts(
         The outcome and the last request that ran (the end of the audio track range).
     """
     count = len(parts)
-    texts = part_texts(request.part_lines, count)
+    texts = part_texts(request.next_parts, count - 1)
     extends = request.extend is not None
     save_dir = Path(request.output_dir)
     suffix = f".{request.output_format}"
@@ -600,7 +617,7 @@ def _run_parts(
     folder = Path(tempfile.mkdtemp(dir=save_dir, prefix=f"{_CHAIN_FOLDER_PREFIX}{os.getpid()}-"))
     newest: Path | None = None
     try:
-        first_request = replace(request, output_dir=str(folder), filename=f"part-1{suffix}", part_line=expand_random_choices(texts[0]) or None)
+        first_request = replace(request, output_dir=str(folder), filename=f"part-1{suffix}")
         print(_part_line(1, count, parts[0], request.seed, extends=extends))
         with _part_errors(1, count):
             outcome = _run_workflow_with_progress(workflow, first_request, artifacts, progress_callback=progress_callback, event_context={**event_context, "part": 1, "n_parts": count})
@@ -627,7 +644,7 @@ def _run_parts(
                     name=f"part-{index}{suffix}",
                     done=done,
                     seed=part_seed(request.seed, index, *seeds),
-                    part_line=expand_random_choices(texts[index - 1]) or None,
+                    part_line=expand_random_choices(texts[index - 2]) or None,
                     step_callback=step_callback,
                 )
                 record = _chain_record(

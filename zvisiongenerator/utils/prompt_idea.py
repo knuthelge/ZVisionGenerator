@@ -143,12 +143,12 @@ class IdeaResult:
     Attributes:
         scene: The written scene; ``""`` for an image and after a video format fallback.
         prompt: The written prompt, or the action of a video (the camera text of a video made in parts).
-        part_lines: One written beat per part of a video made in parts; ``()`` for an image and a one-clip video.
+        next_parts: One written beat per part of a video made in parts, part 1's included; ``()`` for an image and a one-clip video.
     """
 
     scene: str
     prompt: str
-    part_lines: tuple[str, ...] = ()
+    next_parts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -466,7 +466,7 @@ def write_from_idea(
     ``SCENE:``/``ACTION:`` pair gives its action with an empty scene and ``IDEA_PAIR_FALLBACK_WARNING``.
 
     A video made in parts (*part_seconds* of two or more) is written as a scene, a camera text and one beat per part, and returned
-    with the camera text as ``IdeaResult.prompt`` and the beats in ``IdeaResult.part_lines``. It has no format fallback: a reply without exactly one beat per part is not
+    with the camera text as ``IdeaResult.prompt`` and the beats in ``IdeaResult.next_parts``. It has no format fallback: a reply without exactly one beat per part is not
     usable, since one action repeated in every part is what the beats avoid.
 
     Args:
@@ -626,8 +626,8 @@ def _parts_problem(spans: tuple[str, ...], idea: str, result: IdeaResult, contex
 
     With audio a line counts only when a beat holds it, since a line in the scene or the camera text would be spoken in every part; a silent video keeps lettering anywhere.
     """
-    whole = "\n".join((result.scene, result.prompt, *result.part_lines))
-    lost = len(missing_quotes(spans, "\n".join(result.part_lines) if context.audio else whole))
+    whole = "\n".join((result.scene, result.prompt, *result.next_parts))
+    lost = len(missing_quotes(spans, "\n".join(result.next_parts) if context.audio else whole))
     if lost:
         return QUOTES_CHANGED_WARNING, lost
     return rewrite_problem((), idea, whole, context), 0
@@ -672,7 +672,7 @@ def _run_video_parts(
         if parsed is None:
             continue
         scene, camera, beats = parsed
-        result = IdeaResult(scene=scene, prompt=camera, part_lines=beats)
+        result = IdeaResult(scene=scene, prompt=camera, next_parts=beats)
         problem, lost = _parts_problem(spans, idea, result, context)
         if problem is None:
             return result, None

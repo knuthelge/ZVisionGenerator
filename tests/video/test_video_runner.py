@@ -1016,22 +1016,28 @@ class TestVideoChains:
 
         assert {request.resolved_prompt for _, request in runs} == {'She says "hello" loudly. She walks away.'}
 
-    def test_each_part_gets_its_own_line_and_the_lines_are_recorded(self, tmp_path):
-        runs, _, _, (_, later) = self._run(tmp_path, part_lines=("one", "", "three"))
+    def test_each_later_part_gets_its_own_text_and_the_texts_are_recorded(self, tmp_path):
+        runs, _, _, (_, later) = self._run(tmp_path, next_parts=("one", ""))
 
-        assert [request.part_line for _, request in runs] == ["one", None, "three"]
-        assert {request.part_lines for _, request in runs} == {("one", "", "three")}
-        assert all(payload["part_lines"] == ["one", "", "three"] for payload in later.records)
+        assert [request.part_line for _, request in runs] == [None, "one", None]
+        assert {request.next_parts for _, request in runs} == {("one", "")}
+        assert all(payload["next_parts"] == ["one", ""] and "next_parts_input" not in payload for payload in later.records)
 
-    def test_lines_beyond_the_parts_join_the_last_part_and_missing_ones_are_blank(self, tmp_path):
-        runs, *_ = self._run(tmp_path, part_lines=("one", "two", "three", "", "five"))
-        short, *_ = self._run(tmp_path, part_lines=("one",))
+    def test_texts_beyond_the_parts_join_the_last_part_and_missing_ones_are_blank(self, tmp_path):
+        runs, *_ = self._run(tmp_path, next_parts=("one", "two", "three", "", "five"))
+        short, *_ = self._run(tmp_path, next_parts=("one",))
 
-        assert [request.part_line for _, request in runs] == ["one", "two", "three five"]
-        assert [request.part_line for _, request in short] == ["one", None, None]
+        assert [request.part_line for _, request in runs] == [None, "one", "two three five"]
+        assert [request.part_line for _, request in short] == [None, "one", None]
 
-    def test_a_job_that_is_not_chained_ignores_the_lines(self, tmp_path):
-        args = _make_video_args(num_frames=65, output=str(tmp_path), steps=8, part_lines=("one", "two"))
+    def test_the_own_text_of_each_box_sent_with_the_texts_is_recorded_beside_them(self, tmp_path):
+        runs, _, _, (_, later) = self._run(tmp_path, next_parts=("one", "two"), next_parts_input=("mine", ""))
+
+        assert {request.next_parts_input for _, request in runs} == {("mine", "")}
+        assert all(payload["next_parts_input"] == ["mine", ""] for payload in later.records)
+
+    def test_a_job_that_is_not_chained_ignores_the_texts(self, tmp_path):
+        args = _make_video_args(num_frames=65, output=str(tmp_path), steps=8, next_parts=("one", "two"), next_parts_input=("a", "b"))
         prompts = {"default": [("A prompt.", None)]}
         config: dict = {}
         workflow = MagicMock()
@@ -1040,9 +1046,9 @@ class TestVideoChains:
         run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), workflow, prompts, config, args, plan=_make_plan(prompts, args, config=config))
 
         request = workflow.run.call_args.args[0]
-        assert (request.part_lines, request.part_line) == ((), None)
+        assert (request.next_parts, request.next_parts_input, request.part_line) == ((), (), None)
 
-    def test_choices_in_a_line_are_made_for_each_part(self, tmp_path):
+    def test_choices_in_a_text_are_made_for_each_part(self, tmp_path):
         made: list[str] = []
 
         def _make(text):
@@ -1050,11 +1056,11 @@ class TestVideoChains:
             return text.replace("{a|b}", "a")
 
         with patch("zvisiongenerator.video_runner.expand_random_choices", side_effect=_make):
-            runs, *_ = self._run(tmp_path, part_lines=("go {a|b}", "stay {a|b}", ""))
+            runs, *_ = self._run(tmp_path, next_parts=("go {a|b}", "stay {a|b}"))
 
-        assert made == ["go {a|b}", "stay {a|b}", ""]
-        assert [request.part_line for _, request in runs] == ["go a", "stay a", None]
-        assert {request.part_lines for _, request in runs} == {("go {a|b}", "stay {a|b}", "")}
+        assert made == ["go {a|b}", "stay {a|b}"]
+        assert [request.part_line for _, request in runs] == [None, "go a", "stay a"]
+        assert {request.next_parts for _, request in runs} == {("go {a|b}", "stay {a|b}")}
 
     def test_the_enhanced_rewrite_is_kept_in_every_part_and_not_made_again(self, tmp_path):
         prompts = {"default": [("A prompt.", None)]}
@@ -1085,11 +1091,11 @@ class TestVideoChains:
         assert two.enhanced_prompt == three.enhanced_prompt == 'He says "hi". The camera follows.'
         assert two.on_prompt_enhanced is None and three.on_prompt_enhanced is None
 
-    def test_an_idea_chain_sends_each_part_its_own_written_beat_per_iteration_and_records_them(self, tmp_path):
+    def test_an_idea_chain_sends_each_later_part_its_own_written_beat_per_iteration_and_records_them(self, tmp_path):
         prompts = {"default": [("A busker plays.", None)]}
         args = _make_video_args(video_parts=self.PARTS, num_frames=65, output=str(tmp_path), steps=8, runs=2, seed=100, idea=True)
         config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
-        beats = {0: ("beat 0.1", "beat 0.2", "beat 0.3"), 1: ("beat 1.1", "beat 1.2", "beat 1.3")}
+        beats = {0: ("beat 0.2", "beat 0.3"), 1: ("beat 1.2", "beat 1.3")}
         plan = _make_plan(prompts, args, config=config)
         plan = JobPlan(
             iterations=tuple(
@@ -1099,7 +1105,7 @@ class TestVideoChains:
                     enhance_status=EnhanceStatus.ENHANCED,
                     enhanced_scene=f"scene {it.run_index}",
                     enhanced_prompt=f"action {it.run_index}",
-                    enhanced_part_lines=beats[it.run_index],
+                    enhanced_next_parts=beats[it.run_index],
                 )
                 for it in plan.iterations
             ),
@@ -1116,11 +1122,34 @@ class TestVideoChains:
         requests = [request for _, request in runs]
         assert len(requests) == 6
         for iteration, chunk in ((0, requests[:3]), (1, requests[3:])):
-            assert [request.part_line for request in chunk] == list(beats[iteration])
+            assert [request.part_line for request in chunk] == [None, *beats[iteration]]
             assert {(request.enhanced_scene, request.enhanced_prompt) for request in chunk} == {(f"scene {iteration}", f"action {iteration}")}
-            assert {request.part_lines for request in chunk} == {beats[iteration]}
+            assert {(request.next_parts, request.next_parts_input) for request in chunk} == {(beats[iteration], ())}
         assert beats[0] != beats[1]
-        assert [payload["part_lines"] for payload in later.records] == [list(beats[0])] * 2 + [list(beats[1])] * 2
+        assert [payload["next_parts"] for payload in later.records] == [list(beats[0])] * 2 + [list(beats[1])] * 2
+        assert all("next_parts_input" not in payload for payload in later.records)
+
+    def test_texts_written_at_job_time_are_sent_in_place_of_typed_ones_and_the_typed_are_recorded_as_input(self, tmp_path):
+        prompts = {"default": [("A busker plays.", None)]}
+        args = _make_video_args(video_parts=self.PARTS, num_frames=65, output=str(tmp_path), steps=8, seed=100, next_parts=("mine", ""))
+        config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
+        plan = _make_plan(prompts, args, config=config)
+        plan = JobPlan(
+            iterations=tuple(
+                replace(it, enhance=EnhanceSettings(), enhance_status=EnhanceStatus.ENHANCED, enhanced_prompt="action", enhanced_next_parts=("written 2", "written 3")) for it in plan.iterations
+            )
+        )
+        runs: list = []
+        later = _ChainWorkflow("extend", runs, tmp_path)
+        with (
+            patch("zvisiongenerator.video_runner.build_video_workflow", return_value=later),
+            patch("zvisiongenerator.video_runner.load_extend_source", side_effect=self._source_at(tmp_path / "clip.mp4")),
+        ):
+            run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), _ChainWorkflow("new", runs, tmp_path), prompts, config, args, plan=plan)
+
+        assert [request.part_line for _, request in runs] == [None, "written 2", "written 3"]
+        assert {(request.next_parts, request.next_parts_input) for _, request in runs} == {(("written 2", "written 3"), ("mine", ""))}
+        assert all(payload["next_parts"] == ["written 2", "written 3"] and payload["next_parts_input"] == ["mine", ""] for payload in later.records)
 
     def test_seeds_wrap_past_the_top_of_the_range(self, tmp_path):
         runs, *_ = self._run(tmp_path, seed=99)

@@ -87,7 +87,7 @@ With `--upscale`, a preset size that doesn't divide evenly by the factor drifts 
 | `-m`, `--model` | *(required)* | `ltx-4`, `ltx-8`, `ltx25-4`, `h3`, a converted LTX model, a local path, or a supported LTX or MiniMax H3 repo. With `--extend`, defaults to the source's model |
 | `--prompt` | none | The action: what happens. Overrides `--prompts-file`. May be empty with `--scene` or `--extend` |
 | `--scene` | none | Who and where, the look and the camera. Sent before the prompt. Fills prompt-file entries without a `scene:`. With `--extend`, defaults to the source's scene |
-| `--idea TEXT` | none | Write a new scene and action for every clip from TEXT with the prompt enhancer before the model loads; `-r` sets how many. Guide it with `--enhance SPEC` and `--enhance-note`, and pick the enhancer with `--enhance-model`. Overrides `--prompts-file`. Can't be empty or combined with `--prompt`, `--scene`, `--extend`, `--part-line`, `--no-enhance` or `parts=` in the spec. With `--auto-chain`, it also writes each part's own text. See [Start from an idea](../guides/better-results.md#start-from-an-idea) |
+| `--idea TEXT` | none | Write a new scene and action for every clip from TEXT with the prompt enhancer before the model loads; `-r` sets how many. Guide it with `--enhance SPEC` and `--enhance-note`, and pick the enhancer with `--enhance-model`. Overrides `--prompts-file`. Can't be empty or combined with `--prompt`, `--scene`, `--extend`, `--next-part`, `--no-enhance` or `parts=` in the spec. With `--auto-chain`, it also writes each part's own text. See [Start from an idea](../guides/better-results.md#start-from-an-idea) |
 | `-p`, `--prompts-file` | `prompts.yaml` | YAML prompt file |
 | `-r`, `--runs` | `1` | How many times to run every prompt; at least 1 |
 | `--image` | none | First frame, for image-to-video; the file must exist |
@@ -112,7 +112,7 @@ With `--upscale`, a preset size that doesn't divide evenly by the factor drifts 
 | `--extend-seconds S` | `2` | Length to add with `--extend`, at the source's frame rate, rounded to a multiple of the model's step: 8 frames for LTX, 17 for MiniMax H3 |
 | `--extend-frames N` | | Frames to add with `--extend`, rounded to a multiple of the step (8 for LTX, 17 for MiniMax H3; at least one step). Can't be combined with `--extend-seconds` |
 | `--auto-chain` | off | Make a **Too large** video in parts, each continuing the last; a job that **Fits** or is **Tight** is one clip. See [Make a long video in parts](video.md#parts) |
-| `--part-line TEXT` | none | With `--auto-chain`: text for one part, sent after the scene and prompt. Repeat it: the first goes to part 1, the next to part 2, and so on; `""` keeps a place, and a line past the last part joins it. Used only when the video is made in parts, otherwise a note prints. With `-p`, it applies to every prompt. See [Give a part its own text](video.md#part-line) |
+| `--next-part TEXT` | none | With `--auto-chain`: text for one part after the first, sent after the scene and prompt. Repeat it: the first goes to part 2, the next to part 3, and so on; `""` keeps a place, and a text past the last part joins it. Used only when the video is made in parts, otherwise a note prints. With `-p`, it applies to every prompt. See [Give a part its own text](video.md#next-part) |
 | `-o`, `--output` | `.` | Output folder |
 | `--format` | `mp4` | Output format; only `mp4` |
 | `--enhance [SPEC]` | off | Rewrite each prompt before the model loads. See [the spec](#the-spec) |

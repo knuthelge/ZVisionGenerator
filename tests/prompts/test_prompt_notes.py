@@ -396,7 +396,7 @@ class TestVideoRetention:
         good = f"SCENE: A hall.\nCAMERA: A slow push-in.\nPART 1: {_PICTURES}\nPART 2: It sits down."
         enhancer = _FakeEnhancer([bare, good])
         result = write_from_idea(enhancer, "a dog trots", EnhanceSettings(), mode="video", seed=1, ceiling=300, context=_VIDEO, part_seconds=_SECONDS)
-        assert (len(enhancer.calls), result.part_lines[0]) == (2, _PICTURES)
+        assert (len(enhancer.calls), result.next_parts[0]) == (2, _PICTURES)
 
     def test_without_notes_a_phraseless_pair_is_accepted_as_before(self):
         enhancer = _FakeEnhancer([_PAIR_NO_PHRASE])
@@ -457,7 +457,7 @@ class TestTokenReplies:
         reply = f"SCENE: A hall.\nCAMERA: A slow push-in.\nPART 1: {_TOKENS}\nPART 2: It sits down."
         enhancer = _FakeEnhancer([reply])
         result = write_from_idea(enhancer, "a dog trots", EnhanceSettings(), mode="video", seed=1, ceiling=300, context=_VIDEO, part_seconds=_SECONDS)
-        assert (len(enhancer.calls), result.part_lines[0]) == (1, "<Picture 1> trots through <Picture 2>.")
+        assert (len(enhancer.calls), result.next_parts[0]) == (1, "<Picture 1> trots through <Picture 2>.")
 
     def test_a_job_without_references_leaves_a_reply_alone(self):
         enhancer = _FakeEnhancer(["A <Reference 1> fox."])

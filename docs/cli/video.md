@@ -74,13 +74,13 @@ ziv-video --extend clip.mp4 --extend-seconds 20 --auto-chain --prompt "She walks
 - Before the model loads, a **Too large** job prints the plan, for example `Auto chain: 5 parts, each continuing the last.`, or the reason it is made as one clip.
 - A video you stop with `q` or `n`, or that fails after its first part, is still saved.
 
-### Give a part its own text (--part-line) { #part-line }
+### Give a part its own text (--next-part) { #next-part }
 
 ```bash
-ziv-video -m ltx-4 --frames 481 --auto-chain --scene "A cabin kitchen, warm light, a woman with a low voice" --prompt "She stirs a pot" --part-line "She says \"It needs more salt.\"" --part-line "" --part-line "She laughs."
+ziv-video -m ltx-4 --frames 481 --auto-chain --scene "A cabin kitchen, warm light, a woman with a low voice" --prompt "She stirs a pot" --next-part "She says \"It needs more salt.\"" --next-part "" --next-part "She laughs."
 ```
 
-`--part-line` adds text to one part: part *k* is sent the scene, the prompt and the *k*-th `--part-line`. `""` keeps a place, so the example leaves part 2 as it is. A line past the last part joins the last part. Choices such as `{a|b}` are picked for each part. The flag counts only when the video is made in parts; otherwise one line prints a note and the lines are not used. With `-p`, the same lines go to every prompt in the file. See [Give each part its own text](../guides/video.md#part-text).
+`--next-part` adds text to one part after the first: part *k* is sent the scene, the prompt and the (*k* − 1)-th `--next-part`. `""` keeps a place, so the example leaves part 3 as it is. A text past the last part joins the last part. Choices such as `{a|b}` are picked for each part. The flag counts only when the video is made in parts; otherwise one line prints a note and the texts are not used. With `-p`, the same texts go to every prompt in the file. See [Give each part its own text](../guides/video.md#part-text).
 
 ## Use MiniMax H3 { #minimax-h3 }
 
@@ -178,7 +178,7 @@ Every flag, with its default and limits, is in the [command reference](reference
 | `--extend-from` | Continue from a point inside it | **Extend from** |
 | `--extend-seconds`, `--extend-frames` | How much to add | **Extend by (s)** |
 | `--auto-chain` | Make a video that is too large in parts, each continuing the last | **Auto chain** |
-| `--part-line` | Text for one part, repeated for more parts | **Parts** boxes |
+| `--next-part` | Text for one part after the first, repeated for more parts | **Parts** boxes |
 | `--lora` | LoRAs and their weights | **LoRAs** |
 | `--upscale 2`, `--review` | Upscale while generating, and approve each small render | **Upscale**, **Review** |
 | `--low-memory`, `--no-low-memory` | Free each part of the model once it has run | **Low memory** |

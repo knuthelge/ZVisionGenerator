@@ -78,7 +78,7 @@ def parse_idea_args(parser: argparse.ArgumentParser, args: argparse.Namespace, *
 
     Runs after :func:`parse_enhance_args`. An idea without ``--enhance`` or ``--enhance-note`` is written with the default
     ``EnhanceSettings``. Refused: an empty TEXT, ``--prompt``, ``--json-prompt``, ``--no-enhance``, ``--enhance-format json``,
-    ``parts=`` in the SPEC and, for video, ``--scene``, ``--extend`` and ``--part-line``.
+    ``parts=`` in the SPEC and, for video, ``--scene``, ``--extend`` and ``--next-part``.
     """
     idea = getattr(args, "idea_text", None)
     args.idea = idea is not None
@@ -94,7 +94,7 @@ def parse_idea_args(parser: argparse.ArgumentParser, args: argparse.Namespace, *
             ("--no-enhance", bool(getattr(args, "no_enhance", False))),
             ("--scene", mode == "video" and getattr(args, "scene", None) is not None),
             ("--extend", mode == "video" and getattr(args, "extend_path", None) is not None),
-            ("--part-line", mode == "video" and bool(getattr(args, "part_lines", None))),
+            ("--next-part", mode == "video" and bool(getattr(args, "next_parts", None))),
         )
         if given
     ]

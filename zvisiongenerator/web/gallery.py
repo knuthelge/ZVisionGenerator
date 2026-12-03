@@ -125,8 +125,9 @@ class GalleryAsset:
     extend_from: float | None = None
     # How many parts a video made with Auto chain has so far (2 or more); None for a video made in one go.
     parts: int | None = None
-    # The text typed for each part of a video made with Auto chain, by position.
-    part_lines: tuple[str, ...] = ()
+    # The text sent to parts 2..N of a video made with Auto chain, by position, and the user's own text for each box when any was sent enhanced.
+    next_parts: tuple[str, ...] = ()
+    next_parts_input: tuple[str, ...] = ()
     upscaled: bool = False
     # The image a first-and-last-frame clip ends on.
     end_image_path: str | None = None
@@ -408,8 +409,8 @@ def gallery_asset_to_json(asset: GalleryAsset, web_config: WebUiConfig) -> dict[
         if video_extend and asset.kind == "video" and asset.parts is not None:
             # A video made in parts comes back as one job with Auto chain on; the plan is made again for this machine.
             reuse_params["auto_chain"] = "1"
-        if asset.kind == "video" and asset.part_lines:
-            reuse_params["part_line"] = list(asset.part_lines)
+        if asset.kind == "video":
+            reuse_params.update(_reuse_next_part_params(asset))
         if extending:
             # An extension takes its size, frame rate and length from the source; only the source and the new frames carry over.
             reuse_params.update(_extend_reuse_params(asset, source_missing="missing_source_video" in fallback_reasons))
@@ -644,6 +645,24 @@ def _reuse_text_params(asset: GalleryAsset, *, video: bool) -> dict[str, str]:
     params = {key: value for key, value in pairs.items() if value}
     if params.get("enhanced_scene") or params.get("enhanced_prompt"):
         params.update(_reuse_enhance_params(asset))
+    return params
+
+
+def _reuse_next_part_params(asset: GalleryAsset) -> dict[str, list[str]]:
+    """Return the Reuse params of a video's later parts: ``next_part`` for your boxes and ``enhanced_next_part`` for the Enhanced ones, box by box.
+
+    Your boxes are the recorded ``next_parts_input`` when any was recorded, else ``next_parts``. With inputs, an Enhanced box holds the sent text of
+    each part that differs from your own text for it and is blank for the others; the param is left out when no box differs.
+    """
+    if not asset.next_parts_input:
+        return {"next_part": list(asset.next_parts)} if asset.next_parts else {}
+    count = max(len(asset.next_parts), len(asset.next_parts_input))
+    typed = [*asset.next_parts_input, *[""] * (count - len(asset.next_parts_input))]
+    sent = [*asset.next_parts, *[""] * (count - len(asset.next_parts))]
+    enhanced = [text if text != own else "" for text, own in zip(sent, typed, strict=True)]
+    params = {"next_part": typed}
+    if any(enhanced):
+        params["enhanced_next_part"] = enhanced
     return params
 
 
@@ -1000,7 +1019,8 @@ def _build_gallery_asset(root: Path, file: ScannedFile, facts: dict[str, Any], s
         extend_frames=metadata["extend_frames"],
         extend_from=metadata["extend_from"],
         parts=metadata["parts"],
-        part_lines=metadata["part_lines"],
+        next_parts=metadata["next_parts"],
+        next_parts_input=metadata["next_parts_input"],
         upscaled=metadata["upscaled"],
         audio={**metadata["audio"], "bytes": file.size} if metadata["audio"] else metadata["audio"],
         starred=asset_id in starred,
@@ -1086,7 +1106,8 @@ def _asset_metadata(asset_path: Path, kind: str, facts: dict[str, Any]) -> dict[
         "extend_frames": recorded.extend_frames,
         "extend_from": recorded.extend_from,
         "parts": recorded.parts,
-        "part_lines": recorded.part_lines,
+        "next_parts": recorded.next_parts,
+        "next_parts_input": recorded.next_parts_input,
         "upscaled": bool(recorded.generation.get("upscale")),
         "audio": audio_asset_facts(config, facts.get("audio")) if kind == "audio" else {},
         "recorded": config,
