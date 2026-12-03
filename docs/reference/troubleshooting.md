@@ -361,6 +361,10 @@ Resize or crop the clip to the multiple the message names, or extend it with an 
 
 `ziv-video --extend` normally uses the model the source video was made with. Here the video records no model that is available on this computer, and no default video model is set. Pass `-m` with a video model, such as `-m ltx-4`, or set `default_models.video` under `ui` in `config.yaml` (the Config page's **Default video model**). See [Extending a video](../guides/video.md#extend-a-clip).
 
+### "MiniMax H3 is using its standard attention: the INT8 attention kernel could not load: …" { #h3-int8-attention-did-not-load }
+
+Windows and Linux. On an NVIDIA RTX 20-series or newer card, MiniMax H3 normally runs its attention on a faster INT8 kernel. The kernel could not load, so H3 made the clip with its standard attention, more slowly. The reason follows the colon. [Repair the install](../get-started/install.md#repair-the-install), which reinstalls the kernel.
+
 ### "Part … of … failed: …" { #a-part-failed }
 
 A video made in parts, with **Auto chain** or `--auto-chain`, stopped in the part the message names, and the reason follows the colon. A failure after part 1 saves the newest finished part as the video (shorter than asked); a failure in part 1 saves nothing. Fix the reason, which is often memory (see [Memory and slowdowns](#memory-and-slowdowns)), and make the video again, or [extend](../guides/video.md#extend-a-clip) the file you have to carry on. See [Make a long video in parts](../guides/video.md#auto-chain).

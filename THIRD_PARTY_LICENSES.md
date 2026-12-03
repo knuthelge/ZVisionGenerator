@@ -112,6 +112,14 @@ The MiniMax H3 weights are downloaded from Hugging Face on first use and are not
 
 The upscaler weights are downloaded from Hugging Face on the first upscale and are not distributed with this package: [`LBH-123-AI/Minimax_h3_latent_Upscaler`](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler), licensed under the Apache License 2.0.
 
+## comfy-kitchen (INT8 attention for MiniMax H3 on Windows and Linux)
+
+On Windows and Linux, MiniMax H3's attention runs on [comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen), installed as a dependency (Apache License 2.0, Copyright (c) 2025 Comfy Org). The app calls its public `int8_attention` function and does not copy its code.
+
+## diffusers (MiniMax H3 attention processor)
+
+`zvisiongenerator/backends/cuda/video/h3/attention.py` copies the body of `MiniMaxH3AttnProcessor.__call__` from [huggingface/diffusers](https://github.com/huggingface/diffusers) 0.42.0 (`transformer_minimax_h3.py`), with the attention call replaced. It is licensed under the Apache License, Version 2.0, Copyright 2025 The MiniMax Team and The HuggingFace Team, and the full license text is at http://www.apache.org/licenses/LICENSE-2.0.
+
 ## mlx-audio (speech on macOS)
 
 On macOS, speech models run on [mlx-audio](https://github.com/Neywa-Labs/mlx-audio), installed as a dependency (MIT License, Copyright (c) 2024 Prince Canuma). The app calls its public `mlx_audio.tts` API and does not copy its code.

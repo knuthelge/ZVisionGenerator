@@ -36,6 +36,7 @@ from zvisiongenerator.backends.cuda.driver import require_cuda
 from zvisiongenerator.backends.cuda.memory import release_memory
 from zvisiongenerator.backends.cuda.video.encode import encode_video
 from zvisiongenerator.backends.cuda.video.h3 import audio as h3_audio
+from zvisiongenerator.backends.cuda.video.h3.attention import install_int8_attention
 from zvisiongenerator.backends.cuda.video.h3 import conditioning, decode, sampler, schedule, stored_copy, text_encoder
 from zvisiongenerator.backends.cuda.video.h3 import converted as converted_h3
 from zvisiongenerator.backends.cuda.video.h3.frames import Geometry, geometry
@@ -374,9 +375,10 @@ def _chunk_feed_forwards(transformer: Any, preset: H3Preset) -> None:
 
 
 def _load_transformer(model: _H3Model, keys: Sequence[Any]) -> Any:
-    """Load the transformer from the stored copy for the forwards that use the fold *keys*, with the user LoRAs and the preset's feed-forward chunks."""
+    """Load the transformer from the stored copy for the forwards that use the fold *keys*, with the user LoRAs, the preset's feed-forward chunks and INT8 attention where the card runs it."""
     transformer = stored_copy.load_copy(model.copy_dir, keys, model.device, loras=model.loras)
     _chunk_feed_forwards(transformer, model.preset)
+    install_int8_attention(transformer, model.device)
     return transformer
 
 

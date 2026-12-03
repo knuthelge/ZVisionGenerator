@@ -26,6 +26,7 @@ dependencies = [
     "accelerate>=1.15.0",
     "av>=19.0.2; sys_platform != 'darwin'",
     "bitsandbytes>=0.50.0; sys_platform != 'darwin'",
+    "comfy-kitchen==0.2.42; sys_platform != 'darwin'",
     "diffusers==0.42.0",
     "einops>=0.8.0",
     "fastapi>=0.162.0",

@@ -132,6 +132,7 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Rig:
         lambda schedulers, row_set, start=0: (rig.row_sets.append(row_set), [("fold", row_set) if start == 0 else ("fold", row_set, start)])[1],
     )
     monkeypatch.setattr(stored_copy, "load_copy", lambda copy_dir, keys, device, *, loras=(), lora_names=(): (rig.note("copy.load", keys=keys, loras=loras), object())[1])
+    monkeypatch.setattr(h3_backend, "install_int8_attention", lambda transformer, device: False)  # the fake transformer has no attention modules
 
     def denoise(transformer, embeds, geo, schedulers, seed, device, *, conditioning=None, step_callback=None, phase="video", text_token_tags=None):
         rig.note("denoise", geo=geo, seed=seed, conditioning=conditioning, text_token_tags=text_token_tags, phase=phase, transformer=transformer, schedulers=schedulers)

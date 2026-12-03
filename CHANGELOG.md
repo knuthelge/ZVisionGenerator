@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **HDR copies of videos.** **HDR** in the viewer's toolbar, dock and **More** sheet, and in a tile's menu, makes `<name>_hdr.mp4` from any video in one of two looks: **Natural** (brighter highlights, same colours) or **Vivid** (richer colours too). It runs as a job in the Workspace, keeps the sound, and is linked back to the original with **Made from**. It plays as HDR on a screen that can show it (Safari, iPhone and iPad, and Chrome or Edge with HEVC on an HDR display); elsewhere the viewer says so in one line. See [Make an HDR copy](https://knuthelge.github.io/ZVisionGenerator/guides/video/#hdr).
 
 ### Changed
+- **Faster MiniMax H3 video on Windows and Linux.** On NVIDIA RTX 20-series and newer cards, clips at 1280×704 and larger take about a quarter less time. See [MiniMax H3](https://knuthelge.github.io/ZVisionGenerator/reference/models/#minimax-h3).
 - **The Job log loads older jobs as you scroll.**
 - **Sharper MOSS-Image Turbo at large sizes.** `moss` uses a new Turbo LoRA, still 4 steps and just as fast, that keeps detail above 1024×1024 and writes text more reliably. The first `moss` job after updating downloads the new 595 MB LoRA and rebuilds the model folder.
 - **A new Details panel in the viewer.** It leads with the model and the prompt, gives every text a copy button, and lists every setting the file records, including ones from newer versions. See [Details](https://knuthelge.github.io/ZVisionGenerator/web-ui/gallery/#details).
