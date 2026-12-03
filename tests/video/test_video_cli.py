@@ -16,6 +16,8 @@ from tests._factories import make_extend_source, metadata_copy, packaged_metadat
 from tests.video._helpers import make_ltx_info, patch_video_cli_for_preflight
 
 from zvisiongenerator import video_cli
+from argparse import Namespace
+from zvisiongenerator.utils.video_parts import ExtendPart
 from zvisiongenerator.utils.config import load_config
 from zvisiongenerator.utils.memory_verdict import MemoryVerdict, MemoryWeights
 from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
@@ -1736,30 +1738,131 @@ class TestVideoCliAutoChain:
         assert parser.parse_args(["-m", "m"]).next_parts is None
         assert parser.parse_args(["-m", "m", "--next-part", "a", "--next-part", "", "--next-part", "b"]).next_parts == ["a", "", "b"]
 
-    def test_next_parts_of_a_job_made_in_parts_are_cleaned_and_not_noted(self, monkeypatch, tmp_path, capsys):
+    def test_next_parts_of_a_job_made_in_parts_are_cleaned(self, monkeypatch, tmp_path):
         options = self._too_large_beyond(clip=161, extend=121)
         captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain", "--next-part", " a ", "--next-part", "", "--next-part", "b", "--next-part", " "], **options)
 
         assert captured["args"].video_parts
         assert captured["args"].next_parts == ("a", "", "b")
-        assert "--next-part" not in capsys.readouterr().out
 
-    def test_next_parts_of_a_job_made_in_one_clip_are_noted_once(self, monkeypatch, tmp_path, capsys):
-        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain", "--next-part", "a", "--next-part", "b"], default_frames=481, chain_judge=lambda *_: _verdict("fits"))
+    @pytest.mark.parametrize("extra", [["--auto-chain"], []], ids=["one-clip", "no-flag"])
+    def test_next_parts_of_a_job_made_in_one_clip_are_unused_and_print_nothing(self, monkeypatch, tmp_path, capsys, extra):
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, *extra, "--next-part", "a", "--next-part", "b"], default_frames=481, chain_judge=lambda *_: _verdict("fits"))
 
         assert not hasattr(captured["args"], "video_parts")
-        assert capsys.readouterr().out.count("--next-part") == 1
-
-    def test_next_parts_without_auto_chain_are_noted(self, monkeypatch, tmp_path, capsys):
-        self._main(monkeypatch, tmp_path, [*self._CLIP, "--next-part", "a"])
-
-        assert capsys.readouterr().out.count("--next-part") == 1
+        assert "next-part" not in capsys.readouterr().out
 
     def test_no_next_parts_print_no_note(self, monkeypatch, tmp_path, capsys):
         captured = self._main(monkeypatch, tmp_path, self._CLIP)
 
         assert captured["args"].next_parts == ()
-        assert "--next-part" not in capsys.readouterr().out
+        assert "next-part" not in capsys.readouterr().out
+
+    _LONE_ACTION = "have no action"
+
+    def test_a_chain_with_a_lone_prompt_and_no_enhance_says_once_that_later_parts_get_the_scene_only(self, monkeypatch, tmp_path, capsys):
+        options = self._too_large_beyond(clip=161, extend=121)
+
+        self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], **options)
+
+        out = capsys.readouterr().out
+        assert out.count(self._LONE_ACTION) == 1
+        assert "Parts 2-5 have no action" in out
+
+    def test_the_lone_prompt_line_has_a_form_for_two_parts_and_a_range_form_for_more(self):
+        def note(count):
+            args = Namespace(video_parts=tuple(ExtendPart(80, 80) for _ in range(count)), idea=False, enhance=None, next_parts=(), prompt="She walks.")
+            return video_cli._lone_action_note(args)
+
+        two, three, five = note(2), note(3), note(5)
+        assert "2-" not in two
+        assert "2-3" in three and "2-5" in five
+        assert two != three
+        assert note(1) is None
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            pytest.param(["--next-part", "She sits."], id="a-next-part"),
+            pytest.param(["--enhance"], id="enhance"),
+            pytest.param(["--enhance-note", "rainy"], id="enhance-note"),
+        ],
+    )
+    def test_the_lone_prompt_line_is_not_printed_when_later_parts_get_text_or_are_enhanced(self, monkeypatch, tmp_path, capsys, extra):
+        monkeypatch.setattr(video_cli, "run_preflight", MagicMock(return_value=MagicMock(cancelled=False, has_rewrites=False)))
+        self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain", *extra], **self._too_large_beyond(clip=161, extend=121))
+
+        assert self._LONE_ACTION not in capsys.readouterr().out
+
+    def test_a_next_part_left_empty_still_counts_as_a_lone_prompt(self, monkeypatch, tmp_path, capsys):
+        self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain", "--next-part", ""], **self._too_large_beyond(clip=161, extend=121))
+
+        assert capsys.readouterr().out.count(self._LONE_ACTION) == 1
+
+    def test_a_scene_only_chain_and_a_one_clip_job_print_no_lone_prompt_line(self, monkeypatch, tmp_path, capsys):
+        self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "--scene", "A rainy street.", "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
+        self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], default_frames=481, chain_judge=lambda *_: _verdict("fits"))
+
+        assert self._LONE_ACTION not in capsys.readouterr().out
+
+    def test_next_part_is_refused_with_a_prompts_file(self, monkeypatch, tmp_path, capsys):
+        prompts = tmp_path / "mine.yaml"
+        prompts.write_text("s:\n  - prompt: one\n")
+
+        with pytest.raises(SystemExit, match="2"):
+            self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "-p", str(prompts), "--auto-chain", "--next-part", "a"])
+
+        assert "--next-part can't be used with a prompts file" in capsys.readouterr().err
+
+    def test_next_part_is_refused_with_the_default_prompts_file(self, monkeypatch, tmp_path, capsys):
+        (tmp_path / "prompts.yaml").write_text("s:\n  - prompt: one\n")
+
+        with pytest.raises(SystemExit, match="2"):
+            self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "--auto-chain", "--next-part", "a"])
+
+        assert "--next-part can't be used with a prompts file" in capsys.readouterr().err
+
+    def test_next_part_is_allowed_in_an_inline_run_with_only_a_scene(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "--scene", "A rainy street.", "--auto-chain", "--next-part", "She sits."], **self._too_large_beyond(clip=161, extend=121))
+
+        assert captured["args"].next_parts == ("She sits.",)
+
+    def test_next_part_is_refused_with_an_idea(self, monkeypatch, tmp_path, capsys):
+        with pytest.raises(SystemExit, match="2"):
+            self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "--idea", "a fox", "--auto-chain", "--next-part", "a"])
+
+        assert "--next-part" in capsys.readouterr().err
+
+    def test_part_line_is_an_unknown_argument(self):
+        with pytest.raises(SystemExit):
+            _build_video_parser().parse_args(["-m", "m", "--part-line", "a"])
+
+    def test_a_too_large_prompts_file_job_runs_as_one_clip_and_says_why(self, monkeypatch, tmp_path, capsys):
+        prompts = tmp_path / "mine.yaml"
+        prompts.write_text("s:\n  - prompt: one\n  - prompt: two\n")
+
+        captured = self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "-p", str(prompts), "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert captured["args"].num_frames == 481
+        assert "Auto chain: A prompts file runs each prompt as one clip." in capsys.readouterr().out
+
+    def test_a_prompts_file_job_that_is_not_too_large_says_nothing_about_parts(self, monkeypatch, tmp_path, capsys):
+        prompts = tmp_path / "mine.yaml"
+        prompts.write_text("s:\n  - prompt: one\n")
+
+        self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "-p", str(prompts), "--auto-chain"], default_frames=481, chain_judge=lambda *_: _verdict("fits"))
+
+        assert "Auto chain:" not in capsys.readouterr().out
+
+    def test_the_too_large_hint_does_not_offer_auto_chain_for_a_prompts_file(self, monkeypatch, tmp_path):
+        prompts = tmp_path / "mine.yaml"
+        prompts.write_text("s:\n  - prompt: one\n")
+
+        captured = self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "-p", str(prompts)], verdict=_TOO_LARGE, default_frames=481, chain_judge=_by_mode_judge(clip=161, extend=121))
+
+        (warning,) = captured["memory_warnings"]
+        assert "--auto-chain" not in warning
 
     def test_without_the_flag_a_too_large_job_runs_as_it_is(self, monkeypatch, tmp_path):
         captured = self._main(monkeypatch, tmp_path, self._CLIP, **self._too_large_beyond(clip=161, extend=121))

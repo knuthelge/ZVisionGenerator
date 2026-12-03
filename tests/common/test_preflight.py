@@ -25,6 +25,7 @@ from zvisiongenerator.utils.licences import NOTICE_HEADER
 from zvisiongenerator.utils.prompt_enhance import EnhanceSettings, entry_scene, resolve_enhance_ceiling
 from zvisiongenerator.utils.prompt_enhance_video import CONTINUE_NATURALLY
 from zvisiongenerator.utils.prompt_idea import IDEA_NONE_WRITTEN_MESSAGE, IdeaResult
+from zvisiongenerator.utils.prompt_parts import PartsResult
 
 
 def _plan(prompts_data, **overrides):
@@ -1085,6 +1086,85 @@ class TestIdeaChainPreflight:
             plan, *_ = _run(_IDEA, enhancer=_FakeEnhancer([], texts=[_pair(1)]), mode="video", args=args)
         write.assert_not_called()
         assert all(it.enhanced_next_parts == () for it in plan.iterations)
+
+
+class TestEnhanceChainPreflight:
+    """``--enhance`` on a job made in parts writes the scene and one action per part, once per iteration, before the model loads."""
+
+    _PARTS = (ExtendPart(121, 121), ExtendPart(96, 121), ExtendPart(96, 121))
+
+    @staticmethod
+    def _stub(calls):
+        def _write(_enhancer, scene_in, actions, _settings, **kwargs):
+            calls.append({"scene": scene_in, "actions": actions, **kwargs})
+            number = len(calls)
+            written = tuple(f"action {number}.{index + 1}" if text.strip() else "" for index, text in enumerate(actions))
+            return PartsResult(scene="a look-only scene.", actions=written)
+
+        return _write
+
+    def _run_chain(self, calls, *, args=None, scene="A snowy field."):
+        args = args or _args(runs=1, fps=24, video_parts=self._PARTS, next_parts=("two", "three"))
+        with patch("zvisiongenerator.preflight.enhance_parts", side_effect=self._stub(calls)):
+            plan, *_ = _run({"v": [("one", None)]}, mode="video", args=args, scene=scene)
+        return plan
+
+    def test_each_iteration_is_written_once_from_the_typed_texts_and_part_lengths(self):
+        calls: list[dict] = []
+        args = _args(runs=2, fps=24, video_parts=self._PARTS, next_parts=("two", "three"))
+        plan = self._run_chain(calls, args=args)
+        assert [c["actions"] for c in calls] == [("one", "two", "three")] * 2
+        assert [c["scene"] for c in calls] == ["A snowy field."] * 2
+        assert [c["part_seconds"] for c in calls] == [pytest.approx((121 / 24, 4.0, 4.0))] * 2
+        assert [it.enhanced_prompt for it in plan.iterations] == ["action 1.1", "action 2.1"]
+        assert [it.enhanced_next_parts for it in plan.iterations] == [("action 1.2", "action 1.3"), ("action 2.2", "action 2.3")]
+        assert all(it.enhanced_scene == "a look-only scene." for it in plan.iterations)
+
+    def test_boxes_are_fitted_to_the_parts_and_choices_are_picked_before_the_call(self):
+        calls: list[dict] = []
+        args = _args(runs=1, fps=24, video_parts=self._PARTS, next_parts=("{a|a} two", "", "extra"))
+        self._run_chain(calls, args=args)
+        assert calls[0]["actions"] == ("one", "a two", "extra")
+
+    def test_empty_boxes_and_a_lone_action_reach_the_writer_as_blanks(self):
+        calls: list[dict] = []
+        args = _args(runs=1, fps=24, video_parts=self._PARTS, next_parts=())
+        plan = self._run_chain(calls, args=args)
+        assert calls[0]["actions"] == ("one", "", "")
+        assert plan.iterations[0].enhanced_next_parts == ("", "")
+
+    def test_a_kept_scene_plans_no_enhanced_scene(self):
+        def _kept(_enhancer, _scene, actions, _settings, **_kwargs):
+            return PartsResult(scene="", actions=actions)
+
+        args = _args(runs=1, fps=24, video_parts=self._PARTS, next_parts=("two", "three"), enhance=EnhanceSettings(parts="action"))
+        with patch("zvisiongenerator.preflight.enhance_parts", side_effect=_kept):
+            plan, *_ = _run({"v": [("one", None)]}, mode="video", args=args, scene="A snowy field.")
+        assert plan.iterations[0].enhanced_scene is None
+        assert plan.iterations[0].enhanced_next_parts == ("two", "three")
+
+    def test_a_failed_write_leaves_the_iteration_as_typed_with_a_warning(self):
+        args = _args(runs=1, fps=24, video_parts=self._PARTS, next_parts=("two", "three"))
+        failing = MagicMock(side_effect=RuntimeError("The enhancer could not write a text for each part. Try again."))
+        with patch("zvisiongenerator.preflight.enhance_parts", failing), pytest.warns(UserWarning, match="could not write a text for each part"):
+            plan, *_ = _run({"v": [("one", None)]}, mode="video", args=args, scene="A snowy field.")
+        (iteration,) = plan.iterations
+        assert iteration.enhance_status is EnhanceStatus.FAILED
+        assert iteration.enhanced_prompt is None and iteration.enhanced_next_parts == ()
+
+    def test_a_one_clip_job_and_a_chain_of_one_part_use_the_pair_rewriter(self):
+        for parts in (None, self._PARTS[:1]):
+            enhancer = _FakeEnhancer([], texts=[_PAIR_TEXT])
+            args = _args(runs=1, fps=24, video_parts=parts, next_parts=("two",))
+            with patch("zvisiongenerator.preflight.enhance_parts") as write:
+                plan, *_ = _run({"v": [("a fox runs", None)]}, enhancer=enhancer, mode="video", args=args, scene="A snowy field.")
+            write.assert_not_called()
+            assert plan.iterations[0].enhanced_next_parts == ()
+
+    def test_the_preflight_adds_no_fallback_warning_of_its_own_in_a_chain(self, recwarn):
+        args = _args(runs=1, fps=24, video_parts=self._PARTS, next_parts=("two", "three"), enhance=EnhanceSettings(parts="action"))
+        self._run_chain([], args=args, scene="")
+        assert not [w for w in recwarn if "parts=action" in str(w.message)]
 
 
 class TestIdeaTriggers:

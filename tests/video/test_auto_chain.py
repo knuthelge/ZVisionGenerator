@@ -9,7 +9,7 @@ import pytest
 from tests._factories import make_extend_source, video_config
 from tests._memory_limits import MemoryLimits
 from zvisiongenerator.utils import auto_chain as auto_chain_module
-from zvisiongenerator.utils.auto_chain import END_IMAGE, UPSCALE, AutoChainDecision, auto_chain, decide_auto_chain, unsplittable
+from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, UPSCALE, AutoChainDecision, auto_chain, decide_auto_chain, unsplittable
 from zvisiongenerator.utils.memory_verdict import MemoryWeights
 from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
 from zvisiongenerator.utils.video_parts import is_new_chain
@@ -28,8 +28,8 @@ def _args(frames: int = 481, *, extend: bool = False, low_memory: bool = True, u
     )  # fmt: skip
 
 
-def _decide(args, *, machine=MACHINE, weights=WEIGHTS):
-    return decide_auto_chain(args, CONFIG, "ltx", weights, machine)
+def _decide(args, *, machine=MACHINE, weights=WEIGHTS, prompt_file=False):
+    return decide_auto_chain(args, CONFIG, "ltx", weights, machine, prompt_file=prompt_file)
 
 
 class TestDecide:
@@ -101,6 +101,19 @@ class TestDecide:
         assert decision.parts is None
         assert decision.reason == code
 
+    @pytest.mark.parametrize("extend", [False, True])
+    def test_a_too_large_prompts_file_job_is_one_clip_with_the_prompt_file_reason(self, monkeypatch, extend):
+        MemoryLimits(new=161, extend=41).install(monkeypatch)
+
+        decision = _decide(_args(73 if extend else 481, extend=extend), prompt_file=True)
+
+        assert decision == AutoChainDecision(reason="prompt_file")
+
+    def test_a_prompts_file_job_that_is_not_too_large_has_no_reason(self, monkeypatch):
+        MemoryLimits(new=481, extend=121).install(monkeypatch)
+
+        assert _decide(_args(), prompt_file=True) == AutoChainDecision()
+
     def test_a_family_the_config_says_cannot_extend_is_one_clip_with_a_reason(self, monkeypatch):
         MemoryLimits(new=161, extend=121).install(monkeypatch)
         monkeypatch.setattr(auto_chain_module, "unsupported_video_request", lambda *_args, extend, **_kwargs: "LTX can't extend a clip." if extend else None)
@@ -128,8 +141,8 @@ class TestDecide:
         assert decision.parts is None and decision.reason == "no_estimate"
 
 
-def _unsplittable(*, extending=False, upscale=False, end_image=False):
-    return unsplittable(CONFIG, "ltx", extending=extending, upscale=upscale, end_image=end_image)
+def _unsplittable(*, extending=False, upscale=False, end_image=False, prompt_file=False):
+    return unsplittable(CONFIG, "ltx", extending=extending, upscale=upscale, end_image=end_image, prompt_file=prompt_file)
 
 
 class TestUnsplittable:
@@ -141,6 +154,13 @@ class TestUnsplittable:
         assert _unsplittable(upscale=True).code == UPSCALE
         assert _unsplittable(end_image=True).code == END_IMAGE
         assert _unsplittable(extending=True, upscale=True, end_image=True) is None
+
+    def test_a_prompts_file_blocks_a_new_clip_and_an_extension_before_any_other_reason(self, monkeypatch):
+        assert _unsplittable(prompt_file=True).code == PROMPT_FILE
+        assert _unsplittable(extending=True, prompt_file=True).code == PROMPT_FILE
+        assert _unsplittable(upscale=True, end_image=True, prompt_file=True).code == PROMPT_FILE
+        monkeypatch.setattr(auto_chain_module, "unsupported_video_request", lambda *_args, **_kwargs: "LTX can't extend a clip.")
+        assert _unsplittable(prompt_file=True).code == PROMPT_FILE
 
     def test_a_family_that_cannot_extend_carries_its_own_refusal(self, monkeypatch):
         monkeypatch.setattr(auto_chain_module, "unsupported_video_request", lambda *_args, **_kwargs: "LTX can't extend a clip.")
@@ -166,6 +186,16 @@ class TestAutoChain:
         decision = self._run(args)
 
         assert decision.reason == "end_image"
+        assert args.num_frames == 481
+        assert not hasattr(args, "video_parts")
+
+    def test_a_prompts_file_job_stays_one_clip_and_leaves_the_args_alone(self, monkeypatch):
+        MemoryLimits(new=161, extend=121).install(monkeypatch)
+        args = _args()
+
+        decision = auto_chain(args, CONFIG, "ltx", "ltx-8", "ltx-8", MACHINE, prompt_file=True)
+
+        assert decision.reason == "prompt_file"
         assert args.num_frames == 481
         assert not hasattr(args, "video_parts")
 

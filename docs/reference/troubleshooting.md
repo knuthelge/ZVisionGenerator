@@ -365,6 +365,18 @@ Resize or crop the clip to the multiple the message names, or extend it with an 
 
 Windows and Linux. On an NVIDIA RTX 20-series or newer card, MiniMax H3 normally runs its attention on a faster INT8 kernel. The kernel could not load, so H3 made the clip with its standard attention, more slowly. The reason follows the colon. [Repair the install](../get-started/install.md#repair-the-install), which reinstalls the kernel.
 
+### "--next-part can't be used with a prompts file; …" { #next-part-prompts-file }
+
+`ziv-video` stopped before anything loaded: `--next-part` was given and the prompts come from a prompts file (`-p`, or no `--prompt`, `--scene`, `--extend` or `--idea`, which reads the default file). A prompts file runs each prompt as one clip, so there are no parts to give text to. Leave `--next-part` out, or give the prompt with `--prompt` and `--scene`. See [Give a part its own action](../cli/video.md#next-part).
+
+### "A prompts file runs each prompt as one clip." { #auto-chain-prompts-file }
+
+The line `Auto chain: A prompts file runs each prompt as one clip.` means `--auto-chain` found a **Too large** job whose prompts come from a prompts file, so it makes each prompt as one clip and the job may not fit in memory. To make a long video in parts, give the prompt with `--prompt` (and `--scene`), or shorten the clips. See [Make a long video in parts](../cli/video.md#parts) and [Memory for this …](#memory-for-this).
+
+### "The enhancer could not write a text for each part. Try again." { #parts-not-written }
+
+In a video made in parts, `--enhance` asked the enhancer for the scene and a text for each part, and two tries gave nothing usable, such as a missing part or a scene copied from your own. It shows as `Prompt enhancement failed (…); using the original prompt.`, and the video is made with your own texts. Run it again, or change the texts or the options. See [Write the parts with --enhance](../cli/video.md#parts-enhance).
+
 ### "Part … of … failed: …" { #a-part-failed }
 
 A video made in parts, with **Auto chain** or `--auto-chain`, stopped in the part the message names, and the reason follows the colon. A failure after part 1 saves the newest finished part as the video (shorter than asked); a failure in part 1 saves nothing. Fix the reason, which is often memory (see [Memory and slowdowns](#memory-and-slowdowns)), and make the video again, or [extend](../guides/video.md#extend-a-clip) the file you have to carry on. See [Make a long video in parts](../guides/video.md#auto-chain).

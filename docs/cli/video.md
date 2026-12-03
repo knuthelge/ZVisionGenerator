@@ -72,15 +72,33 @@ ziv-video --extend clip.mp4 --extend-seconds 20 --auto-chain --prompt "She walks
 `--auto-chain` is the command-line [Auto chain](../guides/video.md#auto-chain), with the same plan; the guide says when a video is made in parts and how.
 
 - Before the model loads, a **Too large** job prints the plan, for example `Auto chain: 5 parts, each continuing the last.`, or the reason it is made as one clip.
+- **A prompts file is never made in parts.** With `-p` (or no prompt source at all, which reads the default file), a **Too large** job prints `Auto chain: A prompts file runs each prompt as one clip.` and each prompt is made as one clip.
 - A video you stop with `q` or `n`, or that fails after its first part, is still saved.
 
-### Give a part its own text (--next-part) { #next-part }
+### Give a part its own action (--next-part) { #next-part }
 
 ```bash
 ziv-video -m ltx-4 --frames 481 --auto-chain --scene "A cabin kitchen, warm light, a woman with a low voice" --prompt "She stirs a pot" --next-part "She says \"It needs more salt.\"" --next-part "" --next-part "She laughs."
 ```
 
-`--next-part` adds text to one part after the first: part *k* is sent the scene, the prompt and the (*k* − 1)-th `--next-part`. `""` keeps a place, so the example leaves part 3 as it is. A text past the last part joins the last part. Choices such as `{a|b}` are picked for each part. The flag counts only when the video is made in parts; otherwise one line prints a note and the texts are not used. With `-p`, the same texts go to every prompt in the file. See [Give each part its own text](../guides/video.md#part-text).
+`--scene` says how things look and is sent with every part. `--prompt` is the action of part 1 and each `--next-part` is the action of the next part in order, so part *k* is sent the scene and the (*k* − 1)-th `--next-part`. `""` keeps a place: that part is sent the scene only. A text past the last part joins the last part. Choices such as `{a|b}` are picked for each part. The texts are used only when the video is made in parts; a one-clip job ignores them and prints nothing.
+
+- **Not with `--idea` or a prompts file.** `--next-part` is refused with `--idea` (the enhancer writes each part's action from the idea) and with a prompts file (`--next-part can't be used with a prompts file; a prompts file runs each prompt as one clip.`). A run with only `--scene` or `--extend`, and no `--prompt`, may still use it.
+- **A prompt alone is part 1 only.** With `--prompt` and no `--next-part` or `--enhance`, a job made in parts prints once `Parts 2-5 have no action: --prompt goes to part 1 only and they get the scene only. Use --enhance to spread it over all parts, or add --next-part for each.` The range ends at the video's last part; a two-part video prints the form for one part, `Part 2 has no action: …`. A video with no `--prompt` at all gets no such line: its parts are sent the scene alone.
+
+### Write the parts with --enhance { #parts-enhance }
+
+```bash
+ziv-video -m ltx-4 --frames 481 --auto-chain --enhance --scene "A rider in a dust-red coat, a salt flat at sunset" --prompt "She rides toward the far hills and stops at a lone well."
+```
+
+With `--auto-chain`, `--enhance` writes the scene and one action per part before the model loads, once for each clip, and shows how the text is read:
+
+- **Scene only** (no `--prompt`, no `--next-part`): the enhancer writes what happens in that scene, one action per part, in order.
+- **A lone `--prompt`:** it is the whole story, spread over all the parts in order.
+- **`--prompt` and some `--next-part`:** each filled text, `--prompt` included, is rewritten as its own part and keeps its events and quoted lines. A blank one stays blank and gets the scene only.
+
+By default the scene is rewritten to say only how things look; `--enhance parts=action` keeps your scene exactly and writes only the actions. If the enhancer can't write a text for every part, the job is made with your own texts and a warning; see [The enhancer could not write a text for each part](../reference/troubleshooting.md#parts-not-written). A job made as one clip is enhanced as before.
 
 ## Use MiniMax H3 { #minimax-h3 }
 
@@ -130,7 +148,7 @@ ziv-video -m ltx-8 --no-low-memory --prompt "A rainy street at night, neon signs
 ziv-video -m ltx-4 --idea "a fox running through deep snow" -r 4 --enhance camera=tracking
 ```
 
-You get four clips, each from its own scene and action that the enhancer writes from the idea before the model loads. `-r` sets how many, and `--enhance` and `--enhance-note` guide every prompt. With `--image`, the first frame fixes who and where and the prompts vary the action, the camera move and the moment. A clip whose prompt can't be written isn't made. With `--auto-chain`, a video made in parts also gets a written text for each part, in place of `--part-line`. `--idea` overrides `-p` and can't be combined with `--scene`, `--extend` or `--part-line`; the full list is in the [command reference](reference.md#ziv-video). See [Start from an idea](../guides/better-results.md#start-from-an-idea).
+You get four clips, each from its own scene and action that the enhancer writes from the idea before the model loads. `-r` sets how many, and `--enhance` and `--enhance-note` guide every prompt. With `--image`, the first frame fixes who and where and the prompts vary the action, the camera move and the moment. A clip whose prompt can't be written isn't made. With `--auto-chain`, a video made in parts also gets a written action for each part. `--idea` overrides `-p` and can't be combined with `--scene`, `--extend` or `--next-part`; the full list is in the [command reference](reference.md#ziv-video). See [Start from an idea](../guides/better-results.md#start-from-an-idea).
 
 ## Run a prompt file
 
@@ -178,7 +196,7 @@ Every flag, with its default and limits, is in the [command reference](reference
 | `--extend-from` | Continue from a point inside it | **Extend from** |
 | `--extend-seconds`, `--extend-frames` | How much to add | **Extend by (s)** |
 | `--auto-chain` | Make a video that is too large in parts, each continuing the last | **Auto chain** |
-| `--next-part` | Text for one part after the first, repeated for more parts | **Parts** boxes |
+| `--next-part` | The action of one part after the first, repeated for more parts | **Parts** boxes |
 | `--lora` | LoRAs and their weights | **LoRAs** |
 | `--upscale 2`, `--review` | Upscale while generating, and approve each small render | **Upscale**, **Review** |
 | `--low-memory`, `--no-low-memory` | Free each part of the model once it has run | **Low memory** |

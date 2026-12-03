@@ -39,8 +39,10 @@ from zvisiongenerator.utils.prompt_enhance import (
 )
 from zvisiongenerator.utils.prompt_enhance_caption import enhance_caption
 from zvisiongenerator.utils.prompt_enhance_video import PAIR_FALLBACK_WARNING, PARTS_FALLBACK_WARNING, enhance_video_prompt
+from zvisiongenerator.utils.prompt_parts import enhance_parts
 from zvisiongenerator.utils.prompt_idea import IDEA_NONE_WRITTEN_MESSAGE, idea_triggers, with_idea_triggers, write_from_idea
 from zvisiongenerator.utils.video_extend import extend_enhance_context
+from zvisiongenerator.utils.video_parts import part_texts
 from zvisiongenerator.utils.lora_triggers import job_triggers
 
 if TYPE_CHECKING:
@@ -151,6 +153,9 @@ def run_preflight(
             A trigger word of a LoRA in ``lora_paths`` that the idea holds is put back at the start of every written prompt that lacks it.
             An idea video made in two or more ``video_parts`` (Auto chain) also writes each part's own text, sized to
             that part's frames at ``fps``; those of parts 2..N are kept per iteration in ``IterationPlan.enhanced_next_parts``.
+            A video made in parts with an ``--enhance`` rewrite writes its scene and one action per part from ``args.next_parts`` (parts 2..N) and the prompt (part 1), read as
+            the Scene only, Lone Action and Parts readings say (see ``enhance_parts``); an iteration gets part 1's action as its enhanced prompt and the rest in
+            ``IterationPlan.enhanced_next_parts``, and a failed write leaves it as typed.
         mode: ``"image"`` or ``"video"``.
         model_family: Generation model family, for the enhanced-prompt word ceiling.
         enhance_by_set: Per-entry prompt-file ``enhance:`` settings aligned with *prompts_data*.
@@ -234,12 +239,13 @@ def run_preflight(
 
     def _bind_rewrite(job_context: EnhanceContext) -> Callable[[PromptEnhancer, IterationPlan, Callable[[], bool] | None], tuple[IterationPlan, str | None]]:
         """Return the job's single-iteration rewrite (or idea write) for *job_context*."""
+        parts = tuple(getattr(args, "video_parts", None) or ()) if video else ()
+        seconds = tuple(part.frames / args.fps for part in parts) if len(parts) > 1 else ()
         if idea:
-            parts = tuple(getattr(args, "video_parts", None) or ()) if video else ()
-            seconds = tuple(part.frames / args.fps for part in parts) if len(parts) > 1 else ()
             triggers = job_triggers(tuple(getattr(args, "lora_paths", None) or ()))
             return _make_idea_writer(config, mode=mode, model_family=model_family, context=job_context, part_seconds=seconds, triggers=triggers)
-        return _make_rewriter(config, mode=mode, model_family=model_family, context=job_context, caption=caption)
+        later = part_texts(tuple(getattr(args, "next_parts", None) or ()), len(seconds) - 1) if seconds else ()
+        return _make_rewriter(config, mode=mode, model_family=model_family, context=job_context, caption=caption, part_seconds=seconds, next_parts=later)
 
     def _on_phase(phase: str) -> None:
         print_enhancer_phase(phase)
@@ -404,12 +410,23 @@ def _iteration_context(context: EnhanceContext, iteration: IterationPlan) -> Enh
 
 
 def _make_rewriter(
-    config: dict[str, Any], *, mode: str, model_family: str | None, context: EnhanceContext, caption: bool = False
+    config: dict[str, Any],
+    *,
+    mode: str,
+    model_family: str | None,
+    context: EnhanceContext,
+    caption: bool = False,
+    part_seconds: tuple[float, ...] = (),
+    next_parts: tuple[str, ...] = (),
 ) -> Callable[[PromptEnhancer, IterationPlan, Callable[[], bool] | None], tuple[IterationPlan, str | None]]:
     """Bind the job's word ceiling, context and enhancer options into a single-iteration rewrite function.
 
     Args:
         caption: Image prompts are rewritten as JSON captions (``--enhance-format json``).
+        part_seconds: The length in seconds of each part of a video made in parts (two or more); empty for an image and a one-clip video. Each iteration then writes its
+            scene and one action per part with ``enhance_parts``, and carries part 1's action as its prompt and the others in ``enhanced_next_parts``.
+        next_parts: The typed texts of parts 2..N (``len(part_seconds) - 1`` of them, blank where a box is empty), with their ``{a|b}`` choices still open; they are
+            picked afresh for each iteration. Used only with *part_seconds*.
     """
     ceiling = resolve_enhance_ceiling(config, family=model_family, mode=mode)
     options = enhance_options(config)
@@ -426,6 +443,19 @@ def _make_rewriter(
             cancelled=cancelled,
         )
         try:
+            if mode == "video" and part_seconds:
+                actions = (iteration.resolved_prompt, *(expand_random_choices(text) for text in next_parts))
+                written = enhance_parts(enhancer, iteration.resolved_scene or "", actions, iteration.enhance, part_seconds=part_seconds, **shared)
+                return (
+                    replace(
+                        iteration,
+                        enhanced_prompt=written.actions[0],
+                        enhanced_scene=written.scene or None,
+                        enhanced_next_parts=written.actions[1:],
+                        enhance_status=EnhanceStatus.ENHANCED,
+                    ),
+                    None,
+                )
             if mode == "video":
                 if iteration.enhance.parts == "action" and not (iteration.resolved_scene or "").strip():
                     warnings.warn(PARTS_FALLBACK_WARNING, stacklevel=2)
