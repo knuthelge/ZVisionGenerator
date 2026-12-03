@@ -119,13 +119,15 @@ _CUDA_SYSTEM_BASE_BYTES = int(15.54 * GIB)
 _CUDA_SYSTEM_LORA_BYTES_PER_BYTE = 2.9
 # The vision tower's CPU side while references are encoded. measured with references: h3-5s-refs; not measured with a keyframe (the same term).
 _CUDA_VISION_SYSTEM_BYTES = int(0.71 * GIB)
-_CUDA_FIXED_SECONDS = 116  # load, text encode, prepare the transformer and mux
-_CUDA_DECODE_BASE_SECONDS = 8.8
-_CUDA_DECODE_SECONDS_PER_PIXEL_FRAME = 3.01e-7
-_CUDA_EXPORT_SECONDS = 0.8  # per 124 frames
+# The time outside the forwards: a base (loading, text encoding, preparing the transformer, muxing and the decode's size-independent part), a term per pixel and frame, and a term per frame. measured: h3int8-5s-864, -10s-864, -14s-864, -5s-1280, -8s-1280 (pinned in tests/video/test_h3_memory.py).
+# measured cold (every file H3 reads evicted from the page cache, none resident): h3int8-cold, 864x480, 5 s, 8 steps, took 191 s against the estimate's 201 s; warm runs took 189 and 199 s.
+_CUDA_BASE_SECONDS = 63.8
+_CUDA_DECODE_SECONDS_PER_PIXEL_FRAME = 2.49e-7
+_CUDA_FRAME_SECONDS_PER_REFERENCE_FRAMES = 9.8  # per _CUDA_REFERENCE_FRAMES frames: the part of the time after the forwards that grows with the frames alone
 _CUDA_REFERENCE_FRAMES = 124
-_CUDA_FORWARD_SECONDS = 16.95  # one transformer forward at the reference rows
-_CUDA_LINEAR_SHARE = 0.675  # share of that forward that grows linearly with rows (the rest is attention)
+# One forward on INT8 attention is a line plus a parabola over the sequence rows. measured: the five clips above and both passes of h3int8-5s-1920-upscale (14,985 to 50,160 rows).
+_CUDA_FORWARD_SECONDS = 14.37  # one transformer forward at the reference rows
+_CUDA_LINEAR_SHARE = 0.853  # share of that forward that grows linearly with rows (the rest is attention)
 _CUDA_C1 = _CUDA_LINEAR_SHARE * _CUDA_FORWARD_SECONDS / _CUDA_REFERENCE_ROWS  # seconds per row
 _CUDA_C2 = (1 - _CUDA_LINEAR_SHARE) * _CUDA_FORWARD_SECONDS / _CUDA_REFERENCE_ROWS**2  # seconds per row squared
 _CUDA_IMAGE_ENCODE_SECONDS = 30  # the video VAE encoder (and the vision tower) of a keyframe or an extension tail
@@ -439,7 +441,7 @@ def h3_expected_seconds(
 ) -> int:
     """Estimate the generation time, in seconds, of an H3 clip; it excludes the one-time weight preparation.
 
-    On CUDA: a fixed 116 s, the decode and export at the output size, one linear-plus-quadratic
+    On CUDA: a fixed base of about a minute, the decode and export at the output size, one linear-plus-quadratic
     term per forward (8% more with a user LoRA) and 30 s to encode a keyframe or an extension tail. When upscaling, the
     *forwards* run at half size, and the latent upscale, the transformer's second load and the refine's forwards (two per
     window, at the rows of the largest window) are added, with a second keyframe encode at the full size for an image mode.
@@ -471,7 +473,7 @@ def h3_expected_seconds(
     work_width, work_height = _stage_one_size(width, height, upscale=upscale)
     rows = _cuda_rows(work_width, work_height, frames, mode, references)
     lora_factor = _CUDA_LORA_FORWARD_FACTOR if loras else 1
-    seconds = _CUDA_FIXED_SECONDS + _CUDA_DECODE_BASE_SECONDS + _CUDA_DECODE_SECONDS_PER_PIXEL_FRAME * width * height * frames + _CUDA_EXPORT_SECONDS * frames / _CUDA_REFERENCE_FRAMES
+    seconds = _CUDA_BASE_SECONDS + _CUDA_DECODE_SECONDS_PER_PIXEL_FRAME * width * height * frames + _CUDA_FRAME_SECONDS_PER_REFERENCE_FRAMES * frames / _CUDA_REFERENCE_FRAMES
     seconds += forwards * _cuda_forward_seconds(rows) * lora_factor
     if mode != "t2v":
         seconds += _CUDA_IMAGE_ENCODE_SECONDS * (2 if upscale else 1)  # an upscale encodes the images again at the full size

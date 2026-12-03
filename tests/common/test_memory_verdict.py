@@ -892,11 +892,11 @@ class TestVideoAndAudio:
 
     _H3_CARD = MemoryBudget(10 * _GIB, 32 * _GIB)  # a clip's process memory is about 25 GiB, which reads Fits up to 80 % of 32 GiB
 
-    def test_h3_on_cuda_reads_a_small_clip_as_fitting_in_under_five_minutes(self):
+    def test_h3_on_cuda_reads_a_small_clip_as_fitting_in_under_four_minutes(self):
         result = judge(MemoryJob(media="video", family="h3", width=864, height=480, frames=124, forwards=8), self._H3_CARD, MemoryWeights())
 
         assert (result.status, result.resource) == ("fits", "gpu")
-        assert abs(result.expected_seconds - 276) <= 2
+        assert result.expected_seconds == pytest.approx(199, rel=0.05)  # measured: h3int8-5s-864
 
     def test_h3_on_cuda_is_faster_with_fewer_forwards_and_needs_more_with_a_lora(self):
         plain = judge(MemoryJob(media="video", family="h3", width=864, height=480, frames=124, forwards=8), self._H3_CARD, MemoryWeights())

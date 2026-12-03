@@ -192,11 +192,11 @@ On macOS, `ltx-4` and `ltx-8` download only the files the app loads, at fixed re
 
     | Size (16:9) | 8 steps | 4 steps |
     |---|---|---|
-    | `s` 768×448 | about 4 min | about 3 min |
-    | `m` 1024×576 | about 6 min | about 4 min |
-    | `l` 1280×704 | about 9 min | about 6 min |
+    | `s` 768×448 | about 3 min | about 2 min |
+    | `m` 1024×576 | about 4 min | about 3 min |
+    | `l` 1280×704 | about 6 min | about 4 min |
 
-    Longer clips take longer: 10 s at 864×480 took about 9 minutes, 14 s about 13. An upscaled `l` clip is estimated at about 5½ minutes. The estimate leaves out the one-time preparation.
+    Longer clips take longer: 10 s at 864×480 took about 6 minutes, 14 s about 8½. An upscaled `l` clip is estimated at about 4 minutes. The estimate leaves out the one-time preparation. Cards older than the RTX 20 series take longer.
 
 === "Linux"
 
@@ -208,11 +208,11 @@ On macOS, `ltx-4` and `ltx-8` download only the files the app loads, at fixed re
 
     | Size (16:9) | 8 steps | 4 steps |
     |---|---|---|
-    | `s` 768×448 | about 4 min | about 3 min |
-    | `m` 1024×576 | about 6 min | about 4 min |
-    | `l` 1280×704 | about 9 min | about 6 min |
+    | `s` 768×448 | about 3 min | about 2 min |
+    | `m` 1024×576 | about 4 min | about 3 min |
+    | `l` 1280×704 | about 6 min | about 4 min |
 
-    Longer clips take longer: 10 s at 864×480 took about 9 minutes, 14 s about 13. An upscaled `l` clip is estimated at about 5½ minutes. The estimate leaves out the one-time preparation.
+    Longer clips take longer: 10 s at 864×480 took about 6 minutes, 14 s about 8½. An upscaled `l` clip is estimated at about 4 minutes. The estimate leaves out the one-time preparation. Cards older than the RTX 20 series take longer.
 
 MiniMax H3 is released under the MiniMax H3 Community License Agreement, published with the model on Hugging Face (`MiniMaxAI/MiniMax-H3`). It restricts use in some regions and above an annual revenue limit, requires commercial products to show "MiniMax H3" in their interface, and counts LoRAs as derivatives of the model. Read it before you use the model or its output; see [Licences](#licences).
 

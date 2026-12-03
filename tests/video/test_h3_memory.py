@@ -339,21 +339,19 @@ class TestCudaEstimate:
 
     BUDGET = MemoryBudget(10 * GIB, system_bytes=32 * GIB)  # a clip's process memory is about 25 GiB, which reads Fits up to 80 % of 32 GiB
 
-    # Measured generation time of clean runs, excluding the one-time weight preparation.
+    # Measured generation time (the app's own "Video saved" figure: text encode, transformer load, 8 forwards, decode and mux) of five text-to-video clips on INT8 attention, one run each, excluding the one-time weight preparation.
     @pytest.mark.parametrize(
-        ("width", "height", "frames", "forwards", "seconds"),
+        ("width", "height", "frames", "seconds"),
         [
-            (864, 480, 124, 8, 279),
-            (864, 480, 124, 4, 210),
-            (864, 480, 73, 8, 203),
-            (864, 480, 107, 8, 253),
-            (864, 480, 243, 8, 513),
-            (864, 480, 345, 8, 790),
-            (1280, 736, 124, 8, 597),
+            pytest.param(864, 480, 124, 199, id="h3int8-5s-864"),
+            pytest.param(1280, 704, 124, 374, id="h3int8-5s-1280"),
+            pytest.param(1280, 704, 192, 639, id="h3int8-8s-1280"),
+            pytest.param(864, 480, 243, 355, id="h3int8-10s-864"),
+            pytest.param(864, 480, 345, 506, id="h3int8-14s-864"),
         ],
     )
-    def test_the_time_matches_the_measured_pins_within_5_percent(self, width, height, frames, forwards, seconds):
-        assert h3_memory.h3_expected_seconds(width, height, frames, forwards=forwards) == pytest.approx(seconds, rel=0.05)
+    def test_the_time_matches_the_measured_pins_within_5_percent(self, width, height, frames, seconds):
+        assert h3_memory.h3_expected_seconds(width, height, frames, forwards=8) == pytest.approx(seconds, rel=0.05)
 
     def test_an_image_mode_adds_the_encoder_time_and_a_lora_slows_each_forward(self):
         plain = h3_memory.h3_expected_seconds(864, 480, 124, forwards=8)
@@ -366,10 +364,9 @@ class TestCudaEstimate:
 
         assert h3_memory.h3_expected_seconds(864, 480, 124, forwards=8, mode="extend") == t2v + 30
 
-    # The measured chunked totals of the upscale's phases (stage 1, net, transformer load, refine, decode): 424, 598 and 1,069 s.
-    @pytest.mark.parametrize(("width", "height", "frames", "seconds"), [(1280, 704, 124, 424), (1600, 896, 124, 598), (1600, 896, 243, 1069)])
-    def test_the_upscale_time_matches_the_measured_chunked_totals_within_15_percent(self, width, height, frames, seconds):
-        assert h3_memory.h3_expected_seconds(width, height, frames, forwards=8, upscale=True) == pytest.approx(seconds, rel=0.15)
+    # The measured generation time of h3int8-5s-1920-upscale (1920x1088, 124 frames, 8 steps), which kept its transformer loaded for both passes.
+    def test_the_upscale_time_matches_the_measured_run_within_15_percent(self):
+        assert h3_memory.h3_expected_seconds(1920, 1088, 124, forwards=8, upscale=True, keep_transformer=True) == pytest.approx(509, rel=0.15)
 
     def test_the_refine_pays_two_forwards_for_each_window(self):
         one = h3_memory.h3_expected_seconds(1280, 704, 73, forwards=8, upscale=True)
