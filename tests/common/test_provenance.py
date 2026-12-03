@@ -504,7 +504,7 @@ class TestBuildVideoConfigPayload:
         with_parts = build_video_config_payload(_make_video_request(next_parts=("one", "", "three")), VideoWorkingArtifacts())
         without = build_video_config_payload(_make_video_request(), VideoWorkingArtifacts())
         assert with_parts["next_parts"] == ["one", "", "three"]
-        assert "next_parts" not in without and "next_parts_input" not in without and "part_lines" not in without
+        assert "next_parts" not in without and "next_parts_input" not in without
 
     def test_next_parts_input_is_recorded_only_when_the_request_has_it(self):
         payload = build_video_config_payload(_make_video_request(next_parts=("one", "two"), next_parts_input=("mine", "")), VideoWorkingArtifacts())

@@ -68,7 +68,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     validate_settings,
 )
 from zvisiongenerator.utils.prompt_enhance_video import (
-    _KEEP_SCENE_OUT_RULE,
+    KEEP_SCENE_OUT_RULE,
     CONTINUE_NATURALLY,
     SCENE_HEAVY_WARNING,
     PAIR_REPLY_FORMAT,
@@ -1182,7 +1182,7 @@ class TestExtendWithScene:
     def test_the_scene_and_the_previous_prompt_are_in_the_system_message_only(self):
         _, enhancer = _extend_run(["She opens a black umbrella and walks away."])
         system = _sent_system(enhancer)
-        assert _EXT_SCENE in system and _EXT_PREVIOUS in system and _KEEP_SCENE_OUT_RULE in system
+        assert _EXT_SCENE in system and _EXT_PREVIOUS in system and KEEP_SCENE_OUT_RULE in system
         assert _sent_user(enhancer) == "She grabs an umbrella."
 
     def test_an_empty_prompt_continues_naturally(self):
@@ -1459,7 +1459,7 @@ class TestActionOnlyWithoutExtending:
     def test_the_prompt_says_to_keep_the_scene(self):
         _, enhancer = _action_run(["The knight draws his sword and raises it."])
         system, user = _sent_system(enhancer), _sent_user(enhancer)
-        assert _KEPT_SCENE in system and _KEEP_SCENE_OUT_RULE in system
+        assert _KEPT_SCENE in system and KEEP_SCENE_OUT_RULE in system
         assert "SCENE:" not in system and _KEPT_SCENE not in user and user == "he draws his sword"
 
     def test_style_mood_and_details_belong_to_the_scene_and_are_left_out(self):

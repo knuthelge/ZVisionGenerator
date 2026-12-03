@@ -1833,10 +1833,6 @@ class TestVideoCliAutoChain:
 
         assert "--next-part" in capsys.readouterr().err
 
-    def test_part_line_is_an_unknown_argument(self):
-        with pytest.raises(SystemExit):
-            _build_video_parser().parse_args(["-m", "m", "--part-line", "a"])
-
     def test_a_too_large_prompts_file_job_runs_as_one_clip_and_says_why(self, monkeypatch, tmp_path, capsys):
         prompts = tmp_path / "mine.yaml"
         prompts.write_text("s:\n  - prompt: one\n  - prompt: two\n")

@@ -63,14 +63,13 @@ from zvisiongenerator.utils.prompt_enhance_video import (
     run_pair_rewrite,
 )
 from zvisiongenerator.utils.prompt_idea import (
-    _COPY_NAMES_RULE,
-    _ENGLISH_RULE,
     build_idea_messages,
     build_idea_pair_messages,
     plan_idea_length,
     plan_idea_pair_length,
     write_from_idea,
 )
+from zvisiongenerator.utils.prompt_idea_rules import COPY_NAMES_RULE, ENGLISH_RULE
 from zvisiongenerator.utils.prompt_parts import PARTS_BASE_WORDS, PartsInput, build_parts_messages, plan_parts_length
 
 _FRAME = "A woman in a grey coat sits at a cafe table."
@@ -695,8 +694,8 @@ class TestCopyRuleScope:
     @pytest.mark.parametrize(("name", "mode", "build", "today"), _BUILDERS, ids=[row[0] for row in _BUILDERS])
     def test_only_the_idea_writers_carry_the_copy_and_english_rules(self, name, mode, build, today):
         system = build(_context())[0]["content"]
-        assert (_COPY_NAMES_RULE in system) is name.startswith("idea")
-        assert (_ENGLISH_RULE in system) is name.startswith("idea")
+        assert (COPY_NAMES_RULE in system) is name.startswith("idea")
+        assert (ENGLISH_RULE in system) is name.startswith("idea")
 
 
 class TestPictureJobsAreNotPadded:

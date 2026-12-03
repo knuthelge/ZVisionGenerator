@@ -96,7 +96,7 @@ _MIN_CONTAINED_LINE_WORDS = 3
 # An action written beside a kept scene keeps the user's intent but not "every detail": the scene's details must not be repeated.
 ACTION_PRESERVATION_RULES = ("Keep the user's intent and every element they mention.", PRESERVATION_RULES[1])
 # Action-only rewrites see the scene as context; small models tend to repeat its details unless told exactly how to refer to it.
-_KEEP_SCENE_OUT_RULE = (
+KEEP_SCENE_OUT_RULE = (
     "Refer to people and things already in the scene by a pronoun or a short name, as the scene does. Never repeat their clothing, appearance or the setting; the scene already says it."
 )
 
@@ -319,7 +319,7 @@ def _action_only_messages(
         *ACTION_PRESERVATION_RULES,
         *quote_rules(quotes),
         *speech_rules("prompt", audio=context.audio, spans=quotes),
-        _KEEP_SCENE_OUT_RULE,
+        KEEP_SCENE_OUT_RULE,
         perception_rule("video", context),
         *situation,
         *action_rules(settings, context),

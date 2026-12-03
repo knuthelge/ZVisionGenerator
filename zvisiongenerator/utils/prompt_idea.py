@@ -18,21 +18,16 @@ from zvisiongenerator.utils.prompt_enhance import (
     ENHANCE_AXES,
     KEEP,
     LENGTH_AXIS,
-    MOOD_AXIS,
-    STYLE_AXIS,
     FORM_PAIR,
     EnhanceContext,
     EnhanceSettings,
     LengthPlan,
     context_rules,
     described_references,
-    detail_rules,
     direction_rules,
     enforced_quotes,
-    framing_rules,
     length_config,
     length_instruction,
-    palette_rules,
     perception_rule,
     plan_length,
     quote_rules,
@@ -40,7 +35,6 @@ from zvisiongenerator.utils.prompt_enhance import (
     run_rewrite,
     speech_rules,
     system_message,
-    theme_rules,
     validate_settings,
     with_notes,
     with_reference_length,
@@ -56,6 +50,7 @@ from zvisiongenerator.utils.prompt_enhance_video import (
     run_pair_rewrite,
     scene_role_rules,
 )
+from zvisiongenerator.utils.prompt_idea_rules import COPY_NAMES_RULE, ENGLISH_RULE, SCENE_LEAD, freedom_rule, guidance_rules, idea_variation
 from zvisiongenerator.utils.prompt_parts import PARTS_BASE_WORDS, PartsInput, write_parts
 
 if TYPE_CHECKING:
@@ -93,9 +88,6 @@ IDEA_SKIPPED_ITEM = "Not made: its prompt was skipped."
 _INTRO_IMAGE = "You write prompts for a text-to-image model. The user gives an Idea: what they would like to see. Write one prompt for a picture of it."
 _CLOSING_IMAGE = "Output only the prompt as plain prose: no preamble, no headings, no quotes around it."
 _INTRO_VIDEO = "You write prompts for a text-to-video model. The user gives an Idea: what they would like to see. Write one clip of it as a SCENE and an ACTION."
-_COPY_NAMES_RULE = "Copy names and quoted words from the idea exactly as written."
-_ENGLISH_RULE = "Write the prompt in English; keep quoted text exactly as it is."
-_SCENE_LEAD = "For the SCENE: "
 
 
 @dataclass(frozen=True)
@@ -113,19 +105,6 @@ class IdeaResult:
     next_parts: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class _Variation:
-    """What a job's context fixes and what the writer may invent and vary.
-
-    Attributes:
-        fixed: What the supplied images fix, or ``None`` without images.
-        invent: What the writer invents beyond the idea.
-    """
-
-    fixed: str | None
-    invent: str
-
-
 def plan_idea_length(idea: str, length: str, *, ceiling: int, length_cfg: dict[str, Any] | None = None) -> LengthPlan:
     """Return the word plan of an image prompt written from *idea*: ``IDEA_BASE_WORDS``, or the idea's own length when longer."""
     return plan_length(max(IDEA_BASE_WORDS, word_count(idea)), length, ceiling=ceiling, length_cfg=length_cfg)
@@ -136,45 +115,6 @@ def plan_idea_pair_length(idea: str, length: str, *, ceiling: int, length_cfg: d
     return plan_pair_length(0, max(IDEA_BASE_WORDS, word_count(idea)), length, ceiling=ceiling, length_cfg=length_cfg)
 
 
-def _variation(mode: str, context: EnhanceContext) -> _Variation:
-    """Return what may vary for a job: free subject and setting, a start picture's style and light, references' composition, or a clip's action.
-
-    What a start picture or first frame fixes is said by the rule of the picture itself (``frame_rules``); a start picture leaves the writer the style, mood, light and detail.
-    """
-    video = mode == "video"
-    if context.reference_image:
-        if video:
-            return _Variation("The first frame fixes who and where", "the action and the moment")
-        return _Variation(None, "the style, mood, light and detail")
-    if context.references > 0:
-        if video:
-            return _Variation("The idea says what each reference picture supplies", "the action, the camera move and the moment")
-        return _Variation("The idea says what each reference picture supplies", "the composition, pose, light, mood and detail around them")
-    invent = "who and where, what happens, the composition and the light" if video else "the subject's details, the setting, the composition and the light"
-    return _Variation(None, invent)
-
-
-def _freedom_rule(variation: _Variation) -> str:
-    """Return the rule that tells the writer to invent what the idea leaves open."""
-    task = f"{variation.invent} that the idea leaves open, staying within the idea."
-    return f"{variation.fixed}; invent {task}" if variation.fixed else f"Invent {task}"
-
-
-def _guidance_rules(settings: EnhanceSettings, *, shorter: bool, lead: str = "") -> list[str]:
-    """Return the style guidance of *settings*: Style and Mood when picked, then Theme, Framing, Palette and the Focus-on detail when picked.
-
-    A kept axis adds nothing: with no prompt of the user's there is nothing to keep. No detail rule is added without a picked
-    detail, since "add detail where the prompt is thin" would invent the subject and setting that a start image fixes.
-    """
-    rules = [f"{lead}{axis.option(getattr(settings, axis.key)).instruction}" for axis in (STYLE_AXIS, MOOD_AXIS) if getattr(settings, axis.key) != KEEP]
-    rules.extend(theme_rules(settings, lead=lead))
-    rules.extend(framing_rules(settings, lead=lead))
-    rules.extend(palette_rules(settings, lead=lead))
-    if settings.details:
-        rules.extend(detail_rules(settings, shorter=shorter, lead=lead))
-    return rules
-
-
 def build_idea_messages(idea: str, settings: EnhanceSettings, *, plan: LengthPlan, context: EnhanceContext | None = None) -> list[dict[str, str]]:
     """Build the system + user chat messages that ask for one image prompt written from *idea*.
 
@@ -182,16 +122,16 @@ def build_idea_messages(idea: str, settings: EnhanceSettings, *, plan: LengthPla
     copies names and quoted text and applies the options that are not Keep.
     """
     context = context or EnhanceContext()
-    variation = _variation("image", context)
+    variation = idea_variation("image", context)
     rules = [
-        _freedom_rule(variation),
-        _COPY_NAMES_RULE,
+        freedom_rule(variation),
+        COPY_NAMES_RULE,
         *quote_rules(enforced_quotes(idea, mode="image", context=context)),
         perception_rule("image", context),
         *context_rules("image", context, text="idea"),
-        *_guidance_rules(settings, shorter=settings.length == "shorter" and not plan.clamped),
+        *guidance_rules(settings, shorter=settings.length == "shorter" and not plan.clamped),
         *direction_rules(settings),
-        _ENGLISH_RULE,
+        ENGLISH_RULE,
         length_instruction(plan),
     ]
     return _messages(system_message(_INTRO_IMAGE, rules, _CLOSING_IMAGE), idea, context, mode="image")
@@ -205,20 +145,20 @@ def build_idea_pair_messages(idea: str, settings: EnhanceSettings, *, plan: Pair
     (``frame_rules``), for the first frame alone or with a last frame.
     """
     context = context or EnhanceContext()
-    variation = _variation("video", context)
+    variation = idea_variation("video", context)
     rules = [
-        _freedom_rule(variation),
-        _COPY_NAMES_RULE,
+        freedom_rule(variation),
+        COPY_NAMES_RULE,
         *quote_rules(enforced_quotes(idea, mode="video", context=context)),
         *speech_rules("idea", audio=context.audio, spans=enforced_quotes(idea, mode="video", context=context)),
         perception_rule("video", context),
         *context_rules("video", context, pace=settings.pace, text="idea", form=FORM_PAIR),
         *scene_role_rules(context),
         action_role_rule(context),
-        *_guidance_rules(settings, shorter=settings.length == "shorter" and not plan.total.clamped, lead=_SCENE_LEAD),
+        *guidance_rules(settings, shorter=settings.length == "shorter" and not plan.total.clamped, lead=SCENE_LEAD),
         *action_rules(settings, context, for_pair=True),
         *direction_rules(settings, both_parts=True),
-        _ENGLISH_RULE,
+        ENGLISH_RULE,
         length_instruction(plan.scene, "SCENE length"),
         length_instruction(plan.action, "ACTION length"),
     ]

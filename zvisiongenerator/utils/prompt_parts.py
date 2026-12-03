@@ -60,7 +60,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     word_count,
 )
 from zvisiongenerator.utils.prompt_enhance_video import (
-    _KEEP_SCENE_OUT_RULE,
+    KEEP_SCENE_OUT_RULE,
     MARKER_LEAD,
     MARKER_TAIL,
     PARTS_FALLBACK_WARNING,
@@ -69,6 +69,7 @@ from zvisiongenerator.utils.prompt_enhance_video import (
     previous_rule,
     rewrite_problem,
 )
+from zvisiongenerator.utils.prompt_idea_rules import COPY_NAMES_RULE, ENGLISH_RULE, SCENE_LEAD, freedom_rule, guidance_rules, idea_variation
 from zvisiongenerator.utils.prompt_quotes import missing_quotes, quoted_texts
 
 if TYPE_CHECKING:
@@ -104,7 +105,6 @@ PARTS_FAILED_MESSAGE = "The enhancer could not write a text for each part. Try a
 _SCENE_WORDS = 32
 _REPLY_WORDS_PER_TOKEN = 0.7
 """Words one reply token carries on average; the actions of a chain are capped so that the whole reply stays within ``max_tokens`` of them."""
-_SCENE_LEAD = "For the SCENE: "
 _SCENE_END = (".", "!", "?", "…")
 _CLOSERS = "\"”'’)"
 _INTRO_IDEA = (
@@ -291,13 +291,10 @@ def _scene_rules(context: EnhanceContext) -> list[str]:
 
 def _idea_rules(idea: str, settings: EnhanceSettings, context: EnhanceContext, *, count: int, shorter: bool) -> list[str]:
     """Return the rules of the system message of a video in parts written from *idea*, up to the lengths."""
-    # prompt_idea imports this module for its chain branch, so its rule helpers are imported where they are used.
-    from zvisiongenerator.utils.prompt_idea import _COPY_NAMES_RULE, _ENGLISH_RULE, _freedom_rule, _guidance_rules, _variation
-
     spans = enforced_quotes(idea, mode="video", context=context)
     rules = [
-        _freedom_rule(_variation("video", context)),
-        _COPY_NAMES_RULE,
+        freedom_rule(idea_variation("video", context)),
+        COPY_NAMES_RULE,
         *quote_rules(spans),
         *speech_rules("idea", audio=context.audio, spans=spans),
         perception_rule("video", context),
@@ -307,7 +304,7 @@ def _idea_rules(idea: str, settings: EnhanceSettings, context: EnhanceContext, *
     ]
     if context.audio:
         rules.append(_SPEECH_RULE)
-    rules.extend([*_guidance_rules(settings, shorter=shorter, lead=_SCENE_LEAD), *action_rules(settings, context), *direction_rules(settings), _ENGLISH_RULE])
+    rules.extend([*guidance_rules(settings, shorter=shorter, lead=SCENE_LEAD), *action_rules(settings, context), *direction_rules(settings), ENGLISH_RULE])
     return rules
 
 
@@ -334,7 +331,7 @@ def _enhance_rules(source: PartsInput, reading: Reading, numbers: tuple[int, ...
             text="prompt",
             form=FORM_ACTION if keep else FORM_PARTS,
         ),
-        *([_KEPT_SCENE_RULE, _KEEP_SCENE_OUT_RULE] if keep else _scene_rules(context)),
+        *([_KEPT_SCENE_RULE, KEEP_SCENE_OUT_RULE] if keep else _scene_rules(context)),
         _reading_rule(reading, source.actions, numbers),
         _PART_RULE.format(count=count),
     ]
@@ -373,12 +370,12 @@ def _join_numbers(label: str, numbers: list[int]) -> str:
 def _scene_guidance(settings: EnhanceSettings, context: EnhanceContext, *, shorter: bool) -> list[str]:
     """Return the Style, Mood, Theme, Framing, Palette and Focus-on rules that shape a written scene."""
     return [
-        f"{_SCENE_LEAD}{STYLE_AXIS.option(settings.style).instruction}",
-        f"{_SCENE_LEAD}{MOOD_AXIS.option(settings.mood).instruction}",
-        *theme_rules(settings, lead=_SCENE_LEAD),
-        *framing_rules(settings, lead=_SCENE_LEAD),
-        *palette_rules(settings, lead=_SCENE_LEAD),
-        *picture_detail_rules(settings, context, shorter=shorter, lead=_SCENE_LEAD),
+        f"{SCENE_LEAD}{STYLE_AXIS.option(settings.style).instruction}",
+        f"{SCENE_LEAD}{MOOD_AXIS.option(settings.mood).instruction}",
+        *theme_rules(settings, lead=SCENE_LEAD),
+        *framing_rules(settings, lead=SCENE_LEAD),
+        *palette_rules(settings, lead=SCENE_LEAD),
+        *picture_detail_rules(settings, context, shorter=shorter, lead=SCENE_LEAD),
     ]
 
 

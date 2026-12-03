@@ -26,11 +26,8 @@ from zvisiongenerator.utils.prompt_enhance import (
     resolve_enhance_ceiling,
 )
 from zvisiongenerator.utils.prompt_enhance_video import PAIR_REPLY_FORMAT, REFERENCE_SCENE_ROLE_RULE, SCENE_ROLE_RULE, action_role_rule, plan_pair_length
+from zvisiongenerator.utils.prompt_idea_rules import COPY_NAMES_RULE, ENGLISH_RULE, freedom_rule, idea_variation
 from zvisiongenerator.utils.prompt_idea import (
-    _COPY_NAMES_RULE,
-    _ENGLISH_RULE,
-    _freedom_rule,
-    _variation,
     IDEA_BASE_WORDS,
     IDEA_FAILED_MESSAGE,
     IDEA_PARTS_FAILED_MESSAGE,
@@ -135,7 +132,7 @@ class TestImageMessages:
     def test_a_fresh_idea_may_invent_subject_details_and_setting(self):
         system = _system()
         assert "Invent the subject's details, the setting, the composition and the light" in system
-        assert _COPY_NAMES_RULE in system and _ENGLISH_RULE in system
+        assert COPY_NAMES_RULE in system and ENGLISH_RULE in system
 
     def test_keep_adds_no_style_or_mood_rule(self):
         system = _system()
@@ -155,13 +152,13 @@ class TestImageMessages:
     def test_references_are_named_and_the_subjects_come_from_them(self):
         system = _system(context=_REFERENCES)
         assert references_rule(2, video=False, text="idea", seen=True) in system
-        assert _freedom_rule(_variation("image", _REFERENCES)) in system
+        assert freedom_rule(idea_variation("image", _REFERENCES)) in system
         assert "another subject" not in system and "setting" not in system
 
     def test_a_start_picture_has_one_rule_for_what_stays_and_the_idea_invents_the_rest(self):
         system = _system(context=_START_IMAGE)
         assert START_PICTURE_RULE.format(text="idea") in system
-        assert _freedom_rule(_variation("image", _START_IMAGE)) in system
+        assert freedom_rule(idea_variation("image", _START_IMAGE)) in system
         assert "another subject" not in system and "setting" not in system
 
     def test_a_direction_note_is_carried(self):
@@ -204,7 +201,7 @@ class TestVideoMessages:
     def test_the_start_image_variant_varies_the_action(self):
         system = _pair_system(context=_START_IMAGE)
         assert "The first frame fixes who and where" in system
-        assert _freedom_rule(_variation("video", _START_IMAGE)) in system
+        assert freedom_rule(idea_variation("video", _START_IMAGE)) in system
         assert FIRST_FRAME_RULES[FORM_PAIR] in system
         assert "another subject" not in system
 
@@ -216,7 +213,7 @@ class TestVideoMessages:
 
     def test_the_references_variant(self):
         system = _pair_system(context=_REFERENCES)
-        assert _freedom_rule(_variation("video", _REFERENCES)) in system
+        assert freedom_rule(idea_variation("video", _REFERENCES)) in system
         assert references_rule(2, video=True, text="idea", seen=True) in system and "<Picture" not in system
         assert REFERENCE_SCENE_ROLE_RULE in system and SCENE_ROLE_RULE not in system
         assert "another subject" not in system
