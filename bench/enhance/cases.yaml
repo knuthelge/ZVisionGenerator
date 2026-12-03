@@ -1104,6 +1104,54 @@ cases:
   - {id: idea-palette-custom, tags: [idea, txt2img, palette], mode: idea-image, prompt: a lighthouse keeper's kitchen, settings: {palette: custom, colors: ["#D32F2F"]}, context: {ratio: "3:2"}, keep: [lighthouse, red]}
   - {id: idea-long-run, tags: [idea, txt2img, long-run], mode: idea-image, prompt: a cat on a windowsill, settings: {}, context: {ratio: "1:1"}, takes: 8, keep: [cat, "windowsill|window"]}
 
+  # --- Enhance in parts: the user's Scene and one box per part, rewritten as a video in parts (tags enhance, parts) ------------------------------
+  # part_seconds come from the same real h3 plan as the idea-chain-h3-* cases above (7.29 s, then the Extends); `prompt` is the Action (part 1) and `next_parts` the boxes for parts 2 to N, "" for an empty box.
+  # Lone Action (only the Action is filled): the story must be spread over all parts, every event once and in order.
+  - {id: enhance-chain-story-3, tags: [enhance, txt2vid, parts, real-plan], mode: video, prompt: 'A chef cracks two eggs into a bowl, whisks them, pours them into a hot pan and flips the omelette onto a plate.', settings: {}, context: {ratio: "16:9", frames: 124, fps: 24, audio: false, part_seconds: [7.29, 6.38, 6.38]}, keep: [chef, egg, omelette]}
+  - {id: enhance-chain-story-5, tags: [enhance, txt2vid, parts, real-plan], mode: video, scene: 'a knight in dented plate armour; a ruined castle courtyard at dusk with a green dragon; film grain, low golden light', prompt: "The knight draws his sword, dodges the dragon's first blast of fire, climbs the broken wall, leaps onto the dragon's back and drives the sword into its neck.", settings: {parts: action}, context: {ratio: "16:9", frames: 124, fps: 24, audio: false, part_seconds: [7.29, 6.38, 5.67, 5.67, 5.67]}, keep: [knight, dragon]}
+  # Parts: the filled boxes are rewritten in their own part and the empty ones must come back empty (empty_kept).
+  - id: enhance-chain-filled-3
+    tags: [enhance, txt2vid, parts, real-plan]
+    mode: video
+    scene: a woman in a red coat with a black umbrella; a rainy city street with a tram stop and a flower stall; muted colours, grey light
+    prompt: A woman steps off a tram onto the wet street and opens her umbrella.
+    next_parts: ["", "She stops at the flower stall, buys a bunch of yellow tulips and smiles at the vendor."]
+    settings: {}
+    context: {ratio: "16:9", frames: 124, fps: 24, audio: false, part_seconds: [7.29, 6.38, 6.38]}
+    keep: [woman, tulip]
+  - id: enhance-chain-filled-5
+    tags: [enhance, txt2vid, parts, real-plan]
+    mode: video
+    scene: a fisherman in a yellow raincoat; a small wooden boat at a stone harbour; grainy film look, cold blue light
+    prompt: The fisherman pushes his boat off the slipway and rows out of the harbour.
+    next_parts: ["He reaches the open water, drops the anchor and baits a hook with a sardine.", "", "A large fish bites and he fights the line, leaning back against its weight.", ""]
+    settings: {}
+    context: {ratio: "16:9", frames: 124, fps: 24, audio: false, part_seconds: [7.29, 6.38, 5.67, 5.67, 5.67]}
+    keep: [fisherman, sardine, fish]
+  - id: enhance-chain-filled-dialogue
+    tags: [enhance, txt2vid, parts, real-plan]
+    mode: video
+    scene: a young father and his five-year-old daughter; a sunny garden with a swing and a wooden fence; warm summer light, soft focus
+    prompt: The father pushes his daughter on the swing while she laughs.
+    next_parts: ["He lifts her off the swing and sets her on the grass, and she runs to the fence.", "", 'She climbs back on the swing and shouts "Higher, Daddy, higher!" while he pushes harder.']
+    settings: {}
+    context: {ratio: "16:9", frames: 124, fps: 24, audio: true, part_seconds: [7.29, 6.38, 6.38, 5.67]}
+    keep: [father, swing]
+  - id: enhance-chain-filled-no-action
+    tags: [enhance, txt2vid, parts, real-plan]
+    mode: video
+    scene: a baker in a white apron; a small village bakery at dawn with warm lit windows; soft film grain, golden light
+    prompt: ""
+    next_parts: ["The baker slides trays of rolls into the oven and wipes the flour from his hands.", "He unlocks the front door, turns the sign to open and greets the first customer."]
+    settings: {}
+    context: {ratio: "16:9", frames: 124, fps: 24, audio: false, part_seconds: [7.29, 6.38, 6.38]}
+    keep: [baker, customer]
+  # Scene only: a typed scene that implies a situation; the writer writes what happens in it, part by part.
+  - {id: enhance-chain-scene, tags: [enhance, txt2vid, parts, real-plan], mode: video, scene: 'a small fishing boat with one lantern fighting huge waves towards a harbour lit by a lighthouse; a woman in a shawl on the pier holding a lantern; night, cold blue light, heavy rain', prompt: "", settings: {}, context: {ratio: "16:9", frames: 124, fps: 24, audio: false, part_seconds: [7.29, 6.38, 6.38]}, keep: [boat, woman]}
+  # Held out (tag holdout): left out of the tuning runs, so a gain on the cases above can be checked on these.
+  - {id: enhance-chain-story-holdout, tags: [enhance, txt2vid, parts, real-plan, holdout], mode: video, prompt: 'A cat spots a fish on the kitchen counter, jumps onto a chair, climbs onto the counter, sneaks towards the fish, grabs it in its mouth, knocks over a glass that shatters and runs out through the cat flap.', settings: {}, context: {ratio: "16:9", frames: 124, fps: 24, audio: false, part_seconds: [7.29, 6.38, 6.38, 6.38, 6.38, 6.38, 6.38]}, keep: [cat, fish]}
+  - {id: enhance-chain-scene-holdout, tags: [enhance, txt2vid, parts, real-plan, holdout], mode: video, scene: 'an astronaut in a white suit beside a damaged lander on a grey moon plain; the earth hangs low in a black sky; harsh white sunlight, long shadows', prompt: "", settings: {}, context: {ratio: "16:9", frames: 124, fps: 24, audio: false, part_seconds: [7.29, 6.38, 6.38, 6.38]}, keep: [astronaut, lander]}
+
   # --- Vision: the writers get notes on the job's images (tag vision; refs = reference images) ---------------------------
   # Idea cases write one prompt per seed (takes: 1). The first keep item is what the first frame or first reference shows; the second is what the last frame or second reference shows.
   # The reference cases need no keep for "image N" / "<Picture N>": the references_kept check reads the notes. Notes are only reference material, so notes_copied (report only) flags a prompt that repeats one.

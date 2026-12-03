@@ -23,6 +23,7 @@ from zvisiongenerator.utils.prompt_enhance_audio import enhance_audio_caption
 from zvisiongenerator.utils.prompt_enhance_caption import enhance_caption
 from zvisiongenerator.utils.prompt_enhance_video import enhance_video_prompt
 from zvisiongenerator.utils.prompt_idea import write_from_idea
+from zvisiongenerator.utils.prompt_parts import enhance_parts
 
 from bench.enhance.cases import IMAGES_DIR, Case, case_seeds
 from bench.enhance.checks import GROUP_METRICS, caption_format, failed_checks, group_metrics, length_plan, score_output
@@ -247,7 +248,8 @@ def run_case(
 
     An audio case runs through ``enhance_audio_caption`` with the token budget of its family's caption rules; a lyrics case runs the lyrics task with
     the budget of its length. An idea case writes one prompt from its idea with ``write_from_idea``, seeded for its 1-based *take*, which the record carries;
-    a video made in parts (``part_seconds`` in its context) also records the written ``part_lines`` (one action per part), and its output is each part's text on its own line.
+    a video made in parts (``part_seconds`` in its context, an idea or an Enhance of the user's boxes) also records the written ``parts`` (one action per part, ``""`` for a box an Enhance left
+    empty), and its output is each part's text on its own line.
     """
     ceiling = _ceiling(case, config)
     shared = dict(
@@ -260,7 +262,7 @@ def run_case(
     )
     enhancer.calls.clear()
     output, scene, error, format_ok = "", "", None, None
-    part_lines: tuple[str, ...] = ()
+    parts: tuple[str, ...] = ()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
@@ -273,9 +275,12 @@ def run_case(
             elif case.is_idea:
                 mode = "video" if case.media == "video" else "image"
                 written = write_from_idea(enhancer, case.prompt, case.settings, mode=mode, part_seconds=case.part_seconds, **{**shared, "seed": take_seed(seed, take or 1)})
-                part_lines = (written.prompt, *written.next_parts) if case.part_seconds else ()
-                output, scene = "\n".join(part_lines) if part_lines else written.prompt, written.scene
+                parts = (written.prompt, *written.next_parts) if case.part_seconds else ()
+                output, scene = "\n".join(parts) if parts else written.prompt, written.scene
                 format_ok = bool(scene) if mode == "video" else None
+            elif case.part_seconds:
+                written = enhance_parts(enhancer, case.scene, case.part_texts, case.settings, part_seconds=case.part_seconds, **shared)
+                parts, output, scene = written.actions, "\n".join(written.actions), written.scene
             elif case.mode == "video":
                 pair = enhance_video_prompt(enhancer, case.scene, case.prompt, case.settings, **shared)
                 output, scene, format_ok = pair.prompt, pair.scene, not pair.format_fallback
@@ -297,13 +302,13 @@ def run_case(
         ceiling=ceiling,
         options=options,
         first_raw=calls[0]["raw"] if calls else "",
-        part_lines=part_lines,
+        parts=parts,
         notes=None if notes is None else notes.notes,
     )
     first = calls[0]["messages"] if calls else []
-    idea_fields = {}
+    idea_fields = {"parts": list(parts)} if case.part_seconds else {}
     if case.is_idea:
-        idea_fields = {"take": take, **({"part_lines": list(part_lines)} if case.part_seconds else {})}
+        idea_fields = {"take": take, **idea_fields}
         checks = {**checks, **dict.fromkeys(GROUP_METRICS)}
     return {
         "case": case.id,
@@ -311,7 +316,7 @@ def run_case(
         **idea_fields,
         "tags": list(case.tags),
         "mode": case.mode,
-        "input": {"prompt": case.prompt, "scene": case.scene, "settings": case.raw_settings, "context": case.context},
+        "input": {"prompt": case.prompt, "scene": case.scene, "settings": case.raw_settings, "context": case.context, **({"next_parts": list(case.next_parts)} if case.next_parts else {})},
         "notes": notes_record(None if notes is None else notes.notes),
         "describe_seconds": None if notes is None else notes.seconds,
         "output": output,
@@ -337,19 +342,19 @@ def _score(
     ceiling: int,
     options: dict[str, Any],
     first_raw: str = "",
-    part_lines: tuple[str, ...] = (),
+    parts: tuple[str, ...] = (),
     notes: ImageNotes | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Return the checks of one result and the length plan they measured against (None for captions and failures).
 
     *first_raw* is the model's first raw answer (its reference tokens read as the phrases of the case's mode, as the writers do), which the fill checks, the reference check and the PART format of a video made in parts read to tell what it got right before any retry.
-    *part_lines* are the written parts of a video made in parts, which its storytelling checks read. *notes* are what the enhancer saw in the case's images.
+    *parts* are the written parts of a video made in parts, which its storytelling checks read. *notes* are what the enhancer saw in the case's images.
     """
     first_raw = reference_restorer(case.context.get("references", 0), video=case.media == "video")(first_raw)
     if error is not None:
         return failed_checks(case, first_raw), None
     plan, measures = length_plan(case, ceiling=ceiling, length_cfg=options["length"], max_tokens=options["max_new_tokens"])
-    checks = score_output(case, output=output, scene=scene, attempts=attempts, format_ok=format_ok, plan=plan, measures=measures, first_raw=first_raw, part_lines=part_lines, notes=notes)
+    checks = score_output(case, output=output, scene=scene, attempts=attempts, format_ok=format_ok, plan=plan, measures=measures, first_raw=first_raw, parts=parts, notes=notes)
     plan_record = None if plan is None else {"measures": measures, "target": plan.target, "lo": plan.lo, "hi": plan.hi, "clamped": plan.clamped}
     return checks, plan_record
 
@@ -393,7 +398,7 @@ def rescore_record(record: dict[str, Any], case: Case, *, config: dict[str, Any]
         ceiling=ceiling,
         options=options,
         first_raw=record["attempts"][0]["raw"] if record["attempts"] else "",
-        part_lines=tuple(record.get("part_lines") or ()),
+        parts=tuple(record.get("parts") or ()),
         notes=notes_from_record(record),
     )
     return {**record, "tags": list(case.tags), "checks": checks, "plan": plan_record}

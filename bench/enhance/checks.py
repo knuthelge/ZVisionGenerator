@@ -23,7 +23,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     word_count,
 )
 from zvisiongenerator.utils.prompt_idea import IDEA_BASE_WORDS, plan_idea_length, plan_idea_pair_length
-from zvisiongenerator.utils.prompt_parts import parse_parts, plan_parts_length
+from zvisiongenerator.utils.prompt_parts import PartsInput, _source_words, asked_parts, parse_parts, parts_reading, plan_parts_length
 from zvisiongenerator.utils.prompt_quotes import lettering_spans, missing_quotes, quoted_texts
 from zvisiongenerator.utils.prompt_enhance_audio import CaptionRules, caption_rules
 from zvisiongenerator.utils.prompt_enhance_video import _kept_scene_action_plan, _pair_word_counts, plan_pair_length, repeats_source
@@ -54,13 +54,13 @@ CHECK_NAMES = (
     "values_valid",
     "fill_tags",
     "scene_no_events",
-    "action_steady",
-    "camera_one_owner",
     "light_steady",
-    "shared_no_story",
-    "shared_has_camera",
-    "speech_in_shared",
+    "part_has_camera",
+    "parts_no_repeat",
+    "speech_in_scene",
+    "speech_one_part",
     "speech_all_lines",
+    "empty_kept",
     "references_kept",
     "references_first_try",
 )
@@ -97,7 +97,7 @@ _NON_WORD_RE = re.compile(r"[^\w\s]+")
 def length_plan(case: Case, *, ceiling: int, length_cfg: dict[str, Any] | None, max_tokens: int = DEFAULT_MAX_NEW_TOKENS) -> tuple[LengthPlan | None, str]:
     """Return the word plan production uses for *case*, and what it measures: ``prompt``, ``action``, ``pair`` or ``audio``; no plan for captions.
 
-    An idea video made in parts measures its scene and every part's text (``pair``) against the sum of their plans; *max_tokens* is the
+    A video made in parts (an idea, or an Enhance of the user's boxes) measures its scene (unless kept) and the texts of the parts it writes (``pair``) against the sum of their plans; *max_tokens* is the
     reply budget the part plans are sized for.
     """
     settings, context = case.settings, case.context
@@ -106,6 +106,8 @@ def length_plan(case: Case, *, ceiling: int, length_cfg: dict[str, Any] | None, 
         in_words = (
             max(IDEA_BASE_WORDS, word_count(case.prompt))
             if case.is_idea
+            else word_count(case.scene) + sum(word_count(text) for text in case.part_texts)
+            if case.part_seconds
             else sum(_pair_word_counts(case.scene.strip(), case.prompt.strip(), _enhance_context(context)))
             if case.media == "video"
             else word_count(case.prompt)
@@ -117,11 +119,13 @@ def length_plan(case: Case, *, ceiling: int, length_cfg: dict[str, Any] | None, 
         return (None, case.task) if case.task in ("lyrics", "script", "fill") else (audio_length_plan(case), "audio")
     if case.mode == "caption":
         return None, "caption"
+    if case.part_seconds:
+        numbers, keep = chain_asked(case)
+        source = PartsInput(idea=case.prompt) if case.is_idea else PartsInput(scene=case.scene.strip(), actions=case.part_texts, keep_scene=keep)
+        parts = plan_parts_length(_source_words(source, numbers), settings.length, part_seconds=case.part_seconds, ceiling=ceiling, max_tokens=max_tokens, length_cfg=length_cfg)
+        plans = (*(() if keep else (parts.scene,)), *(parts.beats[number - 1] for number in numbers))
+        return LengthPlan(length=settings.length, target=sum(p.target for p in plans), lo=sum(p.lo for p in plans), hi=sum(p.hi for p in plans), clamped=parts.total.clamped), "pair"
     if case.is_idea:
-        if case.part_seconds:
-            parts = plan_parts_length(max(IDEA_BASE_WORDS, word_count(case.prompt)), settings.length, part_seconds=case.part_seconds, ceiling=ceiling, max_tokens=max_tokens, length_cfg=length_cfg)
-            plans = (parts.scene, *parts.beats)
-            return LengthPlan(length=settings.length, target=sum(p.target for p in plans), lo=sum(p.lo for p in plans), hi=sum(p.hi for p in plans), clamped=parts.total.clamped), "pair"
         if case.media == "video":
             return plan_idea_pair_length(case.prompt, settings.length, ceiling=ceiling, length_cfg=length_cfg).total, "pair"
         return plan_idea_length(case.prompt, settings.length, ceiling=ceiling, length_cfg=length_cfg), "prompt"
@@ -394,8 +398,6 @@ def _word_pattern(words: tuple[str, ...]) -> re.Pattern[str]:
 
 SCENE_EVENT_WORDS = ("begins", "starts", "start to", "begin to", "gathers", "arrives")
 """Inceptive and event verbs a SCENE must not use: the scene is the still picture, and what happens belongs to the parts."""
-ACTION_BUILDUP_WORDS = ("gathers", "grows", "intensifies", "builds", "begins", "starts")
-"""Build-up verbs the ACTION must not use: it is sent with every part, so it can only hold what stays the same."""
 CAMERA_MOVE_WORDS = (
     "pan left",
     "pan right",
@@ -422,24 +424,21 @@ CAMERA_MOVE_WORDS = (
     "orbits",
     "crane",
 )
-"""Words that name a camera move; the shared slot (CAMERA, or ACTION in older runs) owns it, and the SCENE and the parts name none."""
+"""Words that name a camera move."""
 CAMERA_STILL_WORDS = ("static", "tripod", "locked-off")
-"""Words with which a SCENE says the camera does not move."""
-SHARED_CAMERA_WORDS = (*CAMERA_MOVE_WORDS, *CAMERA_STILL_WORDS, "camera", "handheld", "shot", "lens", "angle")
-"""Words that make the shared slot a camera text: a move, a still camera, or the camera's setup."""
+"""Words with which a part says the camera does not move."""
+CAMERA_WORDS = (*CAMERA_MOVE_WORDS, *CAMERA_STILL_WORDS, "camera", "handheld", "shot", "lens", "angle")
+"""Words that make a part name its camera: a move, a still camera, or the camera's setup."""
 SHARED_STOP_WORDS = frozenset(
     "a an and are as at be been being but by for from had has have her hers him his in into is it its of off on onto or over she he their them then there these they this those through to up was were while with without the that who".split()
 )
-"""Words too common to tell a story: left out when the shared slot is compared with the parts."""
+"""Words too common to tell a story: left out when two parts are compared."""
 SHARED_STORY_OVERLAP = 2
-"""The number of content words the shared slot may share with a part from part 2 on before it is telling that part's story."""
+"""The number of content words (outside the scene) a part may share with an earlier part before it is repeating that part's events."""
 LIGHT_PHASE_WORDS = ("dawn", "sunrise", "morning", "noon", "midday", "afternoon", "dusk", "sunset", "twilight", "night", "midnight")
 """Time-of-day and light-phase words; a part may use only the ones the scene or the idea already sets."""
 _SCENE_EVENT_RE = _word_pattern(SCENE_EVENT_WORDS)
-_ACTION_BUILDUP_RE = _word_pattern(ACTION_BUILDUP_WORDS)
-_CAMERA_MOVE_RE = _word_pattern(CAMERA_MOVE_WORDS)
-_CAMERA_STILL_RE = _word_pattern(CAMERA_STILL_WORDS)
-_SHARED_CAMERA_RE = _word_pattern(SHARED_CAMERA_WORDS)
+_CAMERA_RE = _word_pattern(CAMERA_WORDS)
 _LIGHT_PHASE_RE = _word_pattern(LIGHT_PHASE_WORDS)
 
 
@@ -448,21 +447,12 @@ def scene_no_events(scene: str) -> bool:
     return _SCENE_EVENT_RE.search(scene) is None
 
 
-def action_steady(action: str) -> bool:
-    """Return whether the ACTION has none of the ``ACTION_BUILDUP_WORDS`` (True = passed)."""
-    return _ACTION_BUILDUP_RE.search(action) is None
+def part_has_camera(parts: tuple[str, ...]) -> bool:
+    """Return whether every written part holds a camera word (``CAMERA_WORDS``): a part is sent with the scene alone, so it names its own camera (True = passed).
 
-
-def camera_one_owner(scene: str, shared: str, parts: tuple[str, ...]) -> bool:
-    """Return whether the shared slot (CAMERA) alone owns the camera: no camera move in the SCENE or the parts, and a still SCENE is not followed by a moving *shared* text (True = passed)."""
-    elsewhere = any(_CAMERA_MOVE_RE.search(text) is not None for text in (scene, " ".join(parts)))
-    still_then_moving = _CAMERA_STILL_RE.search(scene) is not None and _CAMERA_MOVE_RE.search(shared) is not None
-    return not elsewhere and not still_then_moving
-
-
-def shared_has_camera(shared: str) -> bool:
-    """Return whether the shared slot holds a camera word (``SHARED_CAMERA_WORDS``): it is a camera text, not a story (True = passed)."""
-    return _SHARED_CAMERA_RE.search(shared) is not None
+    A blank part (a box the user left empty) is not written and is not checked.
+    """
+    return all(_CAMERA_RE.search(part) is not None for part in parts if part.strip())
 
 
 def _content_words(text: str) -> set[str]:
@@ -470,13 +460,14 @@ def _content_words(text: str) -> set[str]:
     return {word for word in re.findall(r"[a-z]+", text.lower()) if len(word) > 2 and word not in SHARED_STOP_WORDS}
 
 
-def shared_no_story(scene: str, shared: str, parts: tuple[str, ...]) -> bool:
-    """Return whether the shared slot shares fewer than ``SHARED_STORY_OVERLAP`` content words (not in the SCENE) with every part from part 2 on (True = passed).
+def parts_no_repeat(scene: str, parts: tuple[str, ...]) -> bool:
+    """Return whether no part from part 2 on shares ``SHARED_STORY_OVERLAP`` or more content words with an earlier part, leaving out the words of the SCENE (True = passed).
 
-    The story lives in the parts: a shared slot that repeats words of a later part is sent with every part and tells that part's events early.
+    Each part tells its own seconds: one that repeats the words of an earlier part is telling that part's events again.
     """
-    own = _content_words(shared) - _content_words(scene)
-    return all(len(own & _content_words(part)) < SHARED_STORY_OVERLAP for part in parts[1:])
+    look = _content_words(scene)
+    own = [_content_words(part) - look for part in parts]
+    return all(len(words & earlier) < SHARED_STORY_OVERLAP for at, words in enumerate(own) for earlier in own[:at])
 
 
 def light_phases(text: str) -> set[str]:
@@ -490,49 +481,75 @@ def light_steady(scene: str, idea: str, parts: tuple[str, ...]) -> bool:
 
 
 def chain_speech_lines(case: Case) -> tuple[str, ...]:
-    """Return the quoted lines of the idea of a video made in parts with audio, which are spoken; none for a silent video or another case."""
+    """Return the quoted lines of the idea (or of the user's part boxes) of a video made in parts with audio, which are spoken; none for a silent video or another case."""
     if not case.part_seconds or not case.context.get("audio"):
         return ()
-    return quoted_texts(case.prompt)
+    return quoted_texts(case.prompt if case.is_idea else "\n".join(case.part_texts))
 
 
-def speech_in_shared(lines: tuple[str, ...], scene: str, shared: str) -> bool | None:
-    """Return whether no quoted idea line is in the SCENE or the shared slot (CAMERA), where it would be spoken in every part (True = passed); None without lines."""
-    return None if not lines else len(missing_quotes(lines, f"{scene}\n{shared}")) == len(lines)
+def speech_in_scene(lines: tuple[str, ...], scene: str) -> bool | None:
+    """Return whether no quoted line is in the SCENE, where it would be spoken in every part (True = passed); None without lines."""
+    return None if not lines else len(missing_quotes(lines, scene)) == len(lines)
+
+
+def speech_one_part(lines: tuple[str, ...], parts: tuple[str, ...]) -> bool | None:
+    """Return whether each quoted line sits in exactly one part (True = passed); None without lines."""
+    return None if not lines else all(sum(not missing_quotes((line,), part) for part in parts) == 1 for line in lines)
 
 
 def speech_all_lines(lines: tuple[str, ...], parts: tuple[str, ...]) -> bool | None:
-    """Return whether every quoted idea line appears in some part (True = passed); None without lines."""
+    """Return whether every quoted line appears in some part (True = passed); None without lines."""
     return None if not lines else not missing_quotes(lines, "\n".join(parts))
 
 
-def chain_story_checks(case: Case, *, scene: str, output: str, part_lines: tuple[str, ...]) -> dict[str, bool | None]:
+def empty_kept(texts: tuple[str, ...], parts: tuple[str, ...]) -> bool:
+    """Return whether every box the user left empty in *texts* comes back empty in *parts*, and no part is missing (True = passed): such a box passes with the scene alone."""
+    return len(parts) == len(texts) and all(not part.strip() for text, part in zip(texts, parts, strict=True) if not text.strip())
+
+
+def chain_asked(case: Case) -> tuple[tuple[int, ...], bool]:
+    """Return the numbers of the parts a video made in parts has written, and whether its scene is kept as typed.
+
+    An idea writes every part and its own scene; an Enhance writes the parts the reading asks for (only the filled boxes in the Parts reading), and keeps a typed scene when its Rewrite choice says so.
+    """
+    count = len(case.part_seconds)
+    if case.is_idea:
+        return tuple(range(1, count + 1)), False
+    keep = resolve_parts(case.settings, scene=case.scene, extends=False, reference_image=bool(case.context.get("reference_image"))) == "action"
+    return asked_parts(case.part_texts, parts_reading(case.part_texts)), keep
+
+
+CHAIN_CHECK_NAMES = ("scene_no_events", "light_steady", "part_has_camera", "parts_no_repeat", "speech_in_scene", "speech_one_part", "speech_all_lines", "empty_kept")
+"""The storytelling checks of a video made in parts; every one is None for another case."""
+
+
+def chain_story_checks(case: Case, *, scene: str, parts: tuple[str, ...]) -> dict[str, bool | None]:
     """Return the storytelling checks of one take of a video made in parts, or ``None`` for each when *case* is not one.
 
-    *output* is the action followed by one line per part (``part_lines``), as the runner stores it.
+    *scene* is the scene the writer wrote (``""`` when the user's own was kept, which is then read from the case) and *parts* is one text for each part, part 1 first.
     """
-    names = ("scene_no_events", "action_steady", "camera_one_owner", "light_steady", "shared_no_story", "shared_has_camera", "speech_in_shared", "speech_all_lines")
-    if not case.part_seconds or not part_lines:
-        return dict.fromkeys(names)
-    lines = output.split("\n")
-    action = "\n".join(lines[: max(0, len(lines) - len(part_lines))]).strip()
+    if not case.part_seconds or not parts:
+        return dict.fromkeys(CHAIN_CHECK_NAMES)
+    look = scene or case.scene
     speech = chain_speech_lines(case)
+    texts = case.part_texts
+    source = case.prompt if case.is_idea else " ".join(texts)
     return {
-        "scene_no_events": scene_no_events(scene),
-        "action_steady": action_steady(action),
-        "camera_one_owner": camera_one_owner(scene, action, part_lines),
-        "light_steady": light_steady(scene, case.prompt, part_lines),
-        "shared_no_story": shared_no_story(scene, action, part_lines),
-        "shared_has_camera": shared_has_camera(action),
-        "speech_in_shared": speech_in_shared(speech, scene, action),
-        "speech_all_lines": speech_all_lines(speech, part_lines),
+        "scene_no_events": scene_no_events(look),
+        "light_steady": light_steady(look, source, parts),
+        "part_has_camera": part_has_camera(parts),
+        "parts_no_repeat": parts_no_repeat(look, parts),
+        "speech_in_scene": speech_in_scene(speech, scene),
+        "speech_one_part": speech_one_part(speech, parts),
+        "speech_all_lines": speech_all_lines(speech, parts),
+        "empty_kept": empty_kept(texts, parts) if not case.is_idea and parts_reading(texts) == "parts" else None,
     }
 
 
 def parts_format(case: Case, first_raw: str) -> bool:
-    """Return whether the model's first reply to a chained idea has the PART format: a scene, an action and exactly one text for each part."""
-    count = len(case.part_seconds)
-    return parse_parts(first_raw, tuple(range(1, count + 1)), count) is not None
+    """Return whether the model's first reply to a video made in parts has the PART format: a scene (unless kept) and exactly one text for each part it was asked to write."""
+    numbers, keep = chain_asked(case)
+    return parse_parts(first_raw, numbers, len(case.part_seconds), with_scene=not keep) is not None
 
 
 def measured_text(*, output: str, scene: str, measures: str) -> str:
@@ -743,17 +760,19 @@ def score_output(
     plan: LengthPlan | None,
     measures: str,
     first_raw: str = "",
-    part_lines: tuple[str, ...] = (),
+    parts: tuple[str, ...] = (),
     notes: ImageNotes | None = None,
 ) -> dict[str, Any]:
     """Return every check for one usable output, plus the measured word count and its ratio to the target.
 
-    *first_raw* is the model's first raw answer; the fill checks about what it wrote before any retry read it. *part_lines* are the written parts of a video made in parts,
+    *first_raw* is the model's first raw answer; the fill checks about what it wrote before any retry read it. *parts* are the written parts of a video made in parts,
     which the storytelling checks read. *notes* are what the enhancer saw in the case's images; the reference checks and ``notes_copied`` read them.
     """
-    text = caption_texts(output) if case.mode == "caption" else f"{scene}\n{output}".strip()
+    # A video in parts that keeps the user's scene has no written scene; the typed one is part of its text.
+    shown_scene = scene or (case.scene if case.part_seconds else "")
+    text = caption_texts(output) if case.mode == "caption" else f"{shown_scene}\n{output}".strip()
     text = text if text is not None else output
-    source = case.source if case.is_audio else f"{case.scene}\n{case.prompt}"
+    source = case.source if case.is_audio else "\n".join((case.scene, case.prompt, *case.next_parts))
     lyrics = case.is_audio and case.task == "lyrics"
     script = case.is_audio and case.task == "script"
     fill = case.is_audio and case.task == "fill"
@@ -800,7 +819,7 @@ def score_output(
         "only_empty": only_empty(case, first_raw) if fill else None,
         "values_valid": values_valid(case, first_raw) if fill else None,
         "fill_tags": fill_tags(case, first_raw) if fill else None,
-        **chain_story_checks(case, scene=scene, output=output, part_lines=part_lines),
+        **chain_story_checks(case, scene=scene, parts=parts),
         "references_kept": references_named(case, text, notes),
         "references_first_try": references_named(case, first_raw, notes),
         "notes_copied": notes_copied(text, notes),

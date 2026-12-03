@@ -62,7 +62,7 @@ _SOUND_TYPES = ("auto", "ambience", "effect", "one-shot")
 # Seeds are at least eight digits and stable per case id, so reordering or adding cases never changes another case's seeds.
 _SEED_FLOOR = 10_000_000
 _SEED_SPAN = 900_000_000
-_CASE_KEYS = frozenset({"id", "tags", "mode", "prompt", "scene", "settings", "context", "family", "keep", "count", "forbid", "takes"})
+_CASE_KEYS = frozenset({"id", "tags", "mode", "prompt", "scene", "settings", "context", "family", "keep", "count", "forbid", "takes", "next_parts"})
 
 
 @dataclass(frozen=True)
@@ -104,6 +104,7 @@ class Case:
     audio_context: AudioEnhanceContext | None = None
     takes: int = DEFAULT_TAKES
     images: CaseImages = CaseImages()
+    next_parts: tuple[str, ...] = ()
 
     @property
     def media(self) -> str:
@@ -119,8 +120,16 @@ class Case:
 
     @property
     def part_seconds(self) -> tuple[float, ...]:
-        """Return the length in seconds of each part of an idea video made in parts; empty for any other case (one clip)."""
+        """Return the length in seconds of each part of a video made in parts (an idea, or an Enhance of the user's boxes); empty for any other case (one clip)."""
         return tuple(float(seconds) for seconds in self.context.get("part_seconds") or ())
+
+    @property
+    def part_texts(self) -> tuple[str, ...]:
+        """Return the user's text for each part of an Enhance of a video made in parts, part 1 first (``prompt``, then ``next_parts``), blank boxes as ``""``; empty for any other case."""
+        if self.is_idea or not self.part_seconds:
+            return ()
+        texts = (self.prompt.strip(), *self.next_parts)
+        return texts + ("",) * (len(self.part_seconds) - len(texts))
 
     @property
     def is_audio(self) -> bool:
@@ -193,6 +202,7 @@ def parse_case(entry: Any, *, images_dir: Path = IMAGES_DIR) -> Case:
     takes = _takes(case_id, entry, idea=mode in IDEA_MODES)
     if "part_seconds" in context:
         _check_part_seconds(case_id, mode, context["part_seconds"])
+    next_parts = _next_parts(case_id, entry, context)
     images = CaseImages()
     if not audio:
         context = dict(context)
@@ -247,6 +257,7 @@ def parse_case(entry: Any, *, images_dir: Path = IMAGES_DIR) -> Case:
         audio_context=audio_context,
         takes=takes,
         images=images,
+        next_parts=next_parts,
     )
 
 
@@ -325,15 +336,32 @@ def _image_flags(images: CaseImages) -> dict[str, Any]:
 
 
 def _check_part_seconds(case_id: str, mode: str, value: Any) -> None:
-    """Check the ``part_seconds`` of a case's context: two or more positive lengths, and only for an ``idea-video`` case.
+    """Check the ``part_seconds`` of a case's context: two or more positive lengths, and only for an ``idea-video`` or ``video`` case.
 
     Raises:
-        ValueError: Naming the case, when the lengths are not a list of at least two positive numbers or the case is not an idea video.
+        ValueError: Naming the case, when the lengths are not a list of at least two positive numbers or the case is neither an idea video nor an Enhance of a video.
     """
-    if mode != "idea-video":
-        raise ValueError(f"Case '{case_id}': part_seconds applies only to an idea-video case.")
+    if mode not in ("idea-video", "video"):
+        raise ValueError(f"Case '{case_id}': part_seconds applies only to an idea-video or video case.")
     if not isinstance(value, list) or len(value) < 2 or not all(isinstance(item, (int, float)) and not isinstance(item, bool) and item > 0 for item in value):
         raise ValueError(f"Case '{case_id}': part_seconds must be a list of at least two positive numbers.")
+
+
+def _next_parts(case_id: str, entry: dict[str, Any], context: dict[str, Any]) -> tuple[str, ...]:
+    """Return the user's texts for parts 2 to N of a video case made in parts (``next_parts``): one string for each, ``""`` for a box left empty; none when unset.
+
+    Raises:
+        ValueError: Naming the case, when the entry is not a list of strings, the case is not a ``video`` case with ``part_seconds`` (an idea has no boxes),
+            or the list does not hold one text for each part after the first.
+    """
+    if "next_parts" not in entry:
+        return ()
+    value = entry["next_parts"]
+    if entry.get("mode") != "video" or "part_seconds" not in context:
+        raise ValueError(f"Case '{case_id}': next_parts applies only to a video case with part_seconds.")
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value) or len(value) != len(context["part_seconds"]) - 1:
+        raise ValueError(f"Case '{case_id}': next_parts must be a list of one string for each part after the first (an empty string for an empty box).")
+    return tuple(item.strip() for item in value)
 
 
 def _takes(case_id: str, entry: dict[str, Any], *, idea: bool) -> int:

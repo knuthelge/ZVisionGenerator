@@ -18,13 +18,11 @@ from bench.enhance.checks import (
     GROUP_METRICS,
     IDEA_META_FORBID,
     REPORT_ONLY_CHECKS,
-    action_steady,
     audio_format,
     audio_shape_name,
     banned_clear,
     case_forbid,
     case_score,
-    camera_one_owner,
     caption_format,
     chain_story_checks,
     count_kept,
@@ -33,10 +31,12 @@ from bench.enhance.checks import (
     length_check,
     length_plan,
     light_steady,
-    shared_has_camera,
-    shared_no_story,
+    empty_kept,
+    part_has_camera,
+    parts_no_repeat,
     speech_all_lines,
-    speech_in_shared,
+    speech_in_scene,
+    speech_one_part,
     marks_kept,
     near_repeats,
     notes_copied,
@@ -79,6 +79,8 @@ from zvisiongenerator.utils.image_notes import NOTE_MAX_PIXELS
 from zvisiongenerator.utils.prompt_enhance import DEFAULT_LENGTH_CONFIG, ImageNotes, LengthPlan, references_rule
 from zvisiongenerator.utils.prompt_enhance_audio import AUDIO_AXES, caption_rules
 from zvisiongenerator.utils.prompt_idea import IDEA_PAIR_FALLBACK_WARNING
+from zvisiongenerator.utils.prompt_parts import parts_reading
+from zvisiongenerator.utils.prompt_quotes import quoted_texts
 from zvisiongenerator.utils.speech_text import strip_marks
 
 _OPTIONS = {"temperature": 0.7, "max_new_tokens": 700, "idle_release_seconds": 0.0, "length": DEFAULT_LENGTH_CONFIG}
@@ -1053,7 +1055,7 @@ class TestIdeaChainCases:
     @pytest.mark.parametrize(
         "entry",
         [
-            {"id": "x", "mode": "video", "prompt": "a fox runs", "context": {"part_seconds": [5, 4]}},
+            {"id": "x", "mode": "image", "prompt": "a fox runs", "context": {"part_seconds": [5, 4]}},
             {"id": "x", "mode": "idea-image", "prompt": "a fox", "context": {"part_seconds": [5, 4]}},
             {"id": "x", "mode": "idea-video", "prompt": "a fox runs", "context": {"part_seconds": [5]}},
             {"id": "x", "mode": "idea-video", "prompt": "a fox runs", "context": {"part_seconds": 5}},
@@ -1078,8 +1080,8 @@ class TestIdeaChainCases:
         assert record["checks"]["format"] is True and record["checks"]["first_try"] is True
         assert record["checks"]["quotes_kept"] is True and record["checks"]["keep"] == 1.0
         assert record["checks"]["length_in_range"] is True
-        assert len(record["part_lines"]) == 3 and record["part_lines"][2].startswith('She says "Thank you all"')
-        assert record["output"].splitlines() == record["part_lines"]
+        assert len(record["parts"]) == 3 and record["parts"][2].startswith('She says "Thank you all"')
+        assert record["output"].splitlines() == record["parts"]
         assert record["scene"].startswith("A busker in a worn green coat")
         assert record["plan"]["measures"] == "pair"
 
@@ -1102,13 +1104,13 @@ class TestIdeaChainCases:
 
         assert record["error"] and record["checks"]["usable"] is False
         assert record["checks"]["first_try"] is False and record["checks"]["format"] is False
-        assert record["part_lines"] == []
+        assert record["parts"] == []
 
     def test_a_one_clip_idea_keeps_its_old_format_check(self):
         case = _idea_case(mode="idea-video", prompt="a chef flips a pancake", takes=1, context={"frames": 97, "fps": 24})
         record = run_idea_case(_idea_enhancer([_PAIR_TAKES[0]]), case, 12345678, config=_CONFIG, options=_OPTIONS)[0]
 
-        assert record["checks"]["format"] is True and "part_lines" not in record
+        assert record["checks"]["format"] is True and "parts" not in record
 
     def test_rescore_reads_the_first_reply_again(self, tmp_path):
         run_dir = tmp_path / "r"
@@ -1135,8 +1137,11 @@ class TestIdeaChainCases:
 
 
 _SCENE = "A busker in a worn green coat on a cobbled square at dusk, her voice warm and low."
-_ACTION = "She plays on as the camera drifts slowly closer, with the hum of street sound under her guitar."
-_PARTS = ("She strums the first chords and a few people stop to listen.", "The crowd closes in around her while she sings the chorus.")
+_PARTS = (
+    "She strums the first chords while the camera holds steady on her face.",
+    "The crowd closes in around her while she sings the chorus, the camera drifting to the side.",
+    'She says "Thank you all" and bows, the camera pulling back over the square.',
+)
 
 
 class TestChainStoryChecks:
@@ -1151,57 +1156,19 @@ class TestChainStoryChecks:
         assert scene_no_events(scene) is True
 
     @pytest.mark.parametrize(
-        "action", ["The crowd gathers while she plays.", "The hum grows louder.", "The light intensifies.", "Tension builds as she plays.", "She begins to hum.", "It starts to rain."]
+        "camera", ["A static wide shot.", "Camera on a tripod.", "A slow push-in.", "Handheld, close.", "A low angle.", "A 35mm lens, wide.", "The camera pans left.", "A slow dolly in."]
     )
-    def test_an_action_with_a_build_up_verb_fails(self, action):
-        assert action_steady(action) is False
+    def test_a_part_with_a_camera_word_has_a_camera(self, camera):
+        assert part_has_camera((f"She sings. {camera}", camera)) is True
 
-    @pytest.mark.parametrize("action", ["She strums steadily as the balloon rises over the valley.", "The camera drifts closer with a steady hum.", "A builder works beside a growing tree."])
-    def test_a_steady_action_passes_and_a_balloon_may_rise(self, action):
-        assert action_steady(action) is True
+    def test_every_written_part_needs_its_own_camera(self):
+        assert part_has_camera(("She sings, the camera holding.", "The crowd closes in around her.")) is False
+        assert part_has_camera(("A frying pan sizzles.",)) is False
+        assert part_has_camera(("A pancake on a soundtrack.",)) is False
 
-    @pytest.mark.parametrize("move", ["The camera pans left.", "She sings, the camera tracking her.", "A slow dolly in.", "Zoom out.", "The camera pushes in.", "It pulls back.", "It orbits her."])
-    def test_the_shared_slot_owns_the_camera_move(self, move):
-        assert camera_one_owner("A square.", move, ("A girl dances.", "She bows.")) is True
-
-    @pytest.mark.parametrize(
-        ("scene", "parts"),
-        [
-            ("A crane shot over a square.", ("A girl dances.",)),
-            ("A dolly shot of a square.", ("She sings.",)),
-            ("A square.", ("The camera tracks her.",)),
-            ("A square.", ("A girl dances.", "The camera zooms in.")),
-            ("A square.", ("The camera pushes in.",)),
-            ("A square.", ("The camera pulls back.",)),
-            ("A square.", ("The camera orbits her.",)),
-        ],
-    )
-    def test_a_camera_move_in_the_scene_or_a_part_fails(self, scene, parts):
-        assert camera_one_owner(scene, "The camera pans left.", parts) is False
-        assert camera_one_owner(scene, "A static wide shot.", parts) is False
-
-    def test_a_frying_pan_is_not_a_camera_move_and_a_hyphenated_push_in_is(self):
-        assert camera_one_owner(_SCENE, "A static wide shot.", ("The chef pours the mixture into a hot pan.",)) is True
-        assert camera_one_owner(_SCENE, "A static wide shot.", ("The camera pans left, then pan right.",)) is False
-        assert camera_one_owner(_SCENE, "A static wide shot.", ("A slow push-in on the pan.",)) is False
-
-    def test_a_part_naming_the_camera_fails_even_when_the_shared_slot_names_none(self):
-        assert camera_one_owner(_SCENE, "She plays on.", ("She sings.", "The camera tilts up.")) is False
-
-    def test_several_camera_words_in_the_shared_slot_are_one_owner(self):
-        assert camera_one_owner(_SCENE, "The camera pans left, then tilts up and tracks her.", ("She sings.",)) is True
-
-    def test_no_camera_word_at_all_passes_and_words_match_whole_words_only(self):
-        assert camera_one_owner(_SCENE, _ACTION, _PARTS) is True
-        assert camera_one_owner("A pancake on a soundtrack.", "She sings in a panoramic square.", ("A cranberry cart.",)) is True
-
-    @pytest.mark.parametrize("camera", ["A static wide shot.", "Camera on a tripod.", "A slow push-in.", "Handheld, close.", "A low angle.", "A 35mm lens, wide."])
-    def test_a_shared_slot_with_a_camera_word_is_a_camera_text(self, camera):
-        assert shared_has_camera(camera) is True
-
-    @pytest.mark.parametrize("story", ["The chef whisks the eggs and pours them into the pan.", "A pancake on a soundtrack.", ""])
-    def test_a_shared_slot_without_a_camera_word_is_not(self, story):
-        assert shared_has_camera(story) is False
+    def test_a_blank_part_is_not_checked_for_a_camera(self):
+        assert part_has_camera(("She sings, the camera holding.", "", "A static shot.")) is True
+        assert part_has_camera(("", "")) is True
 
     _CHEF_SCENE = "A chef in a bright kitchen."
     _CHEF_PARTS = (
@@ -1210,31 +1177,27 @@ class TestChainStoryChecks:
         "The omelette is flipped onto a clean plate.",
     )
 
-    def test_a_shared_slot_that_retells_a_later_part_tells_a_story(self):
-        story = "The chef whisks the eggs, pours the mixture and flips the omelette."
-        assert shared_no_story(self._CHEF_SCENE, story, self._CHEF_PARTS) is False
+    def test_parts_with_their_own_events_repeat_nothing(self):
+        assert parts_no_repeat(self._CHEF_SCENE, self._CHEF_PARTS) is True
 
-    def test_a_camera_text_shares_nothing_with_the_parts(self):
-        assert shared_no_story(self._CHEF_SCENE, "A static wide shot that slowly pushes in.", self._CHEF_PARTS) is True
+    def test_a_part_that_retells_an_earlier_part_repeats_it(self):
+        retold = (*self._CHEF_PARTS, "Then she whisks the eggs again and pours the mixture.")
 
-    def test_one_shared_word_is_not_enough_and_two_are(self):
-        assert shared_no_story(self._CHEF_SCENE, "A slow push-in toward the pan.", self._CHEF_PARTS) is True
-        assert shared_no_story(self._CHEF_SCENE, "A slow push-in toward the pan and the mixture.", self._CHEF_PARTS) is False
+        assert parts_no_repeat(self._CHEF_SCENE, retold) is False
+
+    def test_one_shared_word_is_not_a_repeat_and_two_are(self):
+        assert parts_no_repeat("", ("Eggs sit in a bowl.", "A pan heats on the stove.", "She lifts the bowl.")) is True
+        assert parts_no_repeat("", ("Eggs sit in a bowl.", "She lifts the eggs and the bowl.")) is False
 
     def test_words_of_the_scene_and_stop_words_do_not_count(self):
-        assert shared_no_story("The chef in a hot kitchen with a pan.", "Over the chef, hot, into a pan.", self._CHEF_PARTS) is True
+        assert parts_no_repeat("The chef in a bright kitchen with a pan.", ("The chef lifts a pan.", "Into the pan, over the chef.")) is True
 
-    def test_part_1_is_not_compared(self):
-        assert shared_no_story(self._CHEF_SCENE, "Two eggs cracked into a ceramic bowl.", self._CHEF_PARTS) is True
-        assert shared_no_story(self._CHEF_SCENE, "Two eggs cracked into a ceramic bowl.", self._CHEF_PARTS[::-1]) is False
+    def test_the_first_part_is_only_compared_as_an_earlier_part(self):
+        assert parts_no_repeat(self._CHEF_SCENE, ("Two eggs cracked into a ceramic bowl.", "She cracks eggs into the ceramic bowl.")) is False
+        assert parts_no_repeat(self._CHEF_SCENE, ("Two eggs cracked into a ceramic bowl.",)) is True
 
-    def test_a_single_part_is_never_compared(self):
-        assert shared_no_story(self._CHEF_SCENE, "The chef cracks two eggs.", self._CHEF_PARTS[:1]) is True
-
-    @pytest.mark.parametrize("still", ["The camera is static.", "A camera on a tripod.", "A locked-off wide shot.", "A Locked off shot.", "STATIC shot."])
-    def test_a_still_scene_with_a_moving_shared_slot_fails(self, still):
-        assert camera_one_owner(still, "The camera slowly zooms out.", ("She sings.",)) is False
-        assert camera_one_owner(still, "She sings.", ("She bows.",)) is True
+    def test_a_blank_part_repeats_nothing(self):
+        assert parts_no_repeat(self._CHEF_SCENE, ("", self._CHEF_PARTS[0], "", self._CHEF_PARTS[1])) is True
 
     def test_a_light_phase_in_a_part_must_be_set_by_the_scene_or_the_idea(self):
         assert light_steady("A square at dusk.", "a busker plays", ("The dusk light fades.", "She sings.")) is True
@@ -1250,39 +1213,22 @@ class TestChainStoryChecks:
     def test_each_part_is_checked_against_the_scene_and_idea_not_against_the_other_parts(self):
         assert light_steady("A square.", "", ("It is morning.", "Still morning.")) is False
 
-    def test_the_action_is_what_comes_before_the_part_lines(self):
-        case = _chain_case()
-        output = "\n".join((_ACTION, *_PARTS, "Last part."))
-
-        assert chain_story_checks(case, scene=_SCENE, output=output, part_lines=(*_PARTS, "Last part.")) == {
-            "scene_no_events": True,
-            "action_steady": True,
-            "camera_one_owner": True,
-            "light_steady": True,
-            "shared_no_story": True,
-            "shared_has_camera": True,
-            "speech_in_shared": True,
-            "speech_all_lines": False,
-        }
-        bad = "\n".join(("The crowd gathers as the camera pans.", *_PARTS, "Last part."))
-        assert chain_story_checks(case, scene=_SCENE, output=bad, part_lines=(*_PARTS, "Last part."))["action_steady"] is False
-
-    def test_a_case_without_parts_has_none_of_the_checks(self):
-        checks = chain_story_checks(_idea_case(), scene=_SCENE, output=_ACTION, part_lines=())
-
-        assert checks == dict.fromkeys(("scene_no_events", "action_steady", "camera_one_owner", "light_steady", "shared_no_story", "shared_has_camera", "speech_in_shared", "speech_all_lines"))
-
-    def test_the_checks_are_in_the_report_names(self):
-        assert {"scene_no_events", "action_steady", "camera_one_owner", "light_steady", "shared_no_story", "shared_has_camera", "speech_in_shared", "speech_all_lines"} <= set(CHECK_NAMES)
-
     _LINE = 'She says "Thank you all".'
 
-    def test_a_line_in_the_scene_or_the_shared_slot_fails_speech_in_shared(self):
+    def test_a_line_in_the_scene_fails_speech_in_scene(self):
         lines = ("Thank you all",)
 
-        assert speech_in_shared(lines, _SCENE, _ACTION) is True
-        assert speech_in_shared(lines, f"{_SCENE} {self._LINE}", _ACTION) is False
-        assert speech_in_shared(lines, _SCENE, f"{_ACTION} {self._LINE}") is False
+        assert speech_in_scene(lines, _SCENE) is True
+        assert speech_in_scene(lines, f"{_SCENE} {self._LINE}") is False
+
+    def test_a_line_must_sit_in_exactly_one_part(self):
+        lines = ("Will you marry me?", "Yes!")
+        asks, answers = 'He asks "Will you marry me?"', 'She says "Yes!"'
+
+        assert speech_one_part(lines, (asks, answers)) is True
+        assert speech_one_part(lines, (asks, "They hug.")) is False
+        assert speech_one_part(lines, (asks, f"{asks} {answers}")) is False
+        assert speech_one_part(lines, (asks, answers, answers)) is False
 
     def test_a_line_missing_from_every_part_fails_speech_all_lines(self):
         lines = ("Will you marry me?", "Yes!")
@@ -1291,23 +1237,63 @@ class TestChainStoryChecks:
         assert speech_all_lines(lines, ('He asks "Will you marry me?"', "They hug.")) is False
 
     def test_the_speech_checks_do_not_apply_without_lines(self):
-        assert speech_in_shared((), _SCENE, _ACTION) is None
+        assert speech_in_scene((), _SCENE) is None
+        assert speech_one_part((), _PARTS) is None
         assert speech_all_lines((), _PARTS) is None
+
+    def test_a_box_left_empty_must_come_back_empty(self):
+        texts = ("Action text.", "", "Part 3 text.", "")
+
+        assert empty_kept(texts, ("A.", "", "C.", "")) is True
+        assert empty_kept(texts, ("A.", "Invented.", "C.", "")) is False
+        assert empty_kept(texts, ("A.", "", "C.")) is False
+        assert empty_kept(("", "x"), ("Invented.", "y")) is False
+        assert empty_kept(("a", "b"), ("c", "d")) is True
+
+    def test_the_checks_are_in_the_report_names_and_the_old_ones_are_gone(self):
+        assert {"scene_no_events", "light_steady", "part_has_camera", "parts_no_repeat", "speech_in_scene", "speech_one_part", "speech_all_lines", "empty_kept"} <= set(CHECK_NAMES)
+        assert not {"action_steady", "camera_one_owner", "shared_no_story", "shared_has_camera", "speech_in_shared"} & set(CHECK_NAMES)
+
+    def test_an_idea_chain_is_scored_over_all_its_parts(self):
+        checks = chain_story_checks(_chain_case(), scene=_SCENE, parts=_PARTS)
+
+        assert checks == {
+            "scene_no_events": True,
+            "light_steady": True,
+            "part_has_camera": True,
+            "parts_no_repeat": True,
+            "speech_in_scene": True,
+            "speech_one_part": True,
+            "speech_all_lines": True,
+            "empty_kept": None,
+        }
+
+    def test_an_idea_chain_part_without_a_camera_fails_part_has_camera(self):
+        checks = chain_story_checks(_chain_case(), scene=_SCENE, parts=(_PARTS[0], "The crowd closes in around her.", _PARTS[2]))
+
+        assert checks["part_has_camera"] is False
+
+    def test_a_case_without_parts_has_none_of_the_checks(self):
+        checks = chain_story_checks(_idea_case(), scene=_SCENE, parts=())
+
+        assert checks == dict.fromkeys(("scene_no_events", "light_steady", "part_has_camera", "parts_no_repeat", "speech_in_scene", "speech_one_part", "speech_all_lines", "empty_kept"))
 
     def test_a_silent_chain_has_no_speech_lines(self):
         case = _chain_case(context={"ratio": "16:9", "frames": 121, "fps": 24, "audio": False, "part_seconds": [5, 4, 4]})
-        checks = chain_story_checks(case, scene=_SCENE, output="\n".join((_ACTION, *_PARTS)), part_lines=_PARTS)
+        checks = chain_story_checks(case, scene=_SCENE, parts=_PARTS)
 
-        assert checks["speech_in_shared"] is None and checks["speech_all_lines"] is None
+        assert checks["speech_in_scene"] is None and checks["speech_one_part"] is None and checks["speech_all_lines"] is None
 
     def test_run_case_scores_a_take_of_a_chain(self):
         record = run_case(_idea_enhancer([_CHAIN_REPLY]), _chain_case(), 12345678, config=_CONFIG, options=_OPTIONS, take=1)
 
-        assert {name: record["checks"][name] for name in ("scene_no_events", "light_steady", "speech_in_shared", "speech_all_lines")} == {
+        assert {name: record["checks"][name] for name in ("scene_no_events", "light_steady", "speech_in_scene", "speech_one_part", "speech_all_lines", "empty_kept")} == {
             "scene_no_events": True,
             "light_steady": True,
-            "speech_in_shared": True,
+            "speech_in_scene": True,
+            "speech_one_part": True,
             "speech_all_lines": True,
+            "empty_kept": None,
         }
 
     def test_run_case_fails_a_take_that_tells_a_story_in_the_wrong_place(self):
@@ -1319,7 +1305,7 @@ class TestChainStoryChecks:
         )
         record = run_case(_idea_enhancer([reply]), _chain_case(), 12345678, config=_CONFIG, options=_OPTIONS, take=1)
 
-        assert record["checks"]["scene_no_events"] is False and record["checks"]["camera_one_owner"] is False and record["checks"]["light_steady"] is False
+        assert record["checks"]["scene_no_events"] is False and record["checks"]["light_steady"] is False and record["checks"]["part_has_camera"] is False
 
     def test_a_failed_take_has_none_of_the_checks(self):
         record = run_case(_idea_enhancer(["no parts here", "none here either"]), _chain_case(), 12345678, config=_CONFIG, options=_OPTIONS, take=1)
@@ -1343,7 +1329,7 @@ class TestChainStoryChecks:
         )
         path = run_dir / RESULTS_FILE
         stored = json.loads(path.read_text().splitlines()[0])
-        for name in ("scene_no_events", "action_steady", "camera_one_owner", "light_steady"):
+        for name in ("scene_no_events", "light_steady", "part_has_camera"):
             del stored["checks"][name]
         stored["scene"] = stored["scene"].replace("on a cobbled square", "and begins to play on a cobbled square")
         path.write_text(json.dumps(stored) + "\n")
@@ -1351,7 +1337,227 @@ class TestChainStoryChecks:
         assert rescore_run(run_dir, (case,), config=_CONFIG, options=_OPTIONS) == 1
         checks = json.loads(path.read_text().splitlines()[0])["checks"]
 
-        assert checks["scene_no_events"] is False and checks["action_steady"] is True
+        assert checks["scene_no_events"] is False and checks["part_has_camera"] is True
+
+
+_STORY_REPLY = (
+    "SCENE: A chef in a bright kitchen with steel counters; soft film grain, warm light.\n"
+    "PART 1: The chef cracks two eggs into a ceramic bowl while the camera holds a static wide shot.\n"
+    "PART 2: She whisks them and pours the mixture into a hot pan, the camera pushing in slowly.\n"
+    "PART 3: A flip sends the omelette onto a clean plate, the camera tilting down to it."
+)
+_FILLED_REPLY = (
+    "SCENE: A woman in a red coat on a rainy street with a tram stop; muted colours, grey light.\n"
+    "PART 1: The woman steps off the tram and opens her umbrella, the camera holding wide.\n"
+    "PART 3: She buys yellow tulips at the stall and smiles at the vendor, the camera drifting closer."
+)
+
+
+def _enhance_chain_case(**overrides):
+    entry = {
+        "id": "e1",
+        "tags": ["enhance", "parts"],
+        "mode": "video",
+        "prompt": "A chef cracks two eggs, whisks them, pours them into a pan and flips the omelette.",
+        "settings": {},
+        "context": {"ratio": "16:9", "frames": 124, "fps": 24, "audio": False, "part_seconds": [7.29, 6.38, 6.38]},
+        "keep": ["chef", "omelette"],
+    }
+    entry.update(overrides)
+    return parse_case(entry)
+
+
+def _filled_case(**overrides):
+    entry = {
+        "id": "e2",
+        "scene": "a woman in a red coat; a rainy street with a tram stop; muted colours, grey light",
+        "prompt": "A woman steps off a tram and opens her umbrella.",
+        "next_parts": ["", "She buys tulips at the stall and smiles at the vendor."],
+        "keep": ["woman", "tulip"],
+    }
+    entry.update(overrides)
+    return _enhance_chain_case(**entry)
+
+
+class TestEnhanceChainCases:
+    _IDS = (
+        "enhance-chain-story-3",
+        "enhance-chain-story-5",
+        "enhance-chain-story-holdout",
+        "enhance-chain-filled-3",
+        "enhance-chain-filled-5",
+        "enhance-chain-filled-dialogue",
+        "enhance-chain-filled-no-action",
+        "enhance-chain-scene",
+        "enhance-chain-scene-holdout",
+    )
+
+    def test_the_shipped_cases_cover_each_reading_on_real_plans(self):
+        cases = {case.id: case for case in load_cases() if "enhance" in case.tags}
+
+        assert sorted(cases) == sorted(self._IDS)
+        assert all({"enhance", "txt2vid", "parts", "real-plan"} <= set(case.tags) and case.mode == "video" and not case.is_idea for case in cases.values())
+        assert all(case.part_seconds[0] == 7.29 and all(extend < case.part_seconds[0] for extend in case.part_seconds[1:]) for case in cases.values())
+        assert {case_id for case_id, case in cases.items() if "holdout" in case.tags} == {"enhance-chain-story-holdout", "enhance-chain-scene-holdout"}
+        readings = {case_id: parts_reading(case.part_texts) for case_id, case in cases.items()}
+        assert {case_id for case_id, reading in readings.items() if reading == "story"} == {"enhance-chain-story-3", "enhance-chain-story-5", "enhance-chain-story-holdout"}
+        assert {case_id for case_id, reading in readings.items() if reading == "scene"} == {"enhance-chain-scene", "enhance-chain-scene-holdout"}
+        assert {case_id for case_id, reading in readings.items() if reading == "parts"} == {case_id for case_id in cases if "filled" in case_id}
+
+    def test_the_part_counts_follow_the_plan_table(self):
+        cases = {case.id: case for case in load_cases() if "enhance" in case.tags}
+
+        assert {case_id: len(case.part_seconds) for case_id, case in cases.items()} == {
+            "enhance-chain-story-3": 3,
+            "enhance-chain-story-5": 5,
+            "enhance-chain-story-holdout": 7,
+            "enhance-chain-filled-3": 3,
+            "enhance-chain-filled-5": 5,
+            "enhance-chain-filled-dialogue": 4,
+            "enhance-chain-filled-no-action": 3,
+            "enhance-chain-scene": 3,
+            "enhance-chain-scene-holdout": 4,
+        }
+        assert cases["enhance-chain-story-5"].settings.parts == "action" and cases["enhance-chain-story-5"].scene
+        assert cases["enhance-chain-filled-dialogue"].context["audio"] is True
+
+    def test_the_parts_cases_hold_ten_filled_boxes_and_empty_the_stated_ones(self):
+        cases = {case.id: case for case in load_cases() if "filled" in case.id}
+        filled = {case_id: [at + 1 for at, text in enumerate(case.part_texts) if text] for case_id, case in cases.items()}
+
+        assert sum(len(numbers) for numbers in filled.values()) == 10
+        assert filled["enhance-chain-filled-3"] == [1, 3]
+        assert filled["enhance-chain-filled-5"] == [1, 2, 4]
+        assert filled["enhance-chain-filled-dialogue"] == [1, 2, 4]
+        assert filled["enhance-chain-filled-no-action"] == [2, 3]
+        assert quoted_texts(cases["enhance-chain-filled-dialogue"].part_texts[3])
+
+    def test_the_enhance_tag_selects_only_these_cases(self):
+        selected = select_cases(load_cases(), tags={"enhance"}, skip_tags={"holdout"})
+
+        assert sorted(case.id for case in selected) == sorted(case_id for case_id in self._IDS if "holdout" not in case_id)
+
+    def test_a_video_case_takes_part_seconds_and_next_parts(self):
+        case = _filled_case()
+
+        assert case.part_seconds == (7.29, 6.38, 6.38) and case.next_parts == ("", "She buys tulips at the stall and smiles at the vendor.")
+        assert case.part_texts == ("A woman steps off a tram and opens her umbrella.", "", "She buys tulips at the stall and smiles at the vendor.")
+
+    def test_a_lone_action_and_a_scene_only_case_have_blank_later_boxes(self):
+        assert _enhance_chain_case().part_texts == (_enhance_chain_case().prompt, "", "")
+        assert _enhance_chain_case(prompt="", scene="a square at dusk").part_texts == ("", "", "")
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            {"id": "x", "mode": "video", "prompt": "a fox runs", "next_parts": ["a", "b"]},
+            {"id": "x", "mode": "video", "prompt": "a fox runs", "context": {"part_seconds": [5, 4, 4]}, "next_parts": ["a"]},
+            {"id": "x", "mode": "video", "prompt": "a fox runs", "context": {"part_seconds": [5, 4, 4]}, "next_parts": ["a", "b", "c"]},
+            {"id": "x", "mode": "video", "prompt": "a fox runs", "context": {"part_seconds": [5, 4, 4]}, "next_parts": "a"},
+            {"id": "x", "mode": "video", "prompt": "a fox runs", "context": {"part_seconds": [5, 4, 4]}, "next_parts": ["a", 2]},
+            {"id": "x", "mode": "idea-video", "prompt": "a fox runs", "context": {"part_seconds": [5, 4, 4]}, "next_parts": ["a", "b"]},
+            {"id": "x", "mode": "image", "prompt": "a fox runs", "next_parts": ["a"]},
+        ],
+    )
+    def test_rejects_malformed_next_parts(self, entry):
+        with pytest.raises(ValueError, match="x"):
+            parse_case(entry)
+
+    def test_the_plan_counts_only_the_parts_that_are_written(self):
+        every_box = _filled_case(next_parts=["She pauses to look around.", "She buys tulips at the stall and smiles at the vendor."])
+        full, _ = length_plan(every_box, ceiling=300, length_cfg=DEFAULT_LENGTH_CONFIG)
+        gap, measures = length_plan(_filled_case(), ceiling=300, length_cfg=DEFAULT_LENGTH_CONFIG)
+
+        assert measures == "pair" and gap.target < full.target and gap.lo < gap.hi
+
+    def test_a_kept_scene_is_left_out_of_the_plan(self):
+        written, _ = length_plan(_filled_case(), ceiling=300, length_cfg=DEFAULT_LENGTH_CONFIG)
+        kept, _ = length_plan(_filled_case(settings={"parts": "action"}), ceiling=300, length_cfg=DEFAULT_LENGTH_CONFIG)
+
+        assert kept.target < written.target
+
+    def test_a_lone_action_run_scores_every_part_and_the_format(self):
+        record = run_case(_idea_enhancer([_STORY_REPLY]), _enhance_chain_case(), 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert record["error"] is None and len(record["parts"]) == 3 and all(record["parts"])
+        assert record["output"].splitlines() == record["parts"] and record["scene"].startswith("A chef in a bright kitchen")
+        assert record["checks"]["format"] is True and record["checks"]["first_try"] is True and record["checks"]["keep"] == 1.0
+        assert record["checks"]["part_has_camera"] is True and record["checks"]["parts_no_repeat"] is True and record["checks"]["empty_kept"] is None
+        assert record["plan"]["measures"] == "pair" and "take" not in record
+
+    def test_a_lone_action_reply_with_too_few_parts_fails_the_format_and_the_first_try(self):
+        short = _STORY_REPLY.split("\nPART 3:")[0]
+        record = run_case(_idea_enhancer([short, _STORY_REPLY]), _enhance_chain_case(), 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert record["checks"]["usable"] is True and record["checks"]["format"] is False and record["checks"]["first_try"] is False
+
+    def test_a_parts_run_leaves_the_empty_box_empty_and_scores_it(self):
+        record = run_case(_idea_enhancer([_FILLED_REPLY]), _filled_case(), 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert record["error"] is None and record["parts"][1] == "" and record["parts"][0] and record["parts"][2]
+        assert record["input"]["next_parts"] == ["", "She buys tulips at the stall and smiles at the vendor."]
+        assert record["checks"]["format"] is True and record["checks"]["empty_kept"] is True
+        assert record["checks"]["keep"] == 1.0 and record["checks"]["part_has_camera"] is True
+
+    def test_a_reply_that_fills_an_empty_box_is_not_the_asked_format(self):
+        filled_all = _FILLED_REPLY.replace("PART 3:", "PART 2: The vendor hands over a receipt, the camera holding.\nPART 3:")
+        record = run_case(_idea_enhancer([filled_all, _FILLED_REPLY]), _filled_case(), 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert record["checks"]["format"] is False and record["checks"]["empty_kept"] is True and record["parts"][1] == ""
+
+    def test_a_scene_only_run_writes_every_part(self):
+        case = _enhance_chain_case(prompt="", scene="a chef in a bright kitchen with steel counters")
+        record = run_case(_idea_enhancer([_STORY_REPLY]), case, 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert len(record["parts"]) == 3 and all(record["parts"]) and record["checks"]["format"] is True and record["checks"]["empty_kept"] is None
+
+    def test_a_kept_scene_is_read_from_the_case_for_the_scene_checks(self):
+        case = _enhance_chain_case(settings={"parts": "action"}, scene="A chef begins to cook in a bright kitchen.")
+        reply = "\n".join(line for line in _STORY_REPLY.splitlines() if not line.startswith("SCENE"))
+        record = run_case(_idea_enhancer([reply]), case, 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert record["scene"] == "" and record["checks"]["format"] is True
+        assert record["checks"]["scene_no_events"] is False
+
+    def test_a_quote_in_a_box_must_sit_in_one_part(self):
+        case = _filled_case(
+            context={"ratio": "16:9", "frames": 124, "fps": 24, "audio": True, "part_seconds": [7.29, 6.38, 6.38]},
+            next_parts=["", 'She smiles and says "Lovely tulips!" to the vendor.'],
+        )
+        reply = _FILLED_REPLY.replace("smiles at the vendor", 'says "Lovely tulips!" to the vendor')
+        record = run_case(_idea_enhancer([reply]), case, 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert record["checks"]["quotes_kept"] is True and record["checks"]["speech_one_part"] is True and record["checks"]["speech_in_scene"] is True
+
+    def test_a_failed_run_has_no_parts_and_none_of_the_checks(self):
+        record = run_case(_idea_enhancer(["no parts here", "none here either"]), _filled_case(), 12345678, config=_CONFIG, options=_OPTIONS)
+
+        assert record["error"] and record["parts"] == []
+        assert record["checks"]["usable"] is False and record["checks"]["empty_kept"] is None and record["checks"]["format"] is False
+
+    def test_rescore_reads_the_stored_parts(self, tmp_path):
+        run_dir = tmp_path / "r"
+        case = _filled_case()
+        run_bench(
+            (case,),
+            factory=lambda repo, revision: _FakeEnhancer([_FILLED_REPLY]),
+            repo="fake/model",
+            revision=None,
+            model_choice="fast",
+            config=_CONFIG,
+            options=_OPTIONS,
+            seeds=1,
+            out_dir=run_dir,
+            echo=lambda _line: None,
+        )
+        path = run_dir / RESULTS_FILE
+        stored = json.loads(path.read_text().splitlines()[0])
+        stored["parts"][1] = "Invented."
+        stored["checks"]["empty_kept"] = True
+        path.write_text(json.dumps(stored) + "\n")
+
+        assert rescore_run(run_dir, (case,), config=_CONFIG, options=_OPTIONS) == 1
+        assert json.loads(path.read_text().splitlines()[0])["checks"]["empty_kept"] is False
 
 
 class TestIdeaMetrics:
