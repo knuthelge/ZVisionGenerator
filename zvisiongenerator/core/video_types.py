@@ -234,10 +234,9 @@ class VideoGenerationRequest:
     extend: ExtendSpec | None = None
 
     # The texts of parts 2..N of a video made in parts, as sent (set on a chained job only; recorded), and the user's own text for each box when
-    # any was sent enhanced (recorded); and this part's own text with ``{a|b}`` choices made (sent with the scene and action, never recorded).
+    # any was sent enhanced (recorded). Each part after part 1 is sent as its own request that carries its text as ``resolved_prompt``.
     next_parts: tuple[str, ...] = ()
     next_parts_input: tuple[str, ...] = ()
-    part_line: str | None = None
 
     @property
     def audio_track_end(self) -> float | None:

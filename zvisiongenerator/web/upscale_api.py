@@ -19,7 +19,7 @@ from zvisiongenerator.utils.config import resolve_defaults, resolve_scheduler_cl
 from zvisiongenerator.utils.image_model_detect import detect_image_model
 from zvisiongenerator.utils.lora import parse_lora_arg
 from zvisiongenerator.utils.paths import is_existing_file, is_explicit_local_path, resolve_lora_path, resolve_model_path
-from zvisiongenerator.utils.provenance import UPSCALE_METHOD_CREATIVE, UPSCALE_METHOD_LTX, UPSCALE_METHOD_SEEDVR2, RecordedSettings, optional_int, original_video_workflow
+from zvisiongenerator.utils.provenance import UPSCALE_METHOD_CREATIVE, UPSCALE_METHOD_LTX, UPSCALE_METHOD_SEEDVR2, RecordedSettings, optional_int
 from zvisiongenerator.utils.seedvr2 import SEEDVR2_BITS, SeedVR2Setup
 from zvisiongenerator.utils.upscale import (
     UPSCALE_FACTORS,
@@ -33,7 +33,7 @@ from zvisiongenerator.utils.upscale import (
     video_upscale_batch_size,
 )
 from zvisiongenerator.utils.video_model_detect import detect_video_model, known_ltx_repo_version
-from zvisiongenerator.utils.video_upscale import ltx_upscale_problem, ltx_upscale_prompt, ltx_upscale_steps
+from zvisiongenerator.utils.video_upscale import ltx_upscale_problem, ltx_upscale_prompt, ltx_upscale_steps, scene_only_upscale
 from zvisiongenerator.web.config import WebUiConfig, preferred_option
 
 NOTICE_SETTINGS_UNKNOWN = "original settings unknown"
@@ -278,7 +278,7 @@ def plan_ltx_video_upscale(source: ExtendSource, recorded_config: Mapping[str, A
         height=source.height * VIDEO_UPSCALE_FACTOR,
         model_name=model_name,
         model_ref=resolve_model_path(model_name, aliases=alias_map(app_config), platform_key=sys.platform),
-        prompt=ltx_upscale_prompt(source.scene, source.prompt, extended=original_video_workflow(recorded_config) == "extend"),
+        prompt=ltx_upscale_prompt(source.scene, source.prompt, extended=scene_only_upscale(recorded_config)),
         seed=recorded_seed if recorded_seed is not None else VIDEO_UPSCALE_SEED,
         steps=ltx_upscale_steps(app_config),
         loras=loras,

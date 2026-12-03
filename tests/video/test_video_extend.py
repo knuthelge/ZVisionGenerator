@@ -177,6 +177,16 @@ class TestRecordedPrompts:
     def test_a_clip_with_one_prompt_gives_no_scene(self):
         assert recorded_prompts(RecordedSettings(prompt="A knight rides to a castle at dusk.")) == (None, "A knight rides to a castle at dusk.")
 
+    def test_a_clip_made_in_parts_gives_the_action_of_its_last_part(self):
+        recorded = RecordedSettings(scene="A castle at dusk.", prompt="A knight rides in.", next_parts=("He dismounts.", "He bows.", ""))
+
+        assert recorded_prompts(recorded) == ("A castle at dusk.", "He bows.")
+
+    def test_a_clip_made_in_parts_whose_later_boxes_are_empty_gives_its_first_action(self):
+        recorded = RecordedSettings(scene="A castle at dusk.", prompt="A knight rides in.", next_parts=("", " "))
+
+        assert recorded_prompts(recorded) == ("A castle at dusk.", "A knight rides in.")
+
     @pytest.mark.parametrize("recorded", [None, RecordedSettings(), RecordedSettings(scene="  ", prompt="")])
     def test_a_clip_without_settings_gives_none(self, recorded):
         assert recorded_prompts(recorded) == (None, None)

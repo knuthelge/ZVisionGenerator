@@ -510,10 +510,6 @@ class TestBuildVideoConfigPayload:
         payload = build_video_config_payload(_make_video_request(next_parts=("one", "two"), next_parts_input=("mine", "")), VideoWorkingArtifacts())
         assert (payload["next_parts"], payload["next_parts_input"]) == (["one", "two"], ["mine", ""])
 
-    def test_part_text_sent_to_a_part_is_not_recorded(self):
-        payload = build_video_config_payload(_make_video_request(next_parts=("one",), part_line="one"), VideoWorkingArtifacts(resolved_prompt="A castle. one"))
-        assert "part_line" not in payload and payload["prompt"] == "A sweeping landscape"
-
     def test_a_chain_payload_keeps_the_next_parts(self):
         first = build_video_config_payload(_make_video_request(next_parts=("one", "two"), next_parts_input=("a", "b")), VideoWorkingArtifacts())
         payload = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=2)

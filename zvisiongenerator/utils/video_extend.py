@@ -264,10 +264,14 @@ def cut_window_audio(samples: np.ndarray, skip: int, keep: int, lead: int = 0) -
 
 
 def recorded_prompts(recorded: RecordedSettings | None) -> tuple[str | None, str | None]:
-    """Return the ``(scene, prompt)`` recorded in a clip; a missing or blank one is ``None``."""
+    """Return the ``(scene, prompt)`` that describe the end of a clip; a missing or blank one is ``None``.
+
+    The prompt is the action of the clip's last part: the last non-blank of ``next_parts`` for a video made in parts, else ``prompt``.
+    """
     if recorded is None:
         return None, None
-    return _non_blank(recorded.scene), _non_blank(recorded.prompt)
+    last = next((text for text in reversed(recorded.next_parts) if text.strip()), None)
+    return _non_blank(recorded.scene), _non_blank(last or recorded.prompt)
 
 
 def extend_source_problems(probe: VideoProbe, recorded: RecordedSettings | None, *, audio_ok: bool = True) -> list[ExtendProblem]:

@@ -18,6 +18,7 @@ from zvisiongenerator.utils.video_upscale import (
     ltx_upscale_steps,
     ltx_upscale_verdict,
     ltx_video_option,
+    scene_only_upscale,
     upscale_progress_units,
 )
 from zvisiongenerator.utils.weight_totals import ResolvedWeights
@@ -59,6 +60,23 @@ def _config(steps) -> dict:
 )
 def test_the_refine_prompt_is_the_scene_then_the_prompt_and_only_the_scene_for_an_extended_clip(scene, prompt, extended, expected):
     assert ltx_upscale_prompt(scene, prompt, extended=extended) == expected
+
+
+@pytest.mark.parametrize(
+    ("recorded", "expected"),
+    [
+        (None, False),
+        ({"workflow": "txt2vid"}, False),
+        ({"workflow": "txt2vid", "parts": 1}, False),
+        ({"workflow": "extend"}, True),
+        ({"workflow": "txt2vid", "parts": 3}, True),
+        ({"workflow": "upscale", "parts": 2, "source": {"workflow": "txt2vid"}}, True),
+        ({"workflow": "upscale", "source": {"workflow": "extend"}}, True),
+        ({"workflow": "upscale", "source": {"workflow": "txt2vid"}}, False),
+    ],
+)
+def test_an_extension_or_a_video_made_in_parts_is_refined_with_its_scene_alone(recorded, expected):
+    assert scene_only_upscale(recorded) is expected
 
 
 def test_the_shipped_config_refines_in_two_steps():

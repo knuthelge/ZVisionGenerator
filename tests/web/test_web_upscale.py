@@ -1096,6 +1096,18 @@ class TestLtxVideoUpscalePlan:
 
         assert plan.request.prompt == "A harbour at dawn."
 
+    def test_a_video_made_in_parts_is_refined_with_its_scene_alone(self, tmp_path):
+        plan = upscale_api.plan_ltx_video_upscale(_ltx_source(tmp_path), {"workflow": "txt2vid", "parts": 3}, _ltx_web_config(tmp_path))
+
+        assert plan.request.prompt == "A harbour at dawn."
+
+    def test_an_upscale_of_a_video_made_in_parts_is_refined_with_its_scene_alone(self, tmp_path):
+        recorded = {"workflow": "upscale", "parts": 2, "source": {"workflow": "txt2vid"}}
+
+        plan = upscale_api.plan_ltx_video_upscale(_ltx_source(tmp_path), recorded, _ltx_web_config(tmp_path))
+
+        assert plan.request.prompt == "A harbour at dawn."
+
     def test_without_an_ltx_2_3_default_the_first_ltx_2_3_model_is_used(self, tmp_path):
         plan = upscale_api.plan_ltx_video_upscale(_ltx_source(tmp_path, model=None), {"workflow": "txt2vid"}, _ltx_web_config(tmp_path, default_video="h3"))
 

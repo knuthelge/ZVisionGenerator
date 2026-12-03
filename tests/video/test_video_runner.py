@@ -15,7 +15,7 @@ import pytest
 from tests._factories import _make_plan, make_extend_source
 from tests._factories import make_idea_plan
 from tests._factories import _make_mock_video_backend, _make_video_args
-from tests.video._helpers import make_ltx_info
+from tests.video._helpers import make_ltx_info, make_video_request
 
 from zvisiongenerator.core.job_plan import EnhanceStatus, JobPlan
 from zvisiongenerator.core.types import StageOutcome
@@ -25,7 +25,15 @@ from zvisiongenerator.utils.prompt_enhance import EnhanceSettings
 from zvisiongenerator.utils.prompt_idea import IDEA_FAILED_ITEM, IDEA_SKIPPED_ITEM
 from zvisiongenerator.utils.video_parts import ExtendPart
 from zvisiongenerator import video_runner as _video_runner
-from zvisiongenerator.video_runner import run_video_batch
+from zvisiongenerator.video_runner import _sent_scene, run_video_batch
+
+
+@pytest.mark.parametrize(
+    ("resolved", "enhanced", "expected"),
+    [("A harbour.", "A written harbour.", "A written harbour."), ("A harbour.", None, "A harbour."), ("A harbour.", "  ", "A harbour."), (None, None, "")],
+)
+def test_the_scene_a_later_part_sends_is_the_enhanced_one_else_the_resolved_one(resolved, enhanced, expected):
+    assert _sent_scene(make_video_request(resolved_scene=resolved, enhanced_scene=enhanced)) == expected
 
 
 class TestRunVideoBatch:
@@ -927,7 +935,7 @@ class TestVideoChains:
 
         return _load
 
-    def _run(self, tmp_path, *, parts=None, new=True, script_new=None, script_extend=None, runs=1, skip_signal=None, on_event=None, prompts=None, **arg_overrides):
+    def _run(self, tmp_path, *, parts=None, new=True, script_new=None, script_extend=None, runs=1, skip_signal=None, on_event=None, prompts=None, scene=None, **arg_overrides):
         parts = parts or self.PARTS
         main_runs: list = []
         first = _ChainWorkflow("new" if new else "extend", main_runs, tmp_path, script=script_new)
@@ -962,7 +970,7 @@ class TestVideoChains:
                 config,
                 args,
                 progress_callback=_record,
-                plan=_make_plan(prompts, args, config=config),
+                plan=_make_plan(prompts, args, config=config, scene=scene),
                 skip_signal=skip_signal,
             )
         return main_runs, events, failure, (first, later)
@@ -1011,15 +1019,19 @@ class TestVideoChains:
         assert original.read_text() == "the user's clip"
         assert sorted(p.name for p in tmp_path.iterdir()) == ["chain.mp4", "original.mp4"]
 
-    def test_scene_and_action_are_the_same_in_every_part(self, tmp_path):
-        runs, *_ = self._run(tmp_path)
+    def test_part_one_sends_the_scene_and_action_and_a_later_part_with_no_text_sends_the_scene_alone(self, tmp_path):
+        runs, *_ = self._run(tmp_path, scene="A street at night.")
 
-        assert {request.resolved_prompt for _, request in runs} == {'She says "hello" loudly. She walks away.'}
+        assert [(request.resolved_scene, request.resolved_prompt) for _, request in runs] == [
+            ("A street at night.", 'She says "hello" loudly. She walks away.'),
+            ("A street at night.", ""),
+            ("A street at night.", ""),
+        ]
 
     def test_each_later_part_gets_its_own_text_and_the_texts_are_recorded(self, tmp_path):
         runs, _, _, (_, later) = self._run(tmp_path, next_parts=("one", ""))
 
-        assert [request.part_line for _, request in runs] == [None, "one", None]
+        assert [request.resolved_prompt for _, request in runs[1:]] == ["one", ""]
         assert {request.next_parts for _, request in runs} == {("one", "")}
         assert all(payload["next_parts"] == ["one", ""] and "next_parts_input" not in payload for payload in later.records)
 
@@ -1027,8 +1039,8 @@ class TestVideoChains:
         runs, *_ = self._run(tmp_path, next_parts=("one", "two", "three", "", "five"))
         short, *_ = self._run(tmp_path, next_parts=("one",))
 
-        assert [request.part_line for _, request in runs] == [None, "one", "two three five"]
-        assert [request.part_line for _, request in short] == [None, "one", None]
+        assert [request.resolved_prompt for _, request in runs[1:]] == ["one", "two three five"]
+        assert [request.resolved_prompt for _, request in short[1:]] == ["one", ""]
 
     def test_the_own_text_of_each_box_sent_with_the_texts_is_recorded_beside_them(self, tmp_path):
         runs, _, _, (_, later) = self._run(tmp_path, next_parts=("one", "two"), next_parts_input=("mine", ""))
@@ -1046,7 +1058,7 @@ class TestVideoChains:
         run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), workflow, prompts, config, args, plan=_make_plan(prompts, args, config=config))
 
         request = workflow.run.call_args.args[0]
-        assert (request.next_parts, request.next_parts_input, request.part_line) == ((), (), None)
+        assert (request.next_parts, request.next_parts_input) == ((), ())
 
     def test_choices_in_a_text_are_made_for_each_part(self, tmp_path):
         made: list[str] = []
@@ -1059,15 +1071,20 @@ class TestVideoChains:
             runs, *_ = self._run(tmp_path, next_parts=("go {a|b}", "stay {a|b}"))
 
         assert made == ["go {a|b}", "stay {a|b}"]
-        assert [request.part_line for _, request in runs] == [None, "go a", "stay a"]
+        assert [request.resolved_prompt for _, request in runs[1:]] == ["go a", "stay a"]
         assert {request.next_parts for _, request in runs} == {("go {a|b}", "stay {a|b}")}
 
-    def test_the_enhanced_rewrite_is_kept_in_every_part_and_not_made_again(self, tmp_path):
+    def test_the_enhanced_rewrite_of_part_one_is_not_applied_to_a_later_part_which_sends_the_one_scene_part_one_used(self, tmp_path):
         prompts = {"default": [("A prompt.", None)]}
         args = _make_video_args(video_parts=self.PARTS, num_frames=65, output=str(tmp_path), steps=8)
         config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
         plan = _make_plan(prompts, args, config=config)
-        plan = JobPlan(iterations=tuple(replace(it, enhance=EnhanceSettings(), enhance_status=EnhanceStatus.ENHANCED, enhanced_prompt='He says "hi". The camera follows.') for it in plan.iterations))
+        plan = JobPlan(
+            iterations=tuple(
+                replace(it, enhance=EnhanceSettings(), enhance_status=EnhanceStatus.ENHANCED, enhanced_scene="A written scene.", enhanced_prompt='He says "hi". The camera follows.')
+                for it in plan.iterations
+            )
+        )
         runs: list = []
         events: list = []
         with (
@@ -1087,9 +1104,10 @@ class TestVideoChains:
             )
 
         one, two, three = (request for _, request in runs)
-        assert one.enhanced_prompt == 'He says "hi". The camera follows.' and one.on_prompt_enhanced is not None
-        assert two.enhanced_prompt == three.enhanced_prompt == 'He says "hi". The camera follows.'
-        assert two.on_prompt_enhanced is None and three.on_prompt_enhanced is None
+        assert (one.enhanced_scene, one.enhanced_prompt) == ("A written scene.", 'He says "hi". The camera follows.') and one.on_prompt_enhanced is not None
+        for later in (two, three):
+            assert (later.enhanced_scene, later.enhanced_prompt, later.on_prompt_enhanced) == (None, None, None)
+            assert (later.resolved_scene, later.resolved_prompt) == ("A written scene.", "")
 
     def test_an_idea_chain_sends_each_later_part_its_own_written_beat_per_iteration_and_records_them(self, tmp_path):
         prompts = {"default": [("A busker plays.", None)]}
@@ -1122,8 +1140,9 @@ class TestVideoChains:
         requests = [request for _, request in runs]
         assert len(requests) == 6
         for iteration, chunk in ((0, requests[:3]), (1, requests[3:])):
-            assert [request.part_line for request in chunk] == [None, *beats[iteration]]
-            assert {(request.enhanced_scene, request.enhanced_prompt) for request in chunk} == {(f"scene {iteration}", f"action {iteration}")}
+            assert [request.resolved_prompt for request in chunk[1:]] == list(beats[iteration])
+            assert [request.resolved_scene for request in chunk[1:]] == [f"scene {iteration}"] * 2
+            assert [(request.enhanced_scene, request.enhanced_prompt) for request in chunk] == [(f"scene {iteration}", f"action {iteration}"), (None, None), (None, None)]
             assert {(request.next_parts, request.next_parts_input) for request in chunk} == {(beats[iteration], ())}
         assert beats[0] != beats[1]
         assert [payload["next_parts"] for payload in later.records] == [list(beats[0])] * 2 + [list(beats[1])] * 2
@@ -1147,7 +1166,7 @@ class TestVideoChains:
         ):
             run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), _ChainWorkflow("new", runs, tmp_path), prompts, config, args, plan=plan)
 
-        assert [request.part_line for _, request in runs] == [None, "written 2", "written 3"]
+        assert [request.resolved_prompt for _, request in runs[1:]] == ["written 2", "written 3"]
         assert {(request.next_parts, request.next_parts_input) for _, request in runs} == {(("written 2", "written 3"), ("mine", ""))}
         assert all(payload["next_parts"] == ["written 2", "written 3"] and payload["next_parts_input"] == ["mine", ""] for payload in later.records)
 

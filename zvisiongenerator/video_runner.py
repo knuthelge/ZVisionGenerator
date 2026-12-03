@@ -644,7 +644,7 @@ def _run_parts(
                     name=f"part-{index}{suffix}",
                     done=done,
                     seed=part_seed(request.seed, index, *seeds),
-                    part_line=expand_random_choices(texts[index - 2]) or None,
+                    action=expand_random_choices(texts[index - 2]),
                     step_callback=step_callback,
                 )
                 record = _chain_record(
@@ -730,13 +730,13 @@ def _between_parts(skip: SkipSignal, *, progress_callback: ProgressCallback | No
 
 
 def _part_request(
-    request: VideoGenerationRequest, part: ExtendPart, *, source: Any, folder: Path, name: str, done: int, seed: int, part_line: str | None, step_callback: ProgressCallback
+    request: VideoGenerationRequest, part: ExtendPart, *, source: Any, folder: Path, name: str, done: int, seed: int, action: str, step_callback: ProgressCallback
 ) -> VideoGenerationRequest:
     """Return the request of an Extend part after part 1: it continues *source* and writes *name* in *folder*.
 
-    The job's prompt, scene (as resolved or enhanced for part 1), references and LoRAs stay; *part_line* is this part's own text;
-    the start and last images belong to part 1, and the audio track starts where the *done* frames so far end. Nothing is
-    enhanced again.
+    The part sends the one scene part 1 used (see ``_sent_scene``) and *action*, its own text with ``{a|b}`` choices made; an empty
+    *action* sends the scene alone. The references and LoRAs stay; the start and last images belong to part 1, and the audio track
+    starts where the *done* frames so far end. Nothing is enhanced again, so part 1's enhanced texts are not applied to it.
     """
     track = request.audio_track
     return replace(
@@ -747,12 +747,22 @@ def _part_request(
         image_path=None,
         end_image_path=None,
         audio_track=AudioTrack(track.path, round(track.start + done / source.fps, 6)) if track is not None else None,
-        part_line=part_line,
+        resolved_prompt=action,
+        enhanced_prompt=None,
+        resolved_scene=_sent_scene(request),
+        enhanced_scene=None,
         on_prompt_enhanced=None,
         output_dir=str(folder),
         filename=name,
         step_callback=step_callback,
     )
+
+
+def _sent_scene(request: VideoGenerationRequest) -> str:
+    """Return the scene part 1 of *request* sends: the enhanced scene when it is not blank, else the resolved one (``""`` without a scene)."""
+    if request.enhanced_scene and request.enhanced_scene.strip():
+        return request.enhanced_scene
+    return request.resolved_scene or ""
 
 
 def _chain_record(

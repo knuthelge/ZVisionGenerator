@@ -1735,6 +1735,16 @@ def test_a_search_matches_the_scene_and_the_own_scene_of_a_video(tmp_path):
     assert _search_ids(assets, "camera pans") == {"with_action.mp4"}
 
 
+def test_a_search_matches_the_texts_of_the_later_parts_sent_and_your_own(tmp_path):
+    _make_plain_png(tmp_path / "plain.png")
+    base = list_gallery_assets(str(tmp_path))[0]
+    chain = replace(base, id="chain.mp4", name="chain.mp4", prompt="A busker plays.", next_parts=("A crowd gathers.", ""), next_parts_input=("people stop", ""))
+
+    assert _search_ids([chain], "crowd gathers") == {"chain.mp4"}
+    assert _search_ids([chain], "people stop") == {"chain.mp4"}
+    assert _search_ids([chain], "submarine") == set()
+
+
 def test_a_search_ignores_case_and_surrounding_spaces(tmp_path):
     _searchable_tree(tmp_path)
     assets = list_gallery_assets(str(tmp_path))

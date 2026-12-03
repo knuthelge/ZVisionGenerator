@@ -277,9 +277,10 @@ def _scan_output_root(root: Path) -> tuple[list[ScannedFile], bool]:
 def _matches_query(asset: GalleryAsset, needle: str) -> bool:
     """Return whether *needle* (already casefolded) is in what the search reads of the asset.
 
-    That is its recorded prompt and scene, the prompt and scene the user wrote for an enhanced file, a song's lyrics and its file name.
+    That is its recorded prompt and scene, the prompt and scene the user wrote for an enhanced file, the texts of its later parts (sent and
+    your own), a song's lyrics and its file name.
     """
-    texts = (asset.prompt, asset.scene, asset.prompt_input, asset.scene_input, asset.audio.get("lyrics"), asset.name)
+    texts = (asset.prompt, asset.scene, asset.prompt_input, asset.scene_input, *asset.next_parts, *asset.next_parts_input, asset.audio.get("lyrics"), asset.name)
     return any(needle in text.casefold() for text in texts if text)
 
 

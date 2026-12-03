@@ -81,7 +81,7 @@ def resolve_prompt_stage(request: VideoGenerationRequest, artifacts: VideoWorkin
     if request.extend is not None:
         prompt = _extend_action(request, prompt)
         artifacts.metadata["prompt_sent"] = prompt
-    artifacts.resolved_prompt = compose_video_prompt(scene, prompt, request.part_line)
+    artifacts.resolved_prompt = compose_video_prompt(scene, prompt)
     if scene.strip():
         artifacts.metadata["scene"] = scene
     return StageOutcome.success
@@ -111,7 +111,7 @@ def enhance_prompt_stage(request: VideoGenerationRequest, artifacts: VideoWorkin
     apply_planned_enhancement(
         request,
         artifacts,
-        resolved_prompt=compose_video_prompt(kept_scene, action, request.part_line),
+        resolved_prompt=compose_video_prompt(kept_scene, action),
         extra_metadata={"enhanced_scene": scene} if scene and scene.strip() else None,
     )
     return StageOutcome.success

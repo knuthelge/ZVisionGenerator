@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from zvisiongenerator.utils.memory_grade import TIGHT, TOO_LARGE
 from zvisiongenerator.utils.prompt_compose import compose_video_prompt
+from zvisiongenerator.utils.provenance import optional_int, original_video_workflow
 from zvisiongenerator.utils.upscale import SEEDVR2_MEMORY_WARNING, VIDEO_UPSCALE_FACTOR, WARNING_MEMORY, UpscaleOption
 
 if TYPE_CHECKING:
@@ -39,11 +40,19 @@ def upscale_progress_units(steps: int) -> int:
     return steps + 2
 
 
+def scene_only_upscale(recorded_config: dict[str, Any] | None) -> bool:
+    """Return whether the file behind *recorded_config* is told only its scene when upscaled: an extension, or a video made in parts.
+
+    The record of such a file holds one action, which is wrong for most of the frames, so the refine gets the scene alone.
+    An upscale of such a file is read through its own record, which keeps the original's ``parts``.
+    """
+    return original_video_workflow(recorded_config) == "extend" or (optional_int((recorded_config or {}).get("parts")) or 0) >= 2
+
+
 def ltx_upscale_prompt(scene: str | None, prompt: str | None, *, extended: bool) -> str:
     """Return what the refine of an LTX upscale is told the clip shows: the scene, then the prompt.
 
-    An extended clip records only its last part's action, which is wrong for the frames before it, so it gets the
-    scene alone (empty without one).
+    A clip whose record holds one action for many frames (see ``scene_only_upscale``) gets the scene alone (empty without one).
     """
     return compose_video_prompt(scene, "" if extended else prompt or "")
 
