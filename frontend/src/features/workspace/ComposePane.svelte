@@ -10,7 +10,7 @@
   import { layout } from '$lib/state/layoutMode.svelte';
   import { memoryCheck } from '$lib/state/memoryCheck.svelte';
   import { chainPlanFor } from '$lib/state/videoParts';
-  import { addToLine, hasQuote, partsShown, splitQuoted } from '$lib/state/partLines';
+  import { actionPlaceholder, appendText, boxReading, hasQuote, partsShown, splitQuoted } from '$lib/state/nextParts';
   import { Icon } from '$lib/components/atoms';
   import { HelpLine, PromptFileField, PromptTools, Segmented, TextBoxHeader } from '$lib/components/molecules';
   import { clearRewritesPatch, editEnhancedPatch, rewriteStepper, scratchRewritePatch, stepRewritePatch } from '$lib/state/rewriteHistory';
@@ -59,7 +59,7 @@
   const plan = $derived(chainPlanFor(memoryCheck.answer, s, caps));
   // The on-demand Enhance writes for part 1 while Auto chain makes the job in parts (the job's own Enhance does the same).
   const partFrames = $derived(plan.partFrames);
-  // The Parts group: one box per part, under Action, while the job is made in parts. The form sends the boxes under the same test.
+  // The list of parts: Part 1 (the Action box) and one box per later part, after the Scene, while the job is made in parts.
   const showParts = $derived(partsShown(caps, plan));
   // Edit has no prompt file: its prompt is typed.
   const promptFileMode = $derived(caps.promptFileMode);
@@ -116,6 +116,8 @@
   const IDEA_PLACEHOLDER_IMAGE = "What you'd like to see, e.g. cosy cabins in the snow at dusk";
   const IDEA_PLACEHOLDER_VIDEO = "What you'd like to see happen, e.g. a fox running through deep snow";
   const SCENE_PLACEHOLDER = 'Who and where, look, style, camera. Kept for extensions.';
+  const PARTS_SCENE_PLACEHOLDER = 'How people and places look. Sent with every part.';
+  const BLANK_ENHANCED_PART = 'Not rewritten. Generate sends yours.';
   const IMAGE_SCENE_PLACEHOLDER = 'What the image shows: who and where, look, style, camera.';
   const LEGACY_SCENE_PLACEHOLDER = 'Move the scene description here from the prompt (who, where, look). Then change the prompt to what happens next.';
   const extending = $derived(s.workflow === 'extend');
@@ -126,6 +128,7 @@
   const heard = $derived(caps.audioTrackInEffect ? 'who speaks or sings' : 'sound, dialogue');
   const promptPlaceholder = $derived(
     ideaMode ? (caps.isImageMode ? IDEA_PLACEHOLDER_IMAGE : IDEA_PLACEHOLDER_VIDEO)
+      : showParts ? actionPlaceholder(boxReading(s.prompt, s.nextParts))
       : extending ? 'What happens next…'
       : fromImage ? `What happens from the image: motion, camera moves, ${heard}.`
       : caps.showScene ? `What happens: action, camera moves, ${heard}.`
@@ -134,7 +137,7 @@
   );
   // A source that recorded one prompt and no scene: the old prompt is pre-filled and the scene is left for the user to write.
   const legacySource = $derived(extending && draft.extendSource?.legacy === true);
-  const scenePlaceholder = $derived(legacySource ? LEGACY_SCENE_PLACEHOLDER : fromImage ? IMAGE_SCENE_PLACEHOLDER : SCENE_PLACEHOLDER);
+  const scenePlaceholder = $derived(legacySource ? LEGACY_SCENE_PLACEHOLDER : showParts ? PARTS_SCENE_PLACEHOLDER : fromImage ? IMAGE_SCENE_PLACEHOLDER : SCENE_PLACEHOLDER);
   // Shown from the prefill until the Prompt is edited; it never blocks Generate.
   const originalPromptShown = $derived(extending && !promptFileMode && isOriginalLegacyPrompt(s, draft.extendSource));
   // The parts whose Enhanced text Generate sends: in your view such a part's text is grey, and one the rewrite skipped stays bright.
@@ -143,7 +146,8 @@
   const rewritesScene = $derived(runParts(s) === 'both');
   const enhancedScenePlaceholder = $derived(enhancing && rewritesScene ? statusText || 'Enhancing…' : 'Not rewritten. Generate sends your scene.');
   const enhancedPromptPlaceholder = $derived(
-    enhancing ? statusText || 'Enhancing…' : pairMode ? 'Not rewritten. Generate sends your action.' : 'No enhanced text. Generate sends your Prompt.'
+    showParts ? (enhancing ? '' : BLANK_ENHANCED_PART)
+      : enhancing ? statusText || 'Enhancing…' : pairMode ? 'Not rewritten. Generate sends your action.' : 'No enhanced text. Generate sends your Prompt.'
   );
   // An extension's clip link: put back what the clip recorded. A legacy clip recorded one prompt and no scene.
   const clipScene = $derived(extending && pairMode ? (draft.extendSource?.scene ?? '').trim() : '');
@@ -153,13 +157,13 @@
   const DEFAULT_SCENE_HELP = 'Used for prompts in the file that have no scene: of their own.';
 
   // The trigger words of the LoRAs in use, marked where the text Generate sends already holds them; null when there is nothing to offer.
-  const triggers = $derived(triggerMenu({ state: s, modes: triggerModes(caps, s), chips: parseLoraString(s.loraString, context.loras), installed: context.loras, pending: pendingTriggers.all }));
+  const triggers = $derived(triggerMenu({ state: s, modes: triggerModes(caps, s, showParts), chips: parseLoraString(s.loraString, context.loras), installed: context.loras, pending: pendingTriggers.all }));
   /** The box each draft field is shown in, and the tab that holds it. */
   const FIELD_BOXES = { scene: ['ws-scene', 'mine'], enhancedScene: ['ws-enhanced-scene', 'enhanced'], prompt: ['ws-prompt', 'mine'], idea: ['ws-prompt', 'mine'], enhancedPrompt: ['ws-enhanced-prompt', 'enhanced'] } as const;
 
   /** Put a trigger word at the start of the text Generate sends, and show that text (the Enhanced tab when that is what is sent). */
   function insertTrigger(word: string): void {
-    const patch = insertWordPatch(s, triggerModes(caps, s), word);
+    const patch = insertWordPatch(s, triggerModes(caps, s, showParts), word);
     const keys = Object.keys(patch) as (keyof typeof FIELD_BOXES)[];
     // Enhanced text changes through the one path every writer of it takes: a version edited in place, its record dropped.
     draft.patch(keys.some((key) => key.startsWith('enhanced')) ? editEnhancedPatch(s, { prompt: patch.enhancedPrompt ?? s.enhancedPrompt, scene: patch.enhancedScene ?? s.enhancedScene }) : patch);
@@ -181,20 +185,22 @@
   const cleared = new ClearUndo<'mine' | 'enhanced'>();
   /** The id of the Undo on the help line, which a finger is given the focus on. */
   const UNDO_ID = 'ws-prompt-clear-undo';
-  /** The words the Clear names: the one box, or a video's scene and action together. */
-  const clearWhat = $derived(ideaMode ? 'idea' : jsonMode ? 'JSON prompt' : pairMode ? 'scene and action' : 'prompt');
+  /** A later part's box holds text. */
+  const laterParts = $derived(pairMode && s.nextParts.some((box) => box.trim() !== ''));
+  /** The words the Clear names: the one box, or a video's scene and action together, and its parts while a later box holds text. */
+  const clearWhat = $derived(ideaMode ? 'idea' : jsonMode ? 'JSON prompt' : pairMode ? (laterParts ? 'scene and parts' : 'scene and action') : 'prompt');
   /** The box holds something to clear: your text, an Enhanced text or its versions; with JSON on, the JSON prompt; an idea, the idea alone. */
   const holdsText = $derived(
     ideaMode
       ? s.idea !== ''
       : jsonMode
       ? s.jsonPrompt !== ''
-      : s.prompt !== '' || (pairMode && s.scene !== '') || s.enhancedPrompt !== '' || s.enhancedScene !== '' || s.enhancedHistory.length > 0
+      : s.prompt !== '' || (pairMode && (s.scene !== '' || laterParts)) || s.enhancedPrompt !== '' || s.enhancedScene !== '' || s.enhancedHistory.length > 0
   );
 
-  /** Empty the box: your text, the Enhanced text and every version (the JSON prompt, with JSON on; an idea, the idea alone). Undo puts them back. */
+  /** Empty the box: your text (a video's later parts too), the Enhanced text and every version (the JSON prompt, with JSON on; an idea, the idea alone). Undo puts them back. */
   function clearPrompt(): void {
-    const patch: Partial<DraftState> = ideaMode ? { idea: '' } : jsonMode ? { jsonPrompt: '' } : { prompt: '', ...(pairMode ? { scene: '' } : {}), ...clearRewritesPatch() };
+    const patch: Partial<DraftState> = ideaMode ? { idea: '' } : jsonMode ? { jsonPrompt: '' } : { prompt: '', ...(pairMode ? { scene: '', nextParts: [] } : {}), ...clearRewritesPatch() };
     const view = activeTab;
     clearMessages();
     cleared.clear(patch, view);
@@ -289,16 +295,17 @@
     recentsOpen = true;
   }
 
-  /** The Action the open tab shows: a quote in it is spoken in every part. */
-  const shownAction = $derived(showingEnhanced ? s.enhancedPrompt : s.prompt);
+  /** The Scene the open tab shows: a quote in it is spoken in every part. */
+  const shownScene = $derived(showingEnhanced ? s.enhancedScene : s.scene);
 
-  /** Take the quoted sentences out of the shown Action and add them to Part 1's box. */
+  /** Take the quoted sentences out of the shown Scene and add them to the end of Part 1 on the same tab. */
   function moveQuotesToPartOne(): void {
-    const { rest, quoted } = splitQuoted(shownAction);
-    draft.patch({
-      partLines: addToLine(s.partLines, 0, quoted),
-      ...(showingEnhanced ? editEnhancedPatch(s, { prompt: rest, scene: s.enhancedScene }) : { prompt: rest }),
-    });
+    const { rest, quoted } = splitQuoted(shownScene);
+    draft.patch(
+      showingEnhanced
+        ? editEnhancedPatch(s, { prompt: appendText(s.enhancedPrompt, quoted), scene: rest })
+        : { scene: rest, prompt: appendText(s.prompt, quoted) }
+    );
     clearMessages();
   }
 
@@ -393,7 +400,8 @@
     <textarea
       id="ws-prompt"
       name="prompt"
-      class="prompt-text"
+      class={showParts ? 'ui-part-text' : 'prompt-text'}
+      rows={showParts ? 1 : undefined}
       bind:this={promptEl}
       role={showTabs && !pairMode ? 'tabpanel' : undefined}
       aria-labelledby={showTabs && !pairMode ? 'ws-tab-prompt' : undefined}
@@ -411,7 +419,8 @@
     {#if showTabs}
       <textarea
         id="ws-enhanced-prompt"
-        class="prompt-text"
+        class={showParts ? 'ui-part-text' : 'prompt-text'}
+        rows={showParts ? 1 : undefined}
         class:font-mono={!enhancing && isJsonCaption(enhancedValue)}
         role={pairMode ? undefined : 'tabpanel'}
         aria-labelledby={pairMode ? undefined : 'ws-tab-enhanced'}
@@ -555,20 +564,28 @@
               ></textarea>
             </div>
           {/if}
-        </div>
-        <div class="field">
-          {@render partLabel('action')}
-          <div class="ui-prompt-box">
-            {@render promptFields()}
-            {@render toolsRow()}
-          </div>
-          {#if showParts && hasQuote(shownAction)}
+          {#if showParts && hasQuote(shownScene)}
             <p class="ui-help ui-help-warning quote-warning" data-testid="part-quote-warning">
-              <Icon name="alert" size={12} /><span>A line in quotes here is spoken in every part.</span>
+              <Icon name="alert" size={12} /><span>Quotes here are spoken in every part.</span>
               <button type="button" class="ui-btn ui-btn-sm" data-testid="move-to-part-1" onclick={moveQuotesToPartOne}>Move to Part 1</button>
             </p>
           {/if}
         </div>
+        {#if showParts}
+          <!-- One even list: Part 1 is the Action box, drawn as the first row; the tools sit under the list and act on the Scene and every part. -->
+          <PartsGroup {plan} offset={partsOffset} {showTabs} {showingEnhanced}>
+            {#snippet first()}{@render promptFields()}{/snippet}
+          </PartsGroup>
+          <div class="list-tools">{@render toolsRow()}</div>
+        {:else}
+          <div class="field">
+            {@render partLabel('action')}
+            <div class="ui-prompt-box">
+              {@render promptFields()}
+              {@render toolsRow()}
+            </div>
+          </div>
+        {/if}
       </div>
     {:else}
       <div class="ui-prompt-box">
@@ -587,9 +604,6 @@
       {/if}
     </div>
     <HelpLine error={errorText} note={noteText} undo={cleared.offered ? { what: clearWhat, id: UNDO_ID, onundo: undoClear } : null} />
-    {#if showParts}
-      <PartsGroup {plan} offset={partsOffset} />
-    {/if}
   {/if}
 
   {#if promptFileMode && caps.showScene && caps.showPromptFileControls}
@@ -665,6 +679,8 @@
     .collapse-toggle { display: none; }
   }
   .text-pair { display: flex; flex-direction: column; gap: 8px; }
+  /* While the job is made in parts the tools row follows the list as a plain row, with no box around it. */
+  .list-tools :global(.ui-prompt-tools) { padding: 0; border-top: 0; }
   .field label[hidden] { display: none; }
   /* The label sits left; the clip link is pushed right and wraps rather than being cut. */
   .label-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 22px; margin-bottom: 4px; }

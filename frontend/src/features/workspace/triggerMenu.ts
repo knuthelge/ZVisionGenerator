@@ -1,4 +1,5 @@
-import { enhancedPartUsed, submittedCaption, submittedPair } from '$lib/state/promptEnhance';
+import { sentTexts } from '$lib/state/nextParts';
+import { enhancedPartUsed, submittedCaption } from '$lib/state/promptEnhance';
 import { loraLabel, type LoraChip } from '$lib/state/loras';
 import { addTrigger, containsTrigger, splitTriggers } from '$lib/state/triggers';
 import type { DraftState, LoraInfo } from '$lib/types';
@@ -12,16 +13,19 @@ export interface TriggerModes {
   json: boolean;
   /** The prompts come from a file. */
   file: boolean;
+  /** The job is made in parts: only the Scene goes to every part, so it is the one box a trigger word reaches. */
+  chaining: boolean;
   /** An idea: one box that the prompts are written from; the Prompt, Scene and Enhanced text are hidden. */
   idea: boolean;
 }
 
-export function triggerModes(caps: Pick<WorkspaceCapabilities, 'showScene' | 'showPromptInline' | 'supportsJsonPrompt' | 'promptFileMode'> & { ideaMode?: boolean }, state: Pick<DraftState, 'jsonPromptEnabled'>): TriggerModes {
+export function triggerModes(caps: Pick<WorkspaceCapabilities, 'showScene' | 'showPromptInline' | 'supportsJsonPrompt' | 'promptFileMode'> & { ideaMode?: boolean }, state: Pick<DraftState, 'jsonPromptEnabled'>, chaining = false): TriggerModes {
   // An idea is one box: no Scene and no JSON caption.
   return {
     pair: caps.showScene && !caps.promptFileMode && caps.showPromptInline && !caps.ideaMode,
     json: caps.showPromptInline && caps.supportsJsonPrompt && state.jsonPromptEnabled && !caps.ideaMode,
     file: caps.promptFileMode,
+    chaining,
     idea: !!caps.ideaMode,
   };
 }
@@ -67,13 +71,14 @@ export function partKey(state: DraftState, part: 'scene' | 'prompt'): 'scene' | 
   return enhancedPartUsed(state, 'action') ? 'enhancedPrompt' : 'prompt';
 }
 
-/** The text Generate sends for the prompt boxes: the Enhanced text where that is used, with the Scene before the Action. */
+/** The text Generate sends for the prompt boxes: the Enhanced text where that is used, with the Scene before the Action; while chaining the Scene alone, since Part 1's action reaches only part 1. */
 function sentText(state: DraftState, modes: TriggerModes): string {
   if (modes.idea) return state.idea;
   const caption = modes.json ? state.jsonPrompt : submittedCaption(state);
   if (caption !== null) return caption;
-  const pair = submittedPair(state);
-  return modes.pair ? `${pair.scene}\n${pair.prompt}` : pair.prompt;
+  const sent = sentTexts(state);
+  if (modes.pair) return modes.chaining ? sent.scene : `${sent.scene}\n${sent.action}`;
+  return sent.action;
 }
 
 /**

@@ -8,6 +8,7 @@
   import { memoryCheck } from '$lib/state/memoryCheck.svelte';
   import { clipTime as clipTimeText } from '$lib/state/clipTime';
   import { chainPlanFor } from '$lib/state/videoParts';
+  import { shownPartsNote } from '$lib/state/nextParts';
   import { extendInspection } from '$lib/state/extendInspection.svelte';
   import { generateBlock } from '$lib/state/generateBlock.svelte';
   import { textWriting } from '$lib/state/textWriting.svelte';
@@ -114,6 +115,8 @@
   // still the previous model's or kind's, the value is dimmed as the tag is. A job made in parts shows no time note.
   const chainDim = $derived(memoryCheck.pending);
   const chain = $derived(chainPlanFor(memoryCheck.answer, s, caps));
+  // The one muted line above Generate about the boxes it sends; the footer that holds Generate shows it.
+  const partsNote = $derived(submit ? shownPartsNote(caps, s, chain) : null);
   // A job made in parts has no time estimate.
   const jobTime = $derived(chain.chaining ? null : clipTimeText(memoryCheck.pending ? null : memoryCheck.answer));
 
@@ -594,6 +597,9 @@
   </div>
 
   <div class="ui-pane-footer settings-footer">
+    <div aria-live="polite">
+      {#if partsNote}<p id="ws-parts-note" class="ui-help parts-note" data-testid="parts-note">{partsNote}</p>{/if}
+    </div>
     {#if jobsActive}
       <p id="ws-busy-note" class="ui-alert ui-alert-info footer-note">
         A job is running. New runs join the queue.
@@ -632,7 +638,7 @@
           id="ws-submit"
           type="submit"
           disabled={submitDisabled}
-          aria-describedby={generateReason ? 'ws-generate-reason' : undefined}
+          aria-describedby={[generateReason ? 'ws-generate-reason' : null, partsNote ? 'ws-parts-note' : null].filter(Boolean).join(' ') || undefined}
           aria-label={waitFull ?? undefined}
           title={waitFull ?? undefined}
           class="ui-btn ui-btn-primary ui-btn-main"
@@ -699,5 +705,6 @@
 
   .settings-footer { flex: none; padding: 10px 12px; }
   .footer-note { margin-bottom: 8px; }
+  .parts-note { margin: 0 0 8px; padding: 0 2px; }
   .reset-count { font-family: var(--font-mono); font-size: var(--text-meta); color: var(--color-primary-main); }
 </style>

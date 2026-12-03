@@ -2265,14 +2265,14 @@ describe('applyPreset', () => {
 
   /** A distinctive value for each draft key that is not a preset key. */
   const MARKED: Partial<DraftState> = {
-    workflow: 'img2img', promptSource: 'file', prompt: 'a prompt', idea: 'an idea', scene: 'a scene', partLines: ['one', '', 'three'], jsonPromptEnabled: true, jsonPrompt: '{"a":1}', negativePrompt: 'blurry',
+    workflow: 'img2img', promptSource: 'file', prompt: 'a prompt', idea: 'an idea', scene: 'a scene', nextParts: ['one', '', 'three'], jsonPromptEnabled: true, jsonPrompt: '{"a":1}', negativePrompt: 'blurry',
     promptFilePath: '/prompts/set.yaml', promptFileOptionIds: ['one', 'two'], promptFileLoaded: { path: '/prompts/set.yaml', count: 2 },
     seed: 42, referenceImagePath: '/refs/ref.png', referenceImageUpload: 'start.png', firstFramePath: '/refs/first.png', firstFrameUpload: 'first.png',
     referenceImagePaths: ['/refs/a.png', '/refs/b.png'], videoReferencePaths: ['/refs/v1.png'], extendReferencePaths: ['/refs/e1.png'], missingReferencePaths: ['/refs/b.png'], endImagePath: '/refs/end.png', endImageUpload: 'end.png', audioTrackPath: '/audio/song.mp3', audioTrackUpload: 'memo.m4a', audioTrackStart: 90,
     extendAudioTrackPath: '/audio/other.mp3', extendAudioTrackUpload: 'extend.m4a', extendAudioTrackStart: 12, frameCount: 33, fps: 30, audio: true, lowMemory: true, autoChain: true,
     historyCollapsed: true, sidebarCollapsed: true, settingsCollapsed: true, lyricsAsText: true, lastGeneratedAt: '2026-01-01T00:00:00Z',
     enhancedPrompt: '{"caption":"x"}', enhancedScene: 'enhanced scene', enhancedFrom: { prompt: 'a prompt', scene: 'a scene', mode: 'image' },
-    savedText: { video: { prompt: 'an action', idea: '', scene: 'a video scene', partLines: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null } },
+    savedText: { video: { prompt: 'an action', idea: '', scene: 'a video scene', nextParts: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null } },
     savedSettings: { video: { steps: 9 } },
     enhancedHistory: [{ prompt: 'plain rewrite', scene: '', from: { prompt: 'a prompt', scene: 'a scene', mode: 'image' } }, { prompt: '{"caption":"x"}', scene: '', from: { prompt: 'a prompt', scene: 'a scene', mode: 'image' } }],
     enhancedScratched: 1,

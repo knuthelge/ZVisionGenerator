@@ -70,6 +70,7 @@ describe('chainPlan', () => {
   it.each([
     ['upscale', 'Upscale can’t be made in parts, so this runs as one clip.'],
     ['end_image', 'A clip with a last frame can’t be made in parts, so this runs as one clip.'],
+    ['prompt_file', 'A prompt file runs each prompt as one clip.'],
     ['low_memory', 'Turn on Low memory to make it fit.'],
     ['too_large', 'No part fits comfortably on this computer, so this runs as one clip.'],
   ] as const)('says why a Too large job that cannot be split runs as one clip (%s)', (reason, sentence) => {

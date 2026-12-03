@@ -438,42 +438,42 @@ describe('Auto chain, a setting each kind keeps for itself', () => {
   });
 });
 
-describe('the part boxes, text each kind keeps for itself', () => {
+describe('the later parts, text each kind keeps for itself', () => {
   it('are kept apart in New and Extend', () => {
     setUpNewVideo();
-    draft.update('partLines', ['new one', 'new two']);
+    draft.update('nextParts', ['new one', 'new two']);
 
     openKind('video', 'extend', ctx);
-    expect(draft.state.partLines).toEqual([]);
-    draft.update('partLines', ['extend one']);
+    expect(draft.state.nextParts).toEqual([]);
+    draft.update('nextParts', ['extend one']);
     openKind('video', 'new', ctx);
-    expect(draft.state.partLines).toEqual(['new one', 'new two']);
+    expect(draft.state.nextParts).toEqual(['new one', 'new two']);
     openKind('video', 'extend', ctx);
 
-    expect(draft.state.partLines).toEqual(['extend one']);
+    expect(draft.state.nextParts).toEqual(['extend one']);
   });
 
   it('survive a Reset', () => {
     setUpNewVideo();
-    draft.update('partLines', ['one', '', 'three']);
+    draft.update('nextParts', ['one', '', 'three']);
 
     draft.resetSelections(ctx);
 
-    expect(draft.state.partLines).toEqual(['one', '', 'three']);
+    expect(draft.state.nextParts).toEqual(['one', '', 'three']);
   });
 
-  it('come back from a Reuse with the lines of the file, positions kept, and empty when it names none', () => {
+  it('come back from a Reuse with the later parts of the file, positions kept, and empty when it names none', () => {
     setUpNewVideo();
-    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', auto_chain: '1', part_line: ['She waves.', '', 'She leaves.'] }, ctx, { replaceSlots: true, exact: true });
-    expect(draft.state.partLines).toEqual(['She waves.', '', 'She leaves.']);
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', auto_chain: '1', next_part: ['She waves.', '', 'She leaves.'] }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state.nextParts).toEqual(['She waves.', '', 'She leaves.']);
 
-    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', auto_chain: '1', part_line: 'Only one' }, ctx, { replaceSlots: true, exact: true });
-    expect(draft.state.partLines).toEqual(['Only one']);
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', auto_chain: '1', next_part: 'Only one' }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state.nextParts).toEqual(['Only one']);
 
     draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', auto_chain: '1' }, ctx, { replaceSlots: true, exact: true });
-    expect(draft.state.partLines).toEqual([]);
+    expect(draft.state.nextParts).toEqual([]);
 
-    draft.loadFromUrl({ workflow: 'extend', source_video: '/clips/walk.mp4', extend_frames: '160', auto_chain: '1', part_line: ['Go on.'] }, ctx, { replaceSlots: true, exact: true });
-    expect(draft.state).toMatchObject({ workflow: 'extend', partLines: ['Go on.'] });
+    draft.loadFromUrl({ workflow: 'extend', source_video: '/clips/walk.mp4', extend_frames: '160', auto_chain: '1', next_part: ['Go on.'] }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state).toMatchObject({ workflow: 'extend', nextParts: ['Go on.'] });
   });
 });

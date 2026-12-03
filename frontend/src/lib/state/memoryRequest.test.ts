@@ -53,6 +53,15 @@ describe('clipMemoryRequest', () => {
     expect(clipMemoryRequest(draftState({ lowMemory: false }), { ...CONTROLS, lowMemory: false })?.low_memory).toBe(true);
   });
 
+  it('sends prompt_file only while the prompts come from a prompts file, for a clip and for an extension', () => {
+    expect(clipMemoryRequest(draftState(), { ...CONTROLS, promptFile: true })?.prompt_file).toBe(true);
+    expect(clipMemoryRequest(draftState(), { ...CONTROLS, promptFile: false })).not.toHaveProperty('prompt_file');
+    expect(clipMemoryRequest(draftState(), CONTROLS)).not.toHaveProperty('prompt_file');
+    const extend = draftState({ workflow: 'extend', extendSourcePath: '/clips/walk.mp4', extendFrames: 48 });
+    expect(extensionMemoryRequest(extend, { lowMemory: true, promptFile: true })?.prompt_file).toBe(true);
+    expect(extensionMemoryRequest(extend, { lowMemory: true })).not.toHaveProperty('prompt_file');
+  });
+
   it('sends end_image only while a last frame goes with the clip', () => {
     expect(clipMemoryRequest(draftState({ workflow: 'img2vid' }), { ...CONTROLS, endImage: true })?.end_image).toBe(true);
     expect(clipMemoryRequest(draftState({ workflow: 'img2vid' }), { ...CONTROLS, endImage: false })).not.toHaveProperty('end_image');

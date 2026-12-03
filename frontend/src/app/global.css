@@ -297,6 +297,32 @@
     outline-offset: 2px;
   }
 
+  /* A box in the list of parts of a video made in parts: one line when empty, growing to six, then it scrolls. */
+  .ui-part-text {
+    display: block;
+    width: 100%;
+    min-height: calc(1lh + 18px);
+    max-height: calc(6lh + 18px);
+    overflow-y: auto;
+    resize: none;
+    padding: 9px 10px;
+    border: 0;
+    background: transparent;
+    font-size: var(--text-content);
+    line-height: 1.5;
+    color: var(--color-text-primary);
+  }
+  .ui-part-text[hidden] { display: none; }
+  /* The focus ring belongs to the prompt box, not the textarea. */
+  .ui-part-text:focus, .ui-part-text:focus-visible { outline: none; }
+  .ui-part-text::placeholder { color: var(--color-zinc-600); }
+  /* Your text steps back to secondary while the Enhanced text is what Generate sends. */
+  .ui-part-text[data-unsent] { color: var(--color-text-secondary); }
+  /* Touch: 16px text, below which iOS zooms into a field as it focuses. */
+  @media (pointer: coarse) {
+    .ui-part-text { font-size: 16px; }
+  }
+
   .ui-prompt-tools {
     display: flex;
     flex-wrap: wrap;

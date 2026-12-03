@@ -150,10 +150,10 @@ describe('the texts below the card', () => {
     expect(assetDetailSections(image({ prompt: 'A knight.' })).card.enhanceKind).toBe('enhanced');
   });
 
-  it('lists a video\'s part texts below the card, after its own scene and prompt', () => {
+  it('lists a video\'s later parts below the card, after its own scene and prompt', () => {
     const enhance = { summary: 'Fast', tier: 'fast', model: 'm', format: 'text', settings: {}, prompt_input: 'knight', scene_input: 'castle' } as const;
-    const asset = clip({ scene: 'A cosy bookshop.', prompt: 'The camera drifts.', negative_prompt: 'blur', part_lines: ['Dust floats.', 'An ear flicks.'] }, { enhance });
-    expect(labels(asset)).toEqual([['Your scene', 'castle'], ['Your prompt', 'knight'], ['Negative prompt', 'blur'], ['Part 1', 'Dust floats.'], ['Part 2', 'An ear flicks.']]);
+    const asset = clip({ scene: 'A cosy bookshop.', prompt: 'The camera drifts.', negative_prompt: 'blur', next_parts: ['Dust floats.', 'An ear flicks.'] }, { enhance });
+    expect(labels(asset)).toEqual([['Your scene', 'castle'], ['Your prompt', 'knight'], ['Negative prompt', 'blur'], ['Part 2', 'Dust floats.'], ['Part 3', 'An ear flicks.']]);
   });
 
   it('lists no text below the card for a file without settings', () => {
@@ -172,8 +172,13 @@ describe('the lead of the Generation card', () => {
   });
 
   it('is a video\'s scene and action together, and the prompt alone when there is no scene', () => {
-    expect(lead(clip({ scene: 'A cosy bookshop.', prompt: 'The camera drifts.', part_lines: ['Dust floats.'] }))).toEqual([['scene', 'Scene', 'A cosy bookshop.'], ['prompt', 'Action', 'The camera drifts.']]);
+    expect(lead(clip({ scene: 'A cosy bookshop.', prompt: 'The camera drifts.' }))).toEqual([['scene', 'Scene', 'A cosy bookshop.'], ['prompt', 'Action', 'The camera drifts.']]);
     expect(lead(clip({ prompt: 'A castle.' }))).toEqual([['prompt', 'Prompt', 'A castle.']]);
+  });
+
+  it('labels the prompt of a video made in parts Part 1, with or without a scene', () => {
+    expect(lead(clip({ scene: 'A cosy bookshop.', prompt: 'The camera drifts.', next_parts: ['Dust floats.'] }))).toEqual([['scene', 'Scene', 'A cosy bookshop.'], ['prompt', 'Part 1', 'The camera drifts.']]);
+    expect(lead(clip({ prompt: 'The camera drifts.', parts: 3 }))).toEqual([['prompt', 'Part 1', 'The camera drifts.']]);
   });
 
   it('is the one Scene block of a video whose prompt equals its scene, or that has no prompt', () => {

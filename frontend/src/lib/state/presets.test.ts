@@ -290,6 +290,6 @@ describe('presetDraftKeys', () => {
     const extend = presetDraftKeys(videoState({ workflow: 'extend' }));
     expect(extend).toEqual(presetDraftKeys(videoState()));
     for (const owned of ['model', 'loraString', 'ratio', 'size', 'frameCount', 'videoUpscaleEnabled', 'videoUpscaleReview', 'audio', 'runs']) expect(extend).toContain(owned);
-    for (const kept of ['prompt', 'scene', 'partLines', 'extendSourcePath', 'extendFrames']) expect(extend).not.toContain(kept);
+    for (const kept of ['prompt', 'scene', 'nextParts', 'extendSourcePath', 'extendFrames']) expect(extend).not.toContain(kept);
   });
 });

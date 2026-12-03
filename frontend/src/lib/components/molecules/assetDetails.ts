@@ -280,9 +280,12 @@ const NO_WORDS: Words = { lead: [], enhance: null, enhanceKind: 'enhanced', belo
 
 /** Split every long recorded text into the lead, how it was enhanced, and the texts below the card, in reading order. */
 function recordedWords(asset: GalleryAsset, recorded: Recorded, shown: Shown): Words {
-  for (const key of ['prompt', 'scene', 'negative_prompt', 'part_lines', 'lyrics']) shown.add(key);
+  for (const key of ['prompt', 'scene', 'negative_prompt', 'next_parts', 'next_parts_input', 'lyrics']) shown.add(key);
   const isAudio = asset.media_type === 'audio';
   const main: TextBlock[] = [];
+  // A video made in parts: its prompt is the first part's text, and the later parts follow it.
+  const nextParts = Array.isArray(recorded.next_parts) ? recorded.next_parts : [];
+  const inParts = nextParts.length > 0 || (typeof recorded.parts === 'number' && recorded.parts > 1);
   let prompt: string | null;
   let scene: string | null = null;
   if (isAudio) {
@@ -293,7 +296,7 @@ function recordedWords(asset: GalleryAsset, recorded: Recorded, shown: Shown): W
     prompt = recordedText(recorded.prompt);
     scene = recordedText(recorded.scene);
     if (scene !== null) main.push(textBlock('scene', 'Scene', scene));
-    if (prompt !== null && prompt !== scene) main.push(textBlock('prompt', scene !== null ? 'Action' : 'Prompt', prompt));
+    if (prompt !== null && prompt !== scene) main.push(textBlock('prompt', inParts ? 'Part 1' : scene !== null ? 'Action' : 'Prompt', prompt));
   }
   const own = ownWords(asset, prompt, scene, shown);
   const tail: TextBlock[] = [];
@@ -302,10 +305,9 @@ function recordedWords(asset: GalleryAsset, recorded: Recorded, shown: Shown): W
   } else {
     const negative = recordedText(recorded.negative_prompt);
     if (negative !== null) tail.push(textBlock('negative', 'Negative prompt', negative));
-    const lines = Array.isArray(recorded.part_lines) ? recorded.part_lines : [];
-    lines.forEach((line, index) => {
-      const text = recordedText(line);
-      if (text !== null) tail.push(textBlock(`part-${index + 1}`, `Part ${index + 1}`, text));
+    nextParts.forEach((part, index) => {
+      const text = recordedText(part);
+      if (text !== null) tail.push(textBlock(`part-${index + 2}`, `Part ${index + 2}`, text));
     });
   }
   return { lead: main, enhance: own.summary, enhanceKind: own.kind, below: [...own.blocks, ...tail] };

@@ -58,7 +58,7 @@
   import { extendInspection } from '$lib/state/extendInspection.svelte';
   import { memoryCheck } from '$lib/state/memoryCheck.svelte';
   import { chainPlanFor, chainTag } from '$lib/state/videoParts';
-  import { partsShown, sentPartLines } from '$lib/state/partLines';
+  import { nextPartsSent, partsShown, sentTexts, shownPartsNote } from '$lib/state/nextParts';
   import { INPUT_DEBOUNCE_MS } from '$lib/state/debounce';
   import { bestMemoryWord, currentRow, lowMemoryLevelKey, quantLevelKey } from '$lib/state/memoryEstimate';
   import { clipMemoryRequest, extensionMemoryRequest, imageMemoryRequest } from '$lib/state/memoryRequest';
@@ -410,6 +410,9 @@
   const isEdit = $derived(draft.state.workflow === 'edit');
   // What the open tab and model offer (the controls the workflow shows, and the prompt file when the tab takes one).
   const pageCaps = $derived(workspaceCapabilities(context, draft.state));
+  // How Auto chain makes the job as set (the list of parts shows while it is in parts) and the one line above Generate about the boxes it sends.
+  const chainPlan = $derived(chainPlanFor(memoryCheck.answer, draft.state, pageCaps));
+  const partsNote = $derived(shownPartsNote(pageCaps, draft.state, chainPlan));
   // The one reason on the phone's composer: the Audio tab's own, else a run that is writing the text Generate sends, else a gone or unpaired image.
   const composerReason = $derived(audio?.active ? audioReason : (textWriting.reason ?? imageBlock));
   // Generate waits for the stored uploads too: until they are read back a lost upload cannot be told from one still coming.
@@ -585,7 +588,7 @@
     const enhanced = anyEnhancedUsed(s);
     const text = enhanced ? s.enhancedPrompt || s.enhancedScene : s.prompt || (isEdit ? '' : s.scene);
     const empty = video ? 'What happens in the clip…' : isEdit ? editPlaceholder(currentEditFacts()) : 'Describe what to make…';
-    return { label: enhanced ? 'Enhanced' : video ? 'Action' : 'Prompt', text: text || empty, empty: !text };
+    return { label: enhanced ? 'Enhanced' : video ? (partsShown(pageCaps, chainPlan) ? 'Part 1' : 'Action') : 'Prompt', text: text || empty, empty: !text };
   });
   const compactSubmitDisabled = $derived(busy || !authorityReady || composerReason !== null || promptChoiceMissing() || currentExtendGuard().blocked || imageBlock !== null || trackBlock !== null || block.blocked);
   // The phone's strip and composer are drawn before the context loads (the frame first); they wake once it has.
@@ -1349,11 +1352,11 @@
     }
     const steps = stepOptionsFor(context, state.model) !== null;
     if (state.workflow === 'extend') {
-      memoryCheck.watch(extensionMemoryRequest(state, { lowMemory: caps.showLowMemory, steps, references }));
+      memoryCheck.watch(extensionMemoryRequest(state, { lowMemory: caps.showLowMemory, steps, references, promptFile: caps.promptFileMode }));
       return;
     }
     const { frameRule } = videoTimingFor(context, state.model);
-    memoryCheck.watch(clipMemoryRequest(state, { frameRule, lowMemory: caps.showLowMemory, upscale: caps.showVideoUpscale, steps, review: caps.showVideoUpscaleReview, references, endImage: (images?.sent.end ?? null) !== null }));
+    memoryCheck.watch(clipMemoryRequest(state, { frameRule, lowMemory: caps.showLowMemory, upscale: caps.showVideoUpscale, steps, review: caps.showVideoUpscaleReview, references, endImage: (images?.sent.end ?? null) !== null, promptFile: caps.promptFileMode }));
   });
 
   // A LoRA added, removed or listed after a download changes what the server says about the job (a missing file is not counted in
@@ -1611,9 +1614,9 @@
     finalizeSceneFields(formData, draft.state);
     // Auto chain: the switch alone, sent only while it is on (an absent field is off); the server judges the job and makes the plan.
     if (!isImageMode && pageCaps.showAutoChain && draft.state.autoChain) formData.set('auto_chain', 'true');
-    // The part boxes go with it, only while the Parts group shows (the form never sends a box the person cannot see).
-    if (partsShown(pageCaps, chainPlanFor(memoryCheck.answer, draft.state, pageCaps))) {
-      for (const line of sentPartLines(draft.state.partLines)) formData.append('part_line', line);
+    // The later parts go with it while Auto chain is on, whatever the memory answer says: the server makes the plan and runs a job that fits as one clip.
+    if (nextPartsSent(pageCaps, draft.state)) {
+      for (const part of sentTexts(draft.state).nextParts) formData.append('next_part', part);
     }
     return withProject(formData);
   }
@@ -2370,6 +2373,8 @@
         {#if audio?.reasonFromVoice}<button type="button" class="ui-btn ui-btn-sm" data-testid="audio-reason-voice" onclick={() => { activeChip = 'voice'; }}>Voice</button>{/if}
       </p>
     {/if}
+    <!-- The one muted line about the boxes Generate sends, last, so it sits right above Generate. -->
+    {#if partsNote}<p id="ws-parts-note" class="ui-help parts-note" data-testid="parts-note">{partsNote}</p>{/if}
   {/snippet}
 
   <!-- The split Generate: the folded row's copy carries the id and anchors the menu; the Compose sheet repeats it at the end of its content (the sheet hides and
@@ -2383,7 +2388,7 @@
         class:ui-btn-wait={block.waiting !== null}
         style:--p={block.waiting ? `${block.waiting.percent ?? 0}%` : undefined}
         disabled={compactSubmitDisabled}
-        aria-describedby={composerReason ? 'ws-generate-reason-compact' : undefined}
+        aria-describedby={[composerReason ? 'ws-generate-reason-compact' : null, partsNote ? 'ws-parts-note' : null].filter(Boolean).join(' ') || undefined}
         title={block.waiting ? waitFull : 'Hold for more'}
         aria-label={block.waiting ? waitFull : undefined}
         use:hold={{ onhold: () => { generateMenuOpen = true; } }}
@@ -2652,6 +2657,8 @@
   .compact-controls > :global(.settings-strip) { position: relative; z-index: 46; }
   .composer { display: flex; flex-direction: column; gap: 8px; padding: 8px max(12px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); border-top: 1px solid var(--color-border-subtle); background: var(--color-bg-overlay); }
   .composer-error { margin: 0; }
+  /* The one muted line above Generate: the composer's gap spaces it. */
+  .parts-note { margin: 0; padding: 0 4px; }
   .composer-row { display: flex; align-items: center; gap: 8px; }
   .composer-summary { display: flex; flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 1px; height: 44px; padding: 0 12px; border-radius: var(--radius-md); background: var(--color-bg-fill); text-align: left; color: var(--color-text-primary); }
   .composer-label { font-size: 10px; line-height: 12px; }

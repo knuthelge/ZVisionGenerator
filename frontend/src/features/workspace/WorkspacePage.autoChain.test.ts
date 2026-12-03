@@ -690,12 +690,15 @@ describe('Auto chain: Load settings', () => {
   });
 });
 
-describe('Auto chain: the part boxes', () => {
+describe('Auto chain: the list of parts', () => {
   const group = () => target.querySelector('[data-testid="parts-group"]');
   const rows = () => Array.from(target.querySelectorAll('[data-testid="part-row"]'));
   const box = (part: number) => target.querySelector<HTMLTextAreaElement>(`#ws-part-${part}`);
+  const partOne = () => target.querySelector<HTMLTextAreaElement>('#ws-prompt');
   const warning = () => target.querySelector('[data-testid="part-quote-warning"]');
   const moveButton = () => target.querySelector<HTMLButtonElement>('[data-testid="move-to-part-1"]');
+  const note = () => target.querySelector('#ws-parts-note');
+  const submitButton = () => target.querySelector<HTMLButtonElement>('#ws-submit');
 
   async function type(textarea: HTMLTextAreaElement, text: string): Promise<void> {
     textarea.value = text;
@@ -709,7 +712,7 @@ describe('Auto chain: the part boxes', () => {
     return submitForm(target);
   }
 
-  it('shows one box per part while Auto chain makes the job in parts, in New and in Extend', async () => {
+  it('shows Part 1 as the Action box and one box per later part while Auto chain makes the job in parts, in New and in Extend', async () => {
     memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
     await mountKind('new');
     expect(group()).toBeNull();
@@ -717,11 +720,17 @@ describe('Auto chain: the part boxes', () => {
     await setSwitch(true);
 
     expect(group()).not.toBeNull();
+    expect(group()!.getAttribute('aria-label')).toBe('Parts');
     expect(rows()).toHaveLength(4);
-    expect([1, 2, 3, 4].every((part) => box(part) !== null)).toBe(true);
-    expect(box(1)!.hasAttribute('name')).toBe(false);
+    expect(rows()[0].contains(partOne())).toBe(true);
+    expect(partOne()!.getAttribute('name')).toBe('prompt');
+    expect([2, 3, 4].every((part) => box(part) !== null)).toBe(true);
+    expect(box(1)).toBeNull();
+    expect(box(2)!.hasAttribute('name')).toBe(false);
+    expect(target.querySelector('#ws-parts-title')).toBeNull();
     await setSwitch(false);
     expect(group()).toBeNull();
+    expect(partOne()).not.toBeNull();
   });
 
   it('shows the boxes for an extension', async () => {
@@ -736,20 +745,33 @@ describe('Auto chain: the part boxes', () => {
   it.each([
     ['one clip', async () => { memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'fits')); }],
     ['the memory answer still pending', async () => { memoryApiMocks.checkMemory.mockImplementation(() => new Promise<JobMemory | null>(() => undefined)); }],
-  ] as const)('shows no group, and sends no part_line, with %s', async (_name, arrange) => {
+  ] as const)('shows no list, but still sends next_part while Auto chain is on, with %s', async (_name, arrange) => {
     await arrange();
     workspaceApiMocks.submitGenerate.mockResolvedValue({ job_id: 'job-1' } as JobContext);
-    draft.update('partLines', ['one', 'two']);
+    draft.update('nextParts', ['one', 'two']);
     await mountKind('new');
     await setSwitch(true);
 
     expect(group()).toBeNull();
+    expect(note()).toBeNull();
     const form = await generate();
 
-    expect(form.has('part_line')).toBe(false);
+    expect(form.getAll('next_part')).toEqual(['one', 'two']);
   });
 
-  it('shows no group for a prompt file', async () => {
+  it('sends no next_part with Auto chain off', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
+    workspaceApiMocks.submitGenerate.mockResolvedValue({ job_id: 'job-1' } as JobContext);
+    draft.update('nextParts', ['one', 'two']);
+    await mountKind('new');
+
+    const form = await generate();
+
+    expect(form.has('next_part')).toBe(false);
+    expect(form.has('auto_chain')).toBe(false);
+  });
+
+  it('shows no list for a prompt file', async () => {
     memoryApiMocks.checkMemory.mockResolvedValue(h3Answer());
     await mountKind('new');
     await setSwitch(true);
@@ -761,28 +783,42 @@ describe('Auto chain: the part boxes', () => {
     expect(group()).toBeNull();
   });
 
-  it('writes what is typed into the part, padded, and never into the enhancer text', async () => {
+  it('asks the memory check about a prompt file, and shows the reason it gives', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({ parts_reason: 'prompt_file' }, 'too_large', null));
+    await mountKind('new');
+    await setSwitch(true);
+    expect(requests().some((request) => request?.prompt_file === true)).toBe(false);
+
+    draft.update('promptSource', 'file');
+    await settle();
+    await waitDebounce();
+
+    expect(requests().some((request) => request?.prompt_file === true)).toBe(true);
+    expect(hint()?.textContent).toBe('A prompt file runs each prompt as one clip.');
+  });
+
+  it('writes what is typed into the part, padded, and never into Part 1', async () => {
     memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
     await mountKind('new');
     await setSwitch(true);
 
-    await type(box(3)!, 'She leaves.');
+    await type(box(4)!, 'She leaves.');
 
-    expect(draft.state.partLines).toEqual(['', '', 'She leaves.']);
+    expect(draft.state.nextParts).toEqual(['', '', 'She leaves.']);
     expect(draft.state.prompt).toBe('');
   });
 
-  it('sends one part_line per box up to the last filled one, trimmed, a blank between kept', async () => {
+  it('sends one next_part per box up to the last filled one, trimmed, a blank between kept', async () => {
     memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(5, 97)));
     workspaceApiMocks.submitGenerate.mockResolvedValue({ job_id: 'job-1' } as JobContext);
     await mountKind('new');
     await setSwitch(true);
-    draft.update('partLines', [' She waves. ', '', 'She says "Bye."', '  ', '']);
+    draft.update('nextParts', [' She waves. ', '', 'She says "Bye."', '  ', '']);
     await settle();
 
     const form = await generate();
 
-    expect(form.getAll('part_line')).toEqual(['She waves.', '', 'She says "Bye."']);
+    expect(form.getAll('next_part')).toEqual(['She waves.', '', 'She says "Bye."']);
     expect(form.getAll('auto_chain')).toEqual(['true']);
   });
 
@@ -791,25 +827,25 @@ describe('Auto chain: the part boxes', () => {
     workspaceApiMocks.submitGenerate.mockResolvedValue({ job_id: 'job-1' } as JobContext);
     await mountKind('extend');
     await setSwitch(true);
-    draft.update('partLines', ['Go on.']);
+    draft.update('nextParts', ['Go on.']);
     await settle();
 
     const form = await generate();
 
-    expect(form.getAll('part_line')).toEqual(['Go on.']);
+    expect(form.getAll('next_part')).toEqual(['Go on.']);
   });
 
   it('keeps the text of boxes beyond the last part, names it on the last row and brings it back with more parts', async () => {
     memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
     await mountKind('new', 'h3', extendContext());
     await setSwitch(true);
-    draft.update('partLines', ['', '', '', 'He says "Hi."']);
+    draft.update('nextParts', ['', '', 'He says "Hi."']);
     await settle();
 
     expect(rows()).toHaveLength(3);
     expect(target.querySelectorAll('[data-testid="part-carried"]')).toHaveLength(1);
     expect(rows()[2].querySelector('[data-testid="part-carried"]')).not.toBeNull();
-    expect(draft.state.partLines[3]).toBe('He says "Hi."');
+    expect(draft.state.nextParts[2]).toBe('He says "Hi."');
     memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
     draft.update('frameCount', draft.state.frameCount + 24);
     await settle();
@@ -820,63 +856,163 @@ describe('Auto chain: the part boxes', () => {
     expect(target.querySelector('[data-testid="part-carried"]')).toBeNull();
   });
 
-  it('is left alone by the Action\'s Clear', async () => {
-    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
-    draft.patch({ prompt: 'A man walks.', partLines: ['one'] });
-    await mountKind('new');
-    await setSwitch(true);
+  describe('Clear', () => {
+    const clearButton = () => target.querySelector<HTMLButtonElement>('button[aria-label^="Clear"]')!;
 
-    target.querySelector<HTMLButtonElement>('button[aria-label^="Clear"]')!.click();
-    await settle();
+    it('empties the scene, Part 1 and the later parts, and Undo brings them back', async () => {
+      memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
+      draft.patch({ scene: 'A harbour.', prompt: 'A man walks.', nextParts: ['one'] });
+      await mountKind('new');
+      await setSwitch(true);
 
-    expect(draft.state.prompt).toBe('');
-    expect(draft.state.partLines).toEqual(['one']);
+      clearButton().click();
+      await settle();
+
+      expect(draft.state).toMatchObject({ scene: '', prompt: '', nextParts: [] });
+      target.querySelector<HTMLButtonElement>('#ws-prompt-clear-undo')!.click();
+      await settle();
+
+      expect(draft.state).toMatchObject({ scene: 'A harbour.', prompt: 'A man walks.', nextParts: ['one'] });
+    });
+
+    it('is offered for later parts alone, and names the parts only while one holds text', async () => {
+      memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
+      draft.patch({ scene: 'A harbour.', prompt: 'A man walks.' });
+      await mountKind('new');
+      await setSwitch(true);
+      const plain = clearButton().getAttribute('aria-label');
+
+      draft.update('nextParts', ['one']);
+      await settle();
+
+      expect(clearButton().getAttribute('aria-label')).not.toBe(plain);
+      draft.patch({ scene: '', prompt: '' });
+      await settle();
+      expect(clearButton()).not.toBeNull();
+    });
+  });
+
+  describe('the note above Generate', () => {
+    const describedBy = () => (submitButton()?.getAttribute('aria-describedby') ?? '').split(' ');
+
+    it('shows while Part 1 stands alone, is joined to Generate and goes once a later box has text', async () => {
+      memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
+      draft.patch({ scene: 'A harbour.', prompt: 'A man walks.' });
+      await mountKind('new');
+      expect(note()).toBeNull();
+
+      await setSwitch(true);
+
+      expect(note()?.closest('.settings-footer')).not.toBeNull();
+      expect(describedBy()).toContain('ws-parts-note');
+      await type(box(3)!, 'She leaves.');
+
+      expect(note()).toBeNull();
+      expect(describedBy()).not.toContain('ws-parts-note');
+    });
+
+    it('tells a Scene alone from a lone Part 1, and warns about a missing Scene', async () => {
+      memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
+      draft.patch({ scene: 'A harbour.', prompt: 'A man walks.' });
+      await mountKind('new');
+      await setSwitch(true);
+      const lone = note()!.textContent;
+
+      draft.update('prompt', '');
+      await settle();
+      const sceneOnly = note()!.textContent;
+      expect(sceneOnly).not.toBe(lone);
+
+      draft.patch({ scene: '', nextParts: ['', 'She leaves.'] });
+      await settle();
+      const noScene = note()!.textContent;
+      expect(noScene).not.toBe(lone);
+      expect(noScene).not.toBe(sceneOnly);
+    });
+
+    it('is worked out from what Generate sends: an Enhanced Part 1 and Scene count', async () => {
+      memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
+      draft.patch({ scene: '', prompt: '', enhancedScene: 'A harbour.', enhancedPrompt: '', enhancedFrom: { prompt: '', scene: '', mode: 'video' } });
+      await mountKind('new', 'h3', withVideoEnhancer(extendContext()));
+      await setSwitch(true);
+
+      expect(note()).not.toBeNull();
+      draft.update('enhancedPrompt', 'A man walks.');
+      await settle();
+      draft.update('nextParts', ['', 'She leaves.']);
+      await settle();
+
+      expect(note()).toBeNull();
+    });
+
+    it('is in the composer above Generate on a phone, once, with the bar reading Part 1', async () => {
+      layoutProbe.compact = true;
+      Element.prototype.animate = vi.fn(() => ({ cancel: vi.fn(), finished: Promise.resolve(), onfinish: null })) as unknown as Element['animate'];
+      try {
+        memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(4, 97)));
+        draft.patch({ scene: 'A harbour.', prompt: 'A man walks.' });
+        await mountKind('new');
+        expect(target.querySelector('.composer-label')?.textContent).toBe('Action');
+
+        draft.update('autoChain', true);
+        await settle();
+
+        expect(target.querySelectorAll('#ws-parts-note')).toHaveLength(1);
+        expect(target.querySelector('[data-testid="composer"] #ws-parts-note')).not.toBeNull();
+        expect(target.querySelector('.composer-label')?.textContent).toBe('Part 1');
+        expect(target.querySelector('#ws-submit-compact')?.getAttribute('aria-describedby')).toContain('ws-parts-note');
+      } finally {
+        layoutProbe.compact = false;
+        delete (Element.prototype as Partial<Element>).animate;
+      }
+    });
   });
 
   describe('the quote warning', () => {
-    it('shows while the group does and the Action holds a quote, and moves the quoted sentences into Part 1 on click', async () => {
+    it('shows under the Scene while the list does and the Scene holds a quote, and moves the quoted sentences to the end of Part 1 on click', async () => {
       memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
-      draft.patch({ prompt: 'They walk. She says "We made it." Then they stop.', partLines: ['She smiles.'] });
+      draft.patch({ scene: 'A woman. She says "We made it." A harbour.', prompt: 'She smiles.' });
       await mountKind('new');
       expect(warning()).toBeNull();
 
       await setSwitch(true);
       expect(warning()).not.toBeNull();
+      expect(warning()!.previousElementSibling).not.toBeNull();
       moveButton()!.click();
       await settle();
 
-      expect(draft.state.prompt).toBe('They walk. Then they stop.');
-      expect(draft.state.partLines).toEqual(['She smiles. She says "We made it."']);
+      expect(draft.state.scene).toBe('A woman. A harbour.');
+      expect(draft.state.prompt).toBe('She smiles. She says "We made it."');
       expect(warning()).toBeNull();
     });
 
     it('does nothing until it is clicked', async () => {
       memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
-      draft.patch({ prompt: 'She says "Hi."' });
+      draft.patch({ scene: 'She says "Hi."' });
       await mountKind('new');
 
       await setSwitch(true);
 
-      expect(draft.state.prompt).toBe('She says "Hi."');
-      expect(draft.state.partLines).toEqual([]);
+      expect(draft.state.scene).toBe('She says "Hi."');
+      expect(draft.state.prompt).toBe('');
     });
 
-    it('is not shown for a quote in the Scene, with no quote, or while the job is one clip', async () => {
+    it('is not shown for a quote in Part 1, with no quote, or while the job is one clip', async () => {
       memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
-      draft.patch({ scene: 'A woman who says "Hi."', prompt: 'She waves.' });
+      draft.patch({ scene: 'A woman.', prompt: 'She says "Hi."' });
       await mountKind('new');
       await setSwitch(true);
       expect(warning()).toBeNull();
 
       await setSwitch(false);
-      draft.update('prompt', 'She says "Hi."');
+      draft.update('scene', 'A woman who says "Hi."');
       await settle();
       expect(warning()).toBeNull();
     });
 
-    it('follows the Enhanced tab: its action is the one checked and the one edited', async () => {
+    it('follows the Enhanced tab: its Scene is the one checked and Part 1 the one that takes the quote', async () => {
       memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(3, 121)));
-      draft.patch({ prompt: 'A plain action.', enhancedPrompt: 'He walks. He says "Hi." Then he stops.', enhancedFrom: { prompt: 'A plain action.', scene: '', mode: 'video' } });
+      draft.patch({ scene: 'A plain scene.', prompt: 'A plain action.', enhancedScene: 'A harbour. A man says "Hi." Dusk.', enhancedPrompt: 'He walks.', enhancedFrom: { prompt: 'A plain action.', scene: 'A plain scene.', mode: 'video' } });
       await mountKind('new', 'h3', withVideoEnhancer(extendContext()));
       await setSwitch(true);
       expect(warning()).toBeNull();
@@ -887,9 +1023,10 @@ describe('Auto chain: the part boxes', () => {
       moveButton()!.click();
       await settle();
 
-      expect(draft.state.enhancedPrompt).toBe('He walks. Then he stops.');
+      expect(draft.state.enhancedScene).toBe('A harbour. Dusk.');
+      expect(draft.state.enhancedPrompt).toBe('He walks. A man says "Hi."');
+      expect(draft.state.scene).toBe('A plain scene.');
       expect(draft.state.prompt).toBe('A plain action.');
-      expect(draft.state.partLines).toEqual(['He says "Hi."']);
     });
   });
 });

@@ -4,7 +4,7 @@ import { draft } from '$lib/state/draft.svelte';
 import { insertWordPatch, triggerMenu, triggerModes, type TriggerModes } from './triggerMenu';
 
 const base = (overrides: Partial<DraftState> = {}): DraftState => ({ ...draft.state, workflow: 'txt2img', promptSource: 'inline', prompt: '', scene: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhanceAuto: false, ...overrides });
-const modes = (overrides: Partial<TriggerModes> = {}): TriggerModes => ({ pair: false, json: false, file: false, idea: false, ...overrides });
+const modes = (overrides: Partial<TriggerModes> = {}): TriggerModes => ({ pair: false, json: false, file: false, chaining: false, idea: false, ...overrides });
 const lora = (name: string, trigger: string | null, title: string | null = null): LoraInfo => ({ name, path: `/l/${name}.safetensors`, trigger, title });
 const chip = (name: string) => ({ name, weight: 1 });
 const menu = (state: DraftState, m: TriggerModes, chips: string[], installed: LoraInfo[], pending: Record<string, string> = {}) =>
@@ -50,6 +50,13 @@ describe('triggerMenu', () => {
     const state = base({ prompt: 'mine t3chnic4lly', enhancedPrompt: 'a lighthouse' });
 
     expect(menu(state, modes(), ['tech'], installed)?.missing).toBe(1);
+  });
+
+  it('looks in the Scene alone while the job is made in parts', () => {
+    const state = base({ workflow: 'txt2vid', scene: 'A street', prompt: 'he walks, Clay' });
+
+    expect(menu(state, modes({ pair: true, chaining: true }), ['clay'], installed)?.groups[0].words.map((entry) => entry.inPrompt)).toEqual([false, false]);
+    expect(menu({ ...state, scene: 'A street, Clay' }, modes({ pair: true, chaining: true }), ['clay'], installed)?.groups[0].words.map((entry) => entry.inPrompt)).toEqual([false, true]);
   });
 
   it('looks in the scene as well as the action for a video', () => {
@@ -101,10 +108,11 @@ describe('insertWordPatch', () => {
 describe('triggerModes', () => {
   it('reads the layout from the capabilities', () => {
     const caps = { showScene: true, showPromptInline: true, supportsJsonPrompt: false, promptFileMode: false };
-    expect(triggerModes(caps, { jsonPromptEnabled: false })).toEqual({ pair: true, json: false, file: false, idea: false });
-    expect(triggerModes({ ...caps, promptFileMode: true }, { jsonPromptEnabled: false })).toEqual({ pair: false, json: false, file: true, idea: false });
+    expect(triggerModes(caps, { jsonPromptEnabled: false })).toEqual({ pair: true, json: false, file: false, chaining: false, idea: false });
+    expect(triggerModes(caps, { jsonPromptEnabled: false }, true).chaining).toBe(true);
+    expect(triggerModes({ ...caps, promptFileMode: true }, { jsonPromptEnabled: false })).toEqual({ pair: false, json: false, file: true, chaining: false, idea: false });
     expect(triggerModes({ ...caps, showScene: false, supportsJsonPrompt: true }, { jsonPromptEnabled: true }).json).toBe(true);
     // An idea is one box: no Scene, no JSON caption.
-    expect(triggerModes({ ...caps, supportsJsonPrompt: true, ideaMode: true }, { jsonPromptEnabled: true })).toEqual({ pair: false, json: false, file: false, idea: true });
+    expect(triggerModes({ ...caps, supportsJsonPrompt: true, ideaMode: true }, { jsonPromptEnabled: true })).toEqual({ pair: false, json: false, file: false, chaining: false, idea: true });
   });
 });

@@ -409,7 +409,7 @@ export interface JobMemory {
   /** MiniMax H3 only: the estimated generation time, in seconds. */
   expected_seconds: number | null;
   /** Clip and extension, a row that is Too large but has no `chain`: why it can't be made in parts. */
-  parts_reason?: 'upscale' | 'end_image' | 'low_memory' | 'too_large' | null;
+  parts_reason?: 'upscale' | 'end_image' | 'prompt_file' | 'low_memory' | 'too_large' | null;
   /** Present when the job was judged on something other than what was asked (a LoRA that is not available). */
   notes?: string[];
 }
@@ -1288,8 +1288,8 @@ export interface TabText {
   /** The idea typed in Idea mode, kept apart from `prompt` so switching the prompt source loses neither. */
   idea: string;
   scene: string;
-  /** The text of each part of a video made in parts (Auto chain), as typed: one box per part, sent only while the Parts group shows. */
-  partLines: string[];
+  /** What happens in each part after the first of a video made in parts (Auto chain), as typed: one box per part from Part 2, sent while Auto chain is on. */
+  nextParts: string[];
   negativePrompt: string;
   jsonPromptEnabled: boolean;
   jsonPrompt: string;
@@ -1309,8 +1309,8 @@ export interface DraftState {
   idea: string;
   /** Video scene (who and where, look, camera); the default scene in prompt-file mode. Image workflows ignore it. */
   scene: string;
-  /** The text of each part of a video made in parts (Auto chain); one box per part under Action. Each tab and kind keeps its own (`savedText`). */
-  partLines: string[];
+  /** What happens in each part after the first of a video made in parts (Auto chain); one box per part from Part 2, after Part 1 (`prompt`). Each tab and kind keeps its own (`savedText`). */
+  nextParts: string[];
   jsonPromptEnabled: boolean;
   jsonPrompt: string;
   firstSigma: number | null;
