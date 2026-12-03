@@ -462,6 +462,16 @@ describe('the later parts, text each kind keeps for itself', () => {
     expect(draft.state.nextParts).toEqual(['one', '', 'three']);
   });
 
+  it('come back from a Reuse with the Enhanced boxes box by box, and the Enhanced text is not out of date', () => {
+    setUpNewVideo();
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', prompt: 'He walks.', enhanced_prompt: 'He walks on.', auto_chain: '1', next_part: ['He nods.', 'He waves.'], enhanced_next_part: ['', 'He waves back.'] }, ctx, { replaceSlots: true, exact: true });
+
+    expect(draft.state).toMatchObject({ nextParts: ['He nods.', 'He waves.'], enhancedNextParts: ['', 'He waves back.'], enhancedFrom: { prompt: 'He walks.', nextParts: ['He nods.', 'He waves.'] } });
+
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', prompt: 'He walks.', auto_chain: '1', next_part: ['He nods.'] }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state).toMatchObject({ enhancedNextParts: [], enhancedFrom: null });
+  });
+
   it('come back from a Reuse with the later parts of the file, positions kept, and empty when it names none', () => {
     setUpNewVideo();
     draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', auto_chain: '1', next_part: ['She waves.', '', 'She leaves.'] }, ctx, { replaceSlots: true, exact: true });

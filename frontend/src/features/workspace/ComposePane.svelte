@@ -10,7 +10,7 @@
   import { layout } from '$lib/state/layoutMode.svelte';
   import { memoryCheck } from '$lib/state/memoryCheck.svelte';
   import { chainPlanFor } from '$lib/state/videoParts';
-  import { actionPlaceholder, appendText, boxReading, hasQuote, partsShown, splitQuoted } from '$lib/state/nextParts';
+  import { actionPlaceholder, appendText, BLANK_ENHANCED_PART, boxReading, hasQuote, partsShown, splitQuoted } from '$lib/state/nextParts';
   import { Icon } from '$lib/components/atoms';
   import { HelpLine, PromptFileField, PromptTools, Segmented, TextBoxHeader } from '$lib/components/molecules';
   import { clearRewritesPatch, editEnhancedPatch, rewriteStepper, scratchRewritePatch, stepRewritePatch } from '$lib/state/rewriteHistory';
@@ -72,7 +72,7 @@
   const singleView = $derived(caps.showPromptInline && (ideaMode || (caps.showEnhance && (jsonMode || s.enhanceAuto))));
   const showTabs = $derived(caps.showPromptInline && caps.showEnhance && !singleView);
   const enhancedUsed = $derived(anyEnhancedUsed(s));
-  const staleReason = $derived(enhancedStaleReason(s));
+  const staleReason = $derived(enhancedStaleReason(s, plan.parts));
   const stale = $derived(staleReason !== null);
 
   let activeTab = $state<'mine' | 'enhanced'>('mine');
@@ -117,7 +117,6 @@
   const IDEA_PLACEHOLDER_VIDEO = "What you'd like to see happen, e.g. a fox running through deep snow";
   const SCENE_PLACEHOLDER = 'Who and where, look, style, camera. Kept for extensions.';
   const PARTS_SCENE_PLACEHOLDER = 'How people and places look. Sent with every part.';
-  const BLANK_ENHANCED_PART = 'Not rewritten. Generate sends yours.';
   const IMAGE_SCENE_PLACEHOLDER = 'What the image shows: who and where, look, style, camera.';
   const LEGACY_SCENE_PLACEHOLDER = 'Move the scene description here from the prompt (who, where, look). Then change the prompt to what happens next.';
   const extending = $derived(s.workflow === 'extend');
@@ -144,7 +143,7 @@
   const sceneUsed = $derived(enhancedPartUsed(s, 'scene'));
   const actionUsed = $derived(enhancedPartUsed(s, 'action'));
   const rewritesScene = $derived(runParts(s) === 'both');
-  const enhancedScenePlaceholder = $derived(enhancing && rewritesScene ? statusText || 'Enhancing…' : 'Not rewritten. Generate sends your scene.');
+  const enhancedScenePlaceholder = $derived(enhancing && (rewritesScene || showParts) ? statusText || 'Enhancing…' : 'Not rewritten. Generate sends your scene.');
   const enhancedPromptPlaceholder = $derived(
     showParts ? (enhancing ? '' : BLANK_ENHANCED_PART)
       : enhancing ? statusText || 'Enhancing…' : pairMode ? 'Not rewritten. Generate sends your action.' : 'No enhanced text. Generate sends your Prompt.'
@@ -195,7 +194,7 @@
       ? s.idea !== ''
       : jsonMode
       ? s.jsonPrompt !== ''
-      : s.prompt !== '' || (pairMode && (s.scene !== '' || laterParts)) || s.enhancedPrompt !== '' || s.enhancedScene !== '' || s.enhancedHistory.length > 0
+      : s.prompt !== '' || (pairMode && (s.scene !== '' || laterParts)) || s.enhancedPrompt !== '' || s.enhancedScene !== '' || s.enhancedNextParts.some((box) => box !== '') || s.enhancedHistory.length > 0
   );
 
   /** Empty the box: your text (a video's later parts too), the Enhanced text and every version (the JSON prompt, with JSON on; an idea, the idea alone). Undo puts them back. */
@@ -458,6 +457,7 @@
         images={{ image: images.sent.image, end: images.sent.end, references: images.references?.rows ?? [] }}
         track={caps.audioTrackInEffect}
         {partFrames}
+        partSeconds={showParts ? plan.partSeconds : null}
         jsonCapable={caps.supportsJsonPrompt}
         maxWords={caps.enhanceMaxWords}
         onstart={() => { activeTab = 'enhanced'; clearMessages(); }}
@@ -573,7 +573,7 @@
         </div>
         {#if showParts}
           <!-- One even list: Part 1 is the Action box, drawn as the first row; the tools sit under the list and act on the Scene and every part. -->
-          <PartsGroup {plan} offset={partsOffset} {showTabs} {showingEnhanced}>
+          <PartsGroup {plan} offset={partsOffset} {showTabs} view={showingEnhanced ? 'enhanced' : 'mine'} {enhancing}>
             {#snippet first()}{@render promptFields()}{/snippet}
           </PartsGroup>
           <div class="list-tools">{@render toolsRow()}</div>

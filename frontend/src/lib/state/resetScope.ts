@@ -111,6 +111,7 @@ export const FIELD_SCOPE: Record<keyof DraftState, Scope> = {
   promptFileLoaded: 'promptFile',
   enhancedPrompt: 'text',
   enhancedScene: 'text',
+  enhancedNextParts: 'text',
   enhancedFrom: 'text',
 
   enhanceSettings: 'enhanceImage',

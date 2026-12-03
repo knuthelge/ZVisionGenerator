@@ -139,7 +139,7 @@ const fieldsOf = (form: FormData): string[] => [...new Set(form.keys())].sort();
 
 /** The text a tab keeps while it is not open. */
 const savedText = (prompt: string): TabText => ({
-  prompt, idea: '', scene: '', nextParts: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null,
+  prompt, idea: '', scene: '', nextParts: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedNextParts: [], enhancedFrom: null, enhancedHistory: [], enhancedScratched: null,
 });
 
 /**

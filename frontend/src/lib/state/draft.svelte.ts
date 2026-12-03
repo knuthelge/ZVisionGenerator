@@ -106,6 +106,7 @@ const DEFAULT_DRAFT: DraftState = {
   videoUpscaleReview: false,
   enhancedPrompt: '',
   enhancedScene: '',
+  enhancedNextParts: [],
   enhancedFrom: null,
   enhancedHistory: [],
   enhancedScratched: null,
@@ -224,11 +225,11 @@ function _withDerivedWorkflow(ctx: WorkspaceContext | null, state: DraftState): 
 
 /** The draft fields that hold a tab's own text: what is typed and the Enhanced text made from it. */
 const TEXT_KEYS = [
-  'prompt', 'idea', 'scene', 'nextParts', 'negativePrompt', 'jsonPromptEnabled', 'jsonPrompt', 'enhancedPrompt', 'enhancedScene', 'enhancedFrom', 'enhancedHistory', 'enhancedScratched',
+  'prompt', 'idea', 'scene', 'nextParts', 'negativePrompt', 'jsonPromptEnabled', 'jsonPrompt', 'enhancedPrompt', 'enhancedScene', 'enhancedNextParts', 'enhancedFrom', 'enhancedHistory', 'enhancedScratched',
 ] as const satisfies readonly (keyof TabText)[];
 
 const EMPTY_TEXT: TabText = {
-  prompt: '', idea: '', scene: '', nextParts: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null,
+  prompt: '', idea: '', scene: '', nextParts: [], negativePrompt: '', jsonPromptEnabled: false, jsonPrompt: '', enhancedPrompt: '', enhancedScene: '', enhancedNextParts: [], enhancedFrom: null, enhancedHistory: [], enhancedScratched: null,
 };
 
 function _textOf(state: DraftState): TabText {
@@ -847,9 +848,10 @@ export const draft = {
       // The part boxes ride with the reused text; a file made in one go names none.
       if (video) prefill.nextParts = lists.next_part ?? [];
       prefill.enhancedScene = video && canApply('enhanced_scene') ? params.enhanced_scene ?? '' : '';
-      // The reused Enhanced pair came from the reused inputs, so it is not out of date; with none, a stale Enhanced box would silently win.
-      const enhanced = `${prefill.enhancedPrompt}${prefill.enhancedScene}`.trim() !== '';
-      prefill.enhancedFrom = enhanced ? { prompt: prefill.prompt, scene: prefill.scene ?? '', mode: workflowMode(workflow) } : null;
+      prefill.enhancedNextParts = video ? lists.enhanced_next_part ?? [] : [];
+      // The reused Enhanced text came from the reused inputs, so it is not out of date; with none, a stale Enhanced box would silently win.
+      const enhanced = `${prefill.enhancedPrompt}${prefill.enhancedScene}${prefill.enhancedNextParts.join('')}`.trim() !== '';
+      prefill.enhancedFrom = enhanced ? { prompt: prefill.prompt, scene: prefill.scene ?? '', mode: workflowMode(workflow), ...(prefill.enhancedNextParts.length > 0 ? { nextParts: prefill.nextParts ?? [] } : {}) } : null;
       // How the reused rewrite was made: its options, enhancer and format come back, and Generate records them again.
       const reused = enhanced ? reusedEnhance(params.enhance, workflow) : null;
       if (reused && prefill.enhancedFrom) {
@@ -1437,6 +1439,7 @@ export const draft = {
       if (sceneFree || promptFree) {
         updates.enhancedPrompt = '';
         updates.enhancedScene = '';
+        updates.enhancedNextParts = [];
         updates.enhancedFrom = null;
       }
       // The track follows the same rule as the text: it is replaced only while it is empty or still the previous source's own

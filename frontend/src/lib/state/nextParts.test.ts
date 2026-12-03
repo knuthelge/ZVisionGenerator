@@ -124,6 +124,28 @@ describe('sentTexts', () => {
   });
 });
 
+describe('sentTexts with Enhanced boxes', () => {
+  const state = (overrides: Partial<DraftState> = {}): DraftState => ({ ...draft.state, workflow: 'txt2vid', promptSource: 'inline', jsonPromptEnabled: false, enhanceAuto: false, autoChain: true, scene: 'mine', prompt: 'my action', nextParts: [' two ', 'three', ''], enhancedNextParts: ['Their two', '', ''], ...overrides });
+
+  it('reads each later box on its own: the Enhanced text where it has text, yours where it is blank', () => {
+    expect(sentTexts(state())).toEqual({ scene: 'mine', action: 'my action', nextParts: ['Their two', 'three'] });
+  });
+
+  it('reads a box the enhancer left empty and you left empty as empty, and drops the blanks at the end', () => {
+    expect(sentTexts(state({ nextParts: ['', '', ''], enhancedNextParts: ['', 'Their three', ''] }))).toEqual({ scene: 'mine', action: 'my action', nextParts: ['', 'Their three'] });
+  });
+
+  it('reads yours alone when the Enhanced boxes are not sent (Enhance each image on, a JSON caption)', () => {
+    expect(sentTexts(state({ enhanceAuto: true })).nextParts).toEqual(['two', 'three']);
+    expect(sentTexts(state({ autoChain: false })).nextParts).toEqual(['two', 'three']);
+  });
+
+  it('words the note from them: an Enhanced box with your box empty means no note', () => {
+    const sent = sentTexts(state({ nextParts: [], enhancedNextParts: ['Their two'] }));
+    expect(partsNote(sent, 3)).toBeNull();
+  });
+});
+
 describe('boxReading and actionPlaceholder', () => {
   it('reads the Scene alone, a lone Part 1, and parts, as the server does', () => {
     expect(boxReading('', [])).toBe('scene');
@@ -156,6 +178,12 @@ describe('partsNote', () => {
     expect(note).not.toBe(partsNote(sent(), 3));
   });
 
+  it('drops the Scene-only lines while Enhance each clip writes the parts, and keeps the missing-Scene line', () => {
+    expect(partsNote(sent(), 4, true)).toBeNull();
+    expect(partsNote(sent({ action: ' ' }), 3, true)).toBeNull();
+    expect(partsNote(sent({ scene: '', nextParts: ['He sits.'] }), 3, true)).toBe(partsNote(sent({ scene: '', nextParts: ['He sits.'] }), 3));
+  });
+
   it('says nothing while a later box is filled, or while nothing is typed', () => {
     expect(partsNote(sent({ nextParts: ['', 'He sits.'] }), 4)).toBeNull();
     expect(partsNote(sent({ scene: '', action: '', nextParts: [] }), 4)).toBeNull();
@@ -184,6 +212,10 @@ describe('shownPartsNote', () => {
     expect(shownPartsNote(CAPS, state, { chaining: true, parts: 3 })).toBe(partsNote(sentTexts(state), 3));
     expect(shownPartsNote(CAPS, state, { chaining: true, parts: 3 })).not.toBeNull();
     expect(shownPartsNote(CAPS, state, { chaining: false, parts: null })).toBeNull();
+  });
+
+  it('is none for the Scene-only lines while Enhance each clip is on', () => {
+    expect(shownPartsNote(CAPS, { ...state, enhanceAuto: true }, { chaining: true, parts: 3 })).toBeNull();
   });
 });
 

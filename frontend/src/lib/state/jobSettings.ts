@@ -169,14 +169,19 @@ export function jobSettingsPrefill(settings: JobSettings, rememberedParts?: Enha
   // A part that ran as written is not Enhanced text: only a part that differs from its recorded input fills its Enhanced box.
   const enhancedPrompt = ranEnhanced && ranPrompt !== ownPrompt ? ranPrompt : '';
   const enhancedScene = ranEnhanced && ranScene !== ownScene ? ranScene : '';
-  const hasEnhanced = enhancedPrompt.trim() !== '' || enhancedScene.trim() !== '';
+  // The later boxes the same way: the recorded inputs are your boxes, and each box that differs from its input fills its Enhanced box.
+  const sentBoxes = isVideo ? values(settings, 'next_part') : [];
+  const ownBoxes = ranEnhanced && settings.next_part_input !== undefined ? values(settings, 'next_part_input') : sentBoxes;
+  const enhancedNextParts = ownBoxes === sentBoxes ? [] : sentBoxes.map((box, at) => (box !== (ownBoxes[at] ?? '') ? box : ''));
+  const hasEnhanced = enhancedPrompt.trim() !== '' || enhancedScene.trim() !== '' || enhancedNextParts.some((box) => box.trim() !== '');
   const patch: Partial<DraftState> = {
     promptSource,
     // Without recorded inputs the submitted text is what ran (an Enhanced override included), so it becomes the text; an idea job's is the idea.
     ...(isIdea ? { idea: ownPrompt } : { prompt: ownPrompt }),
     enhancedPrompt,
     enhancedScene,
-    enhancedFrom: hasEnhanced ? { prompt: ownPrompt, scene: ownScene, mode: workflowMode(workflow), ...enhanceRecord(first(settings, 'enhance_record'), workflow) } : null,
+    enhancedNextParts,
+    enhancedFrom: hasEnhanced ? { prompt: ownPrompt, scene: ownScene, mode: workflowMode(workflow), ...(enhancedNextParts.length > 0 ? { nextParts: ownBoxes } : {}), ...enhanceRecord(first(settings, 'enhance_record'), workflow) } : null,
     jsonPromptEnabled: jsonPrompt !== undefined,
     negativePrompt: first(settings, 'negative_prompt') ?? '',
     seed: numberOrNull(first(settings, 'seed')),
@@ -217,7 +222,7 @@ export function jobSettingsPrefill(settings: JobSettings, rememberedParts?: Enha
     if (settings.audio !== undefined || settings.audio_track_path === undefined) patch.audio = checked(settings, 'audio');
     patch.lowMemory = checked(settings, 'low_memory');
     patch.autoChain = checked(settings, 'auto_chain');
-    patch.nextParts = values(settings, 'next_part');
+    patch.nextParts = ownBoxes;
     patch.videoUpscaleEnabled = settings.video_upscale_factor !== undefined;
     const factor = numberOrNull(first(settings, 'video_upscale_factor'));
     if (factor !== null) patch.videoUpscaleFactor = factor;

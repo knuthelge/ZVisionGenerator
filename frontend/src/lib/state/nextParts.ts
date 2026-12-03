@@ -1,5 +1,5 @@
 import type { DraftState } from '$lib/types';
-import { submittedPair } from './promptEnhance';
+import { submittedNextParts, submittedPair } from './promptEnhance';
 import type { ChainPlan } from './videoParts';
 
 /** What a video's boxes hold before and while it is made in parts (Auto chain). */
@@ -108,7 +108,7 @@ export function sentNextParts(boxes: readonly string[]): string[] {
   return trimmed;
 }
 
-/** The texts Generate sends for a video in parts: the Scene and Part 1 (each Enhanced where Generate sends that, else yours) and the later boxes as written. */
+/** The texts Generate sends for a video in parts: the Scene, Part 1 and each later box, each Enhanced where Generate sends that, else yours. */
 export interface SentTexts {
   scene: string;
   action: string;
@@ -118,7 +118,7 @@ export interface SentTexts {
 /** What Generate sends as the Scene, Part 1 and the later parts. The one place the notes, Triggers and the form read. */
 export function sentTexts(state: DraftState): SentTexts {
   const pair = submittedPair(state);
-  return { scene: pair.scene, action: pair.prompt, nextParts: sentNextParts(state.nextParts) };
+  return { scene: pair.scene, action: pair.prompt, nextParts: sentNextParts(submittedNextParts(state)) };
 }
 
 /** How the boxes are read (mirrors `parts_reading`): `scene` when only the Scene may hold text, `story` for a lone Part 1, `parts` when any later box has text. */
@@ -137,27 +137,31 @@ export function actionPlaceholder(reading: BoxReading): string {
 /** The placeholder of a box from Part 2 on. */
 export const NEXT_PART_PLACEHOLDER = 'What happens next';
 
+/** The placeholder of a blank Enhanced box: Generate sends yours. */
+export const BLANK_ENHANCED_PART = 'Not rewritten. Generate sends yours.';
+
 /**
  * The one muted line above Generate, worked out from the texts it sends, or null for none. One line at a time: the lone-Part-1 and Scene-only
  * lines come first, then the missing Scene. Later boxes that are partly filled need no line (the empty ones already read "What happens next").
  *
  * @param parts The part count.
+ * @param enhanceAuto Whether Enhance each clip is on: the job writes the parts, so the lines about parts that get only the Scene do not apply.
  */
-export function partsNote(sent: SentTexts, parts: number): string | null {
+export function partsNote(sent: SentTexts, parts: number, enhanceAuto = false): string | null {
   const later = sent.nextParts.some((box) => !blank(box));
   const hasScene = !blank(sent.scene);
   const hasAction = !blank(sent.action);
-  if (!later && hasAction && parts >= 2) {
+  if (!enhanceAuto && !later && hasAction && parts >= 2) {
     return parts === 2 ? 'Part 2 gets only the Scene. Enhance spreads Part 1 over both parts.' : `Parts 2–${parts} get only the Scene. Enhance spreads Part 1 over all parts.`;
   }
-  if (!later && !hasAction && hasScene) return 'Every part gets only the Scene. Enhance writes what happens.';
+  if (!enhanceAuto && !later && !hasAction && hasScene) return 'Every part gets only the Scene. Enhance writes what happens.';
   if (!hasScene && (hasAction || later)) return 'Without a Scene, people and places may change between parts.';
   return null;
 }
 
 /** The note for the form as it stands: none unless the list of parts shows. */
 export function shownPartsNote(caps: PartsCaps, state: DraftState, plan: Pick<ChainPlan, 'chaining' | 'parts'>): string | null {
-  return partsShown(caps, plan) ? partsNote(sentTexts(state), plan.parts ?? 0) : null;
+  return partsShown(caps, plan) ? partsNote(sentTexts(state), plan.parts ?? 0, state.enhanceAuto) : null;
 }
 
 export interface PartRow {

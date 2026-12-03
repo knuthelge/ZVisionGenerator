@@ -17,6 +17,7 @@ function state(overrides: Partial<DraftState> = {}): DraftState {
     enhanceAuto: false,
     enhancedPrompt: '',
     enhancedScene: '',
+    enhancedNextParts: [],
     enhancedFrom: null,
     enhancedHistory: [],
     enhancedScratched: null,
@@ -28,7 +29,7 @@ function state(overrides: Partial<DraftState> = {}): DraftState {
 
 /** A draft that shows `shown` of three rewrites of "a fox". */
 function showing(shown: EnhancedRewrite, history: EnhancedRewrite[], overrides: Partial<DraftState> = {}): DraftState {
-  return state({ enhancedPrompt: shown.prompt, enhancedScene: shown.scene, enhancedFrom: shown.from, enhancedHistory: history, ...overrides });
+  return state({ enhancedPrompt: shown.prompt, enhancedScene: shown.scene, enhancedNextParts: shown.nextParts ?? [], enhancedFrom: shown.from, enhancedHistory: history, ...overrides });
 }
 
 describe('pushRewrite', () => {
@@ -162,7 +163,31 @@ describe('editEnhancedPatch', () => {
   });
 
   it('is a Scratch when both parts are emptied', () => {
-    expect(editEnhancedPatch(showing(entries[1], entries), { prompt: ' ', scene: '' })).toEqual({ enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedScratched: 1 });
+    expect(editEnhancedPatch(showing(entries[1], entries), { prompt: ' ', scene: '' })).toEqual({ enhancedPrompt: '', enhancedScene: '', enhancedNextParts: [], enhancedFrom: null, enhancedScratched: 1 });
+  });
+
+  describe('with the boxes of a video made in parts', () => {
+    const parts = [{ ...rewrite('She walks.', { mode: 'video' }, 'A pier.'), nextParts: ['She sits.', ''] }];
+    const shown = showing(parts[0], parts, { workflow: 'txt2vid' });
+
+    it('keeps the Enhanced boxes when the Enhanced Action is emptied', () => {
+      const patch = editEnhancedPatch(shown, { prompt: '', scene: 'A pier.' });
+
+      expect(patch).toMatchObject({ enhancedPrompt: '', enhancedNextParts: ['She sits.', ''], enhancedScratched: null });
+      expect(patch.enhancedHistory?.[0].nextParts).toEqual(['She sits.', '']);
+    });
+
+    it('is a Scratch only when the prompt, the scene and every box are emptied', () => {
+      expect(editEnhancedPatch(shown, { prompt: '', scene: '', nextParts: ['', ''] })).toMatchObject({ enhancedPrompt: '', enhancedNextParts: [], enhancedFrom: null, enhancedScratched: 0 });
+      expect(editEnhancedPatch(shown, { prompt: '', scene: '', nextParts: ['', 'x'] })).toMatchObject({ enhancedNextParts: ['', 'x'], enhancedScratched: null });
+    });
+
+    it('replaces the shown version when a box is typed in, found by the boxes before the edit', () => {
+      const patch = editEnhancedPatch(shown, { prompt: 'She walks.', scene: 'A pier.', nextParts: ['She stands.', ''] });
+
+      expect(patch.enhancedHistory).toMatchObject([{ nextParts: ['She stands.', ''] }]);
+      expect(patch.enhancedHistory?.[0].from).not.toHaveProperty('record');
+    });
   });
 
   it('keeps hand-typed text outside the versions, and leaves them alone', () => {
@@ -172,8 +197,35 @@ describe('editEnhancedPatch', () => {
   });
 });
 
+describe('versions with later boxes', () => {
+  const [one, other] = [{ ...rewrite('A', { mode: 'video' }, 'S'), nextParts: ['x'] }, { ...rewrite('A', { mode: 'video' }, 'S'), nextParts: ['y'] }];
+
+  it('counts the boxes toward version equality: the same prompt and scene with other boxes is another version', () => {
+    expect(pushRewrite([one], other)).toEqual([one, other]);
+  });
+
+  it('is the same version when the boxes differ only by a blank end, or when an earlier version has none', () => {
+    expect(pushRewrite([one], { ...one, nextParts: ['x', ''] })).toHaveLength(1);
+    expect(pushRewrite([rewrite('A', { mode: 'video' }, 'S')], { ...rewrite('A', { mode: 'video' }, 'S'), nextParts: [] })).toHaveLength(1);
+  });
+
+  it('shows the boxes of a result, and steps to the boxes of an earlier version', () => {
+    const history = [one, other];
+    expect(rewriteResultPatch(state(), other)).toMatchObject({ enhancedNextParts: ['y'], enhancedHistory: [other] });
+    const stepper = rewriteStepper(showing(other, history, { workflow: 'txt2vid' }));
+    expect(stepper).toEqual({ index: 2, count: 2 });
+    expect(stepRewritePatch(state({ enhancedHistory: history }), 1)).toMatchObject({ enhancedNextParts: ['x'] });
+  });
+
+  it('is shown as Enhanced text, so Scratch remembers it and the stepper shows "– of N"', () => {
+    const onlyBoxes = { ...rewrite('', { mode: 'video' }, ''), nextParts: ['x'] };
+    const patch = scratchRewritePatch(showing(onlyBoxes, [onlyBoxes, other], { workflow: 'txt2vid' }));
+    expect(patch).toMatchObject({ enhancedNextParts: [], enhancedScratched: 0 });
+  });
+});
+
 describe('clearRewritesPatch', () => {
   it('drops the Enhanced text, its source and every version', () => {
-    expect(clearRewritesPatch()).toEqual({ enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null });
+    expect(clearRewritesPatch()).toEqual({ enhancedNextParts: [], enhancedPrompt: '', enhancedScene: '', enhancedFrom: null, enhancedHistory: [], enhancedScratched: null });
   });
 });

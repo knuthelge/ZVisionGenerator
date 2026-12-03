@@ -23,6 +23,8 @@ import {
   runParts,
   settingsPayload,
   submittedPair,
+  submittedNextParts,
+  enhancedBoxUsed,
   submittedPrompt,
   withRememberedParts,
   workflowMode,
@@ -47,6 +49,9 @@ function state(overrides: Partial<DraftState> = {}): DraftState {
     enhanceAuto: false,
     enhancedPrompt: '',
     enhancedScene: '',
+    nextParts: [],
+    enhancedNextParts: [],
+    autoChain: false,
     enhancedFrom: null,
     enhanceSettings: null,
     ...overrides,
@@ -100,6 +105,89 @@ describe('submission rule', () => {
   ])('%o → override %s', (overrides, active, prompt) => {
     expect(anyEnhancedUsed(state(overrides))).toBe(active);
     expect(submittedPrompt(state(overrides))).toBe(prompt);
+  });
+});
+
+describe('later boxes (Auto chain)', () => {
+  const chained = { workflow: 'txt2vid' as const, autoChain: true, prompt: 'She walks.', nextParts: ['', 'Mine 3', ''], enhancedNextParts: ['Enhanced 2', '', 'Enhanced 4'] };
+
+  it('picks each box on its own: Enhanced where it has text, yours otherwise', () => {
+    expect(submittedNextParts(state(chained))).toEqual(['Enhanced 2', 'Mine 3', 'Enhanced 4']);
+    expect(submittedNextParts(state({ ...chained, nextParts: [] }))).toEqual(['Enhanced 2', '', 'Enhanced 4']);
+    expect(submittedNextParts(state({ ...chained, enhancedNextParts: [] }))).toEqual(['', 'Mine 3', '']);
+  });
+
+  it('sends the boxes beyond the Enhanced ones blank once the rewrite covers them', () => {
+    const written = { prompt: 'She walks.', scene: '', mode: 'video' as const, nextParts: ['', '', 'Mine 4'], parts: 3 };
+    const overflow = { ...chained, nextParts: ['', '', 'Mine 4'], enhancedNextParts: ['Enhanced 2', 'Enhanced 3'], enhancedFrom: written };
+
+    expect(submittedNextParts(state(overflow))).toEqual(['Enhanced 2', 'Enhanced 3', '']);
+    // Without a written-for part count, or with no Enhanced box used, your overflow box stays.
+    expect(submittedNextParts(state({ ...overflow, enhancedFrom: null }))).toEqual(['Enhanced 2', 'Enhanced 3', 'Mine 4']);
+    expect(submittedNextParts(state({ ...overflow, enhancedNextParts: ['', ''] }))).toEqual(['', '', 'Mine 4']);
+  });
+
+  it.each([
+    ['no Enhanced text', { enhancedNextParts: [] }, false],
+    ['a box with text', {}, true],
+    ['a blank box only', { enhancedNextParts: ['  ', ''] }, false],
+    ['Auto chain off', { autoChain: false }, false],
+    ['Enhance each image on', { enhanceAuto: true }, false],
+    ['a prompt file', { promptSource: 'file' as const }, false],
+    ['an image', { workflow: 'txt2img' as const }, false],
+  ])('counts the boxes as used with %s: %s', (_name, overrides, used) => {
+    expect(anyEnhancedUsed(state({ ...chained, ...overrides }))).toBe(used);
+  });
+
+  it('marks a box as used only when its own Enhanced text has text', () => {
+    const boxes = state(chained);
+    expect([0, 1, 2].map((index) => enhancedBoxUsed(boxes, index))).toEqual([true, false, true]);
+  });
+
+  it('sends part_seconds in the context only while the plan reads two or more parts', () => {
+    const video = state({ workflow: 'txt2vid', ratio: '16:9', frameCount: 97, fps: 24 });
+    expect(enhanceContext(video, true, null, false, 0, false, 97, [4, 4, 3])).toMatchObject({ frames: 97, part_seconds: [4, 4, 3] });
+    expect(enhanceContext(video, true, null, false, 0, false, 97, null)).not.toHaveProperty('part_seconds');
+    expect(enhanceContext(video, true, null, false, 0, false, 97, [8])).not.toHaveProperty('part_seconds');
+    const extending = state({ workflow: 'extend', extendSourcePath: '/a.mp4', extendFrames: 160 });
+    expect(enhanceContext(extending, true, true, false, 0, false, 40, [4, 4])).toMatchObject({ extend_frames: 40, part_seconds: [4, 4] });
+  });
+
+  it('records your boxes and the part count a run was written for', () => {
+    expect(enhancedSourceFor(state({ ...chained, scene: 'A pier.' }), 4)).toEqual({ prompt: 'She walks.', scene: 'A pier.', mode: 'video', nextParts: ['', 'Mine 3', ''], parts: 4 });
+    expect(enhancedSourceFor(state({ ...chained, scene: 'A pier.' }))).toEqual({ prompt: 'She walks.', scene: 'A pier.', mode: 'video' });
+  });
+
+  it('says Writing N parts for a run that writes a text for each part', () => {
+    expect(enhancePhaseMessage('generating', null, false, 4)).toBe('Writing 4 parts…');
+    expect(enhancePhaseMessage('generating', null, false, 0)).toBe('Enhancing…');
+    expect(enhancePhaseMessage('loading', null, false, 4)).toBe('Loading enhancer…');
+  });
+});
+
+describe('enhancedStaleReason with later boxes', () => {
+  const written = { prompt: 'She walks.', scene: '', mode: 'video' as const, nextParts: ['', 'Mine 3'], parts: 3 };
+  const base = { workflow: 'txt2vid' as const, autoChain: true, prompt: 'She walks.', nextParts: ['', 'Mine 3'], enhancedPrompt: 'x', enhancedNextParts: ['a', 'b'], enhancedFrom: written };
+
+  it('says nothing while the boxes and the part count match', () => {
+    expect(enhancedStaleReason(state(base), 3)).toBeNull();
+    expect(enhancedStaleReason(state({ ...base, nextParts: ['', 'Mine 3', ''] }), 3)).toBeNull();
+  });
+
+  it('names Parts when your boxes changed', () => {
+    expect(enhancedStaleReason(state({ ...base, nextParts: ['Mine 2', 'Mine 3'] }), 3)).toBe('Your Parts changed since this was written.');
+    expect(enhancedStaleReason(state({ ...base, prompt: 'She runs.', nextParts: ['Mine 2', 'Mine 3'] }), 3)).toBe('Your Action and Parts changed since this was written.');
+  });
+
+  it('names the number of parts when the plan reads another count, or a clip', () => {
+    expect(enhancedStaleReason(state(base), 4)).toBe('The number of parts changed since this was written.');
+    expect(enhancedStaleReason(state(base), null)).toBe('The number of parts changed since this was written.');
+  });
+
+  it('does not judge the count of a text written for a clip, and counts boxes as Enhanced text', () => {
+    expect(enhancedStaleReason(state({ ...base, enhancedFrom: { prompt: 'She walks.', scene: '', mode: 'video' } }), 4)).toBeNull();
+    expect(enhancedStaleReason(state({ ...base, enhancedPrompt: '', enhancedNextParts: ['a', ''] }), 4)).toBe('The number of parts changed since this was written.');
+    expect(enhancedStaleReason(state({ ...base, enhancedPrompt: '', enhancedNextParts: [] }), 4)).toBeNull();
   });
 });
 

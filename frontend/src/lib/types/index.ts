@@ -636,6 +636,8 @@ export interface EnhanceContext {
   extend_frames?: number | null;
   /** Extend only: the selected video model, whose family sets the extend step; absent or null means the LTX step. */
   model?: string | null;
+  /** While the job is made in parts: each part's length in seconds (two or more). The rewrite then writes one text per part; absent for a clip. */
+  part_seconds?: number[];
 }
 
 export interface EnhanceAxis {
@@ -879,6 +881,10 @@ export interface EnhancedSource {
   extendFrames?: number | null;
   /** How the rewrite was made; Generate sends it so the asset records it. Missing for typed-in or older Enhanced text. */
   record?: EnhanceRecord;
+  /** A video made in parts: your later boxes (from Part 2) it was produced from. */
+  nextParts?: string[];
+  /** A video made in parts: the part count it was written for; a different count makes it out of date. */
+  parts?: number;
 }
 
 /** The options, model and output format an Enhanced text was written with, as the server records them. */
@@ -896,6 +902,8 @@ export interface EnhancedRewrite {
   prompt: string;
   /** The Enhanced scene of a video; empty for images. */
   scene: string;
+  /** The Enhanced boxes of a video made in parts, from Part 2; a blank one was left empty. Absent for a clip. */
+  nextParts?: string[];
   from: EnhancedSource;
 }
 
@@ -906,7 +914,7 @@ export interface EnhancedRewrite {
 export type EnhanceFrame =
   | { type: 'status'; phase: 'downloading' | 'loading' | 'describing' | 'generating' | 'generating_cpu' }
   | { type: 'text'; text: string; scene?: string; prompt?: string }
-  | { type: 'done'; prompt: string; scene?: string; clamped: boolean; warning?: string; model?: string }
+  | { type: 'done'; prompt: string; scene?: string; next_parts?: string[]; clamped: boolean; warning?: string; model?: string }
   | { type: 'error'; detail: string };
 
 /**
@@ -1295,6 +1303,8 @@ export interface TabText {
   jsonPrompt: string;
   enhancedPrompt: string;
   enhancedScene: string;
+  /** The Enhanced boxes of a video made in parts, from Part 2 (`nextParts` rewritten); a blank one means yours is sent. */
+  enhancedNextParts: string[];
   enhancedFrom: EnhancedSource | null;
   enhancedHistory: EnhancedRewrite[];
   enhancedScratched: number | null;
@@ -1408,6 +1418,8 @@ export interface DraftState {
   enhancedPrompt: string;
   /** The Enhanced scene of a video; used together with the Enhanced prompt. */
   enhancedScene: string;
+  /** The Enhanced boxes of a video made in parts, from Part 2; each is sent where it has text, else yours. */
+  enhancedNextParts: string[];
   enhancedFrom: EnhancedSource | null;
   /** The last five versions of the Enhanced text, oldest first; browser-local. Written by Enhance, Scratch, a recent-prompt pick, Reset and the JSON capability gate. */
   enhancedHistory: EnhancedRewrite[];

@@ -7,6 +7,8 @@ export interface MediaEnhanceRequest {
   prompt: string;
   /** A video's scene; the server then answers with a scene and a prompt. */
   scene?: string;
+  /** A video made in parts: your boxes from Part 2, sent with `context.part_seconds`. The answer's `next_parts` holds a text for each. */
+  next_parts?: string[];
   mode: Exclude<WorkflowMode, 'audio'>;
   settings: Partial<EnhanceSettings>;
   max_words?: number;

@@ -191,6 +191,24 @@ describe('jobSettingsPrefill', () => {
     expect(none.patch.autoChain).toBe(false);
   });
 
+  it('restores your boxes from the recorded inputs and fills each Enhanced box that differs from its input', () => {
+    const { patch } = jobSettingsPrefill({
+      mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'He walks the pier.', prompt_input: 'He walks.', scene: 'A harbour.', scene_input: 'A harbour.',
+      auto_chain: 'true', next_part: ['He nods.', 'He waves back.', 'He leaves.'], next_part_input: ['He nods.', 'He waves.', 'He leaves.'],
+    });
+
+    expect(patch.nextParts).toEqual(['He nods.', 'He waves.', 'He leaves.']);
+    expect(patch.enhancedNextParts).toEqual(['', 'He waves back.', '']);
+    expect(patch.enhancedFrom).toMatchObject({ prompt: 'He walks.', nextParts: ['He nods.', 'He waves.', 'He leaves.'] });
+  });
+
+  it('keeps the sent boxes as your text when the job recorded no inputs', () => {
+    const { patch } = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'waves', next_part: ['She waves.'] });
+
+    expect(patch.nextParts).toEqual(['She waves.']);
+    expect(patch.enhancedNextParts).toEqual([]);
+  });
+
   it('restores the later parts from the job form, positions kept, and none for a job that sent none', () => {
     const lines = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'waves', auto_chain: 'true', next_part: ['She waves.', '', 'She leaves.'] });
     const one = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'waves', next_part: 'Only one' });

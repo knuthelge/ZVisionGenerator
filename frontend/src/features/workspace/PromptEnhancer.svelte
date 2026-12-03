@@ -76,6 +76,8 @@
     track?: boolean;
     /** Part 1's frames while the job is made in parts (Auto chain): the rewrite is written for the first part. */
     partFrames?: number | null;
+    /** Each part's length while the plan reads two or more parts: the rewrite then writes a text for every part. Null for a clip. */
+    partSeconds?: readonly number[] | null;
     /** The image model takes JSON captions, so the popover offers Write as: Text or JSON. */
     jsonCapable?: boolean;
   }
@@ -89,6 +91,7 @@
     images,
     track = false,
     partFrames = null,
+    partSeconds = null,
     maxWords,
     enhancing = $bindable(false),
     streamingText = $bindable(''),
@@ -204,7 +207,9 @@
     // The box shows the rewrite as it streams in, so the popover or sheet gets out of its way.
     if (panelOpen) closePanel();
     onstart?.();
-    const source = enhancedSourceFor(draft.state);
+    // A run that writes a text for each part: video only, while the plan reads two or more parts.
+    const parts = mode === 'video' && partSeconds !== null && partSeconds.length >= 2 ? partSeconds.length : null;
+    const source = enhancedSourceFor(draft.state, parts);
     const requested = runSettings;
     const runTier = tier;
     const runCaption = caption;
@@ -215,14 +220,15 @@
     streamingScene = '';
     errorText = null;
     noteText = null;
-    statusText = enhancePhaseMessage('generating', null, runCaption);
+    statusText = enhancePhaseMessage('generating', null, runCaption, parts ?? 0);
     abort = new AbortController();
-    const context = enhanceContext(draft.state, audioSupported, sourceHasAudio, (images?.end ?? null) !== null, images?.references.length ?? 0, track, partFrames);
+    const context = enhanceContext(draft.state, audioSupported, sourceHasAudio, (images?.end ?? null) !== null, images?.references.length ?? 0, track, partFrames, parts === null ? null : partSeconds);
     try {
       await enhancePrompt(
         {
           prompt: source.prompt,
           ...(mode === 'video' ? { scene: source.scene } : {}),
+          ...(parts === null ? {} : { next_parts: source.nextParts ?? [] }),
           mode: requestMode,
           settings: settingsPayload(requested, mode, audio),
           max_words: maxWords,
@@ -233,7 +239,7 @@
         (frame) => {
           if (frame.type === 'status') {
             phase = frame.phase;
-            statusText = enhancePhaseMessage(frame.phase, downloadSize, runCaption);
+            statusText = enhancePhaseMessage(frame.phase, downloadSize, runCaption, parts ?? 0);
           } else if (frame.type === 'text') {
             // Video frames carry the server's split; images stream their whole text into the prompt.
             streamingText = frame.prompt ?? frame.text;
@@ -244,7 +250,8 @@
             const record = frame.model ? { settings: settingsPayload(requested, mode, audio), model: frame.model, format: runCaption ? ('json' as const) : ('text' as const) } : undefined;
             const scene = source.mode === 'video' ? frame.scene ?? '' : '';
             const from = record ? { ...source, record } : source;
-            draft.patch(rewriteResultPatch(draft.state, { prompt, scene, from }));
+            // A box the enhancer left empty comes back blank and stays blank: yours is sent for it.
+            draft.patch(rewriteResultPatch(draft.state, { prompt, scene, ...(parts === null ? {} : { nextParts: frame.next_parts ?? [] }), from }));
             const notes = [frame.clamped ? clampedNote(requested.length) : null, frame.warning ?? null].filter((note) => note !== null);
             noteText = notes.length > 0 ? notes.join(' ') : null;
             downloadedTiers.add(runTier);

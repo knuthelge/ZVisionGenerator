@@ -9,7 +9,7 @@ import { downloadStore } from '$lib/state/downloads.svelte';
 import { workspaceMemory } from '$lib/state/pageMemory';
 import { requestJobSettings } from '$lib/state/pendingJobSettings.svelte';
 import { toasts } from '$lib/state/toasts.svelte';
-import type { SettingsPreset, JobContext, JobMemory, WorkspaceContext, GalleryAsset } from '$lib/types';
+import type { EnhanceFrame, SettingsPreset, JobContext, JobMemory, WorkspaceContext, GalleryAsset } from '$lib/types';
 
 import WorkspacePage from './WorkspacePage.svelte';
 import { placesFor } from '../../test-utils/pathBrowser';
@@ -1028,5 +1028,221 @@ describe('Auto chain: the list of parts', () => {
       expect(draft.state.scene).toBe('A plain scene.');
       expect(draft.state.prompt).toBe('A plain action.');
     });
+  });
+});
+
+describe('Auto chain: the Enhanced part boxes', () => {
+  const rows = () => Array.from(target.querySelectorAll('[data-testid="part-row"]'));
+  const mine = (part: number) => target.querySelector<HTMLTextAreaElement>(`#ws-part-${part}`)!;
+  const enhanced = (part: number) => target.querySelector<HTMLTextAreaElement>(`#ws-enhanced-part-${part}`)!;
+  const enhancedTab = () => target.querySelector<HTMLElement>('#ws-tab-enhanced')!;
+  const myTab = () => target.querySelector<HTMLElement>('#ws-tab-prompt')!;
+  const requestBody = () => enhanceApiMocks.enhancePrompt.mock.calls[0]?.[0] as { next_parts?: string[]; context: Record<string, unknown> };
+
+  /** The server's answer: a status frame, then `done` with the scene, the prompt and a text for each later part (a blank one marks a box left empty). */
+  function answer(done: { scene: string; prompt: string; next_parts: string[] }): void {
+    enhanceApiMocks.enhancePrompt.mockImplementation(async (_body: unknown, ...rest: unknown[]) => {
+      const onFrame = rest[0] as (frame: EnhanceFrame) => void;
+      onFrame({ type: 'status', phase: 'generating' });
+      onFrame({ type: 'done', clamped: false, ...done });
+    });
+  }
+
+  async function startParts(count = 4): Promise<void> {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(count, 97)));
+    workspaceApiMocks.submitGenerate.mockResolvedValue({ job_id: 'job-1' } as JobContext);
+    await mountKind('new', 'h3', withVideoEnhancer(extendContext()));
+    await setSwitch(true);
+  }
+
+  async function enhance(): Promise<void> {
+    pressKey('e', { ctrlKey: true }, target.querySelector('#ws-prompt') as HTMLTextAreaElement);
+    await settle();
+  }
+
+  async function type(textarea: HTMLTextAreaElement, text: string): Promise<void> {
+    textarea.value = text;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+  }
+
+  it('sends your boxes and every part length while the plan reads parts, and none for a clip', async () => {
+    answer({ scene: 'A harbour at dusk.', prompt: 'He walks.', next_parts: ['', '', ''] });
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.', nextParts: ['', 'He waves.'] });
+    await startParts(4);
+
+    await enhance();
+
+    expect(requestBody().next_parts).toEqual(['', 'He waves.']);
+    expect(requestBody().context.part_seconds).toEqual([4.04, 4.04, 4.04, 4.04]);
+    expect(requestBody().context.frames).toBe(97);
+  });
+
+  it('sends neither next_parts nor part_seconds for a job that runs as one clip', async () => {
+    answer({ scene: '', prompt: 'He walks.', next_parts: [] });
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(5, 97)));
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.', nextParts: ['x'] });
+    await mountKind('new', 'h3', withVideoEnhancer(extendContext()));
+
+    await enhance();
+
+    expect(requestBody()).not.toHaveProperty('next_parts');
+    expect(requestBody().context).not.toHaveProperty('part_seconds');
+  });
+
+  it('fills the Enhanced boxes from done, leaves a blank one blank, and records what it was written from', async () => {
+    answer({ scene: 'A harbour at dusk.', prompt: 'He walks the pier.', next_parts: ['', 'He waves back.', ''] });
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.', nextParts: ['', 'He waves.'] });
+    await startParts(4);
+
+    await enhance();
+
+    expect(draft.state.enhancedNextParts).toEqual(['', 'He waves back.', '']);
+    expect(draft.state.enhancedFrom).toMatchObject({ nextParts: ['', 'He waves.'], parts: 4 });
+    expect(draft.state.enhancedHistory[0].nextParts).toEqual(['', 'He waves back.', '']);
+    expect(enhancedTab().getAttribute('aria-selected')).toBe('true');
+    expect(enhanced(2).value).toBe('');
+    expect(enhanced(3).value).toBe('He waves back.');
+    expect(enhanced(2).getAttribute('placeholder')).toBe('Not rewritten. Generate sends yours.');
+    expect(rows()).toHaveLength(4);
+  });
+
+  it('keeps your Scene when the answer sends none, and a Lone Action spread over every part is sent as written by Enhance', async () => {
+    answer({ scene: '', prompt: 'He walks the pier.', next_parts: ['He turns.', 'He waves.', 'He leaves.'] });
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.' });
+    await startParts(4);
+
+    await enhance();
+    const form = await submitForm(target);
+
+    expect(form.getAll('scene')).toEqual(['A harbour.']);
+    expect(form.getAll('prompt')).toEqual(['He walks the pier.']);
+    expect(form.getAll('next_part')).toEqual(['He turns.', 'He waves.', 'He leaves.']);
+    expect(form.getAll('next_part_input')).toEqual(['', '', '']);
+  });
+
+  it('sends Enhanced boxes box by box and yours where the Enhanced box is blank, with one next_part_input per box', async () => {
+    answer({ scene: '', prompt: 'He walks the pier.', next_parts: ['', 'He waves back.', ''] });
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.', nextParts: [' He nods. ', 'He waves.', 'He leaves.'] });
+    await startParts(4);
+
+    await enhance();
+    const form = await submitForm(target);
+
+    expect(form.getAll('next_part')).toEqual(['He nods.', 'He waves back.', 'He leaves.']);
+    expect(form.getAll('next_part_input')).toEqual(['He nods.', 'He waves.', 'He leaves.']);
+  });
+
+  it('greys your boxes whose Enhanced text is sent, and no other', async () => {
+    answer({ scene: '', prompt: 'He walks the pier.', next_parts: ['', 'He waves back.', ''] });
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.', nextParts: ['He nods.', 'He waves.', ''] });
+    await startParts(4);
+
+    await enhance();
+    myTab().click();
+    await settle();
+
+    expect([2, 3, 4].map((part) => mine(part).hasAttribute('data-unsent'))).toEqual([false, true, false]);
+    expect(mine(2).hidden).toBe(false);
+    expect(enhanced(2).hidden).toBe(true);
+  });
+
+  it('edits an Enhanced box by hand, which drops the record of how it was written and the stale mark follows your boxes', async () => {
+    answer({ scene: '', prompt: 'He walks the pier.', next_parts: ['He turns.', 'He waves.', 'He leaves.'] });
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.' });
+    await startParts(4);
+    await enhance();
+
+    await type(enhanced(3), 'He waves twice.');
+
+    expect(draft.state.enhancedNextParts).toEqual(['He turns.', 'He waves twice.', 'He leaves.']);
+    expect(draft.state.enhancedHistory[0].nextParts).toEqual(['He turns.', 'He waves twice.', 'He leaves.']);
+    expect(draft.state.enhancedFrom).not.toHaveProperty('record');
+    expect(draft.state.enhancedFrom).toMatchObject({ parts: 4, nextParts: [] });
+
+    draft.update('nextParts', ['She nods.']);
+    await settle();
+    expect(target.querySelector('#ws-enhance-toggle')?.getAttribute('aria-label')).toBe('Enhance (out of date)');
+  });
+
+  it('is out of date when the plan reads another number of parts', async () => {
+    answer({ scene: '', prompt: 'He walks the pier.', next_parts: ['He turns.', 'He waves.', 'He leaves.'] });
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.' });
+    await startParts(4);
+    await enhance();
+    expect(target.querySelector('#ws-enhance-toggle')?.getAttribute('aria-label')).toBeNull();
+
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'too_large', memoryChain(5, 97)));
+    draft.update('frameCount', draft.state.frameCount + 24);
+    await settle();
+    await waitDebounce();
+
+    expect(target.querySelector('#ws-enhance-toggle')?.getAttribute('aria-label')).toBe('Enhance (out of date)');
+  });
+
+  it('shows the boxes empty, read-only and busy while Enhance runs, and the status on the Enhanced Scene', async () => {
+    let finish: () => void = () => undefined;
+    enhanceApiMocks.enhancePrompt.mockImplementation((_body: unknown, ...rest: unknown[]) => new Promise<void>((resolve) => {
+      (rest[0] as (frame: EnhanceFrame) => void)({ type: 'status', phase: 'generating' });
+      finish = resolve;
+    }));
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.', enhancedNextParts: ['old'] });
+    await startParts(4);
+
+    await enhance();
+
+    for (const part of [2, 3, 4]) {
+      expect(enhanced(part).readOnly).toBe(true);
+      expect(enhanced(part).getAttribute('aria-busy')).toBe('true');
+      expect(enhanced(part).value).toBe('');
+      expect(enhanced(part).getAttribute('placeholder')).toBe('');
+    }
+    expect(target.querySelector<HTMLTextAreaElement>('#ws-enhanced-scene')!.getAttribute('placeholder')).toBe('Writing 4 parts…');
+    finish();
+    await settle();
+    expect(enhanced(2).readOnly).toBe(false);
+  });
+
+  it('shows the failure line and your own boxes when the enhancer could not write each part', async () => {
+    enhanceApiMocks.enhancePrompt.mockImplementation(async (_body: unknown, ...rest: unknown[]) => {
+      (rest[0] as (frame: EnhanceFrame) => void)({ type: 'error', detail: 'The enhancer could not write a text for each part. Try again.' });
+    });
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.' });
+    await startParts(4);
+
+    await enhance();
+
+    expect(target.textContent).toContain('The enhancer could not write a text for each part. Try again.');
+    expect(draft.state.enhancedNextParts).toEqual([]);
+    expect(myTab().getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('keeps Enhanced boxes through an emptied Enhanced Action, and Scratch empties all of the Enhanced text once everything is blank', async () => {
+    answer({ scene: '', prompt: 'He walks the pier.', next_parts: ['He turns.', '', ''] });
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.' });
+    await startParts(4);
+    await enhance();
+
+    await type(target.querySelector<HTMLTextAreaElement>('#ws-enhanced-prompt')!, '');
+    expect(draft.state.enhancedNextParts).toEqual(['He turns.', '', '']);
+
+    await type(enhanced(2), '');
+    expect(draft.state.enhancedNextParts).toEqual([]);
+    expect(draft.state.enhancedScratched).toBe(0);
+  });
+
+  it('clears the Enhanced boxes with Clear, and Undo brings them back', async () => {
+    answer({ scene: '', prompt: 'He walks the pier.', next_parts: ['He turns.', '', ''] });
+    draft.patch({ scene: 'A harbour.', prompt: 'A man walks.' });
+    await startParts(4);
+    await enhance();
+
+    target.querySelector<HTMLButtonElement>('button[aria-label^="Clear"]')!.click();
+    await settle();
+    expect(draft.state.enhancedNextParts).toEqual([]);
+
+    target.querySelector<HTMLButtonElement>('#ws-prompt-clear-undo')!.click();
+    await settle();
+    expect(draft.state.enhancedNextParts).toEqual(['He turns.', '', '']);
   });
 });

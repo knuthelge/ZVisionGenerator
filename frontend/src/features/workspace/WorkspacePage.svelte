@@ -4,7 +4,7 @@
   import { appendImageFields } from '$lib/api/imageFields';
   import { draft, extendStepFor, slotPaths, videoTimingFor } from '$lib/state/draft.svelte';
   import { hasPath } from '$lib/state/imageSlots';
-  import { anyEnhancedUsed, enhancedPartUsed, submittedCaption, submittedPair } from '$lib/state/promptEnhance';
+  import { anyEnhancedUsed, enhancedBoxUsed, enhancedPartUsed, submittedCaption, submittedPair } from '$lib/state/promptEnhance';
   import { jobStore } from '$lib/state/job.svelte';
   import { downloadStore, type DownloadRequestResult } from '$lib/state/downloads.svelte';
   import { downloadStatusText } from '$lib/state/downloadProgress';
@@ -1636,6 +1636,13 @@
     formData.set('prompt_input', input('action', draft.state.prompt, from?.prompt));
     if (formData.has('scene')) formData.set('scene_input', input('scene', draft.state.scene, from?.scene));
     if (from?.record) formData.set('enhance_record', JSON.stringify(from.record));
+    // The later boxes, one input per box sent: where Enhanced box k runs, the text it was written from, else your box k.
+    if (nextPartsSent(pageCaps, draft.state)) {
+      sentTexts(draft.state).nextParts.forEach((_, index) => {
+        const own = enhancedBoxUsed(draft.state, index) && from?.nextParts !== undefined ? from.nextParts[index] : draft.state.nextParts[index];
+        formData.append('next_part_input', (own ?? '').trim());
+      });
+    }
   }
 
   /** Whether an extension may start now; any other workflow always may. */

@@ -203,6 +203,7 @@ export function ideaSettingsPayload(settings: EnhanceSettings, mode: WorkflowMod
  * @param references How many reference rows the draft has, uploads included (an uploaded row has an empty path in the draft).
  * @param track Whether an audio track is in effect; the context then says so, and the clip has no generated sound.
  * @param partFrames While the job is made in parts (Auto chain), part 1's frames: the rewrite is written for the first part, as the job's own Enhance is (a clip's length, an extension's new frames).
+ * @param partSeconds While the plan reads two or more parts, each part's length: the rewrite then writes a text for every part. Null for a clip.
  */
 export function enhanceContext(
   state: DraftState,
@@ -212,7 +213,9 @@ export function enhanceContext(
   references = 0,
   track = false,
   partFrames: number | null = null,
+  partSeconds: readonly number[] | null = null,
 ): EnhanceContext {
+  const parts = partSeconds !== null && partSeconds.length >= 2 ? { part_seconds: [...partSeconds] } : {};
   if (state.workflow === 'extend') {
     return {
       ratio: null,
@@ -227,6 +230,7 @@ export function enhanceContext(
       source_video: state.extendSourcePath,
       extend_frames: partFrames ?? state.extendFrames,
       model: state.model || null,
+      ...parts,
     };
   }
   const video = workflowMode(state.workflow) === 'video';
@@ -242,6 +246,7 @@ export function enhanceContext(
     reference_image: state.workflow === 'img2img' || state.workflow === 'img2vid',
     references,
     end_image: video && endImage,
+    ...parts,
   };
 }
 
@@ -271,10 +276,18 @@ export function canSubmitText(state: DraftState, idea = false): boolean {
   return workflowMode(state.workflow) === 'video' && state.scene.trim() !== '';
 }
 
-/** What an enhancement started now would be produced from, kept with its result to tell when it goes out of date. */
-export function enhancedSourceFor(state: DraftState): EnhancedSource {
+/**
+ * What an enhancement started now would be produced from, kept with its result to tell when it goes out of date.
+ *
+ * @param parts The part count while the enhancement writes a text for each part (the plan reads that many); null for a clip.
+ */
+export function enhancedSourceFor(state: DraftState, parts: number | null = null): EnhancedSource {
   const mode = workflowMode(state.workflow);
   const source: EnhancedSource = { prompt: state.prompt, scene: mode === 'video' ? state.scene : '', mode };
+  if (parts !== null) {
+    source.nextParts = [...state.nextParts];
+    source.parts = parts;
+  }
   if (state.workflow === 'extend') {
     source.sourceVideoPath = state.extendSourcePath;
     source.extendFrames = state.extendFrames;
@@ -289,9 +302,29 @@ export function enhancedPartUsed(state: DraftState, part: 'scene' | 'action'): b
   return workflowMode(state.workflow) === 'video' && state.enhancedScene.trim() !== '';
 }
 
-/** Whether Generate sends Enhanced text for at least one part. */
+/** Whether Generate sends the Enhanced text of later box *index* (0 is Part 2): a video with Auto chain on, the box has text, and the text is inline with no enhancing at job time. */
+export function enhancedBoxUsed(state: DraftState, index: number): boolean {
+  if (state.promptSource !== 'inline' || state.jsonPromptEnabled || state.enhanceAuto || !state.autoChain) return false;
+  return workflowMode(state.workflow) === 'video' && (state.enhancedNextParts[index] ?? '').trim() !== '';
+}
+
+/** Whether Generate sends Enhanced text for at least one part or later box. */
 export function anyEnhancedUsed(state: DraftState): boolean {
-  return enhancedPartUsed(state, 'scene') || enhancedPartUsed(state, 'action');
+  return enhancedPartUsed(state, 'scene') || enhancedPartUsed(state, 'action') || state.enhancedNextParts.some((_, index) => enhancedBoxUsed(state, index));
+}
+
+/**
+ * The later boxes to submit, box by box: each is its Enhanced text where that has text, otherwise yours. Blank ends are not trimmed here (see `sentNextParts`).
+ * Once the Enhanced parts are used, your boxes beyond the Enhanced ones are sent blank: the rewrite already holds their text in the last Enhanced part.
+ */
+export function submittedNextParts(state: DraftState): string[] {
+  const enhanced = state.enhancedNextParts;
+  const covered = state.enhancedFrom?.parts !== undefined && enhanced.some((_, index) => enhancedBoxUsed(state, index));
+  const count = Math.max(state.nextParts.length, enhanced.length);
+  return Array.from({ length: count }, (_, index) => {
+    if (enhancedBoxUsed(state, index)) return enhanced[index];
+    return covered && index >= enhanced.length ? '' : state.nextParts[index] ?? '';
+  });
 }
 
 /** The scene and prompt to submit: each part is its Enhanced text when that has text, otherwise your text. Images never carry a scene. */
@@ -318,28 +351,40 @@ export function submittedPrompt(state: DraftState): string {
  * Why the Enhanced text is out of date, in a sentence ("Your Action changed since this was written."), or null while it is not: it was produced from
  * a different scene, prompt, workflow mode or, for an extension, source or length than the current one. With *Enhance each image* on no Enhanced text is
  * sent (Generate sends your text and the job enhances it), so nothing is out of date.
+ *
+ * @param parts The part count the plan reads now, or null for a clip. A text written for a number of parts is out of date when the number differs.
  */
-export function enhancedStaleReason(state: DraftState): string | null {
+export function enhancedStaleReason(state: DraftState, parts: number | null = null): string | null {
   const source = state.enhancedFrom;
   if (source === null || state.enhanceAuto) return null;
   const mode = workflowMode(state.workflow);
-  if (state.enhancedPrompt.trim() === '' && (mode !== 'video' || state.enhancedScene.trim() === '')) return null;
   const video = mode === 'video';
-  const parts = [video && source.scene !== state.scene ? 'Scene' : null, source.prompt !== state.prompt ? (video ? 'Action' : 'Prompt') : null].filter((part) => part !== null);
-  if (source.mode !== mode && parts.length === 0) return 'The workflow changed since this was written.';
-  if (parts.length > 0) return `Your ${parts.join(' and ')} changed since this was written.`;
+  const hasBoxes = state.enhancedNextParts.some((box) => box.trim() !== '');
+  if (state.enhancedPrompt.trim() === '' && (!video || (state.enhancedScene.trim() === '' && !hasBoxes))) return null;
+  const changedBoxes = source.nextParts !== undefined && !sameBoxes(source.nextParts, state.nextParts);
+  const changed = [video && source.scene !== state.scene ? 'Scene' : null, source.prompt !== state.prompt ? (video ? 'Action' : 'Prompt') : null, changedBoxes ? 'Parts' : null].filter((part) => part !== null);
+  if (source.mode !== mode && changed.length === 0) return 'The workflow changed since this was written.';
+  if (changed.length > 0) return `Your ${changed.join(' and ')} changed since this was written.`;
+  if (source.parts !== undefined && source.parts !== parts) return 'The number of parts changed since this was written.';
   // The source and length belong to Extend, whose Enhanced text stays in Extend.
   if (state.workflow !== 'extend') return null;
   const extension = (source.sourceVideoPath ?? null) !== state.extendSourcePath || (source.extendFrames ?? null) !== state.extendFrames;
   return extension ? 'The extension changed since this was written.' : null;
 }
 
-/** Status line for an enhancement phase; *caption* runs write a JSON caption. */
-export function enhancePhaseMessage(phase: 'downloading' | 'loading' | 'describing' | 'generating' | 'generating_cpu', downloadSize: string | null, caption = false): string {
+/** Whether two lists of boxes hold the same text, a blank end counting for nothing (`['a', '']` is `['a']`). */
+export function sameBoxes(a: readonly string[], b: readonly string[]): boolean {
+  const count = Math.max(a.length, b.length);
+  return Array.from({ length: count }, (_, index) => (a[index] ?? '') === (b[index] ?? '')).every(Boolean);
+}
+
+/** Status line for an enhancement phase; *caption* runs write a JSON caption, and a run that writes *parts* texts (two or more) says so. */
+export function enhancePhaseMessage(phase: 'downloading' | 'loading' | 'describing' | 'generating' | 'generating_cpu', downloadSize: string | null, caption = false, parts = 0): string {
   if (phase === 'downloading') return `Downloading enhancer model${downloadSize ? ` (≈${downloadSize}, first use only)` : ' (first use only)'}…`;
   if (phase === 'loading') return 'Loading enhancer…';
   if (phase === 'describing') return 'Looking at the images…';
   if (phase === 'generating_cpu') return 'Enhancing on the CPU (no GPU found); this can take a few minutes…';
+  if (parts >= 2) return `Writing ${parts} parts…`;
   return caption ? 'Writing a JSON caption…' : 'Enhancing…';
 }
 
