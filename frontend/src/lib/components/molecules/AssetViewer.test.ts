@@ -6,19 +6,21 @@ import type { GalleryAsset } from '$lib/types';
 import AssetViewer from './AssetViewer.svelte';
 import { assetDetailSections } from './assetDetails';
 import { escapeLayerOpen } from '$lib/actions/escapeStack';
+import { SHEET_SETTLE_MS } from '$lib/actions/sheetDrag';
 import { mountComponent, settle } from '../../../test-utils/mount';
 import { reactiveProps } from '../../../test-utils/reactiveProps.svelte';
+import { fireTouch } from '../../../test-utils/touch';
 import { toasts } from '$lib/state/toasts.svelte';
 import { requestConfirm } from './confirm.svelte';
 
 // The touch layer (neighbour panes) follows the pointer; a test switches it on without a real media query.
-const touch = vi.hoisted(() => ({ coarse: false, compact: false, short: false }));
+const touch = vi.hoisted(() => ({ coarse: false, compact: false, narrow: false, short: false }));
 vi.mock('$lib/state/layoutMode.svelte', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$lib/state/layoutMode.svelte')>();
   return {
     ...actual,
     layout: new Proxy(actual.layout, {
-      get: (target, key) => (key === 'coarse' && touch.coarse) || (key === 'compact' && touch.compact) || (key === 'short' && touch.short) ? true : Reflect.get(target, key),
+      get: (target, key) => (key === 'coarse' && touch.coarse) || (key === 'compact' && touch.compact) || (key === 'narrow' && touch.narrow) || (key === 'short' && touch.short) ? true : Reflect.get(target, key),
     }),
   };
 });
@@ -1164,13 +1166,7 @@ describe('AssetViewer adjust', () => {
         touch.coarse = true;
         await openEditor(handlers);
         const root = editor()!;
-        const touchEvent = (type: string, x: number, y: number): void => {
-          const event = new Event(type, { bubbles: true, cancelable: true });
-          const point = { clientX: x, clientY: y, target: root };
-          Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : [point] });
-          Object.defineProperty(event, 'changedTouches', { value: [point] });
-          root.dispatchEvent(event);
-        };
+        const touchEvent = (type: string, x: number, y: number): void => fireTouch(root, type, x, y);
         touchEvent('touchstart', 300, 300);
         touchEvent('touchmove', 40, 300);
         touchEvent('touchend', 40, 300);
@@ -1607,11 +1603,13 @@ describe('AssetViewer chrome', () => {
   });
 
   it('keeps a phone\'s rail while the details are open, beside the details', () => {
-    localStorage.setItem('ziv-viewer-details-v1', 'true');
     Object.assign(touch, { coarse: true, compact: true, short: true });
     mountViewer();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true, cancelable: true }));
+    flushSync();
 
     expect(viewer().dataset.details).toBe('true');
+    expect(document.querySelector('#asset-viewer-details button[aria-label="Close"]')).not.toBeNull();
     expect(document.querySelector('.viewer-dock[data-dock="rail"]')).not.toBeNull();
   });
 
@@ -1681,25 +1679,111 @@ describe('AssetViewer details band', () => {
       return document.querySelector<HTMLElement>('#asset-viewer-details')!;
     };
 
-    it('opens the sheet on the band, with no Details heading row, and keeps its name for assistive technology', () => {
+    it('keeps the details panel id for the Details button\'s aria-controls', () => {
       const sheet = openSheet();
 
-      expect(sheet.getAttribute('aria-label')).toBe('File details');
-      expect(sheet.querySelector('h2')).not.toBeNull();
-      expect(sheet.querySelector('[data-testid]')?.getAttribute('data-testid')).toBe('viewer-generation');
+      expect(sheet.getAttribute('role')).toBe('dialog');
+      expect(document.querySelector('button[data-action="details"]')?.getAttribute('aria-controls')).toBe('asset-viewer-details');
     });
+  });
+});
 
-    it('keeps the drag handle and a Close that closes the sheet', () => {
-      const sheet = openSheet();
+describe('AssetViewer details drawer on a phone', () => {
+  const STORAGE = 'ziv-viewer-details-v1';
+  const onclose = vi.fn();
 
-      const handles = Array.from(sheet.querySelectorAll('[data-sheet-handle]'));
-      expect(handles).toHaveLength(2);
-      const close = sheet.querySelector<HTMLButtonElement>('button[aria-label="Close details"]')!;
-      expect(handles.some((handle) => handle.contains(close))).toBe(true);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    onclose.mockClear();
+    localStorage.clear();
+    Object.assign(touch, { coarse: true, compact: true, short: false });
+  });
+  afterEach(() => {
+    Object.assign(touch, { coarse: false, compact: false, narrow: false, short: false });
+    vi.useRealTimers();
+  });
 
-      flushSync(() => close.click());
-      expect(document.querySelector('#asset-viewer-details')).toBeNull();
-    });
+  const mountPhone = (): void => {
+    mountComponent(AssetViewer, { assets: [makeAsset(), assetB], currentId: 'out/asset-a.png', open: true, onclose, onnavigate: vi.fn() });
+    flushSync();
+  };
+  const stage = () => document.querySelector<HTMLElement>('.viewer-stage')!;
+  const panel = () => document.querySelector<HTMLElement>('#asset-viewer-details');
+  const detailsButton = () => document.querySelector<HTMLButtonElement>('button[data-action="details"]')!;
+  const press = (key: string): void => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    flushSync();
+  };
+  const settleSheet = (): void => {
+    // A pull down slides the panel away first, then the Sheet leaves the page after its own settle.
+    vi.advanceTimersByTime(SHEET_SETTLE_MS + 10);
+    flushSync();
+    vi.advanceTimersByTime(SHEET_SETTLE_MS + 10);
+    flushSync();
+  };
+
+  /** Swipe up from (100, 500) by *dy* over *ms*; *held* keeps the finger on the screen. */
+  function swipeUp(dy: number, ms: number, { held = false, from = stage() }: { held?: boolean; from?: Element } = {}): void {
+    fireTouch(from, 'touchstart', 100, 500, 0);
+    vi.advanceTimersByTime(ms / 2);
+    fireTouch(from, 'touchmove', 100, 490, ms / 2);
+    flushSync();
+    vi.advanceTimersByTime(ms / 2);
+    fireTouch(from, 'touchmove', 100, 500 + dy, ms);
+    flushSync();
+    if (!held) {
+      fireTouch(from, 'touchend', 100, 500 + dy, ms);
+      flushSync();
+    }
+  }
+
+  it('opens shut on a phone, whatever the saved choice is, and leaves the saved choice alone', () => {
+    localStorage.setItem(STORAGE, 'true');
+    mountPhone();
+    expect(document.querySelector<HTMLElement>('[data-testid="asset-viewer"]')!.dataset.details).toBe('false');
+    expect(panel()).toBeNull();
+    expect(localStorage.getItem(STORAGE)).toBe('true');
+  });
+
+  it('opens the details sheet on a swipe up', () => {
+    mountPhone();
+    swipeUp(-200, 600);
+
+    expect(panel()?.getAttribute('aria-modal')).toBe('true');
+    expect(detailsButton().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('falls back after a short slow swipe, writing nothing', () => {
+    mountPhone();
+    swipeUp(-40, 600);
+    settleSheet();
+
+    expect(panel()).toBeNull();
+    expect(detailsButton().getAttribute('aria-expanded')).toBe('false');
+    expect(localStorage.getItem(STORAGE)).toBeNull();
+  });
+
+  it('closes the drawer on the first Escape and the viewer on the next', () => {
+    mountPhone();
+    press('i');
+
+    press('Escape');
+    settleSheet();
+    expect(panel()).toBeNull();
+    expect(onclose).not.toHaveBeenCalled();
+
+    press('Escape');
+    expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the details as the drawer, not the side panel, on a screen under 768px that is not a phone', () => {
+    Object.assign(touch, { compact: false, narrow: true });
+    mountPhone();
+    press('i');
+
+    expect(panel()?.getAttribute('role')).toBe('dialog');
+    expect(panel()?.tagName).not.toBe('ASIDE');
   });
 });
 

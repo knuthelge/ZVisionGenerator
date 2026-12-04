@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claimsSheetPull, sheetDragOutcome } from './sheetDrag';
+import { claimsSheetPull, sheetDragOutcome, sheetRiseOutcome } from './sheetDrag';
 
 describe('sheetDragOutcome', () => {
   it('closes after a long pull down', () => {
@@ -25,6 +25,19 @@ describe('sheetDragOutcome', () => {
 
   it('never closes on a pull up', () => {
     expect(sheetDragOutcome({ offset: -200, velocity: -2, height: 400 })).toBe('stay');
+  });
+});
+
+describe('sheetRiseOutcome', () => {
+  it.each([
+    [-160, -0.1, 'open'],
+    [-80, 0, 'open'],
+    [-30, -0.9, 'open'],
+    [-79, 0, 'stay'],
+    [-60, -0.1, 'stay'],
+    [200, 2, 'stay'],
+  ] as const)('after %ipx at velocity %f it %s', (offset, velocity, outcome) => {
+    expect(sheetRiseOutcome({ offset, velocity })).toBe(outcome);
   });
 });
 

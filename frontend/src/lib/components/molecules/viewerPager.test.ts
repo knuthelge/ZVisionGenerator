@@ -19,12 +19,11 @@ describe('viewer pager', () => {
     expect(pagerOutcome(200, 0, 390, { prev: false, next: true })).toBe('stay');
   });
 
-  it('closes on a pull down, opens the details on a pull up, and stays otherwise', () => {
-    expect(pullOutcome(90, 0, true)).toBe('close');
-    expect(pullOutcome(30, 0.6, true)).toBe('close');
-    expect(pullOutcome(-70, 0, true)).toBe('details');
-    expect(pullOutcome(-70, 0, false)).toBe('stay');
-    expect(pullOutcome(30, 0, true)).toBe('stay');
+  it('closes on a pull down, and stays otherwise', () => {
+    expect(pullOutcome(90, 0)).toBe('close');
+    expect(pullOutcome(30, 0.6)).toBe('close');
+    expect(pullOutcome(30, 0)).toBe('stay');
+    expect(pullOutcome(-70, 0)).toBe('stay');
   });
 
   it('shrinks the pulled image a little and clears the backdrop as it goes', () => {

@@ -69,6 +69,8 @@
 
   let { key, context, busy, images, audioTrack, audio, models, quantizeOptions, lastSeed, onModelChange, onclose, ondiscover }: Props = $props();
 
+  /** The body scrolled under the top strip, which then gets its frosted backing. */
+  let scrolled = $state(false);
   const s = $derived(draft.state);
   /** The music fields Describe it wrote that are still as written. */
   const marked = $derived(markedFields(s, 'music'));
@@ -288,18 +290,20 @@
   {/if}
 {/snippet}
 
-<div class="setting-popover ui-sheet" class:image-pop={key === 'images' || key === 'track' || key === 'voice' || key === 'delivery'} use:sheetDrag={{ onclose }} use:popoverRoom in:fly={{ y: 24, duration: 180 }} role="dialog" aria-label={title} data-testid="setting-popover" data-key={key}>
-  <div class="ui-sheet-grab" data-sheet-handle aria-hidden="true"></div>
-  <div class="ui-sheet-head" data-sheet-handle>
-    <h3 class="ui-area-label">{title}</h3>
-    <span class="ui-sheet-end">
-      {#if resetKeys.length}
-        <button type="button" class="ui-btn" disabled={!canReset} onclick={reset}><Icon name="reset" size={12} />Reset</button>
-      {/if}
-      <button type="button" class="ui-btn ui-btn-icon" aria-label="Close" onclick={onclose}><Icon name="close" size={16} /></button>
-    </span>
+<div class="setting-popover ui-sheet" class:image-pop={key === 'images' || key === 'track' || key === 'voice' || key === 'delivery'} use:sheetDrag={{ onclose }} use:popoverRoom in:fly={{ y: 24, duration: 180 }} role="dialog" aria-label={title} data-testid="setting-popover" data-key={key} data-scrolled={scrolled || undefined}>
+  <div class="ui-sheet-top" data-sheet-handle role="presentation">
+    <div class="ui-sheet-grab" aria-hidden="true"></div>
+    <div class="ui-sheet-head">
+      <h3 class="ui-area-label">{title}</h3>
+      <span class="ui-sheet-end">
+        {#if resetKeys.length}
+          <button type="button" class="ui-btn" disabled={!canReset} onclick={reset}><Icon name="reset" size={12} />Reset</button>
+        {/if}
+        <button type="button" class="ui-btn ui-btn-icon ui-sheet-close" aria-label="Close" onclick={onclose}><Icon name="close" size={16} /></button>
+      </span>
+    </div>
   </div>
-  <div class="pop-body">
+  <div class="pop-body" onscroll={(event) => { scrolled = event.currentTarget.scrollTop > 0; }}>
     {#if key === 'steps'}
       <InspectorNumber ariaLabel="Steps" value={s.steps} {...stepsRange} stepper size="lg" onchange={(v) => v !== null && setSteps(v)} />
       <input class="ui-range pop-range" type="range" aria-label="Steps" {...stepsRange} value={s.steps} style:--fill={rangeFill(s.steps, stepsRange)} oninput={(e) => setSteps(Number(e.currentTarget.value))}>
@@ -493,7 +497,7 @@
 
 <style>
   .setting-popover { display: flex; flex-direction: column; }
-  .pop-body { display: flex; flex-direction: column; gap: 12px; padding: 4px max(12px, env(safe-area-inset-right, 0px)) 12px max(12px, env(safe-area-inset-left, 0px)); max-height: 60dvh; overflow-y: auto; }
+  .pop-body { display: flex; flex-direction: column; gap: 12px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding: var(--sheet-strip) max(12px, env(safe-area-inset-right, 0px)) 12px max(12px, env(safe-area-inset-left, 0px)); max-height: 60dvh; overflow-y: auto; }
   /* An image popover is the tallest one, and a phone's open composer leaves little room above the strip: it takes the room
      the page measured (`--pop-room`) and its body scrolls, so the title, Reset and Close stay under the top bar. */
   .setting-popover.image-pop { max-height: var(--pop-room, none); }

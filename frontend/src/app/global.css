@@ -531,32 +531,69 @@
   .ui-action-bar .ui-btn-icon { width: var(--spacing-bar); padding: 0; }
   .ui-action-bar .ui-btn-main { flex: 1; }
 
-  /* Bottom sheets: one surface, one grab handle, one head with its Close, the same width on every screen. */
+  /* Bottom sheets: one surface and one clear top strip floating over the content: the grab pill, the head (title, meta, head
+     actions) and a round Close. The body pads its top by --sheet-strip, so content starts clear of the strip and scrolls
+     under it; content that draws its own coloured top cancels that padding and marks itself `data-sheet-top`. */
   .ui-sheet {
+    --sheet-strip: 48px;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     background: var(--color-bg-surface);
     box-shadow: 0 -1px 0 color-mix(in srgb, var(--color-text-primary) 8%, transparent), 0 -12px 32px var(--color-scrim);
   }
-  .ui-sheet-grab { display: flex; flex: none; justify-content: center; padding: 10px 0 6px; }
+  /* A head that holds a file is taller; held sideways, the strip is the pill alone. */
+  .ui-sheet.snippet { --sheet-strip: 56px; }
+  .ui-sheet.wide { --sheet-strip: 20px; }
+  .ui-sheet-top { position: absolute; inset: 0 0 auto 0; z-index: 3; height: var(--sheet-strip); }
+  /* The frosted backing arrives once content scrolls under the strip (the sheet's `data-scrolled`), and never over content
+     that draws its own top. */
+  .ui-sheet-top::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    background: color-mix(in srgb, var(--color-bg-surface) 72%, transparent);
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    backdrop-filter: blur(var(--glass-blur));
+    box-shadow: 0 1px 0 var(--color-border-subtle);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 160ms var(--ease-standard);
+  }
+  .ui-sheet[data-scrolled] .ui-sheet-top::before { opacity: 1; }
+  .ui-sheet:has([data-sheet-top]) .ui-sheet-top::before { display: none; }
+  .ui-sheet-grab { position: absolute; top: 6px; left: 50%; width: 36px; height: 4px; translate: -50% 0; border-radius: 2px; background: var(--color-hairline); }
   /* A sheet's handle (lib/actions/sheetDrag.ts) takes every drag from the first pixel; the browser must not start a
      scroll or a zoom there. */
   .ui-sheet [data-sheet-handle] { touch-action: none; }
-  .ui-sheet-grab::before { content: ''; width: 36px; height: 4px; border-radius: 2px; background: var(--color-border-strong); }
   .ui-sheet-head {
+    position: absolute;
+    top: 8px;
+    right: max(12px, env(safe-area-inset-right, 0px));
+    left: max(16px, env(safe-area-inset-left, 0px));
     display: flex;
-    flex: none;
     align-items: center;
     gap: 8px;
-    min-height: var(--spacing-bar);
-    padding: 2px max(12px, env(safe-area-inset-right, 0px)) 6px max(16px, env(safe-area-inset-left, 0px));
+    height: 40px;
   }
-  .ui-sheet-head > h2, .ui-sheet-head > h3 { font-size: var(--text-ui); }
+  /* The row is 40px and centred, so a touch-size head control fits in the strip and the 32px Close sits on its middle. */
+  .ui-sheet.snippet .ui-sheet-head { top: 12px; left: max(12px, env(safe-area-inset-left, 0px)); }
+  .ui-sheet-head > h2, .ui-sheet-head > h3 { min-width: 0; overflow: hidden; font-family: var(--font-heading); font-size: var(--text-ui); font-weight: 800; letter-spacing: 0.06em; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; color: var(--color-text-secondary); }
   .ui-sheet-head .ui-btn { height: var(--spacing-control); }
   .ui-sheet-head .ui-btn-icon { width: var(--spacing-control); padding: 0; }
+  .ui-sheet-head .ui-sheet-close { width: 32px; height: 32px; }
   .ui-sheet-end { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+  .ui-sheet-end .ui-btn-icon:not(.ui-sheet-close) { border-radius: 50%; background: transparent; color: var(--color-text-secondary); }
+  @media (hover: hover) { .ui-sheet-end .ui-btn-icon:not(.ui-sheet-close):hover:not(:disabled) { background: var(--color-bg-control-hover); color: var(--color-text-primary); } }
+  /* The round Close: a raised disc with a 44px hit area around it. */
+  .ui-sheet-close { position: relative; border: 0; border-radius: 50%; background: var(--color-bg-raised); box-shadow: inset 0 0 0 1px var(--color-border-strong); color: var(--color-text-primary); }
+  .ui-sheet-close::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
+  @media (hover: hover) { .ui-sheet-close:hover:not(:disabled) { background: var(--color-bg-control-hover); } }
+  .ui-sheet-close:active:not(:disabled) { background: var(--color-bg-control-hover); }
   /* On a wide screen a sheet is a centred panel instead of a full-width drawer. */
   @media (min-width: 640px) {
     .ui-sheet { width: min(520px, calc(100% - 32px)); margin-inline: auto; }
+    .ui-sheet-head { right: 12px; left: 16px; }
+    .ui-sheet.snippet .ui-sheet-head { left: 12px; }
   }
 
   /* A divider between groups of buttons in a bar (the viewer's toolbar, Select mode's header): 1px, with the bar's 6px gap on each side. */

@@ -93,7 +93,7 @@ Tapping an image grows it out of its tile into the viewer, which fills the scree
 
 - **Swipe sideways** and the next image follows your finger.
 - **Pull down** and the image shrinks back into its tile.
-- **Swipe up** for its details, which rise as a sheet under the image. Pull the sheet down or tap **✕** to close it.
+- **Swipe up** for its details; pull them down or tap **✕** to close them.
 - **Tap the image** to hide the bar and the strip, and tap again to bring them back. With them hidden, a zoomed image fills the whole screen. On a video, a tap plays or pauses it instead.
 - **Pinch or double-tap** to zoom, and **press and hold** for the image's [file panel](gallery.md#the-file-panel).
 

@@ -8,15 +8,14 @@ export interface PagerMoves {
 export type PagerOutcome = 'prev' | 'next' | 'stay';
 
 /** What a vertical drag does when the finger lifts. */
-export type PullOutcome = 'close' | 'details' | 'stay';
+type PullOutcome = 'close' | 'stay';
 
 /** A drag this fraction of the pane's width pages, as does a flick. */
 const PAGE_FRACTION = 0.25;
 const FLICK_PX_PER_MS = 0.35;
 const FLICK_MIN_PX = 16;
-/** A pull down this far closes; a pull up this far opens the details. */
-export const CLOSE_PULL_PX = 80;
-export const DETAILS_PULL_PX = 60;
+/** A pull down this far closes. */
+const CLOSE_PULL_PX = 80;
 
 /** Return where a sideways drag settles: the next or previous pane when it went far or fast enough that way. */
 export function pagerOutcome(offset: number, velocity: number, paneWidth: number, moves: PagerMoves): PagerOutcome {
@@ -27,11 +26,10 @@ export function pagerOutcome(offset: number, velocity: number, paneWidth: number
   return moves.prev ? 'prev' : 'stay';
 }
 
-/** Return what a vertical drag does: down far or fast closes, up far enough opens the details. */
-export function pullOutcome(offset: number, velocity: number, canOpenDetails: boolean): PullOutcome {
+/** Return what a vertical drag does: down far or fast closes. */
+export function pullOutcome(offset: number, velocity: number): PullOutcome {
   const flickedDown = offset >= FLICK_MIN_PX && velocity >= FLICK_PX_PER_MS;
   if (offset >= CLOSE_PULL_PX || flickedDown) return 'close';
-  if (canOpenDetails && offset <= -DETAILS_PULL_PX) return 'details';
   return 'stay';
 }
 

@@ -8,9 +8,14 @@
     sections: AssetDetailSections;
     /** Called with the gallery id of a file the shown one was made from, when its row is pressed. */
     onopen: (assetId: string) => void;
+    /**
+     * Shown inside a bottom sheet: the band draws its own top, so its colour runs up under the sheet's top strip and its
+     * kicker and headline keep clear of Close.
+     */
+    sheet?: boolean;
   }
 
-  let { sections, onopen }: Props = $props();
+  let { sections, onopen, sheet = false }: Props = $props();
 
   const card = $derived(sections.card);
   // The elements that hold a copyable text, so a copy that fails can select it.
@@ -46,7 +51,7 @@
 </script>
 
 <!-- The Details pane's sections: the Generation band (kind, model, LoRAs, the lead words, the facts), the texts, what the file was made from, More settings and File. -->
-<section class="dp-band" class:dp-none={sections.noSettings} data-testid="viewer-generation" aria-label="Generation">
+<section class="dp-band" class:dp-none={sections.noSettings} data-sheet-top={sheet || undefined} data-testid="viewer-generation" aria-label="Generation">
   <p class="dp-kicker"><Icon name={card.icon} size={14} />{card.kicker}</p>
   <h3 class="dp-headline">{card.headline}</h3>
   {#if !sections.noSettings}<span class="dp-bar"></span>{/if}
@@ -208,27 +213,28 @@
   .dp-enh :global(svg) { flex: none; transform: translateY(2px); }
   .dp-lead + .dp-facts { margin-top: 14px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--color-primary-main) 18%, transparent); }
 
-  /* The phone sheet: the band is the sheet's top, under the pinned row (its colour runs to the top edge), and Close floats over its right edge, so the headline keeps clear of it. */
-  :global(.viewer-details.ui-sheet) .dp-band { margin-top: 0; padding-top: 14px; }
-  :global(.viewer-details.ui-sheet) .dp-kicker, :global(.viewer-details.ui-sheet) .dp-headline { padding-right: 40px; }
-  :global(.viewer-details.ui-sheet) .dp-lead-words { --lead-lines: 3; }
-  :global(.viewer-details.ui-sheet) .dp-lead-words.two { --lead-lines: 2; }
-  :global(.viewer-details.ui-sheet) .dp-more { min-height: 32px; }
+  /* In a sheet the band is the sheet's top: it cancels the body's strip padding so its colour runs to the top edge, under the
+     pill and Close, and its kicker and headline sit on Close's line and keep clear of it. */
+  .dp-band[data-sheet-top] { margin-top: calc(-1 * var(--sheet-strip)); padding-top: 18px; }
+  .dp-band[data-sheet-top] .dp-kicker, .dp-band[data-sheet-top] .dp-headline { padding-right: 48px; }
+  .dp-band[data-sheet-top] .dp-lead-words { --lead-lines: 3; }
+  .dp-band[data-sheet-top] .dp-lead-words.two { --lead-lines: 2; }
+  .dp-band[data-sheet-top] .dp-more { min-height: 32px; }
 
   /* A phone held sideways: a tighter band and two lines of lead words, one each for two texts. */
   @media (max-height: 499px) {
-    :global(.viewer-details.ui-sheet) .dp-band { padding: 14px 16px 12px; }
-    :global(.viewer-details.ui-sheet) .dp-headline { font-size: 20px; }
-    :global(.viewer-details.ui-sheet) .dp-bar { margin: 8px 0; }
-    :global(.viewer-details.ui-sheet) .dp-lead-words { --lead-lines: 2; }
-    :global(.viewer-details.ui-sheet) .dp-lead-words.two { --lead-lines: 1; }
+    .dp-band[data-sheet-top] { padding-bottom: 12px; }
+    .dp-band[data-sheet-top] .dp-headline { font-size: 20px; }
+    .dp-band[data-sheet-top] .dp-bar { margin: 8px 0; }
+    .dp-band[data-sheet-top] .dp-lead-words { --lead-lines: 2; }
+    .dp-band[data-sheet-top] .dp-lead-words.two { --lead-lines: 1; }
   }
   /* Wide enough for two columns: the facts move beside the headline, with room for Close. */
   @media (max-height: 499px) and (min-width: 640px) {
-    :global(.viewer-details.ui-sheet) .dp-band { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; align-content: start; }
-    :global(.viewer-details.ui-sheet) .dp-band > :global(*) { grid-column: 1; }
-    :global(.viewer-details.ui-sheet) .dp-band > .dp-facts { grid-column: 2; grid-row: 1 / span 8; align-self: start; margin-top: 0; padding: 0 40px 0 0; border-top: 0; }
-    :global(.viewer-details.ui-sheet) .dp-kicker, :global(.viewer-details.ui-sheet) .dp-headline { padding-right: 0; }
+    .dp-band[data-sheet-top] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; align-content: start; }
+    .dp-band[data-sheet-top] > :global(*) { grid-column: 1; }
+    .dp-band[data-sheet-top] > .dp-facts { grid-column: 2; grid-row: 1 / span 8; align-self: start; margin-top: 0; padding: 0 44px 0 0; border-top: 0; }
+    .dp-band[data-sheet-top] .dp-kicker, .dp-band[data-sheet-top] .dp-headline { padding-right: 0; }
   }
 
   /* Made from: a row per file, a button when the file is in the gallery set. */
@@ -254,5 +260,4 @@
   .dp-list dt { color: var(--color-text-muted); overflow-wrap: anywhere; }
   .dp-list dd { min-width: 0; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .dp-list dd.mono { font-family: var(--font-mono); font-size: var(--text-meta); line-height: 18px; }
-  :global(.asset-viewer[data-compact='true']) .dp-list { grid-template-columns: 120px minmax(0, 1fr); }
 </style>

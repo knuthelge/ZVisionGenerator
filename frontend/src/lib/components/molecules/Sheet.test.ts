@@ -3,6 +3,9 @@ import { flushSync, mount, unmount } from '../../../../node_modules/svelte/src/i
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hasOpenModal } from '$lib/keyboard';
+import { escapeLayerOpen } from '$lib/actions/escapeStack';
+import { reactiveProps } from '../../../test-utils/reactiveProps.svelte';
+import { fireTouch } from '../../../test-utils/touch';
 import { SHEET_SETTLE_MS } from '$lib/actions/sheetDrag';
 import SheetHost from './SheetHost.test.svelte';
 
@@ -80,5 +83,106 @@ describe('Sheet', () => {
     app = flushSync(() => mount(SheetHost, { target, props: { open: true, wide: true } }));
     expect(document.querySelector('[data-testid="sheet"] .sheet-head')).toBeNull();
     expect(document.querySelector('[data-testid="sheet"] .ui-sheet-grab')).not.toBeNull();
+  });
+
+  it('closes when the title strip is pulled down', () => {
+    const onclose = vi.fn();
+    app = flushSync(() => mount(SheetHost, { target, props: { open: true, onclose } }));
+    const title = document.querySelector('[data-testid="sheet"] h2') as HTMLElement;
+    fireTouch(title, 'touchstart', 100, 100, 0);
+    fireTouch(title, 'touchmove', 100, 104, 10);
+    fireTouch(title, 'touchmove', 100, 300, 600);
+    fireTouch(title, 'touchend', 100, 300, 600);
+    vi.advanceTimersByTime(SHEET_SETTLE_MS);
+    flushSync();
+    expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
+  describe('frosted strip', () => {
+    const panel = () => document.querySelector<HTMLElement>('[data-testid="sheet"] [role="dialog"]')!;
+    const body = () => document.querySelector<HTMLElement>('[data-testid="sheet"] .sheet-body')!;
+
+    /** Scroll *el* to *top* px and let the sheet hear it. */
+    function scrollTo(el: HTMLElement, top: number): void {
+      Object.defineProperty(el, 'scrollTop', { configurable: true, value: top });
+      el.dispatchEvent(new Event('scroll'));
+      flushSync();
+    }
+
+    it('is set by the body scrolling, and cleared when it is back at the top', () => {
+      app = flushSync(() => mount(SheetHost, { target, props: { open: true } }));
+      expect(panel().hasAttribute('data-scrolled')).toBe(false);
+      scrollTo(body(), 50);
+      expect(panel().getAttribute('data-scrolled')).toBe('true');
+      scrollTo(body(), 0);
+      expect(panel().hasAttribute('data-scrolled')).toBe(false);
+    });
+
+    it('is not set by a text box or another scroller inside the body', () => {
+      app = flushSync(() => mount(SheetHost, { target, props: { open: true } }));
+      const inner = document.createElement('div');
+      body().append(inner);
+
+      scrollTo(document.querySelector<HTMLElement>('input[name="steps"]')!, 50);
+      scrollTo(inner, 50);
+      expect(panel().hasAttribute('data-scrolled')).toBe(false);
+    });
+
+    it('follows a kept-mounted sheet that keeps its scroll position through close and reopen', () => {
+      app = flushSync(() => mount(SheetHost, { target, props: { open: true, keepMounted: true } }));
+      // A hidden element reads 0; the browser gives its scroll position back once it is displayed again.
+      Object.defineProperty(body(), 'scrollTop', { configurable: true, get(this: HTMLElement) { return this.closest('[hidden]') ? 0 : 50; } });
+      body().dispatchEvent(new Event('scroll'));
+      flushSync();
+      expect(panel().getAttribute('data-scrolled')).toBe('true');
+
+      (document.querySelector('[data-testid="sheet"] button[aria-label="Close"]') as HTMLButtonElement).click();
+      flushSync();
+      vi.advanceTimersByTime(SHEET_SETTLE_MS);
+      flushSync();
+      expect(document.querySelector<HTMLElement>('[data-testid="sheet"]')!.hidden).toBe(true);
+
+      (target.querySelector('[data-testid="open"]') as HTMLButtonElement).click();
+      flushSync();
+      vi.advanceTimersByTime(50);
+      flushSync();
+      expect(document.querySelector<HTMLElement>('[data-testid="sheet"]')!.getAttribute('data-shown')).toBe('true');
+      expect(panel().getAttribute('data-scrolled')).toBe('true');
+    });
+  });
+
+  describe('raised by a finger', () => {
+    const root = () => document.querySelector<HTMLElement>('[data-testid="sheet"]');
+
+    it('rises in the page without focus or modal role, then opens with no slide-in restart', () => {
+      const props = reactiveProps({ open: false, rise: 120 as number | null });
+      app = flushSync(() => mount(SheetHost, { target, props }));
+      expect(root()?.getAttribute('data-rising')).toBe('true');
+      expect(root()?.inert).toBe(true);
+      expect(document.querySelector('[role="dialog"]')?.hasAttribute('aria-modal')).toBe(false);
+      expect(hasOpenModal()).toBe(false);
+      expect(escapeLayerOpen()).toBe(false);
+
+      let shownAtFocus: string | null = null;
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) {
+        shownAtFocus = this.closest('[data-testid="sheet"]')?.getAttribute('data-shown') ?? null;
+      });
+      flushSync(() => { props.open = true; props.rise = null; });
+      expect(root()?.getAttribute('data-shown')).toBe('true');
+      expect(root()?.hasAttribute('data-rising')).toBe(false);
+      expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-modal')).toBe('true');
+      expect(shownAtFocus).toBe('true');
+      focus.mockRestore();
+    });
+
+    it('slides back and leaves when the rise ends without opening', () => {
+      const props = reactiveProps({ open: false, rise: 120 as number | null });
+      app = flushSync(() => mount(SheetHost, { target, props }));
+      flushSync(() => { props.rise = null; });
+      expect(root()?.getAttribute('data-shown')).toBe('false');
+      vi.advanceTimersByTime(SHEET_SETTLE_MS);
+      flushSync();
+      expect(root()).toBeNull();
+    });
   });
 });

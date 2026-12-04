@@ -26,7 +26,14 @@ export function sheetDragOutcome({ offset, velocity, height }: SheetDragEnd): 'c
   return 'stay';
 }
 
-/** Mark the parts of a sheet a finger always pulls (the grab bar, the head) with this attribute. */
+/** Return whether a finger lifted after raising a closed sheet opens it or lets it fall back: a rise of 80px or a flick opens it, whatever its height. */
+export function sheetRiseOutcome({ offset, velocity }: Pick<SheetDragEnd, 'offset' | 'velocity'>): 'open' | 'stay' {
+  if (-offset >= CLOSE_MIN_PX && velocity < FLICK_PX_PER_MS) return 'open';
+  if (-offset >= FLICK_MIN_PX && velocity <= -FLICK_PX_PER_MS) return 'open';
+  return 'stay';
+}
+
+/** Mark a sheet's top strip with this attribute: a finger always pulls it. */
 export const SHEET_HANDLE = '[data-sheet-handle]';
 
 /** Whether a first movement is a pull on the sheet rather than a scroll or a slide inside it. */
@@ -40,14 +47,12 @@ export function claimsSheetPull({ axis, dy, target }: PanStart, sheet: Element):
 export interface SheetDragOptions {
   /** Called once the sheet has slid away after a pull far or fast enough. */
   onclose: () => void;
-  /** Off, the sheet does not follow a finger (e.g. when it is shown as a desktop panel). */
-  enabled?: boolean;
 }
 
 /**
  * Let a finger pull a bottom sheet down to close it, as iOS sheets do.
  *
- * The handle (the grab bar and the head, marked {@link SHEET_HANDLE}) always pulls; the rest of the sheet pulls once
+ * The handle (the top strip, marked {@link SHEET_HANDLE}) always pulls; the rest of the sheet pulls once
  * its content is scrolled to the top, and not on a control that drags itself. The sheet follows the finger, resists
  * a pull up, and on release either slides away and closes or springs back.
  */
@@ -83,7 +88,6 @@ export function sheetDrag(node: HTMLElement, initial: SheetDragOptions): { updat
   function panOptions() {
     return {
       axes: ['y'] as const,
-      enabled: options.enabled,
       claim: (start: PanStart) => claimsSheetPull(start, node),
       onmove: ({ offset }: { offset: number }) => setOffset(offset >= 0 ? offset : rubberBand(offset, 24), false),
       onend,

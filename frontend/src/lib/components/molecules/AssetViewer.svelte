@@ -33,6 +33,7 @@
   import AssetDetailsPane from './AssetDetailsPane.svelte';
   import { assetDetailSections } from './assetDetails';
   import { assetPanel, type PanelItem } from './assetMenu';
+  import Sheet from './Sheet.svelte';
   import ViewerButton from './ViewerButton.svelte';
   import { chromeFor, phoneActs, viewerActs, type ViewerAct } from './viewerActions';
   import MoveMenu from './MoveMenu.svelte';
@@ -40,7 +41,7 @@
   import MediaPlayer from './MediaPlayer.svelte';
   import { viewerShortcutsFor, stepUpscaleChord, viewerActionFor, type ViewerAction } from './viewerShortcuts';
   import { layout } from '$lib/state/layoutMode.svelte';
-  import { sheetDrag } from '$lib/actions/sheetDrag';
+  import { sheetRiseOutcome } from '$lib/actions/sheetDrag';
   import { dockHeight } from '$lib/actions/dockHeight';
   import { pushEscapeLayer } from '$lib/actions/escapeStack';
   import { tick, untrack } from 'svelte';
@@ -219,6 +220,12 @@
 
   // A phone: More opens the file panel as a sheet, the details open as a sheet, and a swipe moves between assets or closes.
   const compact = $derived(layout.compact);
+  // The details are a drawer on a phone and on any screen under 768px wide; only the side panel beside the picture is remembered.
+  const detailsDrawer = $derived(compact || layout.narrow);
+  // A drawer opens shut whatever the saved choice is.
+  $effect.pre(() => {
+    if (open && untrack(() => detailsDrawer)) detailsOpen = false;
+  });
 
   // --- Touch and zoom ---
   // A finger, at any width: a swipe moves between assets or (down) closes, a pinch or a double tap zooms an image,
@@ -426,11 +433,13 @@
   const SETTLE_MS = 220;
 
   // The pager and the pull. Dragged sideways, the panes follow the finger and the neighbour slides in when it lets
-  // go; dragged down, the image follows and shrinks, and lets go into its tile. A pull up opens the details.
+  // go; dragged down, the image follows and shrinks, and lets go into its tile. On a phone a drag up raises the details drawer.
   let drag = $state<{ axis: PanAxis; offset: number } | null>(null);
   let trackEl = $state<HTMLDivElement | null>(null);
   let paneEl = $state<HTMLDivElement | null>(null);
   let settling = $state(false);
+  // How far the finger has raised the closed details drawer.
+  const detailsRise = $derived(detailsDrawer && !detailsOpen && drag?.axis === 'y' && drag.offset < 0 ? -drag.offset : null);
   // A tap hides the bar and the strip for a clean look at the image; another brings them back.
   let chromeHidden = $state(false);
   // The browser ends full screen on its own (Esc, F11): the page follows.
@@ -482,7 +491,7 @@
 
   function onStageTouchStart(event: TouchEvent): void {
     // The player's own controls take the finger: scrubbing must not step to another asset. Its picture does not: a swipe over it pages.
-    if ((event.target as Element).closest('.viewer-details-scrim, [data-own-drag]') || settling || startsInScrollableWords(event.target as Element)) { gesture = null; return; }
+    if ((event.target as Element).closest('[data-own-drag]') || settling || startsInScrollableWords(event.target as Element)) { gesture = null; return; }
     startedOnPlayer = (event.target as Element).closest('[data-media-player]') !== null;
     startedOnNav = (event.target as Element).closest('.viewer-nav') !== null;
     if (event.touches.length === 2 && isImage) {
@@ -557,12 +566,17 @@
     if (current.axis === 'x') {
       settlePager(pagerOutcome(dx, releaseVelocity(current.samples, 'x'), paneWidth(), { prev: hasPrev, next: hasNext }), drag?.offset ?? dx);
     } else if (current.axis === 'y') {
-      const outcome = pullOutcome(dy, releaseVelocity(current.samples, 'y'), compact && !detailsOpen);
+      const velocity = releaseVelocity(current.samples, 'y');
+      if (detailsDrawer && !detailsOpen && dy < 0) {
+        drag = null;
+        if (sheetRiseOutcome({ offset: dy, velocity }) === 'open') setDetails(true);
+        return;
+      }
+      const outcome = pullOutcome(dy, velocity);
       if (outcome === 'close') { close(); drag = null; return; }
       const from = pullTransform(drag?.offset ?? dy);
       drag = null;
-      if (outcome === 'details') toggleDetails();
-      else if (dy > 0) slide(paneEl, from, 'translate(0px, 0px) scale(1)', () => undefined);
+      if (dy > 0) slide(paneEl, from, 'translate(0px, 0px) scale(1)', () => undefined);
     } else {
       drag = null;
     }
@@ -638,7 +652,8 @@
     if (drag && !drag.moved) toggleZoomAt(event.clientX, event.clientY, 1);
   }
 
-  const sections = $derived(asset && showDetails ? assetDetailSections(asset, { audioModels, vocabulary: audioVocabulary, assets }) : null);
+  // The drawer is in the page only while it is open, rising or sliding away, so its sections are ready for all three.
+  const sections = $derived(asset && (showDetails || detailsDrawer) ? assetDetailSections(asset, { audioModels, vocabulary: audioVocabulary, assets }) : null);
 
   /** Open the file a made-from row names, which is among the viewer's assets. */
   function openAsset(id: string): void {
@@ -713,9 +728,14 @@
     else runItem(act.item, pointerType);
   }
 
+  /** Open or close the details and remember the choice, whichever way the change came. */
+  function setDetails(next: boolean): void {
+    detailsOpen = next;
+    saveDetailsOpen(next);
+  }
+
   function toggleDetails(): void {
-    detailsOpen = !detailsOpen;
-    saveDetailsOpen(detailsOpen);
+    setDetails(!detailsOpen);
   }
 
   $effect(() => {
@@ -772,7 +792,7 @@
       case 'details':
         if (fullView) {
           leaveFull();
-          if (!detailsOpen) toggleDetails();
+          if (!detailsOpen) setDetails(true);
         } else toggleDetails();
         return true;
       case 'help':
@@ -865,6 +885,22 @@
     };
   });
 </script>
+
+{#snippet detailsBody()}
+  <div class="viewer-details-body" class:in-sheet={detailsDrawer}>
+    {#if sections}{#key asset?.id}<AssetDetailsPane {sections} sheet={detailsDrawer} onopen={openAsset} />{/key}{/if}
+    {#if fallbackReasons.length > 0}
+      <section class="ui-alert ui-alert-warning flex-col gap-1" role="note">
+        <h4 class="viewer-h ui-area-label">Reuse notice</h4>
+        <ul class="list-inside list-disc space-y-0.5 text-ui text-text-secondary">
+          {#each fallbackReasons as reason (reason)}
+            <li>{describeFallbackReason(reason)}</li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+  </div>
+{/snippet}
 
 {#if open && asset}
   <div
@@ -980,9 +1016,6 @@
         ontouchend={onStageTouchEnd}
         ontouchcancel={() => { gesture = null; drag = null; }}
       >
-        {#if compact && showDetails}
-          <button type="button" class="viewer-details-scrim" aria-label="Close details" tabindex="-1" onclick={toggleDetails}></button>
-        {/if}
         {#if !fullView}
           <button
             type="button"
@@ -997,7 +1030,7 @@
           {#if touchLayer && hasPrev}
             <div class="viewer-pane viewer-pane-prev" aria-hidden="true">{@render neighbour(assets[index - 1])}</div>
           {/if}
-          <div bind:this={paneEl} class="viewer-pane viewer-pane-current" style:transform={drag?.axis === 'y' ? pullTransform(drag.offset) : undefined}>
+          <div bind:this={paneEl} class="viewer-pane viewer-pane-current" style:transform={drag?.axis === 'y' && detailsRise === null ? pullTransform(drag.offset) : undefined}>
             {#if asset.media_type === 'audio'}
               <div class="viewer-audio" data-testid="viewer-audio">
                 {#key asset.url}
@@ -1063,30 +1096,9 @@
         {/if}
       </div>
 
-      {#if showDetails}
-        <aside id="asset-viewer-details" class="viewer-details" class:ui-sheet={compact} aria-label="File details" use:sheetDrag={{ enabled: compact, onclose: () => { if (detailsOpen) toggleDetails(); } }}>
-          {#if compact}
-            <div class="ui-sheet-grab" data-sheet-handle aria-hidden="true"></div>
-            <div class="ui-sheet-head" data-sheet-handle>
-              <h2 class="sr-only">Details</h2>
-              <span class="ui-sheet-end">
-                <button type="button" class="ui-btn ui-btn-icon" aria-label="Close details" onclick={toggleDetails}><Icon name="close" size={16} /></button>
-              </span>
-            </div>
-          {/if}
-          <div class="viewer-details-body">
-          {#if sections}{#key asset?.id}<AssetDetailsPane {sections} onopen={openAsset} />{/key}{/if}
-          {#if fallbackReasons.length > 0}
-            <section class="ui-alert ui-alert-warning flex-col gap-1" role="note">
-              <h4 class="viewer-h ui-area-label">Reuse notice</h4>
-              <ul class="list-inside list-disc space-y-0.5 text-ui text-text-secondary">
-                {#each fallbackReasons as reason (reason)}
-                  <li>{describeFallbackReason(reason)}</li>
-                {/each}
-              </ul>
-            </section>
-          {/if}
-          </div>
+      {#if !detailsDrawer && showDetails}
+        <aside id="asset-viewer-details" class="viewer-details" aria-label="File details">
+          {@render detailsBody()}
         </aside>
       {/if}
     </div>
@@ -1202,6 +1214,20 @@
       side={chrome === 'dock' ? 'above' : 'below'}
       onclose={() => closePopup('hdr')}
     />
+    {#if detailsDrawer}
+      <!-- The details as a drawer (a phone, or under 768px): over the picture, raised by a swipe up on it (`detailsRise`) and put away by a pull down, Close, the dimmed picture or Esc. -->
+      <Sheet
+        id="asset-viewer-details"
+        title=""
+        labelledby="asset-viewer-details-name"
+        open={showDetails && !adjusting}
+        rise={detailsRise}
+        onclose={() => setDetails(false)}
+      >
+        <h2 id="asset-viewer-details-name" class="sr-only">File details</h2>
+        {@render detailsBody()}
+      </Sheet>
+    {/if}
     {#if adjusting}
       {#key asset.id}
         <AdjustEditor {asset} onclose={() => { adjusting = false; }} onsaved={(saved, replaced) => onadjusted?.(saved, replaced, adjustedId ?? asset.id)} />
@@ -1260,7 +1286,6 @@
   }
   .viewer-note :global(svg) { flex: none; margin-top: 1px; color: var(--color-text-muted); }
   .asset-viewer[data-chrome='hidden'] .viewer-note { opacity: 0; }
-  .asset-viewer[data-compact='true'][data-details='true'] .viewer-note { display: none; }
   .asset-viewer[data-dock='rail'] .viewer-note { padding-bottom: 0; }
   @media (prefers-reduced-motion: reduce) { .viewer-note { transition: none; } }
   .viewer-bar, .viewer-main, .viewer-film { position: relative; }
@@ -1335,13 +1360,10 @@
   .viewer-bar:not([data-bar='toolbar']) .vb-close { margin-left: auto; }
   .viewer-bar:not([data-bar='toolbar']) .vb-head { flex: 0 1 auto; }
 
-  /* The dock hides and fades with the bar and the strip (a tap, a pull), and goes while the details are a sheet over the picture. */
+  /* The dock hides and fades with the bar and the strip (a tap, a pull). */
   .viewer-dock { position: relative; z-index: 3; background: var(--color-bg-surface); opacity: var(--pull, 1); transition: opacity 160ms ease; }
   .asset-viewer[data-chrome='hidden'] .viewer-dock { opacity: 0; pointer-events: none; }
   .asset-viewer[data-film='false'] .viewer-dock { padding-bottom: calc(var(--sp-8) + env(safe-area-inset-bottom, 0px)); }
-  /* The rail stays beside the details sheet: it is out of the picture's way at the right, and its band is already reserved. */
-  .asset-viewer[data-compact='true'][data-details='true'] .viewer-dock:not([data-dock='rail']) { display: none; }
-  @media (max-width: 767px) { .asset-viewer[data-details='true'] .viewer-dock:not([data-dock='rail']) { display: none; } }
   /* Toasts clear the foot, whatever its height (`dockHeight` measures it); a hidden dock measures nothing, so a reason shown with the details open stays on screen. */
   :global(:root:has(.asset-viewer .viewer-panel .viewer-foot)) { --toast-bottom: calc(var(--viewer-foot, 0px) + 12px); }
   /* A phone held sideways: the dock is a rail on the right, padded by the safe area; the top bar lies over the picture on a scrim, and the strip stays. */
@@ -1384,9 +1406,11 @@
   .viewer-nav { position: absolute; top: calc(50% + (var(--viewer-cover-top, 0px) - var(--viewer-cover-bottom, 0px)) / 2); z-index: 2; width: var(--spacing-bar); height: var(--spacing-bar); transform: translateY(-50%); }
   .viewer-nav.prev { left: 14px; }
   .viewer-nav.next { right: 14px; }
+  .viewer-details { display: flex; flex: none; flex-direction: column; width: 340px; min-height: 0; background: var(--color-bg-surface); }
   /* --band-top is the top colour of the pane's Generation band. */
-  .viewer-details { --band-top: color-mix(in srgb, var(--color-primary-main) 14%, var(--color-bg-surface)); display: flex; flex: none; flex-direction: column; width: 340px; min-height: 0; background: var(--color-bg-surface); }
-  .viewer-details-body { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 16px; overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
+  .viewer-details-body { --band-top: color-mix(in srgb, var(--color-primary-main) 14%, var(--color-bg-surface)); display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 16px; overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
+  /* In the drawer the Sheet's body scrolls and pads its top for the strip, so this keeps only its sides and bottom. */
+  .viewer-details-body.in-sheet { flex: none; overflow: visible; padding: 0 16px 16px; }
   .viewer-h { margin: 0 0 6px; }
   .viewer-prompt { padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-bg-base); font-size: var(--text-content); line-height: 1.55; color: var(--color-text-secondary); white-space: pre-wrap; user-select: text; }
   .viewer-film button:focus-visible { outline: 2px solid var(--color-primary-main); outline-offset: 2px; }
@@ -1403,23 +1427,10 @@
   .viewer-film img { display: block; width: 100%; height: 100%; object-fit: cover; }
   @media (max-width: 767px) {
     .viewer-stage { --stage-pad-y: 12px; --stage-pad-x: 52px; }
-    .viewer-details { position: absolute; inset: auto 0 0 0; z-index: 3; width: auto; max-height: 50%; }
   }
-  /* Phone: no arrows (a swipe moves), the details rise as a sheet. */
+  /* Phone: no arrows (a swipe moves). */
   .asset-viewer[data-compact='true'] .viewer-nav { display: none; }
-  .viewer-details-scrim { position: absolute; inset: 0; z-index: 2; background: transparent; cursor: default; }
   .asset-viewer[data-compact='true'] .viewer-stage { --stage-pad-y: 8px; --stage-pad-x: 12px; }
-  /* The details rise as a half sheet under the image, which moves up to make room; the strip goes meanwhile. */
-  .asset-viewer[data-compact='true'] .viewer-main { flex-direction: column; }
-  .asset-viewer[data-compact='true'] .viewer-details { position: static; z-index: 3; width: auto; max-height: 50%; flex: none; }
-  .asset-viewer[data-compact='true'][data-details='true'] .viewer-film { display: none; }
-  /* The sheet has no heading row: the band is its top. A clear 40px overlay is pinned over the scroller (the grab pill, and Close at its right): it never has a background, so the band's colour runs to the top edge and content slides under it as it scrolls. The sheet clips the band to its rounded top corners. */
-  .asset-viewer[data-compact='true'] .viewer-details.ui-sheet { position: relative; overflow: hidden; }
-  .viewer-details.ui-sheet .ui-sheet-grab { position: absolute; inset: 0 0 auto 0; z-index: 3; height: 40px; padding: 8px 0 0; align-items: flex-start; }
-  .viewer-details.ui-sheet .ui-sheet-grab::before { background: var(--color-hairline); }
-  .viewer-details.ui-sheet .ui-sheet-head { position: absolute; top: 4px; right: max(12px, env(safe-area-inset-right, 0px)); z-index: 4; min-height: 0; padding: 0; }
-  .viewer-details.ui-sheet .ui-sheet-head .ui-btn-icon { width: 32px; height: 32px; background: var(--color-bg-raised); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
-  .asset-viewer[data-compact='true'] .viewer-details-body { padding: 0 max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
   .asset-viewer[data-compact='true'] .viewer-film { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 
   /* The pager: the shown asset's pane between its neighbours, one pane to each side, moved by transform alone. */
