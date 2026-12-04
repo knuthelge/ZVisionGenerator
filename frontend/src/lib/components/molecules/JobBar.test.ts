@@ -19,19 +19,27 @@ const bar = (target: HTMLElement) => target.querySelector<HTMLElement>('[data-te
 const button = (target: HTMLElement, label: string) => target.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
 describe('JobBar', () => {
-  it('is a group named for the job, with its headline, its step line and its prompt, and pauses from its button', async () => {
-    const onpause = vi.fn().mockResolvedValue(undefined);
-    const { target } = mountComponent(JobBar, { job: makeJob(), onpause, ondetails: vi.fn() });
+  it('is a group named for the job, with its headline, its step line and its prompt, and skips from its button', async () => {
+    const onnext = vi.fn().mockResolvedValue(undefined);
+    const { target } = mountComponent(JobBar, { job: makeJob({ runs: 3 }), onnext, ondetails: vi.fn() });
 
     expect(bar(target).getAttribute('role')).toBe('group');
     expect(bar(target).getAttribute('aria-label')).toBe('Running job');
-    expect(bar(target).querySelector('[data-testid="job-bar-headline"]')?.textContent).toBe('Generating image');
+    expect(bar(target).querySelector('[data-testid="job-bar-headline"]')?.textContent).toBe('Image 1 of 3');
     expect(bar(target).querySelector('[data-testid="job-bar-sub"]')?.textContent).toContain('Step 12 of 32');
     expect(bar(target).textContent).toContain('Bar prompt');
 
-    button(target, 'Pause')!.click();
+    expect(button(target, 'Pause')).toBeNull();
+    button(target, 'Skip this image')!.click();
     await Promise.resolve();
-    expect(onpause).toHaveBeenCalledWith('job-bar');
+    expect(onnext).toHaveBeenCalledWith('job-bar');
+  });
+
+  it('has no Skip when the job has a single item, only ⋯', () => {
+    const { target } = mountComponent(JobBar, { job: makeJob(), ondetails: vi.fn() });
+
+    expect(button(target, 'Skip this image')).toBeNull();
+    expect(button(target, 'Job details')).not.toBeNull();
   });
 
   it('shows a batch with its short headline and the ETA first on the step line', () => {
@@ -72,14 +80,14 @@ describe('JobBar', () => {
     expect(target.textContent).not.toContain('Stopping at the next step');
   });
 
-  it('offers Resume in place of Pause while paused', () => {
-    const { target } = mountComponent(JobBar, { job: makeJob({ status: 'paused', paused: true }), ondetails: vi.fn() });
+  it('offers Resume in place of Skip while paused', () => {
+    const { target } = mountComponent(JobBar, { job: makeJob({ status: 'paused', paused: true, runs: 3 }), ondetails: vi.fn() });
 
     expect(button(target, 'Resume')).not.toBeNull();
-    expect(button(target, 'Pause')).toBeNull();
+    expect(button(target, 'Skip this image')).toBeNull();
   });
 
-  it('opens the job details straight from ⋯, where Skip, Repeat, Cancel and the queue are', () => {
+  it('opens the job details straight from ⋯, where Pause, Repeat, Cancel and the queue are', () => {
     const ondetails = vi.fn();
     const { target } = mountComponent(JobBar, { job: makeJob({ runs: 3 }), queuedCount: 2, ondetails });
 

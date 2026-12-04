@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Changed
 - **Faster MiniMax H3 video on Windows and Linux.** On NVIDIA RTX 20-series and newer cards, clips at 1280×704 and larger take about a quarter less time. See [MiniMax H3](https://knuthelge.github.io/ZVisionGenerator/reference/models/#minimax-h3).
 - **The Job log loads older jobs as you scroll.**
+- **Skip on the phone's job bar.** The button beside **⋯** skips to the next item; **Pause** moved into **⋯**. See [Workspace on a phone](https://knuthelge.github.io/ZVisionGenerator/web-ui/devices/#workspace-on-a-phone).
 - **A new macOS Fast enhancer** that can see images, `TheCluster/Qwen3.5-4B-Heretic-MLX-mxfp4` (about 2.4 GB, downloaded at the first enhancement); the old `models--McG-221--Qwen3.5-4B-heretic-mlx-4Bit` cache folder can be deleted.
 - **Sharper MOSS-Image Turbo at large sizes.** `moss` uses a new Turbo LoRA, still 4 steps and just as fast, that keeps detail above 1024×1024 and writes text more reliably. The first `moss` job after updating downloads the new 595 MB LoRA and rebuilds the model folder.
 - **A new Details panel in the viewer.** It leads with the model and the prompt, gives every text a copy button, and lists every setting the file records, including ones from newer versions. See [Details](https://knuthelge.github.io/ZVisionGenerator/web-ui/gallery/#details).

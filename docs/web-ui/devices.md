@@ -63,7 +63,7 @@ Under the preview, a strip shows one chip per setting with its value; tap one to
 
 The prompt sits at the bottom beside **Generate**. Tap it to open **Compose** as a sheet over the page, on every tab; the box you type in stays above the keyboard.
 
-While a job runs, a bar over the preview shows its progress ring, the time left, the step and the prompt, with **Pause** (**Resume** while paused). **⋯** on the bar opens the job's details, with **Skip**, **Repeat**, **Cancel** and the queue, whose length shows on **⋯**.
+While a job runs, a bar over the preview shows its progress ring, the time left, the step and the prompt, with **Skip** when the job makes more than one item (**Resume** while paused). **⋯** on the bar opens the job's details, with **Pause**, **Repeat**, **Cancel** and the queue, whose length shows on **⋯**.
 
 ### Images on a phone { #images-on-a-phone }
 

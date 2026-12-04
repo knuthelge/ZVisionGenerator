@@ -4,7 +4,7 @@
   import { formatClock } from '$lib/state/clock';
   import { barSubline, pendingNotice, promptText, shortHeadline } from '$lib/state/jobCaption';
   import { ringView, stepKey } from '$lib/state/jobRing';
-  import { etaLabel, headline, isActive, isCutoutJob, isHdrJob, isPaused, isVoiceDesignJob, jobControls, jobTone, outcome } from '$lib/state/jobView';
+  import { etaLabel, headline, isActive, isPaused, itemNoun, jobControls, jobPhase, jobTone, outcome } from '$lib/state/jobView';
   import { useStepTiming } from '$lib/state/stepClock.svelte';
   import { addToast } from '$lib/state/toasts.svelte';
   import type { ActiveJobState, JobControlAction } from '$lib/types';
@@ -17,15 +17,15 @@
     job: ActiveJobState;
     /** Jobs waiting behind this one. */
     queuedCount?: number;
-    onpause?: ControlCallback;
+    onnext?: ControlCallback;
     onresume?: ControlCallback;
     /** Blob, drawn inside the ring at the size the snippet receives. */
     mascot?: RingMascot;
-    /** Open the full card: phases, timings, Skip, Repeat, Cancel and the queue. */
+    /** Open the full card: phases, timings, Pause, Repeat, Cancel and the queue. */
     ondetails: () => void;
   }
 
-  let { job, queuedCount = 0, onpause, onresume, mascot, ondetails }: Props = $props();
+  let { job, queuedCount = 0, onnext, onresume, mascot, ondetails }: Props = $props();
 
   const active = $derived(isActive(job));
   const paused = $derived(isPaused(job));
@@ -38,6 +38,7 @@
   const sub = $derived(barSubline(job, etaLabel(job), formatClock(job.elapsed)));
   const ended = $derived(outcome(job));
   const notice = $derived(pendingNotice(job, pending));
+  const skipName = $derived(jobPhase(job) === 'enhance' ? 'Skip this rewrite' : `Skip this ${itemNoun(job)}`);
 
   let sending = $state(false);
 
@@ -54,9 +55,9 @@
   }
 </script>
 
-<!-- The phone's job bar: the ring with Blob on its top-left corner, the headline over "ETA · step", Pause or Resume and ⋯
-     with the queue count, then the prompt (or what the job saved) and the project. ⋯ opens the Job sheet, which holds Skip,
-     Repeat and Cancel. A design job has no Pause. An ended job keeps its ring, mark and colours, and nothing pulses. -->
+<!-- The phone's job bar: the ring with Blob on its top-left corner, the headline over "ETA · step", Skip (Resume while paused)
+     and ⋯ with the queue count, then the prompt (or what the job saved) and the project. ⋯ opens the Job sheet, which holds
+     Pause, Repeat and Cancel. Skip shows only while the job offers it. An ended job keeps its ring, mark and colours, and nothing pulses. -->
 <div class="job-bar ui-overlay" data-tone={jobTone(job)} data-testid="job-bar" role="group" aria-label={active ? 'Running job' : 'Last job'}>
   <div class="ring-slot"><RingHero size="S" view={ring} {mascot} host="var(--color-bg-overlay)" stepMs={stepTiming.ms} stepKey={stepKey(job)} /></div>
   <div class="row">
@@ -67,8 +68,8 @@
     {#if active}
       {#if paused}
         <button type="button" class="ui-btn ui-btn-primary ui-btn-icon" aria-label="Resume" title="Resume" disabled={!available.has('resume') || offline || sending} onclick={() => void send('resume', onresume)}><Icon name="play" size={18} /></button>
-      {:else if !isVoiceDesignJob(job) && !isHdrJob(job) && !isCutoutJob(job)}
-        <button type="button" class="ui-btn ui-btn-icon" class:ui-btn-on={pending === 'pause'} aria-label={pending === 'pause' ? 'Pausing' : 'Pause'} aria-busy={pending === 'pause' ? 'true' : undefined} title="Pause" disabled={!available.has('pause') || offline || sending || !!pending} onclick={() => void send('pause', onpause)}><Icon name="pause" size={18} /></button>
+      {:else if available.has('next')}
+        <button type="button" class="ui-btn ui-btn-icon" class:ui-btn-on={pending === 'next'} aria-label={skipName} aria-busy={pending === 'next' ? 'true' : undefined} title={skipName} disabled={offline || sending || !!pending} onclick={() => void send('next', onnext)}><Icon name="skip" size={18} /></button>
       {/if}
     {/if}
     <button type="button" class="ui-btn ui-btn-icon details" aria-haspopup="dialog" aria-label={queuedCount > 0 ? `Job details and queue, ${queuedCount} queued` : 'Job details'} title="Job details" onclick={ondetails}>

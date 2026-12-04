@@ -2241,7 +2241,7 @@
                 <JobBar
                   job={jobStore.current!}
                   queuedCount={jobStore.queuedJobs.length}
-                  onpause={sendControl('pause')}
+                  onnext={sendControl('next')}
                   onresume={sendControl('resume')}
                   mascot={jobMascot}
                   ondetails={() => { jobSheetOpen = true; }}
