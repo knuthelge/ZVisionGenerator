@@ -508,11 +508,13 @@ def convert_h3_checkpoint(
     turbo: bool,
     config: dict[str, Any],
     report: Callable[[str, int, int], None],
+    reference: bool,
 ) -> None:
     """Write this platform's converted MiniMax H3 model folder of *checkpoint* into the new folder *target*.
 
     macOS writes the INT8 transformer the MLX port reads; Windows and Linux write a folded 4-bit copy. With *turbo* the
-    checkpoint is already step-distilled and the turbo LoRA is not merged.
+    checkpoint is already step-distilled and the turbo LoRA is not merged. With *reference* the checkpoint is a fine-tune
+    of the reference (Ref2VA) transformer: it is merged with the reference turbo LoRA and recorded as such.
 
     Raises:
         RuntimeError: On another platform, or when the conversion fails.
@@ -520,12 +522,12 @@ def convert_h3_checkpoint(
     if sys.platform == "darwin":
         from zvisiongenerator.backends.mac.h3_converted import convert as convert_mlx
 
-        convert_mlx(checkpoint, target, turbo=turbo, report=report)
+        convert_mlx(checkpoint, target, turbo=turbo, report=report, reference=reference)
         return
     if sys.platform in ("win32", "linux"):
         from zvisiongenerator.backends.cuda.video.h3.converted import convert
 
-        convert(checkpoint, target, turbo=turbo, config=config, report=report)
+        convert(checkpoint, target, turbo=turbo, config=config, report=report, reference=reference)
         return
     raise RuntimeError(f"Unsupported platform: {sys.platform}. Converting MiniMax H3 checkpoints supports macOS, Windows, and Linux.")
 
@@ -636,8 +638,9 @@ def h3_download_plan(model_ref: str, preset: "H3Preset | H3MlxPreset", *, upscal
     """Return the downloads this platform's MiniMax H3 backend needs for *model_ref*.
 
     Windows and Linux list the repository, the text encoder and the turbo LoRA, plus the latent upscaler with *upscale*. macOS lists
-    the INT8 transformer, the ``FL2VA`` components and the turbo LoRA *lora*; it has no upscale. Both add the Ref2VA transformer
-    and its turbo LoRA for a job with *references*.
+    the INT8 transformer, the ``FL2VA`` components and the turbo LoRA *lora*; it has no upscale. For a job with *references*, both
+    plan the Ref2VA transformer and its turbo LoRA in place of a model's own files, unless *model_ref* is a converted folder,
+    which runs itself.
 
     Raises:
         RuntimeError: On a platform without an H3 backend.

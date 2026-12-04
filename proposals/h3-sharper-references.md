@@ -1,6 +1,6 @@
 # Sharper MiniMax H3 clips with reference images
 
-**Status:** Proposed (2026-12-04)
+**Status:** In progress (2026-12-04: built; macOS check needed)
 
 ## What the user sees
 
@@ -41,11 +41,11 @@ Reference jobs get a turbo LoRA, strength and schedule of their own. Everything 
   - New `reference_schedules`: 8 and 4 steps, video shift 12, audio shift 3. Both shifts must change together, because the 4-step fold keys have to be a subset of the 8-step ones.
   - Fix the `schedules: # Windows/Linux` comment: macOS reads them too.
 - `utils/h3_preset.py`: both presets carry `reference_lora_scale` and `reference_schedules`.
-- One swap point per platform. When a job has references, the backend replaces the preset's `schedules` and `lora_scale` with the reference ones (`dataclasses.replace`) before anything reads them. Sampling, fold keys, the copy manifest and the refine all follow from there.
+- One swap point per platform. The backend replaces the preset's `schedules` and `lora_scale` with the reference ones (`dataclasses.replace`) before anything reads them. Sampling, fold keys, the copy manifest and the refine all follow from there. Superseded by the partition rule under "Decided and built": the swap follows the partition of the weights that load, not whether the job has references.
   - Windows/Linux: `backends/cuda/video/h3/backend.py`, the `references` branch of `load_model` (~line 815).
   - macOS: `backends/mac/h3_video.py`, the `references` branch (~line 706). It passes the reference scale to `ensure_ref2va_copy`, which already takes one, and the reference schedules to `_H3MlxModel`.
 - The stored Ref2VA copies (`h3@ref2va-q4`, `h3@ref2va-q8`) rebuild once on their own, because their manifests hold the LoRA, the scale and the fold keys.
-- `CHANGELOG.md` under `[Unreleased]`: sharper clips with references, plus the 1.5 GB download and the one-time rebuild. The models reference lists the new file.
+- `CHANGELOG.md` under `[Unreleased]`: the **References on MiniMax H3 video** entry, which names the converter's reference-model choice. The models reference lists the new file.
 - Tests: the contract test of the metadata pins the new keys, and the backend tests check that a references load runs the reference schedule and scale on both platforms.
 
 ### macOS
@@ -56,14 +56,22 @@ macOS needs one run on a Mac before release: a reference clip at shift 12 after 
 
 ## Also: your own H3 model and references
 
-A converted H3 fine-tune is silently swapped for stock's Ref2VA model on a job with references, on both platforms (`backend.py` ~813-820, `h3_video.py` ~706-709). A Ref2VA fine-tune shipped as a ComfyUI single file can't be told from an FL2VA one, so it converts as a normal model. The fine-tune section of `docs/guides/models.md` says Ref2VA checkpoints are refused, which is true only for a `transformer_ref` folder or a native Ref2VA partition. Your own LoRAs do apply on reference jobs.
+Before this, a converted H3 fine-tune was silently swapped for stock's Ref2VA model on a job with references, on both platforms. A Ref2VA fine-tune shipped as a ComfyUI single file can't be told from an FL2VA one, so it converted as a normal model, and a job with references never ran the model the user had picked.
 
-Smallest fix:
+### Decided and built
 
-1. Correct that docs line, and add one sentence to the fine-tune section: jobs with references use stock's reference model.
-2. Print one line when a job with references sets the picked fine-tune aside, on both platforms.
+- **The choice is explicit, when converting.** `ziv-model model --model-type h3 --reference-model` (refused for other model types), and **Fine-tune of the reference model** on the Models page (shown for H3 only; the web field is `reference`). Normal is the default. Nothing is detected, and no names are read.
+- **A reference conversion** records `"partition": "reference"` in the folder manifest (no key means normal) and is built exactly like stock's Ref2VA copy: the reference turbo LoRA at `reference_lora_scale`, fold keys for `reference_schedules` on Windows/Linux, merged before quantizing on macOS. With **Already step-distilled** nothing is merged but the partition is still recorded. The conversion and `ensure_ref2va_copy` share one writer (`write_converted` on Windows/Linux, `_write` on macOS).
+- **The model picked is the model that runs.** One rule, `utils/h3_preset.job_preset`, shared by both platforms and applied at the two swap points: the preset follows the partition of the weights that load. Stock `h3` runs the normal preset without pictures and its Ref2VA copy with the reference preset with them. A converted reference model runs the reference preset for every job, with or without pictures. A converted normal model with pictures runs itself with the normal preset, the pictures held in the Ref2VA layout and task tag; stock's Ref2VA copy is never built or downloaded for it.
+- **Downloads.** The plan adds the `ref2va` and `ref2va_lora` companions only for a job with references on a model that is not a converted folder.
 
-Letting a converted folder be marked as Ref2VA, so it serves reference jobs, is worth it only if people want their own Ref2VA fine-tunes.
+### Detector measured and rejected
+
+A weights-based detector was researched. A norm fingerprint gives an exact 0 or 1 on stock files and on LoRA-merged ones. Public "ref2va" checkpoints, however, include FL2VA weights under ref2va names and deliberate hybrids, so what the person intends can't be read from the weights.
+
+### Not done
+
+Ref2VA folder layouts (MiniMax's native Ref2VA partition and diffusers' `transformer_ref/`) are still refused by the converter; a reference fine-tune converts from a single file.
 
 ## Not adopted
 

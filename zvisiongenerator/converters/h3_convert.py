@@ -1,7 +1,10 @@
 """Convert a MiniMax H3 fine-tune into a models-folder entry of its own (``--model-type h3``).
 
 The converted model runs like stock H3: at 4 or 8 steps, with LoRAs, image to video, first and last frame, Extend
-and upscale. H3 runs that fast only through lightx2v's turbo LoRA, which stock gets merged in; a checkpoint that is
+and upscale. MiniMax ships two transformers with the same architecture: the normal one (the default) and the reference
+one that jobs with ``<Picture N>`` images use. A fine-tune of the reference one is converted with ``--reference-model``;
+the choice is the caller's and is recorded in the folder, because nothing in a file tells which one it descends from.
+The model picked is the model that runs, with or without pictures. H3 runs that fast only through lightx2v's turbo LoRA, which stock gets merged in; a checkpoint that is
 already step-distilled must not get it twice. Nothing in a file tells reliably which kind it is, so the caller says
 (``--turbo``: already distilled), and the inspection only shows hints.
 
@@ -68,7 +71,7 @@ def turbo_advice(hints: tuple[str, ...], turbo: str) -> str:
     )
 
 
-def convert_h3(input_path: Path, models_dir: Path, name: str, *, turbo: bool, force: bool, config: dict[str, Any]) -> Path:
+def convert_h3(input_path: Path, models_dir: Path, name: str, *, turbo: bool, force: bool, config: dict[str, Any], reference: bool) -> Path:
     """Convert the H3 checkpoint *input_path* into ``<models_dir>/<name>``; return the folder.
 
     Args:
@@ -76,6 +79,7 @@ def convert_h3(input_path: Path, models_dir: Path, name: str, *, turbo: bool, fo
         models_dir: The models folder.
         name: The new model's folder name; neither an existing folder (unless *force*) nor a configured alias.
         turbo: The checkpoint is already step-distilled: the turbo LoRA is not merged.
+        reference: The checkpoint is a fine-tune of the reference (Ref2VA) transformer: the reference turbo LoRA is merged (unless *turbo*) and the folder records it.
         force: Replace an existing folder of that name, once the new one is complete.
         config: The loaded config.
 
@@ -88,9 +92,14 @@ def convert_h3(input_path: Path, models_dir: Path, name: str, *, turbo: bool, fo
     inspection = inspect_h3_for_conversion(input_path)
     checkpoint = inspection.checkpoint
     print(f"Checkpoint: {input_path.name} ({inspection.summary})")
-    print("--turbo: the checkpoint is already step-distilled, so the turbo LoRA is not merged." if turbo else "Merging the turbo LoRA, as for stock.")
+    if reference:
+        print("--reference-model: converting a fine-tune of the reference (Ref2VA) transformer.")
+    if turbo:
+        print("--turbo: the checkpoint is already step-distilled, so the turbo LoRA is not merged.")
+    else:
+        print("Merging the reference turbo LoRA, as for stock's reference model." if reference else "Merging the turbo LoRA, as for stock.")
     if inspection.checkpoint.turbo_hints and not turbo:
         print(f"Note: {inspection.advice}")
     from zvisiongenerator.backends import convert_h3_checkpoint
 
-    return write_into(target, lambda partial: convert_h3_checkpoint(checkpoint, partial, turbo=turbo, config=config, report=Progress()))
+    return write_into(target, lambda partial: convert_h3_checkpoint(checkpoint, partial, turbo=turbo, config=config, report=Progress(), reference=reference))

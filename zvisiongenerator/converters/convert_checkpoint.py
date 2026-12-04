@@ -563,6 +563,9 @@ def _cmd_model(args):
     if parse_stored_quant_name(model_name) is not None:
         print(f"Error: Model name '{model_name}' is reserved for stored quants (<name>@q4 / <name>@q8 / <name>@mlx-te4). Choose another name.", file=sys.stderr)
         sys.exit(1)
+    if args.reference_model and args.model_type != H3_MODEL_TYPE:
+        print("Error: --reference-model is for --model-type h3 only.", file=sys.stderr)
+        sys.exit(1)
     if args.model_type in LTX_MODEL_TYPES:
         _cmd_ltx(args, input_path, output_dir, model_name)
         return
@@ -665,7 +668,7 @@ def _cmd_ltx(args, input_path: Path, models_dir: Path, model_name: str) -> None:
 
 
 def _cmd_h3(args, input_path: Path, models_dir: Path, model_name: str) -> None:
-    """Convert a MiniMax H3 checkpoint: the level is fixed per platform, and ``--turbo`` says it is already step-distilled."""
+    """Convert a MiniMax H3 checkpoint: the level is fixed per platform, ``--turbo`` says it is already step-distilled and ``--reference-model`` that it descends from the reference transformer."""
     from zvisiongenerator.converters.h3_convert import convert_h3
     from zvisiongenerator.utils.config import load_config
 
@@ -676,7 +679,7 @@ def _cmd_h3(args, input_path: Path, models_dir: Path, model_name: str) -> None:
         print("Error: --distill is for LTX; an H3 checkpoint that is already step-distilled takes --turbo.", file=sys.stderr)
         sys.exit(1)
     try:
-        target = convert_h3(input_path, models_dir, model_name, turbo=args.turbo, force=args.force, config=load_config())
+        target = convert_h3(input_path, models_dir, model_name, turbo=args.turbo, force=args.force, config=load_config(), reference=args.reference_model)
     except (ValueError, FileExistsError, RuntimeError) as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
@@ -778,6 +781,11 @@ def _build_model_parser(*, prog: str = "ziv-model") -> argparse.ArgumentParser:
     )
     model_parser.add_argument("--distill", action="store_true", help="ltx-2.3 and ltx-2.5 only: merge Lightricks' distilled LoRA into a plain-dev checkpoint so it runs at 8 steps")
     model_parser.add_argument("--turbo", action="store_true", help="h3 only: the checkpoint is already step-distilled (turbo, lightning), so the turbo LoRA is not merged")
+    model_parser.add_argument(
+        "--reference-model",
+        action="store_true",
+        help="h3 only: the checkpoint is a fine-tune of MiniMax's reference (Ref2VA) model, the one jobs with reference images use, not of the normal one",
+    )
     model_parser.add_argument("--force", action="store_true", help="video model types only: replace an existing model of that name once the new one is complete")
 
     # lora subcommand

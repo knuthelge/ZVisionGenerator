@@ -180,6 +180,7 @@ An option the chosen model doesn't take as the chosen kind is refused with the r
 | `--quantize` | off | Also save a `<name>@q4` or `<name>@q8` copy (`4` or `8`), which runs only when the model is used with the same level (`ziv-image -m <name> -q 8`); without `-q` the full model runs. Required for `ltx-2.3` and `ltx-2.5`, where it is the only level stored; `h3` takes none |
 | `--distill` | off | `ltx-2.3` and `ltx-2.5` only: merge Lightricks' distilled LoRA into a plain-dev checkpoint |
 | `--turbo` | off | `h3` only: the checkpoint is already step-distilled, so the turbo LoRA is not merged |
+| `--reference-model` | off | `h3` only: the checkpoint is a fine-tune of MiniMax's reference model, the one jobs with reference pictures use |
 | `--force` | off | Video types only: replace an existing model of that name once the new one is complete |
 
 ## `ziv-model lora`

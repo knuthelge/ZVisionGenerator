@@ -3128,7 +3128,7 @@ def _convert_model_from_form(form: Any) -> dict[str, str]:
 def _start_video_conversion(form: Any, args: list[str], model_type: str, name: str) -> dict[str, str]:
     """Start a video conversion as a background job (see :mod:`zvisiongenerator.web.video_conversion`); it holds the quantize slot until it ends.
 
-    An LTX conversion takes the quantize level and Distill; an H3 conversion takes "already step-distilled" (``turbo``).
+    An LTX conversion takes the quantize level and Distill; an H3 conversion takes "already step-distilled" (``turbo``) and "fine-tune of the reference model" (``reference``, passed as ``--reference-model``).
 
     Raises:
         ValueError: Without a quantize level of 4 or 8 for LTX (the only level it stores).
@@ -3143,8 +3143,11 @@ def _start_video_conversion(form: Any, args: list[str], model_type: str, name: s
         args.extend(["--quantize", str(quantize)])
         if _checkbox(form, "distill"):
             args.append("--distill")
-    elif model_type == H3_MODEL_TYPE and _checkbox(form, "turbo"):
-        args.append("--turbo")
+    elif model_type == H3_MODEL_TYPE:
+        if _checkbox(form, "turbo"):
+            args.append("--turbo")
+        if _checkbox(form, "reference"):
+            args.append("--reference-model")
     slot = ExitStack()
     try:
         slot.enter_context(_claim_quantize_slot())

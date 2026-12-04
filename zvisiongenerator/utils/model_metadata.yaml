@@ -249,11 +249,16 @@ video_families:
     capabilities: { i2v: true, end_frame: true, extend: true, upscale: true, upscale_review: true, lora: true, audio: true, low_memory: false, audio_track: true, audio_track_upscale: false }
     platform_capabilities:
       darwin: { upscale: false, upscale_review: false }
-    schedules: # Windows/Linux
+    schedules: # both platforms
       8: { forwards: 8, video_shift: 6.0, audio_shift: 3.0 }
       4: { forwards: 4, video_shift: 6.0, audio_shift: 3.0 }
+    # A job with reference images has its own video shift and turbo strength, set by the LoRA it runs with (see ref2va_lora below).
+    # It runs the schedules above with this video shift, so the 4- and 8-step shifts change together (the 4-step fold keys
+    # must be a subset of the 8-step ones).
+    reference_video_shift: 12.0
     text_encoder_layers: 50 # the 50 layers of the Qwen3-VL text encoder the model reads
     lora_scale: 0.0625 # the turbo LoRA's scale replaces alpha/rank and is never multiplied by it
+    reference_lora_scale: 1.0 # the reference LoRA (v1.2) has alpha equal to its rank, so its own strength is 1.0
     max_reference_images: 2 # the Ref2VA model takes up to two reference images
     # macOS: the text encoder is converted once to this 4-bit form and kept next to the model as <name>@mlx-te4.
     mlx_text_encoder: { bits: 4, group_size: 64, layers: 50 }
@@ -262,9 +267,12 @@ video_families:
         # The 8-step turbo LoRA; the INT8 transformer applies it unfused at run time.
         - &h3_lora { ref: "lightx2v/Minimax-h3-Turbo@30f485ed874aa44c8183348ad361c5eabad318da", files: [minimax_h3_fl2v_turbo_8step_v1.0_768p_bf16.safetensors], role: lora }
         # The Ref2VA transformer and its turbo LoRA, used by a job with reference images and downloaded only for one
-        # (licence minimax-h3-community, checked 2026-11-13). Both platforms read the same two files.
+        # (licence minimax-h3-community, checked 2026-11-13). Both platforms read the same two files. The LoRA is the FL2V
+        # 8-step v1.2 (1.54 GB), which lightx2v says also supports Ref2VA; it gives sharper clips than the Ref2V v1.1. It is
+        # used for reference jobs only: the macOS runtime adapter of the normal model can't read v1.2's adaln and norm_out
+        # targets, while the Ref2VA copy merges them by name.
         - &h3_ref2va { ref: "Comfy-Org/MiniMax-H3@54472221d27c695fca9621b0c3ed52f06c4af707", files: [diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors], role: ref2va }
-        - &h3_ref2va_lora { ref: "lightx2v/Minimax-h3-Turbo@1a4a150fc6707329409eb52e5d75a0e987ac1928", files: [minimax_h3_ref2v_turbo_8step_v1.1_768p_bf16.safetensors], role: ref2va_lora }
+        - &h3_ref2va_lora { ref: "lightx2v/Minimax-h3-Turbo@ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e", files: [minimax_h3_fl2v_turbo_8step_v1.2_768p_bf16.safetensors], role: ref2va_lora }
       # Windows/Linux, in this order: the text encoder, the turbo LoRA (merged into the stored copy), the latent upscaler and the Ref2VA files.
       win32: &h3_cuda_companions
         # Qwen3-VL 32B Instruct, NF4: the first four of five weight shards hold the 50 layers the model reads.

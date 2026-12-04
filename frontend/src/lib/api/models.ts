@@ -17,6 +17,8 @@ export function convertCheckpoint(data: {
   distill?: boolean;
   /** h3 only: the checkpoint is already step-distilled, so the turbo LoRA is not merged. */
   turbo?: boolean;
+  /** h3 only: the checkpoint is a fine-tune of MiniMax's reference (Ref2VA) model, recorded in the converted folder. */
+  reference?: boolean;
 }): Promise<ModelOperationResult> {
   return api.post<ModelOperationResult>('/api/models/convert', data);
 }

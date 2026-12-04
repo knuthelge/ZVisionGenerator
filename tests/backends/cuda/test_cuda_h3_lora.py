@@ -143,6 +143,48 @@ class TestTurboMerge:
             LoraMerger({"time_embedder.linear_1": (torch.zeros(2, 2), torch.zeros(2, 2))}, TURBO_SCALE)
 
 
+def _write_v12_style(path: Path, factors: dict[str, tuple[torch.Tensor, torch.Tensor]], rank: int) -> Path:
+    """Write a file in the layout of the FL2V v1.2 turbo LoRA: checkpoint module names, PEFT ``.default.`` adapter names and a per-module ``.alpha`` equal to the rank."""
+    tensors = {}
+    for module, (down, up) in factors.items():
+        tensors[f"{module}.lora_A.default.weight"] = down.contiguous()
+        tensors[f"{module}.lora_B.default.weight"] = up.contiguous()
+        tensors[f"{module}.alpha"] = torch.tensor(float(rank))
+    save_file(tensors, str(path))
+    return path
+
+
+class TestV12StyleTurbo:
+    """The reference turbo LoRA (FL2V v1.2) merges through the same loader as v1.0: alpha dropped, adaln_proj and norm_out as merge targets."""
+
+    TARGETS = {
+        "blocks.0.attn.out_proj": "transformer_blocks.0.attn.to_out.0",
+        "blocks.0.adaln_proj.linear": "transformer_blocks.0.adaln_proj.linear",
+        "final_layer.adaln_proj.linear": "norm_out.linear",
+    }
+
+    def test_default_adapter_names_alpha_tensors_and_the_adaln_targets_load_as_pairs(self, tmp_path: Path) -> None:
+        rank = 4
+        factors = lora_factors({name: SHAPES[name] for name in self.TARGETS}, rank)
+
+        pairs = load_pairs(_write_v12_style(tmp_path / "v12.safetensors", factors, rank))
+
+        assert set(pairs) == set(self.TARGETS.values())
+        for name, module in self.TARGETS.items():
+            assert torch.equal(pairs[module][0], factors[name][0]) and torch.equal(pairs[module][1], factors[name][1])  # alpha == rank is dropped, not folded
+
+    def test_the_merge_at_strength_one_adds_the_plain_product(self, tmp_path: Path) -> None:
+        rank = 4
+        factors = lora_factors({"final_layer.adaln_proj.linear": SHAPES["final_layer.adaln_proj.linear"]}, rank)
+        down, up = factors["final_layer.adaln_proj.linear"]
+        merger = LoraMerger(load_pairs(_write_v12_style(tmp_path / "v12.safetensors", factors, rank)), 1.0)
+
+        merged = merger.apply("norm_out.linear", torch.zeros(2 * HIDDEN, HIDDEN))
+
+        assert torch.equal(merged, up.float() @ down.float())
+        assert merger.unmerged() == []
+
+
 def _write_peft_named(path: Path, factors: dict[str, tuple[torch.Tensor, torch.Tensor]], adapter: str) -> Path:
     """Write a PEFT adapter file: checkpoint module names with the adapter name in each key."""
     tensors = {}

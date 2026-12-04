@@ -40,7 +40,7 @@ from zvisiongenerator.core.video_family import FrameRule  # noqa: E402
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment  # noqa: E402
 from zvisiongenerator.utils import hf_snapshot  # noqa: E402
 from zvisiongenerator.downloads.target import HubFiles  # noqa: E402
-from zvisiongenerator.utils.h3_preset import H3MlxFiles, H3MlxPreset, H3Schedule  # noqa: E402
+from zvisiongenerator.utils.h3_preset import H3MlxFiles, H3MlxPreset, H3Schedule, reference_preset  # noqa: E402
 
 HIDDEN = 8
 FF = 6
@@ -64,6 +64,8 @@ PRESET = H3MlxPreset(
     schedules={4: H3Schedule(4, 6.0, 3.0), 8: H3Schedule(8, 6.0, 3.0)},
     reference_transformer=HubFiles("ref/repo", "rev-ref", ("transformer.safetensors",)),
     reference_lora=HubFiles("ref-lora/repo", "rev-ref-lora", ("turbo.safetensors",)),
+    reference_lora_scale=1.0,
+    reference_schedules={4: H3Schedule(4, 12.0, 3.0), 8: H3Schedule(8, 12.0, 3.0)},
 )
 TURBO_SCALE = 0.0625
 LORA = HubFiles("lora/repo", "rev-lora", ("turbo.safetensors",))
@@ -935,7 +937,7 @@ class TestReferences:
         write_converted_h3(folder, {"storage": "mlx-int8", "turbo": "merged"})
         stock = _make_files(tmp_path / "stock")
         record = SimpleNamespace(folder=folder, builds=[], resolved=[])
-        monkeypatch.setattr(h3_converted, "ensure_ref2va_copy", lambda models_dir, preset, scale: record.builds.append((models_dir, preset, scale)) or folder)
+        monkeypatch.setattr(h3_converted, "ensure_ref2va_copy", lambda models_dir, preset: record.builds.append((models_dir, preset)) or folder)
         monkeypatch.setattr(h3_video, "resolve_mlx_files", lambda model_ref, preset, *, lora: record.resolved.append((model_ref, lora)) or env.files)
         monkeypatch.setattr(h3_video, "snapshot_with", lambda files, download: stock.fl2va_dir.parent)
         return record
@@ -947,25 +949,67 @@ class TestReferences:
     def test_the_load_builds_the_ref2va_copy_and_takes_the_converted_route(self, env, copy, tmp_path):
         model = _load(env, references=True)
 
-        assert copy.builds == [(env.tmp / "models", PRESET, TURBO_SCALE)]
+        assert copy.builds == [(env.tmp / "models", reference_preset(PRESET))]
         assert copy.resolved == [(str(copy.folder), None)]  # a converted folder gets no turbo LoRA
         assert (model.turbo_lora_path, model.turbo_lora_alpha, model.turbo_lora_scale) == (None, None, 1.0)
         assert model.text_encoder_dir.name == "h3@mlx-te4"
 
-    def test_a_converted_model_loads_the_same_copy_rather_than_its_own_folder(self, env, copy, tmp_path):
+    @staticmethod
+    def _own(tmp_path: Path, **manifest: Any) -> str:
         from zvisiongenerator.utils.h3_converted import write_converted_h3
 
         own = tmp_path / "myh3"
         own.mkdir()
-        write_converted_h3(own, {"storage": "mlx-int8", "turbo": "merged"})
-        model, _ = H3MlxVideoBackend().load_model(str(own), preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models", model_name="myh3", references=True)
+        write_converted_h3(own, {"storage": "mlx-int8", "turbo": "merged", **manifest})
+        return str(own)
 
-        assert copy.resolved == [(str(copy.folder), None)]
+    def test_a_converted_normal_model_with_pictures_runs_itself_with_the_normal_schedules(self, env, copy, tmp_path):
+        own = self._own(tmp_path)
+        model, _ = H3MlxVideoBackend().load_model(own, preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models", model_name="myh3", references=True)
+
+        assert copy.builds == []  # stock's Ref2VA copy is never built
+        assert copy.resolved == [(own, None)]
+        assert model.schedules == PRESET.schedules
+
+    @pytest.mark.parametrize("references", [True, False])
+    def test_a_converted_reference_model_runs_itself_with_the_reference_schedules_with_or_without_pictures(self, env, copy, tmp_path, references):
+        own = self._own(tmp_path, partition="reference")
+        model, _ = H3MlxVideoBackend().load_model(own, preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models", model_name="myh3", references=references)
+
+        assert copy.builds == []
+        assert copy.resolved == [(own, None)]
+        assert model.schedules == PRESET.reference_schedules
+
+    @pytest.mark.parametrize("steps", [4, 8])
+    def test_a_converted_reference_model_without_pictures_samples_the_reference_schedule(self, env, copy, written, tmp_path, steps):
+        model, _ = H3MlxVideoBackend().load_model(self._own(tmp_path, partition="reference"), mode="i2v", preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models")
+        H3MlxVideoBackend().image_to_video(model, _image(tmp_path / "a.png", (64, 32)), "a fox", 64, 32, 22, 7, steps, str(tmp_path / "out.mp4"))
+
+        assert env.staged[0]["schedule"] == PRESET.reference_schedules[steps]
+        assert list(env.staged[0]["references"]) == []
 
     def test_without_references_nothing_is_built_and_the_model_is_the_one_asked_for(self, env, copy):
         _load(env)
 
         assert copy.builds == [] and copy.resolved == [(MODEL_REF, LORA)]
+
+    def test_the_reference_load_merges_the_reference_strength_and_runs_the_reference_schedules(self, env, copy):
+        model = _load(env, references=True)
+
+        assert PRESET.reference_lora_scale != TURBO_SCALE  # the copy is built from the preset, not the lora_scale argument
+        assert model.schedules == PRESET.reference_schedules
+
+    def test_a_load_without_references_keeps_the_family_schedules_and_strength(self, env, copy):
+        model = _load(env)
+
+        assert model.schedules == PRESET.schedules
+        assert model.turbo_lora_alpha == TURBO_SCALE * TURBO_RANK
+
+    @pytest.mark.parametrize("steps", [4, 8])
+    def test_a_clip_with_references_samples_the_reference_schedule(self, env, copy, written, tmp_path, steps):
+        H3MlxVideoBackend().text_to_video(_load(env, references=True), "a fox", 64, 32, 22, 7, steps, str(tmp_path / "out.mp4"), references=self._references(tmp_path))
+
+        assert env.staged[0]["schedule"] == PRESET.reference_schedules[steps]
 
     def test_text_to_video_with_references_runs_staged_with_the_text_to_video_tag(self, env, copy, written, tmp_path):
         H3MlxVideoBackend().text_to_video(_load(env, references=True), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"), references=self._references(tmp_path))

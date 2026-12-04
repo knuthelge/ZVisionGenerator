@@ -3,8 +3,13 @@
 A converted folder holds its own transformer in the platform's storage (``nf4-folded``: the folded 4-bit copy of
 Windows/Linux; ``mlx-int8``: the INT8 transformer the macOS port reads) and takes every other component from the
 stock repository. The manifest records how it was made: the storage, whether the turbo LoRA was merged or the
-checkpoint was already step-distilled, the fold keys the copy serves (Windows/Linux), and the source. It is written
-last, so a folder with a readable manifest is complete.
+checkpoint was already step-distilled, the fold keys the copy serves (Windows/Linux), the partition and the source. It is
+written last, so a folder with a readable manifest is complete.
+
+The partition says which of MiniMax's two transformers the checkpoint is a fine-tune of: ``normal`` (the default, and what
+a manifest without the key means) or ``reference``, the one the Ref2VA reference-image jobs use. The person converting
+chooses; nothing is read from the weights. A reference folder is built with the reference turbo LoRA and runs the reference
+schedules, whether or not a job has pictures.
 """
 
 from __future__ import annotations
@@ -13,12 +18,22 @@ import json
 from pathlib import Path
 from typing import Any
 
-__all__ = ["CONVERTED_H3_KIND", "CONVERTED_H3_MANIFEST", "CONVERTED_H3_STORAGES", "read_converted_h3", "write_converted_h3"]
+__all__ = [
+    "CONVERTED_H3_KIND",
+    "CONVERTED_H3_MANIFEST",
+    "CONVERTED_H3_STORAGES",
+    "PARTITION_NORMAL",
+    "PARTITION_REFERENCE",
+    "read_converted_h3",
+    "write_converted_h3",
+]
 
 CONVERTED_H3_MANIFEST = "ziv-h3.json"
 CONVERTED_H3_KIND = "h3"
 # Each storage of a converted H3 folder, with the bits it holds the transformer at.
 CONVERTED_H3_STORAGES = {"nf4-folded": 4, "mlx-int8": 8}
+PARTITION_NORMAL = "normal"
+PARTITION_REFERENCE = "reference"
 _LAYOUT = 1
 _TURBO = ("merged", "distilled")
 

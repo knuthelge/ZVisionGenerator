@@ -30,7 +30,7 @@ def h3_cli(monkeypatch, tmp_path):
 
     def _convert(checkpoint, target, **kwargs):
         calls.append({"checkpoint": checkpoint, "target": target, **kwargs})
-        write_converted_h3(target, {"storage": "nf4-folded", "turbo": "distilled" if kwargs["turbo"] else "merged"})
+        write_converted_h3(target, {"storage": "nf4-folded", "turbo": "distilled" if kwargs["turbo"] else "merged", "partition": "reference" if kwargs["reference"] else "normal"})
 
     monkeypatch.setattr("zvisiongenerator.backends.convert_h3_checkpoint", _convert)
     checkpoint = tmp_path / "ft.safetensors"
@@ -48,6 +48,27 @@ def test_h3_converts_with_the_turbo_choice_given(h3_cli, flags, turbo):
     assert read_converted_h3(models / "myh3")["turbo"] == ("distilled" if turbo else "merged")
     assert sorted(path.name for path in models.iterdir()) == ["myh3"]  # no partial left behind
     assert detect_video_model(str(models / "myh3")).family == "h3"
+
+
+@pytest.mark.parametrize(("flags", "reference"), [([], False), (["--reference-model"], True), (["--reference-model", "--turbo"], True)])
+def test_h3_converts_as_a_normal_or_a_reference_model_as_chosen(h3_cli, flags, reference):
+    models, checkpoint, calls = h3_cli
+
+    _run_cli(["-i", str(checkpoint), "--model-type", "h3", "--name", "myh3", *flags])
+
+    assert calls[0]["reference"] is reference
+    assert read_converted_h3(models / "myh3")["partition"] == ("reference" if reference else "normal")
+
+
+@pytest.mark.parametrize("model_type", ["zimage", "ltx-2.3", "ltx-2.5"])
+def test_the_reference_model_flag_is_refused_for_other_model_types(h3_cli, monkeypatch, model_type):
+    _models, checkpoint, calls = h3_cli
+    monkeypatch.setattr("zvisiongenerator.converters.ltx_convert.convert_ltx", lambda *a, **k: pytest.fail("refused before converting"))
+
+    with pytest.raises(SystemExit):
+        _run_cli(["-i", str(checkpoint), "--model-type", model_type, "--quantize", "4", "--reference-model"])
+
+    assert calls == []
 
 
 @pytest.mark.parametrize("flags", [["--quantize", "4"], ["--distill"]])

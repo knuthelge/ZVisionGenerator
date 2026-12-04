@@ -85,7 +85,7 @@ def image_model_part(name: str, model_ref: str, *, family: str, platform_key: st
 
 
 def video_model_part(name: str, model_ref: str, *, family: str, config: dict[str, Any], platform_key: str, upscale: bool, references: bool = False) -> JobDownloadPart:
-    """Return the part for the video model *name* that loads from *model_ref* on *platform_key* (with the upscale's files when it *upscale*s, and the reference model's when it takes *references*).
+    """Return the part for the video model *name* that loads from *model_ref* on *platform_key* (with the upscale's files when it *upscale*s, and the Ref2VA files in place of the model's own when it takes *references* and is not a converted folder).
 
     Raises:
         ValueError: If a video setting of the family in *config* is malformed.

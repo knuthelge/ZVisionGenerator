@@ -30,7 +30,7 @@ from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment  # noqa:
 from zvisiongenerator.utils import hf_snapshot  # noqa: E402
 from zvisiongenerator.downloads.target import HubFiles  # noqa: E402
 from zvisiongenerator.utils.h3_memory import h3_cuda_system_bytes  # noqa: E402
-from zvisiongenerator.utils.h3_preset import H3Files, H3Preset, H3Schedule  # noqa: E402
+from zvisiongenerator.utils.h3_preset import H3Files, H3Preset, H3Schedule, reference_preset  # noqa: E402
 from zvisiongenerator.utils.model_memory import MemoryBudget  # noqa: E402
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo  # noqa: E402
 
@@ -50,6 +50,8 @@ PRESET = H3Preset(
     schedules={8: H3Schedule(8, 6.0, 3.0), 4: H3Schedule(4, 6.0, 3.0)},
     reference_transformer=HubFiles("ref/repo", "rev-ref", ("transformer.safetensors",)),
     reference_lora=HubFiles("ref-lora/repo", "rev-ref-lora", ("turbo.safetensors",)),
+    reference_lora_scale=1.0,
+    reference_schedules={8: H3Schedule(8, 12.0, 3.0), 4: H3Schedule(4, 12.0, 3.0)},
 )
 
 
@@ -217,7 +219,7 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Rig:
 
 def _load(rig: Rig, **kwargs: Any) -> Any:
     kwargs.setdefault("preset", PRESET)
-    model, _info = H3VideoBackend().load_model("MiniMaxAI/MiniMax-H3", **kwargs)
+    model, _info = H3VideoBackend().load_model(kwargs.pop("path", "MiniMaxAI/MiniMax-H3"), **kwargs)
     model = dataclasses.replace(model, device=torch.device("cpu"))  # the stand-ins run anywhere; macOS CI has no CUDA
     rig.events.clear()
     rig.calls.clear()
@@ -1192,7 +1194,7 @@ def refs(rig: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Rig:
     files = H3Files(tmp_path / "repo", tmp_path / "te", (tmp_path / "te" / "model-1.safetensors",), tmp_path / "turbo.safetensors")
     ref2va_dir = tmp_path / "models" / "h3@ref2va-q4"
     monkeypatch.setattr(h3_backend.converted_h3, "ensure_ref2va_copy", lambda models_dir, preset, device: (rig.note("ensure_ref2va_copy", models_dir=models_dir, preset=preset), ref2va_dir)[1])
-    monkeypatch.setattr(h3_backend, "_converted_copy", lambda folder, manifest, preset, upscale: (rig.note("converted_copy", folder=folder, upscale=upscale), (files, folder))[1])
+    monkeypatch.setattr(h3_backend, "_converted_copy", lambda folder, manifest, preset, upscale: (rig.note("converted_copy", folder=folder, upscale=upscale, preset=preset), (files, folder))[1])
     monkeypatch.setattr(
         text_encoder,
         "tokenize_continuation",
@@ -1220,20 +1222,49 @@ class TestReferencesLoad:
     def test_the_ref2va_copy_is_built_after_the_runtime_is_configured_and_serves_the_stock_model(self, refs, tmp_path):
         model, _ = H3VideoBackend().load_model("MiniMaxAI/MiniMax-H3", preset=PRESET, references=True)
         assert refs.events.index("configure_torch_runtime") < refs.events.index("ensure_ref2va_copy")
-        assert refs.last("ensure_ref2va_copy")["models_dir"] == tmp_path / "models" and refs.last("ensure_ref2va_copy")["preset"] is PRESET
-        assert refs.last("converted_copy") == {"folder": tmp_path / "models" / "h3@ref2va-q4", "upscale": False}
+        assert refs.last("ensure_ref2va_copy")["models_dir"] == tmp_path / "models" and refs.last("ensure_ref2va_copy")["preset"] == reference_preset(PRESET)
+        assert refs.last("converted_copy") == {"folder": tmp_path / "models" / "h3@ref2va-q4", "upscale": False, "preset": reference_preset(PRESET)}
         assert model.copy_dir == tmp_path / "models" / "h3@ref2va-q4"
         assert "ensure_copy" not in refs.calls and "resolve_files" not in refs.calls  # stock's own transformer is never read
 
-    def test_a_converted_folder_loads_the_ref2va_copy_not_its_own(self, refs, tmp_path):
+    @staticmethod
+    def _folder(tmp_path: Path, **manifest: Any) -> Path:
         from zvisiongenerator.utils.h3_converted import write_converted_h3
 
         folder = tmp_path / "my-tune"
         folder.mkdir()
-        write_converted_h3(folder, {"storage": "nf4-folded", "turbo": "distilled"})
+        write_converted_h3(folder, {"storage": "nf4-folded", "turbo": "distilled", **manifest})
+        return folder
+
+    def test_a_converted_normal_model_with_pictures_runs_itself_with_the_normal_preset(self, refs, tmp_path):
+        folder = self._folder(tmp_path)
         model, _ = H3VideoBackend().load_model(str(folder), preset=PRESET, references=True, model_name="my-tune")
-        assert model.copy_dir == tmp_path / "models" / "h3@ref2va-q4"
-        assert refs.last("converted_copy")["folder"] == model.copy_dir
+        assert model.copy_dir == folder
+        assert "ensure_ref2va_copy" not in refs.calls  # stock's Ref2VA copy is never built or read
+        assert (model.preset.lora_scale, model.preset.schedules) == (PRESET.lora_scale, PRESET.schedules)
+
+    def test_a_converted_normal_model_feeds_its_pictures_through_the_reference_layout(self, refs, tmp_path):
+        folder = self._folder(tmp_path)
+        model = _load(refs, references=True, path=str(folder))
+        _t2v(model, tmp_path / "out.mp4", references=[_picture(tmp_path / "a.png")])
+        assert refs.last("presentation")["prompt"] == "[reference generation] waves"
+        assert refs.row_sets == ["keyframe"]
+
+    @pytest.mark.parametrize("references", [True, False])
+    def test_a_converted_reference_model_runs_itself_with_the_reference_preset_with_or_without_pictures(self, refs, tmp_path, references):
+        folder = self._folder(tmp_path, partition="reference")
+        model, _ = H3VideoBackend().load_model(str(folder), preset=PRESET, references=references)
+        assert model.copy_dir == folder
+        assert "ensure_ref2va_copy" not in refs.calls and "ensure_copy" not in refs.calls
+        assert (model.preset.lora_scale, model.preset.schedules) == (PRESET.reference_lora_scale, PRESET.reference_schedules)
+        assert refs.last("converted_copy")["preset"] == reference_preset(PRESET)
+
+    @pytest.mark.parametrize("steps", [4, 8])
+    def test_a_converted_reference_model_without_pictures_samples_the_reference_schedule(self, refs, tmp_path, steps):
+        model = _load(refs, path=str(self._folder(tmp_path, partition="reference")))
+        _t2v(model, tmp_path / "out.mp4", steps=steps)
+        assert refs.last("schedulers")["schedule"] == PRESET.reference_schedules[steps]
+        assert refs.last("presentation")["prompt"] == "waves"
 
     def test_an_upscale_load_asks_for_the_upsampler(self, refs):
         H3VideoBackend().load_model("MiniMaxAI/MiniMax-H3", preset=PRESET, references=True, upscale=True)
@@ -1249,6 +1280,22 @@ class TestReferencesLoad:
     def test_a_load_without_references_keeps_the_stock_route(self, refs):
         H3VideoBackend().load_model("MiniMaxAI/MiniMax-H3", preset=PRESET)
         assert "ensure_ref2va_copy" not in refs.calls and "ensure_copy" in refs.calls
+
+    def test_the_ref2va_copy_and_the_model_use_the_reference_strength_and_schedules(self, refs):
+        model, _ = H3VideoBackend().load_model("MiniMaxAI/MiniMax-H3", preset=PRESET, references=True)
+        built = refs.last("ensure_ref2va_copy")["preset"]
+        assert (built.lora_scale, built.schedules) == (PRESET.reference_lora_scale, PRESET.reference_schedules)
+        assert (model.preset.lora_scale, model.preset.schedules) == (PRESET.reference_lora_scale, PRESET.reference_schedules)
+
+    def test_a_load_without_references_keeps_the_family_strength_and_schedules(self, refs):
+        model, _ = H3VideoBackend().load_model("MiniMaxAI/MiniMax-H3", preset=PRESET)
+        assert (model.preset.lora_scale, model.preset.schedules) == (PRESET.lora_scale, PRESET.schedules)
+        assert refs.last("ensure_copy")["args"][5] == PRESET.lora_scale
+
+    @pytest.mark.parametrize("steps", [4, 8])
+    def test_a_clip_with_references_samples_the_reference_schedule(self, refs, tmp_path, steps):
+        _t2v(_load_refs(refs), tmp_path / "out.mp4", steps=steps, references=[_picture(tmp_path / "a.png")])
+        assert refs.last("schedulers")["schedule"] == PRESET.reference_schedules[steps]
 
 
 class TestReferencesTextToVideo:

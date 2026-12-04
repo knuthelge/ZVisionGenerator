@@ -148,6 +148,19 @@ class TestLtxConversion:
         assert started[0][0] == ["model", "--input", str(checkpoint.absolute()), "--model-type", "h3", "--name", "myh3", "--turbo"]
         started[0][1].close()
 
+    @pytest.mark.parametrize(("fields", "flags"), [({}, []), ({"reference": True}, ["--reference-model"]), ({"reference": True, "turbo": True}, ["--turbo", "--reference-model"])])
+    def test_an_h3_conversion_passes_the_reference_model_choice(self, monkeypatch, tmp_path, fields, flags):
+        checkpoint = tmp_path / "ft.safetensors"
+        checkpoint.write_bytes(b"x")
+        started = self._hold(monkeypatch)
+
+        with TestClient(web_server.app) as client:
+            response = client.post("/api/models/convert", json={"input_path": str(checkpoint), "model_type": "h3", "name": "myh3", **fields})
+
+        assert response.status_code == 200
+        assert started[0][0] == ["model", "--input", str(checkpoint.absolute()), "--model-type", "h3", "--name", "myh3", *flags]
+        started[0][1].close()
+
     @pytest.mark.usefixtures("hub_offline")
     def test_inspect_refuses_a_file_that_is_not_ltx(self, monkeypatch, tmp_path):
         checkpoint = tmp_path / "ft.safetensors"

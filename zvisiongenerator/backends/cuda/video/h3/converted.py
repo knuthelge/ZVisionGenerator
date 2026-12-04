@@ -6,8 +6,10 @@ VAEs, schedulers, the latent upscaler) comes from the stock repository at load t
 The turbo LoRA is merged into the copy unless the checkpoint is already step-distilled, so a converted model never
 gets it at run time.
 
-The same writer builds the Ref2VA copy (:func:`ensure_ref2va_copy`): stock's Ref2VA transformer with its own turbo LoRA
-merged, kept as ``h3@ref2va-q4`` and used by every job with reference images.
+A fine-tune of the reference (Ref2VA) transformer converts with ``reference=True``: it is built exactly like the Ref2VA
+copy (:func:`ensure_ref2va_copy`), with the reference turbo LoRA at the reference strength and fold keys for the
+reference schedules, and its manifest records the ``reference`` partition. The Ref2VA copy is stock's Ref2VA transformer
+built that way, kept as ``h3@ref2va-q4`` and used by stock H3 for a job with reference images.
 """
 
 from __future__ import annotations
@@ -24,8 +26,8 @@ from zvisiongenerator.backends.cuda.video.h3.sources import resolve_base_files
 from zvisiongenerator.backends.cuda.video.runtime import configure_torch_runtime
 from zvisiongenerator.converters.convert_target import Progress
 from zvisiongenerator.converters.h3_checkpoint import diffusers_tensors, inspect_h3, stock_time_embedder
-from zvisiongenerator.utils.h3_converted import write_converted_h3
-from zvisiongenerator.utils.h3_preset import h3_preset
+from zvisiongenerator.utils.h3_converted import PARTITION_NORMAL, PARTITION_REFERENCE, write_converted_h3
+from zvisiongenerator.utils.h3_preset import h3_preset, reference_preset
 from zvisiongenerator.utils.hf_snapshot import snapshot_download as hub_snapshot_download
 from zvisiongenerator.utils.hf_snapshot import snapshot_file
 from zvisiongenerator.utils.stored_quant import ensure_stored_copy, file_identities, reference_copy_name
@@ -42,8 +44,11 @@ STORAGE = "nf4-folded"
 Report = Callable[[str, int, int], None]
 
 
-def convert(checkpoint: H3Checkpoint, target: Path, *, turbo: bool, config: dict[str, Any], report: Report) -> None:
+def convert(checkpoint: H3Checkpoint, target: Path, *, turbo: bool, config: dict[str, Any], report: Report, reference: bool) -> None:
     """Write the converted folder of *checkpoint* into *target* on this machine's GPU.
+
+    With *reference* the checkpoint is a fine-tune of the reference (Ref2VA) transformer: it is built with the reference
+    preset (its turbo LoRA and strength, its schedules) and recorded as the ``reference`` partition.
 
     Raises:
         RuntimeError: When there is no usable NVIDIA GPU, or a base file can't be downloaded.
@@ -55,6 +60,8 @@ def convert(checkpoint: H3Checkpoint, target: Path, *, turbo: bool, config: dict
     require_cuda(torch, "Converting a MiniMax H3 checkpoint on Windows and Linux")
     configure_torch_runtime(torch)  # as the backend runs stock's copy build, so the tables match
     preset = h3_preset(config, sys.platform)
+    if reference:
+        preset = reference_preset(preset)
     report("download", 0, 1)
     files = resolve_base_files(preset, lora=not turbo)  # fetches and checks the turbo LoRA before the write starts
     time_embedder = stock_time_embedder(preset.repo, preset.revision) if checkpoint.curve_rank is not None else None
@@ -67,6 +74,7 @@ def convert(checkpoint: H3Checkpoint, target: Path, *, turbo: bool, config: dict
         time_embedder=time_embedder,
         device=torch.device("cuda"),
         report=report,
+        partition=PARTITION_REFERENCE if reference else PARTITION_NORMAL,
     )
     print("Note: keep the checkpoint; the folder holds a 4-bit copy tied to this version's H3 settings, and a change to them asks for converting again.")
 
@@ -81,18 +89,20 @@ def write_converted(
     time_embedder: dict[str, Any] | None,
     device: Any,
     report: Report,
+    partition: str,
 ) -> None:
     """Write the converted folder of *checkpoint* into the new folder *target*.
 
     Args:
         checkpoint: The checked checkpoint.
         target: The folder to write (a partial folder; the caller moves it into place).
-        preset: The H3 preset: its schedules decide the fold keys, its turbo scale the merge.
+        preset: The H3 preset, already the reference preset for the reference partition: its schedules decide the fold keys, its turbo scale the merge.
         repo_dir: The stock repository (its transformer config and schedulers are read).
-        lora: The turbo LoRA to merge, which the manifest names (``preset.lora`` for a fine-tune, ``preset.reference_lora`` for the Ref2VA copy), or ``None`` for an already step-distilled checkpoint.
+        lora: The turbo LoRA to merge, which the manifest names (``preset.lora`` for a normal fine-tune, ``preset.reference_lora`` for the reference partition), or ``None`` for an already step-distilled checkpoint.
         time_embedder: Stock's time embedder, which un-prunes a pruned checkpoint.
         device: The CUDA device weights are decoded and packed on.
         report: Called with ``(stage, done, total)`` as the conversion advances.
+        partition: The partition the manifest records (``normal`` or ``reference``).
     """
     from zvisiongenerator.backends.cuda.video.h3 import adaln
 
@@ -109,6 +119,7 @@ def write_converted(
         target,
         {
             "storage": STORAGE,
+            "partition": partition,
             "turbo": "merged" if turbo is not None else "distilled",
             "turbo_lora": f"{lora.repo_id}@{lora.revision}/{lora.files[0]}" if turbo is not None else None,
             "copy": stored_copy.copy_settings(preset.lora_scale if turbo is not None else None, keys),
@@ -128,7 +139,7 @@ def ensure_ref2va_copy(models_dir: Path, preset: H3Preset, device: Any) -> Path:
 
     Args:
         models_dir: The models folder.
-        preset: The H3 preset; its ``reference_transformer`` and ``reference_lora`` are the sources.
+        preset: The H3 preset as a reference job runs it (:func:`~zvisiongenerator.utils.h3_preset.reference_preset`); its ``reference_transformer`` and ``reference_lora`` are the sources.
         device: The CUDA device weights are decoded and packed on.
 
     Raises:
@@ -156,6 +167,7 @@ def ensure_ref2va_copy(models_dir: Path, preset: H3Preset, device: Any) -> Path:
             time_embedder=stock_time_embedder(preset.repo, preset.revision),
             device=device,
             report=Progress(),
+            partition=PARTITION_REFERENCE,
         )
         print("The MiniMax H3 reference model is ready.", flush=True)
 

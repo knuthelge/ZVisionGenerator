@@ -16,7 +16,9 @@ from zvisiongenerator.backends.cuda.video.h3 import converted
 from zvisiongenerator.converters import h3_checkpoint
 from zvisiongenerator.converters.h3_checkpoint import inspect_h3
 from zvisiongenerator.downloads.target import HubFiles
-from zvisiongenerator.utils.h3_converted import read_converted_h3, write_converted_h3
+from zvisiongenerator.utils.h3_converted import PARTITION_NORMAL, PARTITION_REFERENCE, read_converted_h3, write_converted_h3
+from zvisiongenerator.utils.h3_preset import h3_preset, reference_preset
+from tests._factories import load_packaged_config
 from zvisiongenerator.utils.stored_quant import MANIFEST_NAME
 
 _KEYS = [(0.5,), (0.25, 1.0)]
@@ -73,6 +75,7 @@ def test_the_manifest_records_the_turbo_choice_the_fold_keys_and_the_source(monk
         time_embedder=None,
         device="cpu",
         report=lambda *_: None,
+        partition=PARTITION_NORMAL,
     )
 
     manifest = read_converted_h3(target)
@@ -81,6 +84,74 @@ def test_the_manifest_records_the_turbo_choice_the_fold_keys_and_the_source(monk
     assert manifest["copy"] == converted.stored_copy.copy_settings(0.0625 if merge else None, _KEYS)
     assert manifest["source"] == "ft.safetensors"
     assert manifest["turbo_lora"] == ("org/turbo@abc/turbo.safetensors" if merge else None)
+    assert manifest["partition"] == PARTITION_NORMAL
+
+
+def test_the_manifest_records_the_reference_partition(monkeypatch, tmp_path, checkpoint):
+    monkeypatch.setattr("zvisiongenerator.backends.cuda.video.h3.adaln.fold_keys", lambda schedules, repo_dir: _KEYS)
+    monkeypatch.setattr(converted.stored_copy, "write_folded", lambda *args, **kwargs: None)
+    target = tmp_path / "out"
+    target.mkdir()
+
+    converted.write_converted(checkpoint, target, preset=_preset(), repo_dir=_repo(tmp_path), lora=None, time_embedder=None, device="cpu", report=lambda *_: None, partition=PARTITION_REFERENCE)
+
+    assert read_converted_h3(target)["partition"] == PARTITION_REFERENCE
+
+
+class _Conversion:
+    """``convert`` with the GPU, the downloads and the writer replaced: records what it was asked to write."""
+
+    def __init__(self, monkeypatch, tmp_path) -> None:
+        self.preset = h3_preset(load_packaged_config(), "linux")
+        self.written: list[dict] = []
+        self.fetched: list[tuple] = []
+        monkeypatch.setattr("zvisiongenerator.backends.cuda.driver.require_cuda", lambda torch, what: None)
+        monkeypatch.setattr(converted, "configure_torch_runtime", lambda torch: None)
+        monkeypatch.setattr(converted, "h3_preset", lambda config, platform: self.preset)
+        monkeypatch.setattr(converted, "resolve_base_files", lambda preset, lora=False: self.fetched.append(("turbo-lora", lora)) or SimpleNamespace(repo_dir=tmp_path))
+        monkeypatch.setattr(converted, "stock_time_embedder", lambda repo, revision: None)
+        monkeypatch.setattr(converted, "write_converted", lambda checkpoint, target, **kwargs: self.written.append(kwargs))
+        self.checkpoint = SimpleNamespace(curve_rank=None)
+
+    def run(self, **kwargs) -> dict:
+        converted.convert(self.checkpoint, Path("target"), config={}, report=lambda *_: None, **kwargs)
+        (call,) = self.written
+        return call
+
+
+@pytest.fixture
+def conversion(monkeypatch, tmp_path):
+    return _Conversion(monkeypatch, tmp_path)
+
+
+def test_a_reference_conversion_is_built_like_the_ref2va_copy_with_the_reference_lora_scale_and_schedules(conversion):
+    call = conversion.run(turbo=False, reference=True)
+
+    assert call["lora"] == conversion.preset.reference_lora
+    assert call["preset"] == reference_preset(conversion.preset)
+    assert call["preset"].lora_scale == conversion.preset.reference_lora_scale
+    assert call["preset"].schedules == conversion.preset.reference_schedules
+    assert call["partition"] == PARTITION_REFERENCE
+    assert call["preset"].lora == conversion.preset.reference_lora
+    assert conversion.fetched == [("turbo-lora", True)]  # the reference LoRA is fetched before the write starts
+
+
+def test_a_distilled_reference_conversion_merges_no_lora_but_is_a_reference_model(conversion):
+    call = conversion.run(turbo=True, reference=True)
+
+    assert call["lora"] is None
+    assert call["partition"] == PARTITION_REFERENCE
+    assert call["preset"].schedules == conversion.preset.reference_schedules
+
+
+@pytest.mark.parametrize("turbo", [True, False])
+def test_a_normal_conversion_keeps_the_normal_lora_scale_and_schedules(conversion, turbo):
+    call = conversion.run(turbo=turbo, reference=False)
+
+    assert call["lora"] == (None if turbo else conversion.preset.lora)
+    assert conversion.fetched == [("turbo-lora", not turbo)]
+    assert call["preset"] is conversion.preset
+    assert call["partition"] == PARTITION_NORMAL
 
 
 def test_the_manifest_names_the_lora_it_is_given_not_the_presets(monkeypatch, tmp_path, checkpoint):
@@ -100,6 +171,7 @@ def test_the_manifest_names_the_lora_it_is_given_not_the_presets(monkeypatch, tm
         time_embedder=None,
         device="cpu",
         report=lambda *_: None,
+        partition=PARTITION_NORMAL,
     )
 
     assert read_converted_h3(target)["turbo_lora"] == "org/turbo@def/ref2v.safetensors"
@@ -238,6 +310,7 @@ def test_the_ref2va_copy_is_written_with_its_own_lora_the_stock_time_embedder_an
     (call,) = ref2va.calls
     assert (call["lora"], call["time_embedder"], call["device"]) == (ref2va.preset.reference_lora, {"stock": True}, "cuda")
     assert call["preset"] is ref2va.preset  # the preset's own schedules decide the fold keys
+    assert call["partition"] == PARTITION_REFERENCE
 
 
 def test_a_current_ref2va_copy_is_reused(ref2va):
@@ -294,6 +367,7 @@ def test_what_the_ref2va_copy_writes_is_accepted_as_a_converted_folder(monkeypat
         time_embedder=None,
         device="cpu",
         report=lambda *_: None,
+        partition=PARTITION_NORMAL,
     )
     files = SimpleNamespace(repo_dir=tmp_path / "repo")
     monkeypatch.setattr(h3_backend, "resolve_base_files", lambda preset, upscale: files)

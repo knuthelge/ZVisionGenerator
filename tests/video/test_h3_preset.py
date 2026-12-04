@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,7 @@ from tests._factories import metadata_copy, use_model_metadata
 from zvisiongenerator.core.video_family import FrameRule
 from zvisiongenerator.utils.config import load_config, video_family, video_load_options
 from zvisiongenerator.downloads.target import HubFiles
-from zvisiongenerator.utils.h3_preset import H3MlxPreset, H3Preset, H3Schedule, h3_load_options, h3_mlx_load_options, h3_mlx_preset, h3_turbo_lora
+from zvisiongenerator.utils.h3_preset import H3MlxPreset, H3Preset, H3Schedule, h3_load_options, h3_mlx_load_options, h3_mlx_preset, h3_turbo_lora, job_preset, reference_preset
 from zvisiongenerator.utils.h3_preset import h3_preset as parse_h3_preset
 from zvisiongenerator.utils.model_metadata import builtin_aliases, model_display_name
 from zvisiongenerator.web.model_delete import freed_repo_ids
@@ -35,6 +36,8 @@ def _preset(**overrides) -> H3Preset:
         schedules={8: H3Schedule(8, 6.0, 3.0), 4: H3Schedule(4, 6.0, 3.0)},
         reference_transformer=_hub("ref/transformer"),
         reference_lora=_hub("ref/lora"),
+        reference_lora_scale=1.0,
+        reference_schedules={8: H3Schedule(8, 12.0, 3.0), 4: H3Schedule(4, 12.0, 3.0)},
     )
     fields.update(overrides)
     return H3Preset(**fields)
@@ -65,7 +68,7 @@ class TestShippedPreset:
         assert preset.schedules == {8: H3Schedule(8, 6.0, 3.0), 4: H3Schedule(4, 6.0, 3.0)}
         assert preset.ffn_chunk_tokens == 4096
         assert (preset.reference_transformer.repo_id, preset.reference_transformer.files) == ("Comfy-Org/MiniMax-H3", ("diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors",))
-        assert (preset.reference_lora.repo_id, preset.reference_lora.files) == ("lightx2v/Minimax-h3-Turbo", ("minimax_h3_ref2v_turbo_8step_v1.1_768p_bf16.safetensors",))
+        assert (preset.reference_lora.repo_id, preset.reference_lora.files) == ("lightx2v/Minimax-h3-Turbo", ("minimax_h3_fl2v_turbo_8step_v1.2_768p_bf16.safetensors",))
         assert "text_encoder/*" in preset.repo_ignore
         assert "transformer/*" in preset.repo_allow
 
@@ -174,12 +177,69 @@ class TestLoadOptionsAndCompanions:
         assert freed_repo_ids(self._entry("some/other-repo", name="custom"), (), models_dir=tmp_path, platform_key="linux") == ()
 
 
+class TestReferencePreset:
+    def test_the_reference_schedules_are_the_schedules_with_the_reference_video_shift(self, config, monkeypatch, tmp_path):
+        data = metadata_copy()
+        data["video_families"]["h3"]["reference_video_shift"] = 9.0
+        use_model_metadata(monkeypatch, tmp_path, data)
+
+        for preset in (parse_h3_preset(config, "linux"), h3_mlx_preset()):
+            assert preset.reference_schedules == {steps: replace(schedule, video_shift=9.0) for steps, schedule in preset.schedules.items()}
+
+    def test_the_cuda_swap_replaces_the_lora_the_schedules_and_the_strength_only(self):
+        preset = _preset()
+        swapped = reference_preset(preset)
+
+        assert (swapped.lora, swapped.schedules, swapped.lora_scale) == (preset.reference_lora, preset.reference_schedules, preset.reference_lora_scale)
+        assert replace(swapped, lora=preset.lora, schedules=preset.schedules, lora_scale=preset.lora_scale) == preset
+        assert preset.schedules[8].video_shift == 6.0  # the original is untouched
+
+    def test_the_mlx_swap_replaces_the_schedules(self):
+        preset = h3_mlx_preset()
+        swapped = reference_preset(preset)
+
+        assert swapped.schedules == preset.reference_schedules
+        assert replace(swapped, schedules=preset.schedules) == preset
+
+
+class TestJobPreset:
+    """The preset follows the partition of the weights that load, not the pictures of the job."""
+
+    NORMAL = {"storage": "nf4-folded", "turbo": "merged"}
+
+    @pytest.mark.parametrize("make", [_preset, h3_mlx_preset])
+    @pytest.mark.parametrize(
+        ("manifest", "references", "reference"),
+        [
+            (None, False, False),  # stock H3 without pictures: the normal model
+            (None, True, True),  # stock H3 with pictures: its Ref2VA copy
+            (NORMAL, False, False),
+            (NORMAL, True, False),  # a normal fine-tune with pictures keeps the normal preset
+            ({**NORMAL, "partition": "normal"}, True, False),
+            ({**NORMAL, "partition": "reference"}, False, True),  # a reference fine-tune without pictures still runs the reference preset
+            ({**NORMAL, "partition": "reference"}, True, True),
+        ],
+    )
+    def test_the_partition_of_the_loaded_weights_decides(self, make, manifest, references, reference):
+        preset = make()
+
+        assert job_preset(preset, manifest, references) == (reference_preset(preset) if reference else preset)
+
+    def test_a_manifest_without_a_partition_runs_the_normal_preset(self, tmp_path):
+        from zvisiongenerator.utils.h3_converted import read_converted_h3, write_converted_h3
+
+        write_converted_h3(tmp_path, self.NORMAL)
+        preset = _preset()
+
+        assert job_preset(preset, read_converted_h3(tmp_path), True) == preset
+
+
 class TestMlxPreset:
     def test_the_reference_files_are_filled_from_the_ref2va_roles(self):
         preset = h3_mlx_preset()
 
         assert (preset.reference_transformer.repo_id, preset.reference_transformer.files) == ("Comfy-Org/MiniMax-H3", ("diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors",))
-        assert (preset.reference_lora.repo_id, preset.reference_lora.files) == ("lightx2v/Minimax-h3-Turbo", ("minimax_h3_ref2v_turbo_8step_v1.1_768p_bf16.safetensors",))
+        assert (preset.reference_lora.repo_id, preset.reference_lora.files) == ("lightx2v/Minimax-h3-Turbo", ("minimax_h3_fl2v_turbo_8step_v1.2_768p_bf16.safetensors",))
 
     def test_the_shipped_entry_parses_into_the_int8_transformer_and_the_fl2va_components(self, config):
         preset = h3_mlx_preset()

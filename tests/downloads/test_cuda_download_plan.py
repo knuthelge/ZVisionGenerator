@@ -366,7 +366,7 @@ def _ref2va_pair() -> tuple[DownloadTarget, DownloadTarget]:
 
 
 def test_h3_plan_with_references_is_the_converted_plan_plus_the_ref2va_files(tmp_path: Path) -> None:
-    """The reference load reads only the Ref2VA copy: stock without its transformer, the text encoder, no turbo LoRA, whatever the model picked."""
+    """Stock H3 with pictures reads only the Ref2VA copy: stock without its transformer, the text encoder, no turbo LoRA."""
     from zvisiongenerator.backends.cuda.video.h3.sources import base_repo_allow
 
     text_encoder = H3_PRESET.text_encoder
@@ -375,12 +375,25 @@ def test_h3_plan_with_references_is_the_converted_plan_plus_the_ref2va_files(tmp
         DownloadTarget(text_encoder.repo_id, text_encoder.revision, text_encoder.files),
         *_ref2va_pair(),
     )
-    converted_plan = h3_download_plan(str(_cuda_converted_folder(tmp_path / "converted")), H3_PRESET)
     (tmp_path / "plain").mkdir()
 
-    assert h3_download_plan(str(tmp_path / "converted"), H3_PRESET, references=True) == (*converted_plan, *_ref2va_pair())
     for model_ref in (H3_REF, "MiniMaxAI/MiniMax-H3", "someone/custom-h3@abc", str(tmp_path / "plain")):
         assert h3_download_plan(model_ref, H3_PRESET, references=True) == expected
+
+
+@pytest.mark.parametrize("partition", ["normal", "reference"])
+def test_h3_plan_with_references_for_a_converted_model_is_its_own_plan_without_the_ref2va_files(tmp_path: Path, partition: str) -> None:
+    """The model picked is the model that runs: a converted folder plans no stock Ref2VA transformer and no reference LoRA."""
+    from zvisiongenerator.utils.h3_converted import write_converted_h3
+
+    folder = _cuda_converted_folder(tmp_path / "converted")
+    write_converted_h3(folder, {"storage": "nf4-folded", "turbo": "merged", "partition": partition})
+    own = h3_download_plan(str(folder), H3_PRESET)
+
+    assert h3_download_plan(str(folder), H3_PRESET, references=True) == own
+    ref2va = _ref2va_pair()
+    assert not any(target in own for target in ref2va)
+    assert h3_download_plan(str(folder), H3_PRESET, upscale=True, references=True) == h3_download_plan(str(folder), H3_PRESET, upscale=True)
 
 
 def test_h3_plan_puts_the_ref2va_files_after_the_latent_upsampler() -> None:

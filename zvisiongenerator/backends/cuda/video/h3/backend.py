@@ -17,7 +17,8 @@ Extend pins the last 22 frames of a clip, and their sound, at the start of a win
 An audio track is held the same way for every audio row of the clip: the model then makes the picture only, and the
 track's own sound is what the clip is given afterwards.
 
-Reference images run the Ref2VA transformer, whichever H3 model was picked: the load uses the stored Ref2VA copy. Each
+Reference images run the Ref2VA transformer: stock H3, and any folder that is not converted, loads the stored Ref2VA copy,
+while a converted folder runs itself (its partition decides the preset). Each
 reference is encoded once at its own size and held ahead of the keyframes in every pass, the upscale's refine windows
 included. The prompt gains the model's task tag in front, and an Extend presents its tail as ``<Video 1>``.
 """
@@ -61,7 +62,7 @@ from zvisiongenerator.utils.h3_memory import (
     h3_upscale_keeps_transformer,
 )
 from zvisiongenerator.utils.h3_converted import read_converted_h3
-from zvisiongenerator.utils.h3_preset import H3Files, H3Preset
+from zvisiongenerator.utils.h3_preset import H3Files, H3Preset, job_preset
 from zvisiongenerator.utils.h3_ref2va import load_h3_reference, task_tag
 from zvisiongenerator.utils.input_images import open_image_upright
 from zvisiongenerator.utils.lora_size import lora_files_bytes
@@ -773,8 +774,11 @@ class H3VideoBackend:
                 loras: ``(path, weight)`` of each user LoRA.
                 upscale: Whether the clips are made with the latent upscale; the upscaler's file is then resolved (and downloaded on first use).
                 model_name: The name the model was picked by; the stored copy is named after it (see ``stored_copy.copy_name``).
-                references: Whether the clips take reference images. The Ref2VA transformer's stored copy is then loaded (and written on
-                    the first load) whichever model was picked; user LoRAs apply to it as to any other.
+                references: Whether the clips take reference images. Stock H3, and a local or Hub folder that is not converted, then
+                    load the Ref2VA transformer's stored copy (written on the first load); a converted folder loads as it is, with
+                    the pictures held in the Ref2VA layout. The preset is the partition's, not the pictures': weights of the reference partition run the
+                    reference turbo strength and schedules (:func:`~zvisiongenerator.utils.h3_preset.job_preset`). User LoRAs apply to
+                    any of them.
                 also_extend: Whether the handle also extends clips, whichever mode it was loaded for (one handle then serves a New
                     clip and the Extend parts that follow it).
                 low_memory, end_image: Accepted and ignored (a clip method takes its last-frame image).
@@ -797,6 +801,11 @@ class H3VideoBackend:
         preset = kwargs.get("preset")
         if not isinstance(preset, H3Preset):
             raise ValueError("MiniMax H3 needs its preset to load (preset=).")
+        references = bool(kwargs.get("references"))
+        picked = Path(model_path).expanduser()
+        converted = read_converted_h3(picked)
+        # The weights decide the turbo strength and shifts, not the pictures; swapped in here, everything below (the copy, its fold keys, sampling and the refine) reads them.
+        preset = job_preset(preset, converted, references)
         upscale = bool(kwargs.get("upscale"))
         if upscale and H3_REFINE_SCHEDULE not in preset.schedules:
             raise ValueError(f"The MiniMax H3 upscale refines with the {H3_REFINE_SCHEDULE}-step schedule; the H3 preset has no schedule for it.")
@@ -809,15 +818,14 @@ class H3VideoBackend:
 
         require_cuda(torch, "MiniMax H3 on Windows and Linux")
         configure_torch_runtime(torch)
-        references = bool(kwargs.get("references"))
         _check_system_memory(loras, vision=references or mode == "i2v")  # a keyframe loads the vision tower as references do
         device = torch.device("cuda")
-        if references:
-            # The Ref2VA copy serves every model picked; it is a converted folder, so it takes the converted route.
+        if converted is not None:
+            files, copy_dir = _converted_copy(picked, converted, preset, upscale)
+        elif references:
+            # Stock H3 with pictures runs its Ref2VA copy; it is a converted folder, so it takes the converted route.
             ref2va_dir = converted_h3.ensure_ref2va_copy(_models_dir(), preset, device)
             files, copy_dir = _converted_copy(ref2va_dir, read_converted_h3(ref2va_dir), preset, upscale)
-        elif (converted := read_converted_h3(Path(model_path).expanduser())) is not None:
-            files, copy_dir = _converted_copy(Path(model_path).expanduser(), converted, preset, upscale)
         else:
             files = resolve_files(model_path, preset, upscale=upscale)
             shards, config = transformer_files(files.repo_dir)
@@ -856,8 +864,8 @@ class H3VideoBackend:
             audio_track: A track to follow: its window from ``start`` is held as the clip's whole sound, so the picture
                 follows it. The clip is written with the model's own decoding of that sound; a workflow stage replaces it
                 with the track. Not with the upscale.
-            references: Paths of reference images. The clip runs on the Ref2VA transformer with them held at their own size, the
-                prompt tagged; with the upscale the refine holds them too.
+            references: Paths of reference images. The clip runs on the Ref2VA copy (a converted folder runs itself) with them held at
+                their own size, the prompt tagged; with the upscale the refine holds them too.
             **kwargs: ``stage1_steps`` (the forwards of the half-size render, with the upscale) and ``review`` (see
                 ``VideoBackend.text_to_video``).
 
@@ -992,8 +1000,8 @@ class H3VideoBackend:
             audio_track: A track to follow. The whole window's sound is held instead: the source's sound under the carried
                 tail (silence for a silent source), then the track from its start. No ``segment.wav`` is written; the
                 Extend sound stage writes it from the same window waveform.
-            references: Paths of reference images. The window is generated on the Ref2VA transformer with them held at their own
-                size, the prompt tagged, and the carried tail presented as ``<Video 1>``.
+            references: Paths of reference images. The window is generated on the Ref2VA copy (a converted folder runs itself) with
+                them held at their own size, the prompt tagged, and the carried tail presented as ``<Video 1>``.
 
         Returns:
             The generated segment: its video and, with audio, a 48 kHz WAV that starts at the new part.

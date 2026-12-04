@@ -38,6 +38,7 @@
   let ltxQuantize = $state('4');
   let ltxDistill = $state(false);
   let h3Turbo = $state(false);
+  let h3Reference = $state(false);
   let convertQuantize = $state('');
   let inspection = $state<CheckpointInspection | null>(null);
   let inspectError = $state<string | null>(null);
@@ -200,6 +201,7 @@
     inspection = null;
     inspectError = null;
     h3Turbo = false;
+    h3Reference = false;
     const path = checkpointPath.trim();
     const type = convertType;
     if (!(isLtx || isH3) || !path) return;
@@ -248,7 +250,8 @@
       copy: fd.get('copy') === 'on',
       quantize: (fd.get('quantize') as string) ?? '',
       distill: fd.get('distill') === 'on',
-      turbo: fd.get('turbo') === 'on'
+      turbo: fd.get('turbo') === 'on',
+      reference: fd.get('reference') === 'on'
     };
     formsBusy = true;
     notice = null;
@@ -946,6 +949,13 @@
               <label class="flex min-h-control cursor-pointer items-center gap-2 text-ui text-text-secondary" for="convert-turbo">
                 <input type="checkbox" name="turbo" id="convert-turbo" class="ui-checkbox" bind:checked={h3Turbo} />
                 Already step-distilled
+              </label>
+            </FormField>
+
+            <FormField label="Reference model" helper="For a fine-tune of MiniMax's reference model, the one that takes reference pictures. It runs for every job you pick it for, with or without pictures. Leave it off for a normal fine-tune.">
+              <label class="flex min-h-control cursor-pointer items-center gap-2 text-ui text-text-secondary" for="convert-reference">
+                <input type="checkbox" name="reference" id="convert-reference" class="ui-checkbox" bind:checked={h3Reference} />
+                Fine-tune of the reference model
               </label>
             </FormField>
           {:else if isLtx}

@@ -441,7 +441,29 @@ describe('ModelsPage Browse buttons', () => {
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
 
-    expect(modelApiMocks.convertCheckpoint).toHaveBeenCalledWith(expect.objectContaining({ model_type: 'h3', turbo: true }));
+    expect(modelApiMocks.convertCheckpoint).toHaveBeenCalledWith(expect.objectContaining({ model_type: 'h3', turbo: true, reference: false }));
+  });
+
+  it('marks an H3 conversion as a reference model only when asked, and only for H3', async () => {
+    modelApiMocks.inspectCheckpoint.mockResolvedValue({ model_type: 'h3', summary: 'MiniMax H3', tone: 'info', advice: 'Nothing says it is step-distilled.' });
+    modelApiMocks.convertCheckpoint.mockResolvedValue({ tone: 'success', message: 'Converting.', detail: '', background: true });
+    vi.useFakeTimers();
+    mountModels();
+    await settle();
+
+    const { input, form } = pathAndForm(target, 'convert-input-path');
+    typePath(input, '/models/h3-ref-finetune.safetensors');
+    expect(target.querySelector('#convert-reference')).toBeNull();
+    pickOption(target.querySelector('#convert-model-type') as HTMLButtonElement, 'h3');
+    await settle(450);
+
+    const reference = target.querySelector('#convert-reference') as HTMLInputElement;
+    expect(reference.checked).toBe(false);
+    reference.click();
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+
+    expect(modelApiMocks.convertCheckpoint).toHaveBeenCalledWith(expect.objectContaining({ model_type: 'h3', reference: true }));
   });
 
   it('keeps reading the conversion status after a missed read', async () => {

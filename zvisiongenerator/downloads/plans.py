@@ -94,7 +94,7 @@ def _moss_plan(model_ref: str, *, platform_key: str) -> tuple[DownloadTarget, ..
 def video_plan(model_ref: str, *, family: str, config: dict[str, Any], model_name: str | None, platform_key: str, upscale: bool, references: bool = False) -> tuple[DownloadTarget, ...] | None:
     """Return the targets a video model needs with the configured companions, or ``None`` when the plan cannot be made now.
 
-    MiniMax H3 plans its repository, text encoder and turbo LoRA, plus the latent upscaler of the video upscale and, for a job with *references*, the Ref2VA transformer and its turbo LoRA.
+    MiniMax H3 plans its repository, text encoder and turbo LoRA, plus the latent upscaler of the video upscale. For a job with *references* it plans the Ref2VA transformer and its turbo LoRA instead of the model's own files, unless *model_ref* is a converted folder, which runs itself.
 
     The files come from the model metadata for *platform_key* (``sys.platform``); *config* supplies the settings.
 
@@ -166,7 +166,7 @@ def video_model_downloaded(
         config: The app config.
         model_name: The name the model is picked by (``ltx-4``).
         platform_key: The platform whose declared files apply (``sys.platform``).
-        references: Whether the job has reference images, which plans an H3 model's reference files instead of its own.
+        references: Whether the job has reference images, which plans the Ref2VA files instead of the files of an H3 model that is not a converted folder.
         target_present: Tells whether one target is fully on disk; defaults to the offline cache check.
 
     Raises:

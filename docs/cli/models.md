@@ -42,6 +42,14 @@ ziv-model model -i h3-turbo-merge.safetensors --name my-h3-turbo --model-type h3
 
 `--turbo` says the checkpoint is already step-distilled, so the turbo LoRA is not merged into it. `h3` takes no `--quantize`: the level is fixed.
 
+For a fine-tune of MiniMax's reference model, the one jobs with `--reference` pictures use, add `--reference-model`:
+
+```bash
+ziv-model model -i h3-reference-finetune.safetensors --name my-h3-reference --model-type h3 --reference-model
+```
+
+Without the flag the checkpoint is converted as a normal model.
+
 ### Replace a video model
 
 ```bash
@@ -99,6 +107,7 @@ Every flag, with its default and limits, is in the [command reference](reference
 | `--quantize 4`, `--quantize 8` | Also store a quantized copy; required for LTX | **Quantized copy**, **Quantize level** |
 | `--distill` | `ltx-2.3`, `ltx-2.5`: merge Lightricks' distilled LoRA | **Distillation** |
 | `--turbo` | `h3`: the checkpoint is already step-distilled | **Already step-distilled** |
+| `--reference-model` | `h3`: the checkpoint is a fine-tune of the reference model | **Fine-tune of the reference model** |
 | `--force` | Replace an existing video model | |
 | `lora -i` | A local LoRA file | **Import a local LoRA** |
 | `lora --hf`, `--file` | A LoRA repo on Hugging Face, and the file in it | **Download a LoRA from Hugging Face** |

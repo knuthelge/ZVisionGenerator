@@ -98,8 +98,8 @@ MiniMax H3 takes up to two [references](images.md#references) in **Images** on *
 - **They work** in text to video, image to video (with or without a last frame) and Extend, with an audio track and with upscale. In Extend a reference keeps the face from drifting from one extension to the next.
 - **Extend** in the Web UI keeps its own references, apart from **New**'s, and fills them with the clip's own; remove one you don't want. On the command line, pass `--reference` again on each Extend.
 - **A big camera move in the default 2 s Extend can cut to a new shot,** so give it a longer Extend, for example 4 s.
-- **A clip with references always uses MiniMax H3's own reference model,** so a fine-tune's look doesn't carry over, but its LoRAs do.
-- **The first job with references downloads about 17 GB on top of MiniMax H3** and builds a copy of the model, which needs disk space of its own; later jobs reuse it. See [MiniMax H3](../reference/models.md#minimax-h3).
+- **On stock `h3`, a clip with references runs MiniMax's reference model;** your LoRAs still apply. A [converted](models.md#minimax-h3-video-fine-tunes) fine-tune always runs itself, with or without references.
+- **The first job with references on stock `h3` downloads about 17 GB on top of MiniMax H3** and builds a copy of the model, which needs disk space of its own; later jobs reuse it. A converted model needs neither. See [MiniMax H3](../reference/models.md#minimax-h3).
 
 ## Add sound or an audio track { #sound }
 

@@ -173,7 +173,7 @@ def test_the_h3_presets_build_on_every_platform_that_declares_their_files() -> N
 def test_h3_declares_the_reference_files_once_each_on_every_platform(platform_key: str) -> None:
     pairs = model_targets("h3", platform_key)
 
-    for role, name in (("ref2va", "diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors"), ("ref2va_lora", "minimax_h3_ref2v_turbo_8step_v1.1_768p_bf16.safetensors")):
+    for role, name in (("ref2va", "diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors"), ("ref2va_lora", "minimax_h3_fl2v_turbo_8step_v1.2_768p_bf16.safetensors")):
         (target,) = role_targets(pairs, role)
         assert target.allow_patterns == (name,)
         assert _PIN.fullmatch(target.revision)

@@ -50,7 +50,7 @@ The form takes a **Checkpoint file**, a **Name** for the app's lists and a **Mod
 
 - **Image types** have **Base model (optional)**, a Hugging Face repo or folder that supplies the parts the checkpoint lacks. Only `zimage` uses it, and it defaults to `Tongyi-MAI/Z-Image-Turbo`. **Quantized copy (optional)** can also save a `q8` or `q4` copy. **Copy instead of moving** copies those base-model files into the new folder instead of linking them; the checkpoint itself is never moved.
 - **LTX-2.3 and LTX-2.5** read the checkpoint and show its version, with advice. **Quantize level** is `q4` or `q8` (the only level stored), and **Distillation** merges Lightricks' distilled LoRA into a plain-dev checkpoint. The level that fits this machine is preselected.
-- **MiniMax H3** shows what the file's name or metadata hint, with **Already step-distilled** for a checkpoint that already runs at 4 or 8 steps.
+- **MiniMax H3** shows what the file's name or metadata hint, with **Already step-distilled** for a checkpoint that already runs at 4 or 8 steps, and **Fine-tune of the reference model** for a fine-tune of the model that takes reference pictures.
 
 ## Import a LoRA { #import-a-lora }
 

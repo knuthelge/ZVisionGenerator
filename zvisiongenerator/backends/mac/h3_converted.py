@@ -14,8 +14,10 @@ The turbo LoRA is merged before quantizing unless the checkpoint is already step
 gets it at run time. Quantization is plain round-to-nearest: the shipped transformer's calibration needs recorded
 activations and a CUDA device.
 
-The same writer builds the Ref2VA copy (:func:`ensure_ref2va_copy`): stock's Ref2VA transformer with its own turbo LoRA
-merged, kept as ``h3@ref2va-q8`` and used by every job with reference images.
+A fine-tune of the reference (Ref2VA) transformer converts with ``reference=True``: it is built exactly like the Ref2VA copy
+(:func:`ensure_ref2va_copy`), with the reference turbo LoRA merged at the reference strength, and its manifest records the
+``reference`` partition. The Ref2VA copy is stock's Ref2VA transformer built that way, kept as ``h3@ref2va-q8`` and used by
+stock H3 for a job with reference images.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 from zvisiongenerator.converters.convert_target import Progress
 from zvisiongenerator.converters.h3_checkpoint import STOCK_CONFIG, diffusers_tensors, inspect_h3, native_name, stock_time_embedder
 from zvisiongenerator.utils.file_links import link_tree
-from zvisiongenerator.utils.h3_converted import write_converted_h3
+from zvisiongenerator.utils.h3_converted import PARTITION_NORMAL, PARTITION_REFERENCE, write_converted_h3
 from zvisiongenerator.utils.h3_lora import LoraMerger, load_pairs
 from zvisiongenerator.utils.h3_preset import h3_mlx_preset, h3_turbo_lora
 from zvisiongenerator.utils.hf_snapshot import snapshot_download as hub_snapshot_download
@@ -64,48 +66,52 @@ Report = Callable[[str, int, int], None]
 Quantize = Callable[["torch.Tensor"], tuple["torch.Tensor", "torch.Tensor", "torch.Tensor"]]
 
 
-def convert(checkpoint: H3Checkpoint, target: Path, *, turbo: bool, report: Report) -> None:
+def convert(checkpoint: H3Checkpoint, target: Path, *, turbo: bool, report: Report, reference: bool) -> None:
     """Write the MLX folder of *checkpoint* into *target*, with the stock components.
+
+    With *reference* the checkpoint is a fine-tune of the reference (Ref2VA) transformer: the reference turbo LoRA is merged at
+    the reference strength (as for the Ref2VA copy) and the folder is recorded as the ``reference`` partition.
 
     Raises:
         RuntimeError: When a stock file can't be downloaded.
     """
+    preset = h3_mlx_preset()
     lora_file, scale = None, 0.0
     if not turbo:
-        lora, scale = h3_turbo_lora("darwin")
+        report("download", 0, 1)
+        lora, scale = (preset.reference_lora, preset.reference_lora_scale) if reference else h3_turbo_lora("darwin")
         lora_file = snapshot_file(lora, hub_snapshot_download)
-    _write(checkpoint, target, h3_mlx_preset(), lora_file, scale, report)
+    _write(checkpoint, target, preset, lora_file, scale, report, PARTITION_REFERENCE if reference else PARTITION_NORMAL)
 
 
-def ensure_ref2va_copy(models_dir: Path, preset: H3MlxPreset, lora_scale: float) -> Path:
+def ensure_ref2va_copy(models_dir: Path, preset: H3MlxPreset) -> Path:
     """Return the Ref2VA copy ``<models_dir>/h3@ref2va-q8``, writing it first when it is missing or not current.
 
-    The copy is stock's Ref2VA transformer with its turbo LoRA merged at *lora_scale*, in the layout of a converted folder, so
-    the backend loads it as one. It is written once and flushed to disk; a changed checkpoint, LoRA or turbo strength
+    The copy is stock's Ref2VA transformer with its turbo LoRA merged at the preset's ``reference_lora_scale``, in the layout of
+    a converted folder, so the backend loads it as one. It is written once and flushed to disk; a changed checkpoint, LoRA or turbo strength
     writes it again.
 
     Args:
         models_dir: The models folder.
-        preset: The MLX preset; its ``reference_transformer`` and ``reference_lora`` are the sources.
-        lora_scale: The turbo merge factor, which replaces the LoRA's ``alpha / rank``.
+        preset: The MLX preset as a reference job runs it (:func:`~zvisiongenerator.utils.h3_preset.reference_preset`); its ``reference_transformer``, ``reference_lora`` and ``reference_lora_scale`` are the sources.
 
     Raises:
         RuntimeError: If a source file can't be downloaded, or the write fails.
     """
     transformer_file = snapshot_file(preset.reference_transformer, hub_snapshot_download)
     lora_file = snapshot_file(preset.reference_lora, hub_snapshot_download)
-    manifest = {"source": file_identities([transformer_file]), "lora": file_identities([lora_file]), "turbo_scale": float(lora_scale)}
+    manifest = {"source": file_identities([transformer_file]), "lora": file_identities([lora_file]), "turbo_scale": preset.reference_lora_scale}
 
     def write(target: Path) -> None:
         print("Preparing the MiniMax H3 reference model, once (a few minutes).", flush=True)
-        _write(inspect_h3(transformer_file), target, preset, lora_file, lora_scale, Progress())
+        _write(inspect_h3(transformer_file), target, preset, lora_file, preset.reference_lora_scale, Progress(), PARTITION_REFERENCE)
         print("The MiniMax H3 reference model is ready.", flush=True)
 
     return ensure_stored_copy(models_dir / reference_copy_name("h3", 8), manifest, write, flush=True)
 
 
-def _write(checkpoint: H3Checkpoint, target: Path, preset: H3MlxPreset, lora_file: Path | None, lora_scale: float, report: Report) -> None:
-    """Write the MLX folder of *checkpoint* into *target*: the stock components and time embedder from *preset*, the LoRA *lora_file* merged at *lora_scale* (``None`` for none)."""
+def _write(checkpoint: H3Checkpoint, target: Path, preset: H3MlxPreset, lora_file: Path | None, lora_scale: float, report: Report, partition: str) -> None:
+    """Write the MLX folder of *checkpoint* into *target*: the stock components and time embedder from *preset*, the LoRA *lora_file* merged at *lora_scale* (``None`` for none), recorded as *partition*."""
     from zvisiongenerator.backends.mac.memory import mlx_cache_limit
 
     report("download", 0, 1)
@@ -114,7 +120,7 @@ def _write(checkpoint: H3Checkpoint, target: Path, preset: H3MlxPreset, lora_fil
     time_embedder = stock_time_embedder(preset.transformer.repo_id, preset.transformer.revision, index=_INDEX_NAME, native=True) if checkpoint.curve_rank is not None else None
     # No MLX buffer cache: each tensor is quantized once, and cached buffers would add up to the whole transformer.
     with mlx_cache_limit(0):
-        write_converted(checkpoint, target, components=components, lora_file=lora_file, lora_scale=lora_scale, time_embedder=time_embedder, quantize=_mlx_quantize, report=report)
+        write_converted(checkpoint, target, components=components, lora_file=lora_file, lora_scale=lora_scale, time_embedder=time_embedder, quantize=_mlx_quantize, report=report, partition=partition)
 
 
 def write_converted(
@@ -127,6 +133,7 @@ def write_converted(
     time_embedder: dict[str, Any] | None,
     quantize: Quantize,
     report: Report,
+    partition: str,
 ) -> None:
     """Write the MLX folder of *checkpoint* into the new folder *target*.
 
@@ -139,6 +146,7 @@ def write_converted(
         time_embedder: Stock's time embedder, which un-prunes a pruned checkpoint.
         quantize: Quantizes one weight (``mx.quantize`` at 8 bits, groups of 32).
         report: Called with ``(stage, done, total)`` as the conversion advances.
+        partition: The partition the manifest records (``normal`` or ``reference``).
     """
     merger = LoraMerger(load_pairs(lora_file) if lora_file is not None else {}, lora_scale)
     transformer = target / _TRANSFORMER_DIR
@@ -167,6 +175,7 @@ def write_converted(
         target,
         {
             "storage": STORAGE,
+            "partition": partition,
             "turbo": "merged" if lora_file is not None else "distilled",
             "turbo_lora": lora_file.name if lora_file is not None else None,
             "turbo_scale": lora_scale if lora_file is not None else None,

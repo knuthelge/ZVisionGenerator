@@ -6,17 +6,31 @@ numbers of the model are facts in the packaged metadata; only ``ffn_chunk_tokens
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from zvisiongenerator.core.video_family import FrameRule
 from zvisiongenerator.downloads.declaration import model_targets
 from zvisiongenerator.downloads.target import DownloadTarget, HubFiles
+from zvisiongenerator.utils.h3_converted import PARTITION_REFERENCE
 from zvisiongenerator.utils.model_metadata import family_block
 from zvisiongenerator.utils.paths import is_folder_name
 
-__all__ = ["H3Files", "H3MlxFiles", "H3MlxPreset", "H3Preset", "H3Schedule", "h3_load_options", "h3_mlx_load_options", "h3_mlx_preset", "h3_preset", "h3_turbo_lora"]
+__all__ = [
+    "H3Files",
+    "H3MlxFiles",
+    "H3MlxPreset",
+    "H3Preset",
+    "H3Schedule",
+    "h3_load_options",
+    "h3_mlx_load_options",
+    "h3_mlx_preset",
+    "h3_preset",
+    "h3_turbo_lora",
+    "job_preset",
+    "reference_preset",
+]
 
 _FAMILY = "h3"
 _MODEL = "h3"
@@ -53,6 +67,9 @@ class H3Preset:
     # The Ref2VA transformer and its turbo LoRA, used by a job with reference images.
     reference_transformer: HubFiles
     reference_lora: HubFiles
+    # What the reference LoRA runs with: its own turbo strength and sampling schedules (see ``reference_preset``).
+    reference_lora_scale: float
+    reference_schedules: dict[int, H3Schedule]
     ffn_chunk_tokens: int | None = None
 
 
@@ -73,6 +90,9 @@ class H3MlxPreset:
     # The Ref2VA transformer and its turbo LoRA, used by a job with reference images.
     reference_transformer: HubFiles
     reference_lora: HubFiles
+    # What the reference LoRA runs with: its own turbo strength and sampling schedules (see ``reference_preset``).
+    reference_lora_scale: float
+    reference_schedules: dict[int, H3Schedule]
 
 
 @dataclass(frozen=True)
@@ -121,6 +141,8 @@ def h3_preset(config: dict[str, Any], platform_key: str) -> H3Preset:
         ffn_chunk_tokens=_ffn_chunk_tokens(config),
         reference_transformer=_hub_files(_only(pairs, "ref2va", platform_key)),
         reference_lora=_hub_files(_only(pairs, "ref2va_lora", platform_key)),
+        reference_lora_scale=float(block["reference_lora_scale"]),
+        reference_schedules=_reference_schedules(block),
     )
 
 
@@ -139,7 +161,32 @@ def h3_mlx_preset() -> H3MlxPreset:
         schedules=_schedules(block),
         reference_transformer=_hub_files(_only(pairs, "ref2va", "darwin")),
         reference_lora=_hub_files(_only(pairs, "ref2va_lora", "darwin")),
+        reference_lora_scale=float(block["reference_lora_scale"]),
+        reference_schedules=_reference_schedules(block),
     )
+
+
+def reference_preset[P: (H3Preset, H3MlxPreset)](preset: P) -> P:
+    """Return *preset* as a job with reference images runs it: the reference schedules, and on CUDA the reference turbo LoRA and strength.
+
+    The macOS preset has no turbo LoRA or strength field (its load takes them as arguments), so only its schedules change;
+    read ``reference_lora`` and ``reference_lora_scale`` for them.
+    """
+    if isinstance(preset, H3Preset):
+        return replace(preset, lora=preset.reference_lora, schedules=preset.reference_schedules, lora_scale=preset.reference_lora_scale)
+    return replace(preset, schedules=preset.reference_schedules)
+
+
+def job_preset[P: (H3Preset, H3MlxPreset)](preset: P, manifest: dict[str, Any] | None, references: bool) -> P:
+    """Return *preset* as a job runs it, by the partition of the weights it loads and not by its pictures.
+
+    *manifest* is the picked model's converted-folder manifest, or ``None`` for stock H3, which runs its Ref2VA copy with
+    *references*. A converted folder runs the partition its manifest records (a manifest without one is a normal model), so the
+    pictures never change it. Weights of the reference partition run :func:`reference_preset`; the normal ones run *preset*
+    unchanged.
+    """
+    reference = references if manifest is None else manifest.get("partition") == PARTITION_REFERENCE
+    return reference_preset(preset) if reference else preset
 
 
 def h3_turbo_lora(platform_key: str) -> tuple[HubFiles, float]:
@@ -200,3 +247,8 @@ def _ffn_chunk_tokens(config: dict[str, Any]) -> int | None:
 def _schedules(block: dict[str, Any]) -> dict[int, H3Schedule]:
     """Return the sigma schedules of the family *block*, keyed by the step count a user picks."""
     return {int(steps): H3Schedule(**schedule) for steps, schedule in block["schedules"].items()}
+
+
+def _reference_schedules(block: dict[str, Any]) -> dict[int, H3Schedule]:
+    """Return the schedules of a job with reference images: the family's own, with the video shift ``reference_video_shift``."""
+    return {steps: replace(schedule, video_shift=float(block["reference_video_shift"])) for steps, schedule in _schedules(block).items()}

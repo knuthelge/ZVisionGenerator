@@ -12,9 +12,9 @@ What this module adds around the fork's pipeline:
   :mod:`~zvisiongenerator.backends.mac.h3_staged`, which holds one component in memory at a time; text-to-video without a
   track runs the fork's low-memory pipeline.
 * Extend as image-to-video from the source's last frame.
-* Reference images (Ref2VA): the model loads the Ref2VA copy ``h3@ref2va-q8`` as a converted folder, whichever H3 model was
-  picked, and every clip with references runs staged with the references ahead of the keyframes and the prompt led by the
-  Ref2VA task tag (:func:`~zvisiongenerator.utils.h3_ref2va.task_tag`).
+* Reference images (Ref2VA): stock H3 loads the Ref2VA copy ``h3@ref2va-q8`` as a converted folder; a converted folder
+  that was picked runs as it is. Every clip with references runs staged with the references ahead of the keyframes and
+  the prompt led by the Ref2VA task tag (:func:`~zvisiongenerator.utils.h3_ref2va.task_tag`).
 * An audio track: its window is read at the audio VAE's rate and held as clean audio rows for the whole clip, so the
   model makes the picture only; a workflow stage replaces the clip's silence with the track.
 """
@@ -43,7 +43,7 @@ from zvisiongenerator.utils.audio_track import read_track, window_waveform
 from zvisiongenerator.utils.h3_memory import H3_FPS, H3_FRAMES_PER_CHUNK, H3_ROW_PIXELS
 from zvisiongenerator.utils.h3_ref2va import load_h3_reference, task_tag
 from zvisiongenerator.downloads.target import HubFiles
-from zvisiongenerator.utils.h3_preset import H3MlxFiles, H3MlxPreset, H3Schedule
+from zvisiongenerator.utils.h3_preset import H3MlxFiles, H3MlxPreset, H3Schedule, job_preset
 from zvisiongenerator.utils.hf_snapshot import snapshot_download as hub_snapshot_download
 from zvisiongenerator.utils.hf_snapshot import snapshot_with
 from zvisiongenerator.utils.paths import get_ziv_data_dir, parse_huggingface_repo_reference
@@ -469,8 +469,8 @@ def _process_limits(mx: Any) -> Iterator[None]:
         mx.set_memory_limit(previous_memory)
 
 
-def _converted(folder: Path) -> bool:
-    """Return whether *folder* is a converted H3 folder.
+def _converted(folder: Path) -> dict[str, Any] | None:
+    """Return the manifest of the converted H3 folder *folder*, or ``None`` when it is not one.
 
     Raises:
         RuntimeError: When it was converted on Windows or Linux.
@@ -481,7 +481,7 @@ def _converted(folder: Path) -> bool:
     manifest = read_converted_h3(folder) if folder.is_dir() else None
     if manifest is not None and manifest.get("storage") != STORAGE:
         raise RuntimeError(f"{folder.name} was converted on Windows or Linux; convert the checkpoint again on this Mac.")
-    return manifest is not None
+    return manifest
 
 
 def _load_pipeline(model: _H3MlxModel, schedule: H3Schedule) -> Any:
@@ -674,8 +674,11 @@ class H3MlxVideoBackend:
                 model_name: The name the text-encoder copy is stored under; defaults to ``"h3"``.
                 models_dir: The models folder; defaults to the app's.
                 verbose: Whether the fork prints its progress; defaults to True (the web runner passes False).
-                references: Whether the clips carry reference images. The model then loads the Ref2VA copy ``h3@ref2va-q8``
-                    (written on the first load) through the converted-folder route, whichever H3 model *model_path* names.
+                references: Whether the clips carry reference images. Stock H3 then loads the Ref2VA copy ``h3@ref2va-q8``
+                    (written on the first load) through the converted-folder route, as does a local or Hub folder that is not converted; a converted
+                    folder named by *model_path* runs as it is, with the pictures held in the Ref2VA layout. The preset is the partition's, not the pictures': weights of
+                    the reference partition run the preset's ``reference_schedules``, and the Ref2VA copy merges the reference LoRA at
+                    ``reference_lora_scale`` (not *lora_scale*); see :func:`~zvisiongenerator.utils.h3_preset.job_preset`.
                 also_extend: Whether the handle also extends clips, whichever mode it was loaded for; a text-to-video handle then takes
                     ``extend_video`` and keyframe images too (one handle serves a New clip and the Extend parts that follow it).
                 low_memory, end_image: Accepted and ignored (a clip method takes its last-frame image). upscale: Must be falsy.
@@ -703,12 +706,17 @@ class H3MlxVideoBackend:
 
         models_dir = Path(kwargs.get("models_dir") or get_ziv_data_dir() / "models")
         references = bool(kwargs.get("references"))
-        if references:
+        manifest = _converted(Path(model_path).expanduser())
+        # The weights decide the shifts, not the pictures; the model samples with the partition's schedules.
+        preset = job_preset(preset, manifest, references)
+        if references and manifest is None:
             from zvisiongenerator.backends.mac.h3_converted import ensure_ref2va_copy
 
-            model_path = str(ensure_ref2va_copy(models_dir, preset, scale))
+            # Stock H3 with pictures runs its Ref2VA copy, which merges the reference LoRA at its own strength.
+            model_path = str(ensure_ref2va_copy(models_dir, preset))
+            manifest = _converted(Path(model_path))
         # A converted folder holds its turbo merge (or needs none), so it gets no turbo LoRA.
-        converted = _converted(Path(model_path).expanduser())
+        converted = manifest is not None
         files = resolve_mlx_files(model_path, preset, lora=None if converted else lora)
         if converted:
             # Stock's own text encoder files, so stock and every converted model share one copy and none rebuilds it.

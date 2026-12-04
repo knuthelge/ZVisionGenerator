@@ -641,9 +641,18 @@ On the Workspace, the LoRA chip turns red and **Retry** appears above **Generate
 
 It is a dev checkpoint, which needs Lightricks' distilled LoRA. Convert it again with `--distill`. See [LTX-2.3 and LTX-2.5 video fine-tunes](../guides/models.md#ltx-23-and-ltx-25-video-fine-tunes).
 
+### "--reference-model is for --model-type h3 only."
+
+Only a MiniMax H3 fine-tune can be a fine-tune of the reference model. Drop `--reference-model`, or convert with `--model-type h3`. See [MiniMax H3 video fine-tunes](../guides/models.md#minimax-h3-video-fine-tunes).
+
 ### A converted MiniMax H3 fine-tune comes out blurry or burnt
 
-The turbo choice was wrong. Convert it again with the other choice: with or without `--turbo` (**Already step-distilled**). See [MiniMax H3 video fine-tunes](../guides/models.md#minimax-h3-video-fine-tunes).
+Either of two choices was wrong. Convert it again, under another name or with `--force`:
+
+- **The turbo choice.** Convert with the other choice: with or without `--turbo` (**Already step-distilled**).
+- **Normal or reference.** Convert with or without `--reference-model` (**Fine-tune of the reference model** on the Models page), to match the model the checkpoint descends from.
+
+See [MiniMax H3 video fine-tunes](../guides/models.md#minimax-h3-video-fine-tunes).
 
 ## Web UI messages { #web-ui-messages }
 

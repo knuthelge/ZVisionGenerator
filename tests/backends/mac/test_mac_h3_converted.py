@@ -17,8 +17,8 @@ from zvisiongenerator.backends.mac.h3_converted import native_tensors, write_con
 from zvisiongenerator.converters import h3_checkpoint
 from zvisiongenerator.converters.h3_checkpoint import diffusers_tensors, inspect_h3
 from zvisiongenerator.downloads.target import HubFiles
-from zvisiongenerator.utils.h3_converted import read_converted_h3
-from zvisiongenerator.utils.h3_preset import h3_turbo_lora
+from zvisiongenerator.utils.h3_converted import PARTITION_NORMAL, PARTITION_REFERENCE, read_converted_h3
+from zvisiongenerator.utils.h3_preset import h3_mlx_preset, h3_turbo_lora
 from zvisiongenerator.utils.safetensors_stream import iter_tensors, shard_files
 from zvisiongenerator.utils.stored_quant import MANIFEST_NAME
 
@@ -80,7 +80,9 @@ def test_the_folder_holds_an_int8_transformer_the_port_loads_and_linked_componen
     lora = None if turbo else _turbo(tmp_path, "transformer_blocks.0.attn.to_out.0", 8, 8)
     target = tmp_path / "out"
 
-    write_converted(inspect_h3(source), target, components=_components(tmp_path), lora_file=lora, lora_scale=0.5, time_embedder=None, quantize=_fake_quantize, report=lambda *_: None)
+    write_converted(
+        inspect_h3(source), target, components=_components(tmp_path), lora_file=lora, lora_scale=0.5, time_embedder=None, quantize=_fake_quantize, report=lambda *_: None, partition=PARTITION_NORMAL
+    )
 
     transformer = target / "transformer"
     stored = {name: tensor for path in shard_files(transformer, "model.safetensors.index.json") for name, tensor in iter_tensors(path)}
@@ -98,6 +100,20 @@ def test_the_folder_holds_an_int8_transformer_the_port_loads_and_linked_componen
     manifest = read_converted_h3(target)
     assert manifest is not None
     assert (manifest["storage"], manifest["turbo"]) == ("mlx-int8", "distilled" if turbo else "merged")
+    assert manifest["partition"] == PARTITION_NORMAL
+
+
+def test_the_manifest_records_the_reference_partition(tmp_path):
+    source = tmp_path / "ft.safetensors"
+    save_file(_state(1), str(source))
+    target = tmp_path / "out"
+
+    write_converted(
+        inspect_h3(source), target, components=_components(tmp_path), lora_file=None, lora_scale=0.0, time_embedder=None, quantize=_fake_quantize, report=lambda *_: None, partition=PARTITION_REFERENCE
+    )
+
+    manifest = read_converted_h3(target)
+    assert manifest is not None and manifest["partition"] == PARTITION_REFERENCE
 
 
 def test_the_turbo_lora_is_merged_at_the_config_scale_replacing_alpha(tmp_path):
@@ -107,7 +123,9 @@ def test_the_turbo_lora_is_merged_at_the_config_scale_replacing_alpha(tmp_path):
     lora = _turbo(tmp_path, "context_embedder", 8, 4)  # an unquantized module, so the merged weight can be read back
     out = tmp_path / "out"
 
-    write_converted(inspect_h3(source), out, components=_components(tmp_path), lora_file=lora, lora_scale=0.5, time_embedder=None, quantize=_fake_quantize, report=lambda *_: None)
+    write_converted(
+        inspect_h3(source), out, components=_components(tmp_path), lora_file=lora, lora_scale=0.5, time_embedder=None, quantize=_fake_quantize, report=lambda *_: None, partition=PARTITION_NORMAL
+    )
 
     stored = {name: tensor for path in shard_files(out / "transformer", "model.safetensors.index.json") for name, tensor in iter_tensors(path)}
     expected = (state["context_embedder.weight"].float() + 0.5).to(torch.bfloat16)
@@ -120,7 +138,17 @@ def test_a_turbo_lora_for_another_model_is_refused(tmp_path):
     lora = _turbo(tmp_path, "transformer_blocks.9.attn.to_out.0", 8, 8)
 
     with pytest.raises(RuntimeError):
-        write_converted(inspect_h3(source), tmp_path / "out", components=_components(tmp_path), lora_file=lora, lora_scale=0.5, time_embedder=None, quantize=_fake_quantize, report=lambda *_: None)
+        write_converted(
+            inspect_h3(source),
+            tmp_path / "out",
+            components=_components(tmp_path),
+            lora_file=lora,
+            lora_scale=0.5,
+            time_embedder=None,
+            quantize=_fake_quantize,
+            report=lambda *_: None,
+            partition=PARTITION_NORMAL,
+        )
 
 
 def test_stocks_time_embedder_is_range_read_from_the_one_int8_shard_holding_it(tmp_path):
@@ -154,6 +182,7 @@ class _Writes:
     def __init__(self, monkeypatch, tmp_path: Path) -> None:
         self.models = tmp_path / "models"
         self.calls: list[tuple[Path | None, float]] = []
+        self.partitions: list[str] = []
         self.flushed: list[bool] = []
         self.transformer = tmp_path / "ref2va.safetensors"
         self.transformer.write_bytes(b"transformer")
@@ -161,20 +190,30 @@ class _Writes:
         self.lora.write_bytes(b"lora")
         self.fl2va = tmp_path / "fl2va-turbo.safetensors"
         self.fl2va.write_bytes(b"fl2va")
-        self.preset = SimpleNamespace(reference_transformer=HubFiles("org/ref", "r2", ("ref2va.safetensors",)), reference_lora=HubFiles("org/turbo", "r3", ("ref2v-turbo.safetensors",)))
-        files = {"ref2va.safetensors": self.transformer, "ref2v-turbo.safetensors": self.lora, h3_turbo_lora("darwin")[0].files[0]: self.fl2va}
+        self.preset = SimpleNamespace(
+            reference_transformer=HubFiles("org/ref", "r2", ("ref2va.safetensors",)), reference_lora=HubFiles("org/turbo", "r3", ("ref2v-turbo.safetensors",)), reference_lora_scale=0.0625
+        )
+        self.reference_turbo = tmp_path / "reference-turbo.safetensors"
+        self.reference_turbo.write_bytes(b"reference")
+        files = {
+            "ref2va.safetensors": self.transformer,
+            "ref2v-turbo.safetensors": self.lora,
+            h3_turbo_lora("darwin")[0].files[0]: self.fl2va,
+            h3_mlx_preset().reference_lora.files[0]: self.reference_turbo,
+        }
         monkeypatch.setattr(h3_converted, "snapshot_file", lambda hub, download: files[hub.files[0]])
         monkeypatch.setattr(h3_converted, "inspect_h3", lambda path: SimpleNamespace(path=path))
         monkeypatch.setattr(h3_converted, "_write", self._write)
         real = h3_converted.ensure_stored_copy
         monkeypatch.setattr(h3_converted, "ensure_stored_copy", lambda *args, flush=False, **kwargs: (self.flushed.append(flush), real(*args, flush=flush, **kwargs))[1])
 
-    def _write(self, checkpoint, target, preset, lora_file, lora_scale, report) -> None:
+    def _write(self, checkpoint, target, preset, lora_file, lora_scale, report, partition) -> None:
         self.calls.append((lora_file, lora_scale))
+        self.partitions.append(partition)
         (target / "weights").write_text("x")
 
-    def ensure(self, scale: float = 0.0625) -> Path:
-        return h3_converted.ensure_ref2va_copy(self.models, self.preset, scale)
+    def ensure(self) -> Path:
+        return h3_converted.ensure_ref2va_copy(self.models, self.preset)
 
 
 @pytest.fixture
@@ -187,6 +226,7 @@ def test_the_ref2va_copy_is_built_once_with_its_own_lora_and_flushed(writes):
 
     assert copy == writes.models / "h3@ref2va-q8"
     assert writes.calls == [(writes.lora, 0.0625)]
+    assert writes.partitions == [PARTITION_REFERENCE]
     assert (copy / "weights").is_file() and (copy / MANIFEST_NAME).is_file()
     assert writes.flushed == [True]
 
@@ -202,13 +242,14 @@ def test_a_changed_lora_or_scale_rebuilds_the_ref2va_copy(writes):
     writes.ensure()
     writes.lora.write_bytes(b"a different lora")
     writes.ensure()
-    writes.ensure(scale=0.125)
+    writes.preset.reference_lora_scale = 0.125
+    writes.ensure()
 
     assert [scale for _lora, scale in writes.calls] == [0.0625, 0.0625, 0.125]
 
 
 def test_an_interrupted_ref2va_write_leaves_no_copy(writes, monkeypatch):
-    def fail(checkpoint, target, preset, lora_file, lora_scale, report):
+    def fail(checkpoint, target, preset, lora_file, lora_scale, report, partition):
         (target / "weights").write_text("half")
         raise RuntimeError("out of disk")
 
@@ -220,10 +261,41 @@ def test_an_interrupted_ref2va_write_leaves_no_copy(writes, monkeypatch):
     assert not (writes.models / "h3@ref2va-q8").exists()
 
 
+def test_a_conversion_reports_the_download_stage_before_it_fetches_the_lora(writes, monkeypatch, tmp_path):
+    (tmp_path / "out").mkdir()
+    events: list[str] = []
+    fetch = h3_converted.snapshot_file
+    monkeypatch.setattr(h3_converted, "snapshot_file", lambda hub, download: (events.append("fetch"), fetch(hub, download))[1])
+
+    h3_converted.convert(SimpleNamespace(), tmp_path / "out", turbo=False, report=lambda stage, *_: events.append(stage), reference=False)
+
+    assert events == ["download", "fetch"]
+
+
 @pytest.mark.parametrize("turbo", [True, False])
 def test_convert_still_merges_the_fl2va_lora_unless_the_checkpoint_is_distilled(writes, tmp_path, turbo):
     (tmp_path / "out").mkdir()
 
-    h3_converted.convert(SimpleNamespace(), tmp_path / "out", turbo=turbo, report=lambda *_: None)
+    h3_converted.convert(SimpleNamespace(), tmp_path / "out", turbo=turbo, report=lambda *_: None, reference=False)
 
     assert writes.calls == [(None, 0.0) if turbo else (writes.fl2va, h3_turbo_lora("darwin")[1])]
+    assert writes.partitions == [PARTITION_NORMAL]
+
+
+def test_a_reference_conversion_merges_the_reference_lora_at_the_reference_scale(writes, tmp_path):
+    (tmp_path / "out").mkdir()
+    preset = h3_mlx_preset()
+
+    h3_converted.convert(SimpleNamespace(), tmp_path / "out", turbo=False, report=lambda *_: None, reference=True)
+
+    assert writes.calls == [(writes.reference_turbo, preset.reference_lora_scale)]
+    assert writes.partitions == [PARTITION_REFERENCE]
+
+
+def test_a_distilled_reference_conversion_merges_no_lora_but_records_the_partition(writes, tmp_path):
+    (tmp_path / "out").mkdir()
+
+    h3_converted.convert(SimpleNamespace(), tmp_path / "out", turbo=True, report=lambda *_: None, reference=True)
+
+    assert writes.calls == [(None, 0.0)]
+    assert writes.partitions == [PARTITION_REFERENCE]
