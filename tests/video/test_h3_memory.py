@@ -9,6 +9,7 @@ from zvisiongenerator.backends.cuda.video.h3.frames import Geometry, geometry
 from zvisiongenerator.utils import h3_memory
 from zvisiongenerator.utils.lora_size import lora_files_bytes
 from zvisiongenerator.utils.h3_memory import (
+    H3_REFINE_FORWARDS,
     H3_TEXT_TOKENS,
     estimate_h3_mlx_clip_memory,
     estimate_h3_mlx_seconds,
@@ -134,6 +135,12 @@ def test_a_tail_beside_references_is_shown_to_the_text_encoder_as_one_canvas_siz
 
     assert h3_sequence_rows(864, 480, 124, tail_frames=22, references=[SQUARE]) == without + cell + 14
     assert h3_sequence_rows(864, 480, 124, tail_frames=22) == h3_sequence_rows(864, 480, 124)
+
+
+def test_the_tail_block_takes_the_size_of_the_canvas_it_is_shown_at():
+    without = h3_sequence_rows(864, 480, 124, references=[SQUARE])
+
+    assert h3_sequence_rows(864, 480, 124, tail_frames=22, references=[SQUARE], tail_canvas=(448, 224)) == without + (448 // 32) * (224 // 32) + 14
 
 
 def test_references_of_a_known_count_share_the_canvas_aspect():
@@ -454,6 +461,36 @@ class TestCudaEstimate:
         extension = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, mode="extend", references=[WIDE])
         assert extension.gpu_bytes - plain.gpu_bytes == per_row * (3592 + 40 * 23 + 14)
 
+    def test_an_upscaled_extension_shows_its_tail_to_the_text_encoder_at_half_size_in_every_pass(self):
+        per_row = 150 * 1024
+        plain = h3_memory.estimate_h3_cuda_clip_memory(1920, 1088, 124, upscale=True, references=[WIDE])
+        extension = h3_memory.estimate_h3_cuda_clip_memory(1920, 1088, 124, mode="extend", upscale=True, references=[WIDE])
+
+        assert extension.gpu_bytes - plain.gpu_bytes == per_row * ((960 // 32) * (544 // 32) + 14)
+
+    def test_an_extension_that_is_not_upscaled_keeps_the_full_size_tail_block(self):
+        per_row = 150 * 1024
+        plain = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, references=[WIDE])
+        extension = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, mode="extend", references=[WIDE])
+
+        assert extension.gpu_bytes - plain.gpu_bytes == per_row * (40 * 23 + 14)
+
+    def test_an_upscaled_extension_without_references_is_estimated_like_text_to_video(self):
+        extension = h3_memory.estimate_h3_cuda_clip_memory(1920, 1088, 124, mode="extend", upscale=True)
+
+        assert extension.gpu_bytes == h3_memory.estimate_h3_cuda_clip_memory(1920, 1088, 124, upscale=True).gpu_bytes
+
+    def test_the_time_of_an_upscaled_extension_counts_the_half_size_tail_block_in_both_passes(self):
+        block = (960 // 32) * (544 // 32) + 14
+        stage_one, refine = h3_sequence_rows(960, 544, 124, references=[WIDE]), h3_sequence_rows(1920, 1088, 73, references=[WIDE])
+        windows = len(h3_refine_windows(h3_latent_frames(124)))
+        extra = 8 * (h3_memory._cuda_forward_seconds(stage_one + block) - h3_memory._cuda_forward_seconds(stage_one))
+        extra += H3_REFINE_FORWARDS * windows * (h3_memory._cuda_forward_seconds(refine + block) - h3_memory._cuda_forward_seconds(refine))
+        plain = h3_memory.h3_expected_seconds(1920, 1088, 124, forwards=8, upscale=True, references=[WIDE])
+        extension = h3_memory.h3_expected_seconds(1920, 1088, 124, forwards=8, mode="extend", upscale=True, references=[WIDE])
+
+        assert extension - plain == pytest.approx(extra + 30, abs=1)
+
     @pytest.mark.parametrize("mode", ["t2v", "extend"])
     def test_references_load_the_vision_tower_whatever_the_mode(self, mode):
         plain = h3_memory.estimate_h3_cuda_clip_memory(864, 480, 124, mode=mode)
@@ -646,6 +683,22 @@ class TestCudaEstimate:
         fit = _h3_fit(1280, 704, 124, self.BUDGET, forwards=8, upscale=True)
 
         assert fit["expected_seconds"] == h3_memory.h3_expected_seconds(1280, 704, 124, forwards=8, upscale=True)
+
+    @pytest.mark.parametrize("room", [True, False])
+    def test_an_extend_job_is_judged_with_the_decision_the_backend_takes_for_its_window(self, monkeypatch, room):
+        if not room:
+            monkeypatch.setattr(h3_memory, "_cuda_upsampler_bytes", lambda width, height, frames: 7 * GIB)
+        keeps = h3_memory.h3_upscale_keeps_transformer(1280, 704, 124, int(self.BUDGET.gpu_bytes), mode="extend")
+        assert keeps is room
+
+        fit = _h3_fit(1280, 704, 124, self.BUDGET, forwards=8, mode="extend", upscale=True)
+
+        assert fit["expected_seconds"] == h3_memory.h3_expected_seconds(1280, 704, 124, forwards=8, mode="extend", upscale=True, keep_transformer=keeps)
+
+    def test_an_extend_with_review_loads_the_transformer_twice(self):
+        review = _h3_fit(1280, 704, 124, self.BUDGET, forwards=8, mode="extend", upscale=True, review=True)
+
+        assert review["expected_seconds"] == h3_memory.h3_expected_seconds(1280, 704, 124, forwards=8, mode="extend", upscale=True)
 
     def test_the_review_flag_does_not_change_a_clip_without_an_upscale(self):
         assert _h3_fit(864, 480, 124, self.BUDGET, forwards=8, review=True) == _h3_fit(864, 480, 124, self.BUDGET, forwards=8)

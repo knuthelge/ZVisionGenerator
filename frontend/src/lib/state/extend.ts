@@ -65,7 +65,6 @@ export function finalizeSceneFields(form: FormData, state: DraftState): void {
     return;
   }
   for (const field of EXTEND_IGNORED_FIELDS) form.delete(field);
-  for (const field of ['video_upscale_enabled', 'video_upscale_factor', 'upscale']) form.delete(field);
   if (state.extendSourcePath) form.set('source_video', state.extendSourcePath);
   if (state.extendFrames !== null) form.set('extend_frames', String(state.extendFrames));
   // A point sends its seconds; none is absent, which keeps the whole clip.

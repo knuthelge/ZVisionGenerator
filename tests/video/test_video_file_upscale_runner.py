@@ -403,7 +403,7 @@ class TestTimeLeft:
 class TestReadVideoUpscaleSource:
     def _inspect(self, monkeypatch, tmp_path, *, audio_ok=True, **overrides):
         probe = make_probe(**{"frame_count": 72, "duration": 3.0, "color_space": "bt709", "color_primaries": "bt709", "color_trc": "bt709", **overrides})
-        problems = tuple(extend_source_problems(probe, None, audio_ok=audio_ok))
+        problems = tuple(extend_source_problems(probe, audio_ok=audio_ok))
         monkeypatch.setattr(runner, "inspect_extend_source", lambda path: ExtendInspection(probe, None, problems, None if problems else object(), _RECORDED_CONFIG))
         return tmp_path / "clip.mp4", problems
 
@@ -454,15 +454,6 @@ class TestReadVideoUpscaleSource:
 
         assert source.path == path.resolve()
         assert config == _RECORDED_CONFIG
-
-    def test_an_already_upscaled_clip_is_accepted(self, tmp_path, monkeypatch):
-        probe = make_probe(frame_count=72, duration=3.0)
-        problem = ExtendProblem("upscaled", "The video was upscaled.")
-        monkeypatch.setattr(runner, "inspect_extend_source", lambda path: ExtendInspection(probe, None, (problem,), None, _RECORDED_CONFIG))
-
-        source, config = read_video_upscale_source(tmp_path / "clip.mp4")
-
-        assert (source.frame_count, config) == (72, _RECORDED_CONFIG)
 
     def test_the_source_carries_the_displayed_geometry_and_timing(self, monkeypatch, tmp_path):
         path, _problems = self._inspect(monkeypatch, tmp_path, coded_width=256, coded_height=512, rotation=90)

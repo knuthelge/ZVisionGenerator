@@ -77,19 +77,14 @@ class TestExtendSourceProblems:
         ],
     )
     def test_each_problem_is_reported_with_its_code(self, code, overrides):
-        problems = extend_source_problems(_probe(**overrides), None)
+        problems = extend_source_problems(_probe(**overrides))
 
         assert code in _codes(problems)
         assert all(problem.message for problem in problems)
 
-    def test_an_upscaled_clip_is_flagged(self):
-        recorded = RecordedSettings(generation={"upscale": {"factor": 2}})
-
-        assert _codes(extend_source_problems(_probe(), recorded)) == ["upscaled"]
-
     def test_unreadable_audio_is_flagged_only_when_the_clip_has_audio(self):
-        assert _codes(extend_source_problems(_probe(), None, audio_ok=False)) == ["unreadable_audio"]
-        assert extend_source_problems(_probe(has_audio=False), None, audio_ok=False) == []
+        assert _codes(extend_source_problems(_probe(), audio_ok=False)) == ["unreadable_audio"]
+        assert extend_source_problems(_probe(has_audio=False), audio_ok=False) == []
 
     @pytest.mark.parametrize(
         "overrides",
@@ -105,10 +100,10 @@ class TestExtendSourceProblems:
         ],
     )
     def test_ordinary_variations_are_not_problems(self, overrides):
-        assert extend_source_problems(_probe(**overrides), None) == []
+        assert extend_source_problems(_probe(**overrides)) == []
 
     def test_every_problem_is_listed_not_just_the_first(self):
-        problems = extend_source_problems(_probe(width=500, coded_width=500, field_order="tt", color_trc="smpte2084"), None)
+        problems = extend_source_problems(_probe(width=500, coded_width=500, field_order="tt", color_trc="smpte2084"))
 
         assert sorted(_codes(problems)) == ["hdr", "interlaced", "off_grid"]
 
@@ -163,6 +158,27 @@ class TestExtendFamilyProblems:
             require_extend_family(source, h3)
         require_extend_family(source, ltx)
         require_extend_family(make_extend_source(), h3)
+
+    @pytest.mark.parametrize("size", [(768, 448), (1024, 576)])
+    def test_an_upscaled_extension_takes_a_source_on_the_64_grid(self, h3, ltx, size):
+        source = make_extend_source(width=size[0], height=size[1])
+
+        require_extend_family(source, h3, upscale=True)
+        require_extend_family(source, ltx, upscale=True)
+
+    def test_an_upscaled_extension_refuses_a_source_on_the_32_grid_only(self, h3):
+        source = make_extend_source(width=864, height=480)
+
+        with pytest.raises(ValueError, match=r"^clip\.mp4 cannot be extended: The video is 864x480; with Upscale its width and height must be multiples of 64\.$"):
+            require_extend_family(source, h3, upscale=True)
+        require_extend_family(source, h3)
+        require_extend_family(source, h3, upscale=False)
+
+    def test_an_off_grid_source_at_the_wrong_rate_gets_one_refusal_with_both_reasons(self, h3):
+        source = make_extend_source(width=864, height=480, fps=30.0, fps_text="30/1")
+
+        with pytest.raises(ValueError, match=r"24 fps clips only.*multiples of 64"):
+            require_extend_family(source, h3, upscale=True)
 
     def test_the_h3_rate_is_the_one_the_backends_check(self, h3):
         from zvisiongenerator.utils.h3_memory import H3_FPS
@@ -325,13 +341,13 @@ class TestInspectExtendSource:
         assert _codes(list(inspection.problems)) == ["unreadable"]
         assert detail in inspection.problems[0].message
 
-    def test_upscaled_files_are_flagged_from_their_recorded_settings(self, clip, probed):
+    def test_an_upscaled_file_is_a_source_like_any_other(self, clip, probed):
         probed["config"] = {"prompt": "A knight.", "generation": {"upscale": {"factor": 2}}}
 
         inspection = inspect_extend_source(clip)
 
-        assert _codes(list(inspection.problems)) == ["upscaled"]
-        assert inspection.source is None
+        assert inspection.problems == ()
+        assert inspection.source is not None
 
     def test_unreadable_audio_is_flagged(self, clip, probed):
         probed["audio_ok"] = False

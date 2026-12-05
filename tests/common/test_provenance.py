@@ -775,15 +775,15 @@ class TestBuildVideoUpscalePayload:
         assert settings.generation["upscale"] == _VIDEO_UPSCALE
         assert (settings.workflow, settings.frame_count, settings.source["workflow"]) == ("upscale", 121, "txt2vid")
 
-    def test_extend_refuses_the_result_as_upscaled(self):
+    def test_extend_takes_the_result_as_a_source(self):
         from tests._factories import make_probe
-        from zvisiongenerator.utils.video_extend import extend_source_problems
+        from zvisiongenerator.utils.video_extend import build_extend_source, extend_source_problems
 
-        problems = extend_source_problems(
-            make_probe(frame_count=72, duration=3.0, color_space="bt709", color_primaries="bt709", color_trc="bt709"), recorded_settings(_upscale_payload(self._source()))
-        )
+        probe = make_probe(frame_count=72, duration=3.0, color_space="bt709", color_primaries="bt709", color_trc="bt709")
+        recorded = recorded_settings(_upscale_payload(self._source()))
 
-        assert [problem.code for problem in problems] == ["upscaled"]
+        assert extend_source_problems(probe) == []
+        assert build_extend_source("clip_2x.mp4", probe, recorded).frame_count == 72
 
     def test_a_foreign_clips_result_still_reads_as_a_video(self):
         settings = recorded_settings(_upscale_payload(None))

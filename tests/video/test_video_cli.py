@@ -642,7 +642,6 @@ class TestVideoCliExtend:
     @pytest.mark.parametrize(
         ("extra", "flag"),
         [
-            (["--upscale", "2"], "--upscale"),
             (["--image", "pic.png"], "--image"),
             (["--ratio", "16:9"], "--ratio"),
             (["--size", "m"], "--size"),
@@ -656,6 +655,40 @@ class TestVideoCliExtend:
             self._main(monkeypatch, tmp_path, ["--extend", "clip.mp4", *extra])
         assert flag in capsys.readouterr().err
         self.backend.load_model.assert_not_called()
+
+    def test_an_upscaled_extension_loads_the_model_with_upscale_and_settles_its_steps(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, ["--extend", "clip.mp4", "--upscale", "2"], source=self._source(height=320))
+
+        args = captured["args"]
+        assert (args.upscale, args.upscale_steps, args.extend_source is not None) == (2, 8, True)
+        assert (args.width, args.height) == (512, 320)
+        assert captured["backend"].load_model.call_args.kwargs["upscale"] is True
+
+    def test_an_upscaled_extension_is_judged_with_its_upscale_and_review(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(video_cli, "stdin_is_interactive", lambda: True)
+
+        captured = self._main(monkeypatch, tmp_path, ["--extend", "clip.mp4", "--upscale", "2", "--review"], source=self._source(height=320), verdict=_TOO_LARGE)
+
+        job = captured["memory"].call_args.args[0]
+        assert (job.mode, job.upscale, job.review) == ("extend", True, True)
+
+    def test_an_extension_without_upscale_loads_without_it(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, ["--extend", "clip.mp4"], source=self._source(height=320))
+
+        assert captured["args"].upscale is None
+        assert not captured["backend"].load_model.call_args.kwargs.get("upscale")
+
+    def test_an_upscaled_extension_of_an_off_grid_source_is_refused_before_the_model_loads(self, monkeypatch, tmp_path, capsys):
+        with pytest.raises(SystemExit, match="2"):
+            self._main(monkeypatch, tmp_path, ["--extend", "clip.mp4", "--upscale", "2"], source=self._source(width=864, height=480))
+
+        assert "clip.mp4 cannot be extended: The video is 864x480; with Upscale its width and height must be multiples of 64." in capsys.readouterr().err
+        self.backend.load_model.assert_not_called()
+
+    def test_an_off_grid_source_without_upscale_is_extended(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, ["--extend", "clip.mp4"], source=self._source(width=864, height=480))
+
+        assert (captured["args"].width, captured["args"].height) == (864, 480)
 
     def test_source_problems_are_printed_and_exit_before_the_model_loads(self, monkeypatch, tmp_path, capsys):
         error = ValueError("clip.mp4 cannot be extended: The video is HDR. The video is interlaced.")

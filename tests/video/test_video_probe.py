@@ -311,13 +311,13 @@ class TestProbedClipsAgainstTheExtendChecks:
         probe = self._probe(monkeypatch, _video_stream(nb_frames="40", nb_read_packets="40"), _audio_stream())
 
         assert probe.frame_count == 40
-        assert extend_source_problems(probe, None) == []
+        assert extend_source_problems(probe) == []
 
     def test_a_clip_without_a_field_order_is_not_interlaced(self, monkeypatch):
         probe = self._probe(monkeypatch, _video_stream(codec_name="mpeg4", profile="Simple Profile", field_order=None))
 
         assert probe.field_order is None
-        assert extend_source_problems(probe, None) == []
+        assert extend_source_problems(probe) == []
 
     @pytest.mark.parametrize(
         ("fields", "code"),
@@ -327,4 +327,4 @@ class TestProbedClipsAgainstTheExtendChecks:
     def test_an_unsupported_clip_is_flagged(self, monkeypatch, fields, code):
         probe = self._probe(monkeypatch, _video_stream(**fields))
 
-        assert [p.code for p in extend_source_problems(probe, None)] == [code]
+        assert [p.code for p in extend_source_problems(probe)] == [code]

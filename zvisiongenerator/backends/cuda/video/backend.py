@@ -798,15 +798,33 @@ def _encode_track(pipeline: Any, waveform: np.ndarray, num_frames: int, fps: flo
     return encode_audio_carry(pipeline, waveform, _audio_tokens(pipeline, num_frames, fps)).tokens
 
 
-def _held_track(pipeline: Any, tokens: torch.Tensor | None) -> AbstractContextManager[None]:
-    """Return the block that holds the encoded track clean for every forward pass of *pipeline*'s transformer, or a no-op without a track."""
+def _held_sound(pipeline: Any, track_tokens: torch.Tensor | None, audio_carry: AudioCarry | None) -> AbstractContextManager[None]:
+    """Return the block that holds the clip's pinned sound for every forward pass of *pipeline*'s transformer.
 
-    if tokens is None:
-        return nullcontext()
+    A track's *track_tokens* are held clean for the whole sound; an *audio_carry* is held at the start of it. Without
+    either the block is a no-op.
+    """
 
-    from zvisiongenerator.backends.cuda.video.audio_carry import pin_audio_track
+    if track_tokens is not None:
+        from zvisiongenerator.backends.cuda.video.audio_carry import pin_audio_track
 
-    return pin_audio_track(pipeline.transformer, tokens)
+        return pin_audio_track(pipeline.transformer, track_tokens)
+    if audio_carry is not None:
+        from zvisiongenerator.backends.cuda.video.audio_carry import pin_audio_prefix
+
+        return pin_audio_prefix(pipeline.transformer, audio_carry)
+    return nullcontext()
+
+
+def _restore_carried_sound(result: Any, audio_carry: AudioCarry | None) -> None:
+    """Put the clean carried sound back into *result*'s audio latents, in place; a no-op without a carry."""
+
+    if audio_carry is None:
+        return
+
+    from zvisiongenerator.backends.cuda.video.audio_carry import restore_audio_prefix
+
+    restore_audio_prefix(result.audio, audio_carry)
 
 
 def _write_extend_segment(clip: _GeneratedClip, source: ExtendSource, extend_frames: int, directory: Path, *, audio: bool) -> ExtendSegment:
@@ -1063,16 +1081,9 @@ def _generate_one_stage(
         callback=_make_step_callback(step_callback, phase="video", offset=0, total=len(sigmas)),
         extra_kwargs=extra_kwargs,
     )
-    scheduler = _pass_scheduler(model, pipeline, seed=seed, stage=1, refine=False, conditioned=conditioned)
-    if audio_carry is None:
-        with scheduler, _held_track(pipeline, track_tokens):
-            return _decode_clip(pipeline, pipeline(**kwargs))
-
-    from zvisiongenerator.backends.cuda.video.audio_carry import pin_audio_prefix, restore_audio_prefix
-
-    with scheduler, pin_audio_prefix(pipeline.transformer, audio_carry):
+    with _pass_scheduler(model, pipeline, seed=seed, stage=1, refine=False, conditioned=conditioned), _held_sound(pipeline, track_tokens, audio_carry):
         result = pipeline(**kwargs)
-    restore_audio_prefix(result.audio, audio_carry)
+    _restore_carried_sound(result, audio_carry)
     return _decode_clip(pipeline, result)
 
 
@@ -1090,6 +1101,7 @@ def _generate_two_stage(
     step_callback: Any | None,
     extra_kwargs: Mapping[str, Any],
     review: Callable[[Path], None] | None = None,
+    audio_carry: AudioCarry | None = None,
     track_tokens: torch.Tensor | None = None,
     conditioned: bool = False,
 ) -> _GeneratedClip:
@@ -1099,7 +1111,8 @@ def _generate_two_stage(
     run of ``len(stage-1 sigmas) + len(stage-2 sigmas)`` steps. With *review*, the half-size result is decoded to a
     temporary video and passed to it before the upsample; an exception from it ends the generation. A *conditioned*
     run keeps the pipeline's own scheduler in both passes whatever sampler is configured. With *track_tokens* the
-    whole sound is held clean in both passes.
+    whole sound is held clean in both passes; with *audio_carry* its start is held in both and put back into each
+    pass's audio before that audio is used (stage 1's before the preview and stage 2, stage 2's before the decode).
     """
 
     if width % 64 or height % 64:
@@ -1112,7 +1125,7 @@ def _generate_two_stage(
     generator = _make_generator(runtime.torch, seed)
     common = {"prompt_inputs": prompt_inputs, "num_frames": num_frames, "fps": fps, "generator": generator}
 
-    with _pass_scheduler(model, pipeline, seed=seed, stage=1, refine=False, conditioned=conditioned), _held_track(pipeline, track_tokens):
+    with _pass_scheduler(model, pipeline, seed=seed, stage=1, refine=False, conditioned=conditioned), _held_sound(pipeline, track_tokens, audio_carry):
         stage1 = pipeline(
             **_build_generation_kwargs(
                 **common,
@@ -1124,12 +1137,13 @@ def _generate_two_stage(
                 extra_kwargs=extra_kwargs,
             )
         )
+    _restore_carried_sound(stage1, audio_carry)
     if review is not None:
         _preview_small_render(model, pipeline, stage1, review)
     upsampled = _upsample_latents(model.upsample_pipeline, stage1.frames, width=width, height=height, num_frames=num_frames, low_memory=model.low_memory)
 
     refine_kwargs = {**extra_kwargs, "latents": upsampled, "audio_latents": stage1.audio, "noise_scale": stage2_sigmas[0]}
-    with _pass_scheduler(model, pipeline, seed=seed, stage=2, refine=True, conditioned=conditioned), _held_track(pipeline, track_tokens):
+    with _pass_scheduler(model, pipeline, seed=seed, stage=2, refine=True, conditioned=conditioned), _held_sound(pipeline, track_tokens, audio_carry):
         stage2 = pipeline(
             **_build_generation_kwargs(
                 **common,
@@ -1141,6 +1155,7 @@ def _generate_two_stage(
                 extra_kwargs=refine_kwargs,
             )
         )
+    _restore_carried_sound(stage2, audio_carry)
     return _decode_clip(pipeline, stage2)
 
 
@@ -1205,7 +1220,7 @@ def _generate_clip(
 ) -> _GeneratedClip:
     """Generate a clip at *fps* in one stage, or in two stages when *stage1_steps* is set; the prompt is encoded once for both.
 
-    *audio_carry* (one stage only) pins sound at the start of the clip. *track_waveform*, the clip's whole sound at the
+    *audio_carry* pins sound at the start of the clip in every pass. *track_waveform*, the clip's whole sound at the
     audio VAE's sample rate, is encoded after the prompt and before the transformer is attached, so the audio VAE is not
     on the GPU beside a streamed transformer, and is then held clean in every pass. *review* (two stages only) sees the
     half-size render first. *conditioned* (Extend, a last-frame image) keeps the pipeline's own scheduler whatever
@@ -1233,8 +1248,6 @@ def _generate_clip(
             track_tokens=track_tokens,
             conditioned=conditioned,
         )
-    if audio_carry is not None:
-        raise ValueError("Pinned sound is not supported with the two-stage upscale.")
     return _generate_two_stage(
         model,
         pipeline,
@@ -1248,6 +1261,7 @@ def _generate_clip(
         step_callback=step_callback,
         extra_kwargs=extra_kwargs,
         review=review,
+        audio_carry=audio_carry,
         track_tokens=track_tokens,
         conditioned=conditioned,
     )
@@ -1559,6 +1573,8 @@ class DiffusersVideoBackend:
         audio_output: bool,
         step_callback: Any | None = None,
         audio_track: AudioTrack | None = None,
+        stage1_steps: int | None = None,
+        review: Callable[[Path], None] | None = None,
     ) -> ExtendSegment | None:
         """Generate the continuation of a clip: new frames, and their sound, that follow its last frame.
 
@@ -1570,6 +1586,10 @@ class DiffusersVideoBackend:
         With *audio_track* the whole window's sound is held clean instead: the source's sound under the 25 carried
         frames (silence for a silent source), then the track from its start (see :func:`window_waveform`). The
         backend then writes no ``segment.wav``; the Extend sound stage writes it from the same waveform.
+
+        With *stage1_steps* (the model loaded with upscale) the window is made at half the source's size and upscaled
+        2x to it, as a new clip is: the tail and its sound are held in both passes, and the sound is put back into each
+        pass's result before it is used.
 
         Args:
             model: Handle returned by ``load_model`` with ``mode="extend"``.
@@ -1583,13 +1603,19 @@ class DiffusersVideoBackend:
                 silent clip is continued without it. The clip's sound is pinned whenever it has some.
             step_callback: Receives progress event dicts.
             audio_track: The track the extension follows, or ``None``.
+            stage1_steps: Denoising steps of the half-size pass of the two-stage upscale; required when the model was
+                loaded with upscale, refused otherwise. The source's width and height must be multiples of 64.
+            review: Receives the path of the decoded half-size window before it is upscaled; it raises to end the
+                generation. Needs *stage1_steps*.
 
         Returns:
             The generated segment: its video and, when ``audio_output`` is set, the clip has sound and no track is held, its audio.
 
         Raises:
-            ValueError: If the model was loaded for upscale, or ``extend_frames`` is not a positive multiple of 8.
-            RuntimeError: If the model was not loaded for extend, or the clip's tail frames or audio cannot be read.
+            ValueError: If ``extend_frames`` is not a positive multiple of 8, *review* is set without *stage1_steps*, the
+                model was loaded with upscale but *stage1_steps* is missing, or the upscaled size is not a multiple of 64.
+            RuntimeError: If the model was not loaded for extend, *stage1_steps* is set on a model loaded without upscale,
+                or the clip's tail frames or audio cannot be read.
         """
 
         from zvisiongenerator.backends.cuda.video.audio_carry import encode_audio_carry
@@ -1597,10 +1623,10 @@ class DiffusersVideoBackend:
 
         if model.extend is None:
             raise RuntimeError("This loaded video model does not include an extend pipeline (load it with mode='extend').")
-        if model.upsample_pipeline is not None:
-            raise ValueError("Extending a video is not supported together with upscale.")
         if extend_frames < EXTEND_FRAME_STEP or extend_frames % EXTEND_FRAME_STEP:
             raise ValueError(f"extend_frames must be a positive multiple of {EXTEND_FRAME_STEP}, got {extend_frames}.")
+        _check_upscale_arguments(model, stage1_steps)
+        _check_review_arguments(review, stage1_steps)
 
         pipeline = model.extend
         tail = read_source_tail(source)
@@ -1621,11 +1647,12 @@ class DiffusersVideoBackend:
                     fps=source.fps,
                     seed=seed,
                     steps=steps,
-                    stage1_steps=None,
+                    stage1_steps=stage1_steps,
                     step_callback=step_callback,
                     extra_kwargs={"conditions": [carry]},
                     audio_carry=audio_carry,
                     track_waveform=track_waveform,
+                    review=review,
                     conditioned=True,
                 )
                 segment = _write_extend_segment(clip, source, extend_frames, Path(segment_dir), audio=audio_output and source.has_audio)

@@ -832,6 +832,12 @@ class TestExtend:
         with pytest.raises(ValueError, match="multiple of 32"):
             _extend(env, tmp_path, written, monkeypatch, source=make_extend_source(path=tmp_path / "b.mp4", width=100, height=32))
 
+    @pytest.mark.parametrize("option", [{"stage1_steps": 4}, {"review": print}])
+    def test_upscale_is_refused(self, env, written, tmp_path, monkeypatch, option):
+        with pytest.raises(ValueError, match="does not support upscale"):
+            _extend(env, tmp_path, written, monkeypatch, **option)
+        assert env.loads == [] and env.staged == []
+
     def test_a_model_loaded_for_text_to_video_cannot_extend(self, env, written, tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="text-to-video"):
             _extend(env, tmp_path, written, monkeypatch, mode="t2v")

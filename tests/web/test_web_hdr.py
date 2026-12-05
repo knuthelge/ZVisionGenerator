@@ -220,7 +220,7 @@ def test_a_body_that_is_not_json_is_refused(hdr_client):
 )
 def test_the_route_refuses_what_the_upscale_refuses(hdr_client, monkeypatch, overrides, audio_ok):
     probe = make_probe(**{"frame_count": 72, "color_space": "bt709", "color_primaries": "bt709", "color_trc": "bt709", **overrides})
-    problems = tuple(extend_source_problems(probe, None, audio_ok=audio_ok))
+    problems = tuple(extend_source_problems(probe, audio_ok=audio_ok))
     _with_the_real_reader(hdr_client)
     monkeypatch.setattr(video_file_upscale_runner, "inspect_extend_source", lambda path: ExtendInspection(probe, None, problems, None))
 

@@ -60,6 +60,23 @@ def test_the_extend_stage_sends_keywords_the_backend_takes(backend_class, tmp_pa
 
 
 @pytest.mark.parametrize("backend_class", _BACKENDS)
+def test_the_upscaled_extend_stage_sends_stage1_steps_and_review_the_backend_takes(backend_class, tmp_path):
+    backend = create_autospec(backend_class, instance=True)
+    backend.extend_video.return_value = None
+    source = ExtendSource(path=tmp_path / "source.mp4", width=64, height=64, fps=24.0, fps_text="24/1", frame_count=22, has_audio=True, video_start=0.0)
+    request = _request(backend, tmp_path, extend=ExtendSpec(source, 17), upscale=2, upscale_steps=4, review=lambda _path: None)
+
+    video_stages.extend_video_stage(request, _artifacts())
+
+    sent = backend.extend_video.call_args.kwargs
+    assert sent["stage1_steps"] == 4 and callable(sent["review"])
+    # extend_video takes no **kwargs on either backend, so a misspelt keyword cannot be swallowed.
+    parameters = inspect.signature(backend_class.extend_video).parameters
+    assert all(parameters[name].kind is inspect.Parameter.KEYWORD_ONLY and parameters[name].default is None for name in ("stage1_steps", "review"))
+    assert not any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
+
+
+@pytest.mark.parametrize("backend_class", _BACKENDS)
 def test_the_backend_binds_references_as_a_named_argument_in_every_mode(backend_class, tmp_path):
     paths = ("man.png", "bag.png")
     backend = create_autospec(backend_class, instance=True)

@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, call, create_autospec, patch
 
 import numpy as np
 import pytest
@@ -21,17 +21,20 @@ from zvisiongenerator.backends.mac.video import (
     LtxVideoBackend,
     _drop_leading_frames,
     _bt709_ffmpeg_command,
+    _Carry,
     _generation_scope,
     _install_bt709_writer,
     _LOW_RAM_THRESHOLD_BYTES,
     _LtxModel,
+    _pinned_carry,
     _resolve_model_dir,
     _TwoStageProgress,
     _use_low_ram_streaming,
 )
-from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment
+from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.downloads.target import HubFiles
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
+from zvisiongenerator.workflows import video_stages
 
 
 # ---------------------------------------------------------------------------
@@ -192,9 +195,9 @@ def ltx(monkeypatch):
     return h
 
 
-def _pipeline(h, *, low_memory: bool = False) -> MagicMock:
-    """Build a mock one-stage pipeline whose method calls are recorded on ``h.calls``."""
-    pipe = MagicMock()
+def _pipeline(h, *, low_memory: bool = False, pipe_class: type[MagicMock] = MagicMock) -> MagicMock:
+    """Build a mock pipeline of *pipe_class* whose method calls are recorded on ``h.calls``."""
+    pipe = pipe_class()
     pipe.low_memory = low_memory
     pipe.prompt_encoder.return_value = ("video_embeds", "audio_embeds")
     pipe.image_conditioner.resolve_crf.side_effect = lambda images: list(images)
@@ -1164,8 +1167,8 @@ def ext(ltx, monkeypatch, tmp_path):
     ltx.waveform = _FakeWaveform(np.zeros((2, 146000), np.float32))
     ltx.state_at_decode = {}
 
-    def pipeline(*, low_memory: bool = True) -> MagicMock:
-        pipe = _pipeline(ltx, low_memory=low_memory)
+    def pipeline(*, low_memory: bool = True, pipe_class: type[MagicMock] = MagicMock) -> MagicMock:
+        pipe = _pipeline(ltx, low_memory=low_memory, pipe_class=pipe_class)
         pipe.dit = object()
         pipe._loaded = True
         pipe.video_patchifier.patchify.return_value = ("video_tokens", (4, 14, 22))
@@ -1184,7 +1187,7 @@ def ext(ltx, monkeypatch, tmp_path):
         ltx.calls.attach_mock(pipe.audio_patchifier.patchify, "audio_patchify")
         return pipe
 
-    def run(pipe=None, *, source=None, extend_frames=48, audio_output=True, step_callback=None, handle=None):
+    def run(pipe=None, *, source=None, extend_frames=48, audio_output=True, step_callback=None, handle=None, **extra):
         pipe = pipe or pipeline()
         result = LtxVideoBackend().extend_video(
             handle or _handle(pipe),
@@ -1196,6 +1199,7 @@ def ext(ltx, monkeypatch, tmp_path):
             segment_dir=ltx.segment_dir,
             audio_output=audio_output,
             step_callback=step_callback,
+            **extra,
         )
         return pipe, result
 
@@ -1398,10 +1402,10 @@ class TestExtendVideo:
 
         assert ext.wav.call_args.args[0].shape == (2, 12000 + round(48 / 30 * 48000))
 
-    def test_upscale_model_is_rejected(self, ext):
+    def test_an_upscale_model_needs_stage1_steps(self, ext):
         pipe = ext.pipeline()
 
-        with pytest.raises(ValueError, match="upscale"):
+        with pytest.raises(ValueError, match="stage1_steps"):
             ext.run(pipe, handle=_handle(pipe, upscale=True))
 
         ext.tail.assert_not_called()
@@ -1678,6 +1682,327 @@ class TestAudioTrackExtend:
         assert len(audio_call.kwargs["conditionings"]) == 1
         assert "frozen" not in audio_call.kwargs
         assert result.audio_path == ext.segment_dir / "segment.wav"
+
+
+_STAGE_HOOKS = ("_stage1_audio_state", "_stage1_video_conditionings", "_stage2", "_stage2_audio_state")
+_HALF_LATENT_DIMS = (9, 7, 11)
+
+
+class _TwoStagePipeline(MagicMock):
+    """A pipeline whose stage hooks are real methods, as the vendored audio-to-video pipeline's are.
+
+    ``generate_two_stage`` runs them in upstream's order and records on ``seen`` what each got, which hooks the caller had
+    shadowed on the instance, and the order the stages ran in. A shadow set on the instance hides the method here as it does there.
+    """
+
+    def _stage1_video_conditionings(self, spatial_dims):
+        return []
+
+    def _stage1_audio_state(self, audio_shape, audio_positions, spatial_dims, seed):
+        return "own_audio_1" if self._source_audio_tokens is None else "track_audio_1"
+
+    def _stage2_audio_state(self, audio_tokens, audio_positions, spatial_dims, seed, sigma):
+        return "own_audio_2" if self._source_audio_tokens is None else "track_audio_2"
+
+    def _stage1(self, prompt, height, width, num_frames, *, frame_rate, seed, stage1_steps, **_):
+        self.load()
+        self.seen["events"].append("stage1")
+        self.seen["stage1_conditionings"] = self._stage1_video_conditionings(_HALF_LATENT_DIMS)
+        self.seen["stage1_audio"] = self._stage1_audio_state((1, _AUDIO_TOKENS, 128), "positions", _HALF_LATENT_DIMS, seed + 1)
+        if self.stepwise is not None:
+            self.stepwise.bind(stage=1)(0, 8, None, 1.0)
+        result = SimpleNamespace(video_tokens="half_video", audio_tokens=SimpleNamespace(shape=(1, _AUDIO_TOKENS, 128)), latent_dims=_HALF_LATENT_DIMS)
+        return result, num_frames, height, width
+
+    def _stage2(self, stage1, video_upscaled, *, num_frames, frame_rate, seed, stage2_steps, extra_conditionings):
+        self.seen["events"].append("stage2")
+        self.seen["extra_conditionings"] = extra_conditionings
+        self.seen["stage2_audio"] = self._stage2_audio_state(stage1.audio_tokens, "positions", _WINDOW_LATENT_SHAPE, seed + 2, 0.9)
+        self.seen["stage1_audio_tokens"] = stage1.audio_tokens
+        if self.stepwise is not None:
+            self.stepwise.bind(stage=2)(0, 3, None, 0.9)
+        self.seen["video_latent"] = SimpleNamespace(shape=(1, 128, *_WINDOW_LATENT_SHAPE))
+        return self.seen["video_latent"], "audio_latent"
+
+    def generate_two_stage(self, prompt, height, width, num_frames, *, frame_rate, seed, stage1_steps=None, **_):
+        self.seen["call"] = {"prompt": prompt, "height": height, "width": width, "num_frames": num_frames, "frame_rate": frame_rate, "seed": seed, "stage1_steps": stage1_steps}
+        self.seen["shadowed"] = tuple(sorted(name for name in _STAGE_HOOKS if name in vars(self)))
+        self.seen["track_during"] = self._source_audio_tokens
+        self.seen["stepwise_during"] = self.stepwise
+        if self.seen.get("fail"):
+            raise RuntimeError("boom")
+        stage1, num_frames, height, width = self._stage1(prompt, height, width, num_frames, frame_rate=frame_rate, seed=seed, stage1_steps=stage1_steps)
+        return self._stage2(stage1, "upscaled", num_frames=num_frames, frame_rate=frame_rate, seed=seed, stage2_steps=None, extra_conditionings=["anchor"])
+
+
+@pytest.fixture
+def two(ext, monkeypatch):
+    """Extend ``ext`` with a two-stage pipeline whose encoded tails say which size they were encoded at, and a runner for an upscaled extension."""
+    ext.helpers.create_noised_state.side_effect = lambda **fields: SimpleNamespace(**fields)
+    ext.media_io.video_preprocess.side_effect = lambda frames, height, width: f"tensor_{height}x{width}"
+    ext.retake.encode_video_tensor.side_effect = lambda encoder, tensor: f"latent_{tensor}"
+
+    def pipeline(*, low_memory: bool = True) -> _TwoStagePipeline:
+        pipe = ext.pipeline(low_memory=low_memory, pipe_class=_TwoStagePipeline)
+        pipe.video_patchifier.patchify.side_effect = lambda latent: (f"tokens_{latent}", (4, 14, 22))
+        pipe.seen = {"events": []}
+        return pipe
+
+    def run(pipe=None, *, stage1_steps=4, **kwargs):
+        pipe = pipe or pipeline()
+        kwargs.setdefault("handle", _handle(pipe, upscale=True))
+        return ext.run(pipe, stage1_steps=stage1_steps, **kwargs)
+
+    ext.upscaled_pipeline = pipeline
+    ext.run_upscaled = run
+    return ext
+
+
+class TestExtendVideoUpscaled:
+    """With stage1_steps an extension is generated at half size, upscaled and refined, with the tail pinned in both stages."""
+
+    _TRACK = AudioTrack("/audio/song.mp3", 20.0)
+
+    def test_stage_1_pins_the_half_size_tail_and_stage_2_adds_the_full_size_tail(self, two):
+        pipe, _ = two.run_upscaled()
+
+        (half,) = pipe.seen["stage1_conditionings"]
+        assert (half.frame_indices, half.clean_latent, half.strength) == ([0, 1, 2, 3], "tokens_latent_tensor_224x352", 1.0)
+        anchor, full = pipe.seen["extra_conditionings"]
+        assert anchor == "anchor"
+        assert (full.frame_indices, full.clean_latent, full.strength) == ([0, 1, 2, 3], "tokens_latent_tensor_448x704", 1.0)
+
+    def test_both_sizes_are_encoded_in_one_encoder_load_before_the_pipeline_loads(self, two):
+        pipe, _ = two.run_upscaled()
+
+        assert [c.args[1:] for c in two.media_io.video_preprocess.call_args_list] == [(448, 704), (224, 352)]
+        pipe.image_conditioner.assert_called_once()
+        names = _call_names(two)
+        assert names.index("encode_video_tensor") < names.index("load")
+        assert names.index("encode_audio") < names.index("load")
+
+    def test_a_one_stage_extension_encodes_the_tail_once(self, two):
+        two.run()
+
+        assert two.media_io.video_preprocess.call_count == 1
+
+    def test_the_window_has_the_source_size_and_frame_rate(self, two):
+        pipe = two.upscaled_pipeline()
+        two.video_vae._compute_decode_tiling.return_value = "tiling"
+
+        two.run_upscaled(pipe, source=_source(fps=30.0, fps_text="30/1"), handle=_handle(pipe, upscale=True, frame_rate=24.0))
+
+        assert pipe.seen["call"] == {"prompt": "a prompt", "height": _EXT_HEIGHT, "width": _EXT_WIDTH, "num_frames": _CARRY + 48, "frame_rate": 30.0, "seed": 42, "stage1_steps": 4}
+        two.extend_distilled.carry_audio_tokens.assert_called_once_with(30.0, _CARRY)
+        assert two.video_vae._compute_decode_tiling.call_args.kwargs == {"frame_rate": 30.0}
+
+    def test_the_carried_sound_is_pinned_in_both_stages(self, two):
+        pipe, result = two.run_upscaled()
+
+        assert pipe.seen["shadowed"] == _STAGE_HOOKS
+        first, second = pipe.seen["stage1_audio"], pipe.seen["stage2_audio"]
+        (pin,) = first.conditionings
+        assert (pin.frame_indices, pin.clean_latent.shape, pin.strength) == (list(range(26)), (1, 26, 128), 1.0)
+        assert (first.base_shape, first.spatial_dims, first.seed, first.sigma, first.initial_latent) == ((1, _AUDIO_TOKENS, 128), (_AUDIO_TOKENS, 1, 1), 43, 1.0, None)
+        assert second.conditionings == [pin]
+        assert (second.seed, second.sigma, second.spatial_dims) == (44, 0.9, (_AUDIO_TOKENS, 1, 1))
+        assert second.initial_latent is pipe.seen["stage1_audio_tokens"]
+        assert result.audio_path == two.segment_dir / "segment.wav"
+
+    def test_a_silent_source_leaves_the_sound_to_the_pipeline(self, two):
+        pipe, result = two.run_upscaled(source=_source(has_audio=False))
+
+        assert pipe.seen["shadowed"] == ("_stage1_video_conditionings", "_stage2")
+        assert (pipe.seen["stage1_audio"], pipe.seen["stage2_audio"]) == ("own_audio_1", "own_audio_2")
+        two.audio_io.load_audio.assert_not_called()
+        assert result.audio_path is None
+
+    def test_a_track_is_held_by_the_pipeline_while_it_generates_and_no_sound_is_carried(self, two, monkeypatch):
+        reader = MagicMock(return_value=np.ones((2, 72 * 16000 // 24 * 2), np.float32))
+        monkeypatch.setattr("zvisiongenerator.backends.mac.video.window_waveform", reader)
+        source = _source()
+
+        pipe, result = two.run_upscaled(source=source, audio_output=False, audio_track=self._TRACK)
+
+        reader.assert_called_once_with(source, self._TRACK, carry_frames=_CARRY, extend_frames=48, rate=16000)
+        assert pipe.seen["track_during"].shape == (1, _AUDIO_TOKENS, 128)
+        assert pipe._source_audio_tokens is None
+        assert pipe.seen["shadowed"] == ("_stage1_video_conditionings", "_stage2")
+        assert (pipe.seen["stage1_audio"], pipe.seen["stage2_audio"]) == ("track_audio_1", "track_audio_2")
+        two.audio_io.load_audio.assert_not_called()
+        two.positions.compute_audio_token_count.assert_called_once_with(_CARRY + 48, frame_rate=24.0)
+        names = _call_names(two)
+        assert names.index("encode_audio") < names.index("load")
+        pipe.audio_decoder_block.assert_not_called()
+        two.wav.assert_not_called()
+        assert result == ExtendSegment(video_path=two.segment_dir / "segment.mp4", audio_path=None)
+
+    def test_the_stage_hooks_are_shadowed_only_while_the_generation_runs(self, two):
+        pipe = two.upscaled_pipeline()
+
+        two.run_upscaled(pipe, review=lambda _path: None)
+
+        assert pipe.seen["shadowed"] == _STAGE_HOOKS
+        assert not {*_STAGE_HOOKS, "_stage1"} & vars(pipe).keys()
+        assert pipe._source_audio_tokens is None
+        assert pipe.stepwise is None
+
+    def test_the_stage_hooks_and_the_track_are_released_when_the_generation_fails(self, two, monkeypatch):
+        monkeypatch.setattr("zvisiongenerator.backends.mac.video.window_waveform", MagicMock(return_value=np.ones((2, 48000), np.float32)))
+        pipe = two.upscaled_pipeline()
+        pipe.seen["fail"] = True
+
+        with pytest.raises(RuntimeError, match="boom"):
+            two.run_upscaled(pipe, audio_output=False, audio_track=self._TRACK, review=lambda _path: None, step_callback=lambda _event: None)
+
+        assert pipe.seen["shadowed"] == ("_stage1_video_conditionings", "_stage2")
+        assert pipe.seen["track_during"] is not None
+        assert not {*_STAGE_HOOKS, "_stage1"} & vars(pipe).keys()
+        assert pipe._source_audio_tokens is None
+        assert pipe.stepwise is None
+        two.video_vae.stream_chunks_to_ffmpeg.assert_not_called()
+
+    def test_review_sees_the_half_size_window_between_the_stages_at_the_sources_frame_rate(self, two):
+        pipe = two.upscaled_pipeline()
+        paths = []
+
+        def review(path):
+            pipe.seen["events"].append("review")
+            paths.append(path)
+
+        two.run_upscaled(pipe, source=_source(fps=30.0, fps_text="30/1"), handle=_handle(pipe, upscale=True, frame_rate=24.0), review=review)
+
+        assert pipe.seen["events"] == ["stage1", "review", "stage2"]
+        assert [path.name for path in paths] == ["small-render.mp4"]
+        pipe._decode_and_save_video.assert_called_once()
+        assert pipe._decode_and_save_video.call_args.kwargs == {"frame_rate": 30.0, "seed": 42}
+
+    def test_a_review_that_raises_ends_the_generation_before_stage_2(self, two):
+        class Discard(Exception):
+            pass
+
+        def review(_path):
+            raise Discard
+
+        pipe = two.upscaled_pipeline()
+
+        with pytest.raises(Discard):
+            two.run_upscaled(pipe, review=review)
+
+        assert pipe.seen["events"] == ["stage1"]
+        assert not {*_STAGE_HOOKS, "_stage1"} & vars(pipe).keys()
+        two.video_vae.stream_chunks_to_ffmpeg.assert_not_called()
+        assert pipe.dit is None
+
+    def test_only_the_new_frames_are_decoded_and_written_to_the_segment(self, two):
+        pipe, result = two.run_upscaled()
+
+        assert _frame_ids(two.streamed) == list(range(_CARRY, _CARRY + 48))
+        assert pipe.video_decoder_block.load.return_value.tiled_decode.call_args.args[0] is pipe.seen["video_latent"]
+        command = two.video_vae._ffmpeg_sink.call_args.args[0]
+        assert command[command.index("-s") + 1] == f"{_EXT_WIDTH}x{_EXT_HEIGHT}"
+        assert command[-1] == str(two.segment_dir / "segment.mp4")
+        pipe.audio_decoder_block.assert_called_once_with("audio_latent")
+        assert two.wav.call_args.args[1] == two.segment_dir / "segment.wav"
+        pipe._decode_and_save_video.assert_not_called()
+        assert result == ExtendSegment(video_path=two.segment_dir / "segment.mp4", audio_path=two.segment_dir / "segment.wav", lead_samples=12000)
+
+    def test_progress_is_reported_as_the_two_upscale_stages(self, two):
+        events: list[dict] = []
+
+        pipe, _ = two.run_upscaled(step_callback=events.append)
+
+        assert events == [
+            {"phase": "video_upscale_stage_1", "current_step": 1, "total_steps": 11},
+            {"phase": "video_upscale_stage_2", "current_step": 9, "total_steps": 11},
+        ]
+        assert pipe.stepwise is None
+
+    def test_no_callback_leaves_stepwise_unset(self, two):
+        pipe, _ = two.run_upscaled()
+
+        assert pipe.seen["stepwise_during"] is None
+
+    @pytest.mark.parametrize("low_memory", [True, False])
+    def test_the_decoders_are_released_afterwards_only_under_low_memory(self, two, low_memory):
+        pipe = two.upscaled_pipeline(low_memory=low_memory)
+        decoders = (object(), object(), object())
+        pipe.vae_decoder, pipe.audio_decoder, pipe.vocoder = decoders
+
+        two.run_upscaled(pipe)
+
+        assert (pipe.vae_decoder, pipe.audio_decoder, pipe.vocoder) == ((None, None, None) if low_memory else decoders)
+
+    def test_the_dit_is_freed_before_the_video_decode(self, two):
+        pipe, _ = two.run_upscaled()
+
+        assert two.state_at_decode == {"dit": None, "loaded": False}
+
+    def test_a_clip_off_the_64_grid_is_refused_before_anything_is_read(self, two):
+        with pytest.raises(ValueError, match="64"):
+            two.run_upscaled(source=_source(width=736))
+
+        two.tail.assert_not_called()
+
+    def test_a_clip_on_the_32_grid_is_extended_in_one_stage(self, two):
+        pipe, result = two.run(source=_source(width=736))
+
+        assert result.video_path == two.segment_dir / "segment.mp4"
+
+    def test_stage1_steps_needs_a_model_loaded_for_upscale(self, two):
+        pipe = two.upscaled_pipeline()
+
+        with pytest.raises(ValueError, match="stage1_steps"):
+            two.run_upscaled(pipe, handle=_handle(pipe))
+
+        two.tail.assert_not_called()
+
+    @pytest.mark.parametrize("upscale", [True, False])
+    def test_review_needs_stage1_steps(self, two, upscale):
+        pipe = two.upscaled_pipeline()
+
+        with pytest.raises(ValueError, match="review"):
+            two.run(pipe, handle=_handle(pipe, upscale=upscale), review=lambda _path: None)
+
+        two.tail.assert_not_called()
+
+    def test_the_stage_keywords_bind_on_the_backend_method(self, tmp_path):
+        backend = create_autospec(LtxVideoBackend, instance=True)
+        backend.extend_video.return_value = None
+        request = VideoGenerationRequest(
+            backend=backend,
+            model=object(),
+            prompt="a fox",
+            output_dir=str(tmp_path),
+            step_callback=lambda _event: None,
+            extend=ExtendSpec(make_extend_source(), 16),
+            upscale=2,
+            upscale_steps=4,
+            review=lambda _path: None,
+        )
+        artifacts = VideoWorkingArtifacts()
+        artifacts.filename = "clip.mp4"
+
+        video_stages.extend_video_stage(request, artifacts)
+
+        sent = backend.extend_video.call_args.kwargs
+        assert sent["stage1_steps"] == 4 and callable(sent["review"])
+
+
+class TestPinnedCarry:
+    """The shadows on the stage hooks come off when the block ends, however it ends."""
+
+    def test_they_come_off_when_the_block_raises(self, ltx):
+        pipe = _TwoStagePipeline()
+        pipe.seen = {"events": []}
+        carry = _Carry(video_tokens="full", video_tokens_half="half", audio_tokens="audio", latent_frames=4, audio_token_count=26)
+
+        with pytest.raises(RuntimeError, match="boom"), _pinned_carry(pipe, carry):
+            assert {*_STAGE_HOOKS} <= vars(pipe).keys()
+            raise RuntimeError("boom")
+
+        assert not {*_STAGE_HOOKS} & vars(pipe).keys()
+        assert pipe._stage1_video_conditionings(None) == []
 
 
 class TestDropLeadingFrames:

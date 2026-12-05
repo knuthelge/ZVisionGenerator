@@ -312,6 +312,9 @@ WORKFLOW_DEFINITIONS: dict[str, dict[str, Any]] = {
             "seed",
             "audio",
             "low_memory",
+            "video_upscale_enabled",
+            "video_upscale_factor",
+            "video_upscale_review",
         ],
         "requires_reference_image": False,
         "requires_source_video": True,
@@ -337,8 +340,6 @@ WORKFLOW_DEFINITIONS: dict[str, dict[str, Any]] = {
             "width",
             "height",
             "frames",
-            "video_upscale_enabled",
-            "video_upscale_factor",
         ],
     },
 }

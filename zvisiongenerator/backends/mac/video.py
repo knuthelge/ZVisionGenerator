@@ -60,6 +60,8 @@ _LORA_FAMILY = "ltx"
 _DEFAULT_LORA_MODE = "unfused"
 # Sample rate the audio VAE encoder reads.
 _AUDIO_ENCODER_RATE = 16000
+# The two-stage upscale renders its first stage at half size, so a clip it works on has sides that are a multiple of this.
+_TWO_STAGE_GRID = 64
 # A file upscale encodes the clip in tiles of this many pixels and frames, with this much overlap. The encoder's own tiles
 # (768 px, 80 frames) make the encode the largest step of an upscale; these keep it below the decode, at no visible cost.
 _UPSCALE_ENCODE_TILE_PIXELS = 512
@@ -228,6 +230,8 @@ class _Carry:
 
     Attributes:
         video_tokens: Patchified video latent of the carried frames, ``(1, latent_frames * H * W, 128)``.
+        video_tokens_half: The same frames encoded at half the size, pinned in the first stage of a two-stage extension,
+            or ``None`` when the carry is for a one-stage extension.
         audio_tokens: Patchified audio latent of the carried frames, ``(1, audio_token_count, 128)``, or ``None``
             when the source is silent.
         latent_frames: Latent frames the video tokens fill.
@@ -238,6 +242,7 @@ class _Carry:
     audio_tokens: Any | None
     latent_frames: int
     audio_token_count: int
+    video_tokens_half: Any | None = None
 
 
 @dataclass(frozen=True)
@@ -320,7 +325,7 @@ def _image_conditionings(pipe: Any, image_path: str, latent_shape: tuple[int, in
     return pipe.image_conditioner(_encode, free_after=pipe.low_memory)
 
 
-def _encode_carry(pipe: Any, source: ExtendSource, frames: Any, *, fps: float, carry_audio: bool = True) -> _Carry:
+def _encode_carry(pipe: Any, source: ExtendSource, frames: Any, *, fps: float, carry_audio: bool = True, half: bool = False) -> _Carry:
     """Encode a clip's tail frames, and the sound under them when the clip has any and *carry_audio* is set, into pinnable tokens.
 
     The video goes through the VAE encoder; the audio is read from the file at the tail's own position and goes
@@ -332,9 +337,12 @@ def _encode_carry(pipe: Any, source: ExtendSource, frames: Any, *, fps: float, c
         frames: The tail as uint8 RGB frames of shape ``(count, height, width, 3)``.
         fps: Frame rate of the clip, used for the audio token count and the audio position.
         carry_audio: Whether to encode the tail's sound; off when an audio track holds the whole window's sound instead.
+        half: Whether to also encode the tail at half the size, for the first stage of a two-stage extension. Both sizes go
+            through one load of the encoder.
 
     Returns:
-        The encoded carry; ``audio_tokens`` is ``None`` for a silent source or without *carry_audio*.
+        The encoded carry; ``audio_tokens`` is ``None`` for a silent source or without *carry_audio*, and
+        ``video_tokens_half`` is ``None`` without *half*.
 
     Raises:
         RuntimeError: If the source has audio that cannot be read.
@@ -348,22 +356,34 @@ def _encode_carry(pipe: Any, source: ExtendSource, frames: Any, *, fps: float, c
     low_memory = pipe.low_memory
     count = len(frames)
 
-    video_tensor = video_preprocess(list(frames), source.height, source.width)
+    sizes = [(source.height, source.width)]
+    if half:
+        sizes.append((source.height // 2, source.width // 2))
+    video_tensors = [video_preprocess(list(frames), height, width) for height, width in sizes]
 
-    def _encode_video(encoder: Any) -> Any:
-        latent = encode_video_tensor(encoder, video_tensor)
-        mx.eval(latent)
-        return latent
+    def _encode_video(encoder: Any) -> list[Any]:
+        latents = []
+        for video_tensor in video_tensors:
+            latent = encode_video_tensor(encoder, video_tensor)
+            mx.eval(latent)
+            latents.append(latent)
+        return latents
 
-    video_latent = pipe.image_conditioner(_encode_video, free_after=low_memory)
-    video_tokens = pipe.video_patchifier.patchify(video_latent)[0]
-    mx.eval(video_tokens)
+    video_latents = pipe.image_conditioner(_encode_video, free_after=low_memory)
+    video_tokens, *half_tokens = (pipe.video_patchifier.patchify(latent)[0] for latent in video_latents)
+    mx.eval(video_tokens, *half_tokens)
     if low_memory:
         aggressive_cleanup()
 
     audio_token_count = carry_audio_tokens(fps, count)
     audio_tokens = _encode_carry_audio(pipe, source, count, fps, audio_token_count) if carry_audio and source.has_audio else None
-    return _Carry(video_tokens=video_tokens, audio_tokens=audio_tokens, latent_frames=carry_latent_frames(), audio_token_count=audio_token_count)
+    return _Carry(
+        video_tokens=video_tokens,
+        audio_tokens=audio_tokens,
+        latent_frames=carry_latent_frames(),
+        audio_token_count=audio_token_count,
+        video_tokens_half=half_tokens[0] if half_tokens else None,
+    )
 
 
 def _encode_carry_audio(pipe: Any, source: ExtendSource, count: int, fps: float, token_count: int) -> Any:
@@ -435,6 +455,69 @@ def _carry_conditioning(tokens: Any, frame_indices: list[int]) -> Any:
     from ltx_core_mlx.conditioning.types import VideoConditionByLatentIndex
 
     return VideoConditionByLatentIndex(frame_indices=frame_indices, clean_latent=tokens, strength=1.0)
+
+
+@contextlib.contextmanager
+def _pinned_carry(pipe: Any, carry: _Carry) -> Iterator[None]:
+    """Pin an extension's carried tail in both stages of ``generate_two_stage`` while the block runs.
+
+    The vendored two-stage pipeline builds each stage's states through hooks, so instance attributes shadow them for the
+    block: stage 1 pins the half-size tail, stage 2 appends the full-size tail to its ``extra_conditionings``, and, when the
+    carry holds sound, both stages' audio states pin it (stage 2 re-noises stage 1's audio at ``sigma`` and pins it again).
+    Without carried sound the audio hooks stay the pipeline's own, which hold a track frozen when one is set and generate
+    the sound otherwise. The shadows are removed afterwards, also when the generation raises.
+
+    Args:
+        pipe: The audio-to-video distilled pipeline.
+        carry: The tail, encoded at both sizes (``video_tokens_half`` is set).
+    """
+    from ltx_pipelines_mlx.utils.helpers import create_noised_state
+
+    frames = list(range(carry.latent_frames))
+    stage2 = pipe._stage2  # noqa: SLF001
+
+    def _stage1_video_conditionings(_spatial_dims: tuple[int, int, int]) -> list:
+        return [_carry_conditioning(carry.video_tokens_half, frames)]
+
+    def _stage2_with_tail(*args: Any, extra_conditionings: list, **kwargs: Any) -> Any:
+        return stage2(*args, extra_conditionings=[*extra_conditionings, _carry_conditioning(carry.video_tokens, frames)], **kwargs)
+
+    shadows: dict[str, Callable[..., Any]] = {"_stage1_video_conditionings": _stage1_video_conditionings, "_stage2": _stage2_with_tail}
+    if carry.audio_tokens is not None:
+        pin = _carry_conditioning(carry.audio_tokens, list(range(carry.audio_token_count)))
+
+        def _stage1_audio_state(audio_shape: tuple[int, int, int], audio_positions: Any, _spatial_dims: Any, seed: int) -> Any:
+            return create_noised_state(
+                base_shape=audio_shape,
+                conditionings=[pin],
+                spatial_dims=(audio_shape[1], 1, 1),
+                positions=audio_positions,
+                seed=seed,
+                sigma=1.0,
+                initial_latent=None,
+                legacy_scalar_blend=True,
+            )
+
+        def _stage2_audio_state(audio_tokens: Any, audio_positions: Any, _spatial_dims: Any, seed: int, sigma: float) -> Any:
+            return create_noised_state(
+                base_shape=audio_tokens.shape,
+                conditionings=[pin],
+                spatial_dims=(audio_tokens.shape[1], 1, 1),
+                positions=audio_positions,
+                seed=seed,
+                sigma=sigma,
+                initial_latent=audio_tokens,
+            )
+
+        shadows |= {"_stage1_audio_state": _stage1_audio_state, "_stage2_audio_state": _stage2_audio_state}
+
+    for name, hook in shadows.items():
+        setattr(pipe, name, hook)
+    try:
+        yield
+    finally:
+        for name in shadows:
+            delattr(pipe, name)
 
 
 def _drop_leading_frames(chunks: Iterable[Any], count: int) -> Iterator[Any]:
@@ -526,6 +609,18 @@ def _decode_window_segment(pipe: Any, video_latent: Any, audio_latent: Any, targ
     skip, keep = window_audio_cut(target.extend_frames, fps)
     lead = audio_lead_samples(fps)
     write_pcm16_wav(cut_window_audio(samples, skip, keep, lead), target.audio_path)
+
+
+def _release_decoders(pipe: Any) -> None:
+    """Free the decoders under ``low_memory``, so the next job on this pipeline does not stack the DiT on top of them."""
+    if not pipe.low_memory:
+        return
+    from ltx_core_mlx.utils.memory import aggressive_cleanup
+
+    pipe.vae_decoder = None
+    pipe.audio_decoder = None
+    pipe.vocoder = None
+    aggressive_cleanup()
 
 
 def _generate_one_stage(
@@ -673,12 +768,7 @@ def _generate_one_stage(
     else:
         _decode_window_segment(pipe, video_latent, audio_latent, segment, fps=fps)
 
-    if low_memory:
-        # Free the decoders so the next job on this pipeline does not stack the DiT on top of them.
-        pipe.vae_decoder = None
-        pipe.audio_decoder = None
-        pipe.vocoder = None
-        aggressive_cleanup()
+    _release_decoders(pipe)
 
 
 def _preview_small_render(pipe: Any, stage1: Any, review: Callable[[Path], None], *, frame_rate: float, seed: int) -> None:
@@ -816,6 +906,67 @@ def _generate_two_stage(
         pipe._source_audio_tokens = None  # noqa: SLF001
 
 
+def _extend_two_stage(
+    model: _LtxModel,
+    source: ExtendSource,
+    tail: Any,
+    *,
+    prompt: str,
+    window: int,
+    seed: int,
+    stage1_steps: int,
+    step_callback: Callable[[dict[str, Any]], None] | None,
+    review: Callable[[Path], None] | None,
+    segment: _SegmentTarget,
+    track_waveform: np.ndarray | None,
+) -> None:
+    """Generate an extension window at half size, upscale it 2x and refine it, then decode only its new part into *segment*.
+
+    The tail is pinned at half size in stage 1 and at full size in stage 2 (see ``_pinned_carry``). Both sizes and the tail's
+    sound are encoded before the transformer loads. With *track_waveform* the pipeline holds the track's window tokens frozen
+    in both stages, as an upscaled clip with a track does, and no sound is carried. With *review*, the decoded half-size window
+    is passed to it between the stages, at the source's frame rate.
+
+    Args:
+        model: Handle returned by ``load_model`` with upscale.
+        source: The clip being continued; the window has its size and frame rate.
+        tail: The source's last frames, as ``read_source_tail`` returns them.
+        prompt: Text prompt.
+        window: Frames of the whole window (carried frames plus new ones).
+        seed: Random seed.
+        stage1_steps: Distilled steps of the half-size stage.
+        step_callback: Receives ``video_upscale_stage_1`` and ``video_upscale_stage_2`` progress events.
+        review: Receives the path of the decoded half-size window; it raises to end the generation.
+        segment: Where the new part is decoded to.
+        track_waveform: The window's whole sound as stereo float32 ``(2, samples)`` at the audio encoder's rate, or ``None``.
+    """
+    from ltx_core_mlx.utils.positions import compute_audio_token_count
+    from ltx_pipelines_mlx.scheduler import STAGE_2_SIGMAS
+
+    pipe = model.pipeline
+    fps = source.fps
+    carry = _encode_carry(pipe, source, tail, fps=fps, carry_audio=track_waveform is None, half=True)
+    track_tokens = _encode_track_audio(pipe, track_waveform, compute_audio_token_count(window, frame_rate=fps)) if track_waveform is not None else None
+    pipe.stepwise = _TwoStageProgress(step_callback, stage2_total=len(STAGE_2_SIGMAS) - 1) if step_callback is not None else None
+    pipe._source_audio_tokens = track_tokens  # noqa: SLF001
+    try:
+        with _pinned_carry(pipe, carry), _review_after_stage1(pipe, review, frame_rate=fps, seed=seed) if review is not None else contextlib.nullcontext():
+            video_latent, audio_latent = pipe.generate_two_stage(
+                prompt=prompt,
+                height=source.height,
+                width=source.width,
+                num_frames=window,
+                frame_rate=fps,
+                seed=seed,
+                stage1_steps=stage1_steps,
+            )
+    finally:
+        pipe._source_audio_tokens = None  # noqa: SLF001
+        pipe.stepwise = None
+    _decode_window_segment(pipe, video_latent, audio_latent, segment, fps=fps)
+    _release_decoders(pipe)
+
+
 @contextlib.contextmanager
 def _env_default(name: str, value: str) -> Iterator[None]:
     """Set the environment variable *name* to *value* for the block; a value the user already set is kept."""
@@ -880,6 +1031,18 @@ def _install_bt709_writer() -> None:
     blocks.build_ffmpeg_command = build_ffmpeg_command
 
 
+def _check_upscale_arguments(model: _LtxModel, stage1_steps: int | None, review: Callable[[Path], None] | None) -> None:
+    """Refuse a generation whose ``stage1_steps`` and ``review`` do not fit the handle.
+
+    Raises:
+        ValueError: If *review* is set without *stage1_steps*, or *stage1_steps* is set exactly when the handle was not loaded for upscale.
+    """
+    if review is not None and stage1_steps is None:
+        raise ValueError("review needs stage1_steps: only the two-stage upscale has a half-size render to review")
+    if (stage1_steps is not None) != model.upscale:
+        raise ValueError(f"stage1_steps must be set exactly when the model is loaded for upscale (upscale={model.upscale}, stage1_steps={stage1_steps})")
+
+
 def _generate(
     model: _LtxModel,
     prompt: str,
@@ -905,10 +1068,7 @@ def _generate(
     _install_bt709_writer()
     if end_image_path is not None and image_path is None:
         raise ValueError("end_image_path needs image_path: the clip runs from the first-frame image to the last-frame image")
-    if review is not None and stage1_steps is None:
-        raise ValueError("review needs stage1_steps: only the two-stage upscale has a half-size render to review")
-    if (stage1_steps is not None) != model.upscale:
-        raise ValueError(f"stage1_steps must be set exactly when the model is loaded for upscale (upscale={model.upscale}, stage1_steps={stage1_steps})")
+    _check_upscale_arguments(model, stage1_steps, review)
     # The vendored pipeline opens the images itself, so a sideways or transparent one is handed over as an upright copy.
     with _generation_scope(model), upright_image_copies(image_path, end_image_path) as (image_path, end_image_path):
         if stage1_steps is not None:
@@ -1092,6 +1252,18 @@ def _upscale_file(
         aggressive_cleanup()
     progress(total, total)
     return written
+
+
+def _check_extend_upscale_arguments(model: _LtxModel, source: ExtendSource, stage1_steps: int | None, review: Callable[[Path], None] | None) -> None:
+    """Refuse an extension whose upscale arguments do not fit the handle or the clip.
+
+    Raises:
+        ValueError: If *review* is set without *stage1_steps*, *stage1_steps* does not match the handle's upscale mode, or
+            the clip's sides are not multiples of 64 with *stage1_steps*.
+    """
+    _check_upscale_arguments(model, stage1_steps, review)
+    if stage1_steps is not None and (source.width % _TWO_STAGE_GRID or source.height % _TWO_STAGE_GRID):
+        raise ValueError(f"Two-stage upscale needs width and height divisible by {_TWO_STAGE_GRID}, got {source.width}x{source.height}.")
 
 
 class LtxVideoBackend:
@@ -1329,6 +1501,8 @@ class LtxVideoBackend:
         audio_output: bool,
         step_callback: Any | None = None,
         audio_track: AudioTrack | None = None,
+        stage1_steps: int | None = None,
+        review: Callable[[Path], None] | None = None,
     ) -> ExtendSegment | None:
         """Generate the continuation of a clip: new frames, and their sound, that follow its last frame.
 
@@ -1336,7 +1510,8 @@ class LtxVideoBackend:
         ``25 + extend_frames`` frames at the clip's own size and frame rate. The window is generated and decoded,
         and only its new part is written. With *audio_track* the whole window's sound is held instead: the source's
         sound under the carried frames (silence for a silent source), then the track from its start, so no sound is
-        carried or written.
+        carried or written. With *stage1_steps* (the model was loaded with upscale) the window is generated at half size
+        with the tail pinned at half size, upscaled 2x, and refined with the tail pinned at full size.
 
         Args:
             model: Handle returned by ``load_model``.
@@ -1350,17 +1525,20 @@ class LtxVideoBackend:
                 any; a silent clip is continued without it. The clip's sound is pinned whenever it has some.
             step_callback: Receives progress event dicts.
             audio_track: The track the extension follows, or ``None``. The backend writes no ``segment.wav`` with a track.
+            stage1_steps: Distilled steps of the half-size stage; set exactly when the model was loaded with upscale.
+            review: Receives the path of the decoded half-size window before it is upscaled (needs *stage1_steps*); it
+                raises to end the generation.
 
         Returns:
             The generated segment: its video and, when ``audio_output`` is set, the clip has sound and no track is held, its audio.
 
         Raises:
-            ValueError: If the model was loaded for upscale, uses the diffusion video decoder, or ``extend_frames``
-                is not a positive multiple of 8.
+            ValueError: If *review* is set without *stage1_steps*, *stage1_steps* does not match the model's upscale mode,
+                the model uses the diffusion video decoder, ``extend_frames`` is not a positive multiple of 8, or the
+                clip's sides are not multiples of 64 with *stage1_steps*.
             RuntimeError: If the clip's tail frames or audio cannot be read.
         """
-        if model.upscale:
-            raise ValueError("Extending a video is not supported together with upscale.")
+        _check_extend_upscale_arguments(model, source, stage1_steps, review)
         if model.pipeline.video_decoder_block.video_decoder == "diffusion":
             raise ValueError("Extending a video is not supported with the diffusion video decoder.")
         if extend_frames < EXTEND_FRAME_STEP or extend_frames % EXTEND_FRAME_STEP:
@@ -1381,23 +1559,39 @@ class LtxVideoBackend:
         )
         tail = read_source_tail(source)
         track_waveform = window_waveform(source, audio_track, carry_frames=CARRY_FRAMES, extend_frames=extend_frames, rate=_AUDIO_ENCODER_RATE) if audio_track is not None else None
+        window = window_frames(extend_frames)
         with _generation_scope(model):
-            carry = _encode_carry(model.pipeline, source, tail, fps=source.fps, carry_audio=audio_track is None)
-            _generate_one_stage(
-                model,
-                prompt,
-                source.width,
-                source.height,
-                window_frames(extend_frames),
-                seed,
-                steps,
-                str(target.video_path),
-                None,
-                step_callback,
-                frame_rate=source.fps,
-                carry=carry,
-                segment=target,
-                track_waveform=track_waveform,
-            )
+            if stage1_steps is not None:
+                _extend_two_stage(
+                    model,
+                    source,
+                    tail,
+                    prompt=prompt,
+                    window=window,
+                    seed=seed,
+                    stage1_steps=stage1_steps,
+                    step_callback=step_callback,
+                    review=review,
+                    segment=target,
+                    track_waveform=track_waveform,
+                )
+            else:
+                carry = _encode_carry(model.pipeline, source, tail, fps=source.fps, carry_audio=audio_track is None)
+                _generate_one_stage(
+                    model,
+                    prompt,
+                    source.width,
+                    source.height,
+                    window,
+                    seed,
+                    steps,
+                    str(target.video_path),
+                    None,
+                    step_callback,
+                    frame_rate=source.fps,
+                    carry=carry,
+                    segment=target,
+                    track_waveform=track_waveform,
+                )
         lead = audio_lead_samples(source.fps) if target.audio_path else 0
         return ExtendSegment(video_path=target.video_path, audio_path=target.audio_path, lead_samples=lead)

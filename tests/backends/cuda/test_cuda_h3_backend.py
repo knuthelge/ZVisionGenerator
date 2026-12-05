@@ -1024,10 +1024,6 @@ class TestExtend:
         with pytest.raises(RuntimeError, match="'extend'"):
             self._extend(rig, tmp_path, model=_load(rig, mode="i2v"))
 
-    def test_an_upscale_model_is_refused(self, rig, tmp_path):
-        with pytest.raises(ValueError, match="upscale"):
-            self._extend(rig, tmp_path, model=_load(rig, mode="extend", upscale=True))
-
     def test_a_window_that_decodes_to_the_wrong_length_is_an_error(self, rig, tmp_path, monkeypatch):
         monkeypatch.setattr(decode, "decode_video", lambda vae, latents: [np.zeros((HEIGHT, WIDTH, 3), np.uint8)] * 30)
         with pytest.raises(RuntimeError, match="30 frames, expected 39"):
@@ -1443,9 +1439,10 @@ class TestAlsoExtend:
         with pytest.raises(RuntimeError, match="'t2v'"):
             _t2v(_load(rig, mode="i2v", also_extend=True), tmp_path / "out.mp4")
 
-    def test_the_flag_does_not_lift_the_upscale_refusal(self, rig, tmp_path):
-        with pytest.raises(ValueError, match="upscale"):
+    def test_a_flagged_upscale_handle_needs_stage1_steps_to_extend(self, rig, tmp_path):
+        with pytest.raises(ValueError, match="stage1_steps must be provided"):
             self._extend(rig, tmp_path, _load(rig, mode="t2v", also_extend=True, upscale=True))
+        assert rig.events == []
 
     @pytest.mark.parametrize("mode", ["t2v", "i2v"])
     def test_an_extend_with_references_uses_the_extend_tag_whatever_the_handle_was_loaded_for(self, refs, tmp_path, mode):
@@ -1521,6 +1518,191 @@ class TestReferencesUpscale:
         _t2v(model, tmp_path / "out.mp4", width=128, height=64, stage1_steps=4, references=[_picture(tmp_path / "a.png")], num_frames=175)
         assert {key[1] for key in refs.calls["copy.load"][-1]["keys"]} == {"keyframe"}
         assert all(len(call["conditioning"].references) == 1 for call in refs.calls["refine"])
+
+
+class TestExtendUpscale:
+    """An upscaled Extend: the window at half size from a halved tail, the latents enlarged 2x, the refine holding the full-size tail."""
+
+    SIZE = (128, 64)  # a multiple of 64, so the half-size stage is a multiple of 32
+
+    @pytest.fixture
+    def tails(self, rig: Rig, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        """Give the source a tail of distinct pixels, and record each tail the VAE encoder is given and the latents it returns."""
+        pixels = np.random.default_rng(3).integers(0, 256, (conditioning.TAIL_FRAMES, self.SIZE[1], self.SIZE[0], 3), dtype=np.uint8)
+        monkeypatch.setattr(h3_backend, "read_source_tail", lambda source, frames: (rig.note("read_tail", frames=frames), pixels.copy())[1])
+        encoded: list[dict[str, Any]] = []
+        real = conditioning.encode_tail
+
+        def encode_tail(encoder, frames):
+            latents = real(encoder, frames)
+            encoded.append({"frames": frames, "latents": latents})
+            return latents
+
+        monkeypatch.setattr(conditioning, "encode_tail", encode_tail)
+        encoded.append({"source": pixels})
+        return encoded
+
+    def _extend(self, rig: Rig, tmp_path: Path, *, model: Any = None, source: Any = None, **kwargs: Any) -> Any:
+        arguments: dict[str, Any] = dict(extend_frames=EXTEND, seed=7, steps=8, segment_dir=tmp_path, audio_output=True, stage1_steps=4)
+        arguments.update(kwargs)
+        model = model or _load(rig, mode="extend", upscale=True)
+        return H3VideoBackend().extend_video(model, source or make_extend_source(width=self.SIZE[0], height=self.SIZE[1]), "she waves", **arguments)
+
+    def test_stage_one_runs_at_half_size_from_the_tail_averaged_2x2_with_the_source_sound_held(self, rig, tails, tmp_path):
+        self._extend(rig, tmp_path)
+        geo = rig.calls["denoise"][0]["geo"]
+        assert (geo.width, geo.height, geo.num_frames) == (64, 32, WINDOW)
+        held = rig.calls["denoise"][0]["conditioning"]
+        assert held.tail_audio is not None and tuple(held.tail_latents.shape) == (1, 24, 7, 2, 4)
+        source = tails[0]["source"]
+        half = tails[2]["frames"]  # the first encode is the full-size tail, the second the half-size one stage 1 holds
+        assert half.shape == (conditioning.TAIL_FRAMES, 32, 64, 3)
+        expected = source.reshape(22, 32, 2, 64, 2, 3).astype(np.float32).mean(axis=(2, 4))
+        assert np.abs(half.astype(np.float32) - expected).max() <= 0.5
+
+    def test_the_refine_holds_the_full_size_tail_encoded_once_before_stage_one(self, rig, tails, tmp_path):
+        self._extend(rig, tmp_path)
+        assert [call["shape"] for call in rig.calls["tail"]] == [(22, 64, 128, 3), (22, 32, 64, 3)]
+        assert rig.events.index("tail") < rig.events.index("copy.load")  # no transformer is resident while the encoder runs
+        assert rig.events.index("tail") < rig.events.index("text_encoder.load")
+        refine = rig.last("refine")["conditioning"]
+        assert refine.tail_latents is tails[1]["latents"] and tuple(refine.tail_latents.shape) == (1, 24, 7, 4, 8)
+        assert refine.tail_audio is None  # the refine holds the tail's picture only
+        assert (rig.last("refine")["geo"].width, rig.last("refine")["geo"].height) == (128, 64)
+
+    def test_the_stages_run_in_order_and_only_the_new_frames_are_written_at_full_size(self, rig, tails, tmp_path):
+        segment = self._extend(rig, tmp_path)
+        assert _names(rig, "denoise", "decode_audio", "upsampler", "refine", "decode_video", "segment_frames") == ["denoise", "decode_audio", "upsampler", "refine", "decode_video", "segment_frames"]
+        assert rig.last("upsampler")["shape"] == (1, 24, 12, 2, 4)
+        assert rig.last("decode_video")["shape"] == (1, 24, 12, 4, 8)
+        assert len(rig.calls["decode_video"]) == 1  # no half-size decode without a review
+        written = rig.last("segment_frames")["frames"]
+        assert len(written) == EXTEND and all(frame.shape == (64, 128, 3) for frame in written)
+        assert [int(frame[0, 0, 0]) for frame in written] == list(range(22, WINDOW))
+        assert segment.video_path == tmp_path / "segment.mp4" and segment.audio_path == tmp_path / "segment.wav"
+        assert len(rig.calls["decode_audio"]) == 1  # the sound is the stage-1 pass's
+
+    def test_progress_runs_through_stage_one_then_the_refine(self, rig, tails, tmp_path):
+        events: list[dict[str, Any]] = []
+        self._extend(rig, tmp_path, step_callback=events.append)
+        assert [(event["phase"], event["current_step"], event["total_steps"]) for event in events] == [("video_upscale_stage_1", step, 6) for step in range(1, 5)] + [
+            ("video_upscale_stage_2", step, 6) for step in range(5, 7)
+        ]
+
+    def test_without_review_and_with_room_on_the_card_the_transformer_loads_once_with_the_tail_keys(self, rig, tails, tmp_path):
+        self._extend(rig, tmp_path)
+        assert len(rig.calls["copy.load"]) == 1
+        assert set(rig.calls["copy.load"][0]["keys"]) == {("fold", "extend"), ("fold", "keyframe", 6)}
+        assert rig.calls["refine"][0]["transformer"] is rig.last("denoise")["transformer"]
+
+    def test_a_card_that_cannot_hold_the_resident_transformer_loads_it_twice(self, rig, tails, tmp_path):
+        rig.gpu_bytes = 2**30
+        self._extend(rig, tmp_path)
+        assert [call["keys"] for call in rig.calls["copy.load"]] == [[("fold", "extend")], [("fold", "keyframe", 6)]]
+
+    def test_a_review_sees_the_half_size_window_before_the_upscale_and_the_transformer_loads_twice(self, rig, tails, tmp_path):
+        seen: dict[str, Any] = {}
+
+        def review(path: Path) -> None:
+            rig.note("review")
+            seen["existed"] = path.is_file()
+            seen["frames"] = [frame.shape for frame in rig.last("encode_video")["frames"]]
+
+        self._extend(rig, tmp_path, review=review)
+        assert rig.events.count("review") == 1 and seen["existed"] is True
+        assert seen["frames"] == [(32, 64, 3)] * WINDOW  # the whole window at half size, the carried end included
+        assert rig.events.index("review") < rig.events.index("upsampler")
+        assert len(rig.calls["copy.load"]) == 2
+        assert [call["shape"] for call in rig.calls["decode_video"]] == [(1, 24, 12, 2, 4), (1, 24, 12, 4, 8)]
+
+    def test_a_review_that_raises_stops_before_the_upscale_and_writes_nothing(self, rig, tails, tmp_path):
+        def review(path: Path) -> None:
+            raise _Stop("rejected")
+
+        with pytest.raises(_Stop, match="rejected"):
+            self._extend(rig, tmp_path, review=review)
+        assert "upsampler" not in rig.calls and "refine" not in rig.calls and "segment_frames" not in rig.calls
+        assert rig.events[-1] == "release"
+
+    def test_only_the_first_refine_window_holds_the_tail(self, rig, tails, tmp_path):
+        self._extend(rig, tmp_path, extend_frames=153)  # a 175-frame window: three refine windows
+        assert [call["conditioning"].tail_latents is not None for call in rig.calls["refine"]] == [True, False, False]
+        assert set(rig.calls["copy.load"][0]["keys"]) == {("fold", "extend"), ("fold", "keyframe", 6), ("fold", "plain", 6)}
+        assert len(rig.last("segment_frames")["frames"]) == 153
+
+    def test_the_keep_decision_is_judged_as_an_extend_on_a_handle_loaded_for_text_to_video(self, rig, tails, tmp_path, monkeypatch):
+        asked: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+        monkeypatch.setattr(h3_backend, "h3_upscale_keeps_transformer", lambda *args, **kwargs: (asked.append((args, kwargs)), True)[1])
+        self._extend(rig, tmp_path, model=_load(rig, mode="t2v", also_extend=True, upscale=True))
+        assert asked == [((128, 64, WINDOW, rig.gpu_bytes), {"mode": "extend", "loras_bytes": 0, "references": ()})]
+
+    def test_a_new_clip_on_the_same_handle_is_still_judged_by_the_handles_mode(self, rig, tmp_path, monkeypatch):
+        asked: list[dict[str, Any]] = []
+        monkeypatch.setattr(h3_backend, "h3_upscale_keeps_transformer", lambda *args, **kwargs: (asked.append(kwargs), True)[1])
+        _t2v(_load(rig, mode="t2v", also_extend=True, upscale=True), tmp_path / "out.mp4", width=128, height=64, stage1_steps=4)
+        assert [call["mode"] for call in asked] == ["t2v"]
+
+    def test_an_out_of_memory_error_reports_the_source_size_and_the_window(self, rig, tails, tmp_path):
+        rig.oom_in = "refine"
+        with pytest.raises(RuntimeError) as raised:
+            self._extend(rig, tmp_path)
+        assert "128x64" in str(raised.value) and f"{WINDOW} frames" in str(raised.value)
+
+    # --- arguments -------------------------------------------------------------------------------------------------
+
+    def test_review_without_stage1_steps_is_refused(self, rig, tmp_path):
+        with pytest.raises(ValueError, match="review needs stage1_steps"):
+            self._extend(rig, tmp_path, model=_load(rig, mode="extend"), stage1_steps=None, review=lambda path: None)
+        assert rig.events == []
+
+    def test_an_upscale_handle_needs_stage1_steps(self, rig, tmp_path):
+        with pytest.raises(ValueError, match="stage1_steps must be provided"):
+            self._extend(rig, tmp_path, stage1_steps=None)
+        assert rig.events == []
+
+    def test_stage1_steps_on_a_handle_loaded_without_upscale_is_refused(self, rig, tmp_path):
+        with pytest.raises(RuntimeError, match="not loaded with upscale"):
+            self._extend(rig, tmp_path, model=_load(rig, mode="extend"))
+        assert rig.events == []
+
+    def test_a_source_that_is_not_a_multiple_of_64_is_refused_with_the_upscale(self, rig, tmp_path):
+        with pytest.raises(ValueError, match="64"):
+            self._extend(rig, tmp_path, source=make_extend_source(width=864, height=480))
+        assert rig.events == []
+
+    def test_a_32_aligned_source_extends_without_the_upscale(self, rig, tmp_path):
+        segment = TestExtend()._extend(rig, tmp_path, source=make_extend_source(width=864, height=480))
+        assert isinstance(segment, ExtendSegment)
+
+    # --- references ------------------------------------------------------------------------------------------------
+
+    def test_references_with_the_upscale_hold_them_and_the_tail_in_stage_one_and_in_refine_window_zero(self, refs, tails, tmp_path):
+        model = _load_refs(refs, mode="extend", upscale=True)
+        self._extend(refs, tmp_path, model=model, references=[_picture(tmp_path / "a.png")])
+        call = refs.last("continuation")
+        assert call["tail"] == (22, 32, 64, 3) and call["has_sound"] is True  # the halved tail, in the continuation presentation
+        assert "presentation" not in refs.calls
+        assert [image.size for image in call["images"]] == [REFERENCE_SIZE]
+        stage_one = refs.last("denoise")["conditioning"]
+        assert len(stage_one.references) == 1 and stage_one.tail_latents is not None
+        held = refs.last("refine")["conditioning"]
+        assert len(held.references) == 1 and held.references[0] is stage_one.references[0]
+        assert held.tail_latents is tails[1]["latents"]
+        assert len(refs.calls["reference"]) == 1  # encoded in stage 1 only
+        assert set(refs.calls["copy.load"][0]["keys"]) == {("fold", "extend"), ("fold", "keyframe", 6)}
+
+
+class TestRefineFoldKeysWithATail:
+    SCHEDULERS = ("video", "audio")
+
+    def test_references_and_a_tail_give_every_window_the_keyframe_rows(self, rig):
+        assert h3_backend._refine_fold_keys(self.SCHEDULERS, (), 3, 6, references=True, tail=True) == [("fold", "keyframe", 6)]
+
+    def test_a_tail_gives_the_first_window_the_keyframe_rows_and_the_others_the_plain_ones(self, rig):
+        assert set(h3_backend._refine_fold_keys(self.SCHEDULERS, (), 3, 6, tail=True)) == {("fold", "keyframe", 6), ("fold", "plain", 6)}
+
+    def test_without_a_tail_or_an_image_every_window_is_plain(self, rig):
+        assert h3_backend._refine_fold_keys(self.SCHEDULERS, (), 3, 6) == [("fold", "plain", 6)]
 
 
 class TestRealEncode:

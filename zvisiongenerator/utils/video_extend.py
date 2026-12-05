@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from zvisiongenerator.core.video_types import ExtendSource
-from zvisiongenerator.utils.alignment import align_frames
+from zvisiongenerator.utils.alignment import UPSCALE_ALIGNMENT, align_frames
 from zvisiongenerator.utils.prompt_compose import is_original_prompt
 from zvisiongenerator.utils.prompt_enhance import EnhanceContext, enhance_context
 from zvisiongenerator.utils.provenance import RecordedSettings, read_config, recorded_settings
@@ -274,14 +274,13 @@ def recorded_prompts(recorded: RecordedSettings | None) -> tuple[str | None, str
     return _non_blank(recorded.scene), _non_blank(last or recorded.prompt)
 
 
-def extend_source_problems(probe: VideoProbe, recorded: RecordedSettings | None, *, audio_ok: bool = True) -> list[ExtendProblem]:
+def extend_source_problems(probe: VideoProbe, *, audio_ok: bool = True) -> list[ExtendProblem]:
     """List why a probed clip cannot be extended; an empty list means it can.
 
     A clip stored sideways and rotated by its display matrix is fine: its displayed size is checked.
 
     Args:
         probe: The clip's stream properties.
-        recorded: The settings embedded in the clip, if any.
         audio_ok: Whether the clip's audio decodes (only used when it has audio).
     """
     problems: list[ExtendProblem] = []
@@ -305,8 +304,6 @@ def extend_source_problems(probe: VideoProbe, recorded: RecordedSettings | None,
         problems.append(ExtendProblem("hdr", "The video is HDR."))
     if probe.field_order not in _PROGRESSIVE_FIELD_ORDERS:
         problems.append(ExtendProblem("interlaced", "The video is interlaced."))
-    if recorded is not None and recorded.generation.get("upscale"):
-        problems.append(ExtendProblem("upscaled", "The video was upscaled; extend the original instead, since the upscaled size is not one the model generates at."))
     if probe.has_audio and not audio_ok:
         problems.append(ExtendProblem("unreadable_audio", "The video's audio track could not be decoded."))
     return problems
@@ -333,13 +330,27 @@ def with_family_problems(inspection: ExtendInspection, family: VideoFamily | Non
     return ExtendInspection(inspection.probe, inspection.recorded, (*inspection.problems, *added), None, inspection.config)
 
 
-def require_extend_family(source: ExtendSource, family: VideoFamily | None) -> None:
-    """Raise unless *family* extends a clip at the frame rate of *source*.
+def _extend_upscale_problems(width: int, height: int) -> list[ExtendProblem]:
+    """List why a clip of this size cannot be extended with Upscale: its half-size stage needs both sides on the upscale grid."""
+    if width % UPSCALE_ALIGNMENT == 0 and height % UPSCALE_ALIGNMENT == 0:
+        return []
+    return [ExtendProblem("upscale_off_grid", f"The video is {width}x{height}; with Upscale its width and height must be multiples of {UPSCALE_ALIGNMENT}.")]
+
+
+def require_extend_family(source: ExtendSource, family: VideoFamily | None, *, upscale: bool = False) -> None:
+    """Raise unless *family* extends a clip at the frame rate and size of *source*.
+
+    Args:
+        source: The checked clip.
+        family: The model's family; ``None`` takes any frame rate.
+        upscale: Whether the extension is upscaled, which needs a size on the upscale grid.
 
     Raises:
-        ValueError: If the clip's frame rate is not the one the family extends; the message says which.
+        ValueError: If the clip's frame rate is not the one the family extends, or its size is off the upscale grid; the message says which.
     """
     problems = extend_family_problems(source.fps, family)
+    if upscale:
+        problems += _extend_upscale_problems(source.width, source.height)
     if problems:
         raise ValueError(f"{source.path.name} cannot be extended: " + " ".join(problem.message for problem in problems))
 
@@ -393,7 +404,7 @@ def inspect_extend_source(path: str | Path) -> ExtendInspection:
         return ExtendInspection(None, None, (ExtendProblem("unreadable", str(exc)),), None)
     config = _read_config(source_path)
     recorded = _recorded_from(config)
-    problems = tuple(extend_source_problems(probe, recorded, audio_ok=_tail_audio_decodes(source_path, probe)))
+    problems = tuple(extend_source_problems(probe, audio_ok=_tail_audio_decodes(source_path, probe)))
     source = None if problems else build_extend_source(source_path, probe, recorded)
     return ExtendInspection(probe, recorded, problems, source, config)
 

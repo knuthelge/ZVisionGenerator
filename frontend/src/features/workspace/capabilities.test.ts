@@ -55,6 +55,30 @@ describe('workspaceCapabilities for a video model', () => {
   });
 });
 
+describe('workspaceCapabilities for an extension', () => {
+  const EXTEND_CONTROLS = ['workflow', 'model', 'source_video', 'extend_length', 'runs', 'steps', 'seed', 'audio', 'low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'];
+  const withExtend = (models: Record<string, VideoModelDefaults>): WorkspaceContext => {
+    const context = contextOf(models);
+    context.workflow_contract.definitions.extend = { mode: 'video', model_kind: 'video', visible_controls: EXTEND_CONTROLS, requires_reference_image: false, requires_source_video: true, clear_fields: [] };
+    return context;
+  };
+  const context = withExtend({
+    ltx: videoDefaults({ hidden_controls: [] }),
+    'h3-mac': videoDefaults({ hidden_controls: ['low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'] }),
+  });
+  const extendState = (model: string): DraftState => ({ workflow: 'extend', model, referenceImagePaths: [] }) as unknown as DraftState;
+
+  it('shows Upscale, its factor and Review', () => {
+    const caps = workspaceCapabilities(context, extendState('ltx'));
+    expect([caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoUpscaleReview]).toEqual([true, true, true]);
+  });
+
+  it('hides them where the platform has no upscale', () => {
+    const caps = workspaceCapabilities(context, extendState('h3-mac'));
+    expect([caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoUpscaleReview]).toEqual([false, false, false]);
+  });
+});
+
 describe('workspaceCapabilities for the last frame', () => {
   const IMAGE_CONTROLS = [...VIDEO_CONTROLS, 'reference_image', 'reference_image_path', 'reference_image_clear', 'end_image', 'end_image_path', 'end_image_clear'];
   const END_CONTROLS = ['end_image', 'end_image_clear', 'end_image_path'];

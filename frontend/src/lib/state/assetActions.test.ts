@@ -132,13 +132,13 @@ describe('extend actions', () => {
 
   it('offers extending only when the server says the video can be', () => {
     expect(canExtend(video())).toBe(true);
-    expect(canExtend(video({ extend: { available: false, reason: "Upscaled videos can't be extended yet." } }))).toBe(false);
+    expect(canExtend(video({ extend: { available: false, reason: "HDR copies can't be extended. Extend the original." } }))).toBe(false);
     expect(canExtend(video({ extend: null }))).toBe(false);
     expect(canExtend(makeAsset())).toBe(false);
   });
 
   it('explains why a video cannot be extended', () => {
-    const reason = "Upscaled videos can't be extended yet.";
+    const reason = "HDR copies can't be extended. Extend the original.";
     expect(extendReason(video({ extend: { available: false, reason } }))).toBe(reason);
     expect(extendReason(video())).toBeNull();
     expect(extendReason(video({ extend: null }))).toBeNull();

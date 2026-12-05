@@ -64,7 +64,6 @@ _STAGING_DIR_NAMES = frozenset({UPLOADS_FOLDER})
 # Scratch names the video tools create beside the finished outputs: the splice's directories (see ``video_splice``),
 # and the hidden temp files of an in-place MP4 rewrite and the video upscale's work folders (see ``ffmpeg.staging_path``).
 _STAGING_PREFIXES = (SPLICE_DIR_PREFIX, STAGING_FILE_PREFIX)
-EXTEND_UPSCALED_REASON = "Upscaled videos can't be extended yet."
 EXTEND_MISSING_FILE_REASON = "The file is missing."
 EXTEND_HDR_COPY_REASON = "HDR copies can't be extended. Extend the original."
 _GALLERY_INDEX = GalleryIndex(app_db.app_db_path)
@@ -118,7 +117,7 @@ class GalleryAsset:
     source: dict[str, Any] | None = None
     # An edit: what it did (``{mode, extend}``); its ``source`` is the picture it started from, and carries no workflow.
     edit: dict[str, Any] | None = None
-    # An extension: the clip it continued and the frames it added; ``upscaled`` marks a video that was upscaled.
+    # An extension: the clip it continued and the frames it added.
     source_video: str | None = None
     extend_frames: int | None = None
     # The time of the last frame of the source an extension kept, when it continued from a point rather than the end.
@@ -128,7 +127,6 @@ class GalleryAsset:
     # The text sent to parts 2..N of a video made with Auto chain, by position, and the user's own text for each box when any was sent enhanced.
     next_parts: tuple[str, ...] = ()
     next_parts_input: tuple[str, ...] = ()
-    upscaled: bool = False
     # The image a first-and-last-frame clip ends on.
     end_image_path: str | None = None
     # The audio file a clip followed, where in it the clip's sound started and where it ended.
@@ -529,8 +527,6 @@ def _asset_extend_json(asset: GalleryAsset) -> dict[str, Any]:
     """Return whether a video can be extended as ``{"available", "reason"}``; the reason is ``None`` when it can."""
     if _is_hdr_copy(asset):
         return {"available": False, "reason": EXTEND_HDR_COPY_REASON}
-    if asset.upscaled:
-        return {"available": False, "reason": EXTEND_UPSCALED_REASON}
     if not Path(asset.filesystem_path).is_file():
         return {"available": False, "reason": EXTEND_MISSING_FILE_REASON}
     return {"available": True, "reason": None}
@@ -1022,7 +1018,6 @@ def _build_gallery_asset(root: Path, file: ScannedFile, facts: dict[str, Any], s
         parts=metadata["parts"],
         next_parts=metadata["next_parts"],
         next_parts_input=metadata["next_parts_input"],
-        upscaled=metadata["upscaled"],
         audio={**metadata["audio"], "bytes": file.size} if metadata["audio"] else metadata["audio"],
         starred=asset_id in starred,
         copied_from=_source_with_asset_id(root, {"path": metadata["copied_from"], "width": None, "height": None, "workflow": None}) if metadata["copied_from"] else None,
@@ -1109,7 +1104,6 @@ def _asset_metadata(asset_path: Path, kind: str, facts: dict[str, Any]) -> dict[
         "parts": recorded.parts,
         "next_parts": recorded.next_parts,
         "next_parts_input": recorded.next_parts_input,
-        "upscaled": bool(recorded.generation.get("upscale")),
         "audio": audio_asset_facts(config, facts.get("audio")) if kind == "audio" else {},
         "recorded": config,
         "fps": optional_float(video_metadata.get("fps")),

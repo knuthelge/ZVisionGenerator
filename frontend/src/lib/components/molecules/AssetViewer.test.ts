@@ -441,10 +441,10 @@ describe('AssetViewer', () => {
 
     it('says why with E when the video cannot be extended', () => {
       const onextend = vi.fn();
-      mountViewer({ assets: [clip({ extend: { available: false, reason: "Upscaled videos can't be extended yet." } })], onextend });
+      mountViewer({ assets: [clip({ extend: { available: false, reason: "HDR copies can't be extended. Extend the original." } })], onextend });
       press('e');
       expect(onextend).not.toHaveBeenCalled();
-      expect(toasts.map((toast) => [toast.type, toast.message])).toContainEqual(['info', "Upscaled videos can't be extended yet."]);
+      expect(toasts.map((toast) => [toast.type, toast.message])).toContainEqual(['info', "HDR copies can't be extended. Extend the original."]);
     });
 
     it('leaves E alone for a video that cannot be extended on this machine', () => {

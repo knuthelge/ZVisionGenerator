@@ -58,8 +58,8 @@ describe('clipMemoryRequest', () => {
     expect(clipMemoryRequest(draftState(), { ...CONTROLS, promptFile: false })).not.toHaveProperty('prompt_file');
     expect(clipMemoryRequest(draftState(), CONTROLS)).not.toHaveProperty('prompt_file');
     const extend = draftState({ workflow: 'extend', extendSourcePath: '/clips/walk.mp4', extendFrames: 48 });
-    expect(extensionMemoryRequest(extend, { lowMemory: true, promptFile: true })?.prompt_file).toBe(true);
-    expect(extensionMemoryRequest(extend, { lowMemory: true })).not.toHaveProperty('prompt_file');
+    expect(extensionMemoryRequest(extend, { lowMemory: true, upscale: false, promptFile: true })?.prompt_file).toBe(true);
+    expect(extensionMemoryRequest(extend, { lowMemory: true, upscale: false })).not.toHaveProperty('prompt_file');
   });
 
   it('sends end_image only while a last frame goes with the clip', () => {
@@ -71,7 +71,7 @@ describe('clipMemoryRequest', () => {
   it('asks the same question with Auto chain on and off, for a clip and for an extension', () => {
     expect(clipMemoryRequest(draftState({ autoChain: true }), CONTROLS)).toEqual(clipMemoryRequest(draftState({ autoChain: false }), CONTROLS));
     const extend = (autoChain: boolean): DraftState => draftState({ workflow: 'extend', extendSourcePath: '/out/a.mp4', extendFrames: 160, autoChain });
-    const extension = { lowMemory: true, steps: false, references: 0 };
+    const extension = { lowMemory: true, steps: false, references: 0, upscale: true };
     expect(extensionMemoryRequest(extend(true), extension)).toEqual(extensionMemoryRequest(extend(false), extension));
     expect(JSON.stringify(clipMemoryRequest(draftState({ autoChain: true }), CONTROLS))).not.toContain('chain');
   });
@@ -215,10 +215,10 @@ describe('imageMemoryRequest LoRAs', () => {
 
 describe('extensionMemoryRequest', () => {
   const extend = (overrides: Partial<DraftState> = {}) => draftState({ workflow: 'extend', extendSourcePath: '/clips/walk.mp4', extendFrames: 48, steps: 4, ...overrides });
-  const CONTROLS_EXTEND = { lowMemory: true, steps: false, references: 0 };
+  const CONTROLS_EXTEND = { lowMemory: true, steps: false, references: 0, upscale: false, review: false };
 
   it('asks for the source, the length, the model and Low memory', () => {
-    expect(extensionMemoryRequest(extend(), CONTROLS_EXTEND)).toEqual({ media: 'video', kind: 'extension', model: 'ltx-8', source: '/clips/walk.mp4', low_memory: true, extend_frames: 48 });
+    expect(extensionMemoryRequest(extend(), CONTROLS_EXTEND)).toEqual({ media: 'video', kind: 'extension', model: 'ltx-8', source: '/clips/walk.mp4', low_memory: true, extend_frames: 48, upscale: null });
   });
 
   it('leaves the length out until one is set, so the server\'s default applies', () => {
@@ -236,6 +236,27 @@ describe('extensionMemoryRequest', () => {
   it('keeps Low memory on when the model does not offer the switch', () => {
     expect(extensionMemoryRequest(extend({ lowMemory: false }), { ...CONTROLS_EXTEND, lowMemory: false })?.low_memory).toBe(true);
     expect(extensionMemoryRequest(extend({ lowMemory: false }), CONTROLS_EXTEND)?.low_memory).toBe(false);
+  });
+
+  it('asks for the upscale factor, and for Review when it is on, shown and set', () => {
+    const controls = { ...CONTROLS_EXTEND, upscale: true, review: true };
+
+    expect(extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true }), controls)).toMatchObject({ upscale: 2, review: true });
+    expect(extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: false }), controls)).toMatchObject({ upscale: 2 });
+    expect(extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: false }), controls)).not.toHaveProperty('review');
+  });
+
+  it('sends no upscale or review while Upscale is off or the model does not show it', () => {
+    const off = extensionMemoryRequest(extend({ videoUpscaleEnabled: false, videoUpscaleReview: true }), { ...CONTROLS_EXTEND, upscale: true, review: true });
+    const hidden = extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleReview: true }), CONTROLS_EXTEND);
+    const noReview = extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleReview: true }), { ...CONTROLS_EXTEND, upscale: true });
+
+    expect(off).toMatchObject({ upscale: null });
+    expect(off).not.toHaveProperty('review');
+    expect(hidden).toMatchObject({ upscale: null });
+    expect(hidden).not.toHaveProperty('review');
+    expect(noReview).toMatchObject({ upscale: 2 });
+    expect(noReview).not.toHaveProperty('review');
   });
 
   it('has nothing to ask without a source or a model, or for another workflow', () => {

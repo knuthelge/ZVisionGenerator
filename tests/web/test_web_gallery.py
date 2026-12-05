@@ -26,7 +26,6 @@ from zvisiongenerator.utils.provenance import build_video_upscale_payload, embed
 from zvisiongenerator.web import gallery
 from zvisiongenerator.web.config import WebUiDefaultModels
 from zvisiongenerator.web.gallery import (
-    EXTEND_UPSCALED_REASON,
     GalleryAsset,
     build_gallery_page_json,
     filter_and_sort_assets,
@@ -661,7 +660,7 @@ def test_other_dot_directories_keep_listing_their_assets(tmp_path):
     assert [asset.id for asset in list_gallery_assets(str(tmp_path))] == [".archive/old.mp4"]
 
 
-def test_a_video_that_cannot_be_extended_says_why(tmp_path, monkeypatch):
+def test_an_upscaled_video_can_be_extended_and_a_missing_file_cannot(tmp_path, monkeypatch):
     monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
 
     def extend_info(name: str, *, upscaled: bool, vanished: bool) -> dict:
@@ -677,12 +676,9 @@ def test_a_video_that_cannot_be_extended_says_why(tmp_path, monkeypatch):
             (directory / "clip.mp4").unlink()
         return gallery_asset_to_json(asset, _reuse_web_config())["extend"]
 
-    upscaled = extend_info("upscaled", upscaled=True, vanished=False)
-    vanished = extend_info("vanished", upscaled=False, vanished=True)
-    both = extend_info("both", upscaled=True, vanished=True)
-
-    assert all(info["available"] is False and info["reason"] for info in (upscaled, vanished, both))
-    assert upscaled["reason"] == both["reason"] != vanished["reason"]  # an upscaled video gives that reason even when its file is gone too
+    assert extend_info("upscaled", upscaled=True, vanished=False) == {"available": True, "reason": None}
+    vanished = extend_info("vanished", upscaled=True, vanished=True)
+    assert vanished["available"] is False and vanished["reason"]
 
 
 # ---------------------------------------------------------------------------
@@ -1167,13 +1163,13 @@ def _upscaled_video_json(tmp_path, monkeypatch, source_config: dict | None) -> t
     return result, _reuse_params(result)
 
 
-def test_an_upscaled_app_video_is_marked_upscaled_and_reuses_the_sources_workflow_at_its_size(tmp_path, monkeypatch):
+def test_an_upscaled_app_video_reuses_the_sources_workflow_at_its_size(tmp_path, monkeypatch):
     source = {"schema": "zvisiongenerator.config.v1", "workflow": "txt2vid", "model": "ltx-8", "seed": 5, "steps": 8, "prompt": "A knight rides in.", "frame_count": 97, "width": 512, "height": 256}
 
     result, params = _upscaled_video_json(tmp_path, monkeypatch, source)
 
     assert result["has_reusable_config"] is True
-    assert result["extend"] == {"available": False, "reason": EXTEND_UPSCALED_REASON}
+    assert result["extend"] == {"available": True, "reason": None}
     assert result["details"]["generation"]["upscale"] == _VIDEO_UPSCALE_RECORD
     assert result["reuse_state"]["requested_workflow"] == "txt2vid"
     assert (params["workflow"], params["width"], params["height"], params["prompt"]) == ("txt2vid", "512", "256", "A knight rides in.")
@@ -1195,7 +1191,7 @@ def test_the_upscale_of_a_clip_with_no_recorded_settings_cannot_be_reused(tmp_pa
     result, _params = _upscaled_video_json(tmp_path, monkeypatch, source_config)
 
     assert result["has_reusable_config"] is False
-    assert result["extend"] == {"available": False, "reason": EXTEND_UPSCALED_REASON}
+    assert result["extend"] == {"available": True, "reason": None}
 
 
 def _reuse_query(payload: dict) -> dict[str, list[str]]:

@@ -2247,7 +2247,7 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
     prompt_source, prompt, _negative_prompt, prompts_data, enhance_by_set, scene_by_set = _resolve_prompt_submission_with_enhance(form, allow_empty_prompt=scene is not None or extend)
     if prompt_source == "file" and clean_part_lines(str(value) for value in _form_values(form, "next_part")):
         raise HTTPException(status_code=400, detail=_PROMPT_FILE_NEXT_PART_MESSAGE)
-    upscale = None if extend else _optional_int(form, "upscale")
+    upscale = _optional_int(form, "upscale")
     args = argparse.Namespace(
         model=model_name,
         prompt=prompt,
@@ -2321,7 +2321,7 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
         # The window keeps the source's size and frame rate; no resolution or frame alignment applies.
         args.steps = clip_defaults(app_config, model_info, steps=args.steps)["steps"]
         family = video_family_on_platform(app_config, model_info.family)
-        require_extend_family(source, family)
+        require_extend_family(source, family, upscale=bool(args.upscale))
         extend_frames = requested_extend_frames(_optional_int(form, "extend_frames"), _optional_float(form, "extend_seconds"), source.fps, step=extend_step(family))
         apply_extend_args(args, source, extend_frames, family)
     else:

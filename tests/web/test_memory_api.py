@@ -567,6 +567,35 @@ def test_an_extension_length_off_the_models_step_is_judged_at_the_nearest_length
     assert jobs[0].frames == 25 + 48
 
 
+@pytest.mark.parametrize(("extra", "expected"), [({"upscale": 2, "review": True}, (True, True)), ({"upscale": 2}, (True, False)), ({"review": True}, (False, False)), ({}, (False, False))])
+def test_an_extension_is_judged_with_its_upscale_and_review(video_model, jobs, monkeypatch, extra, expected):
+    monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=1280, height=704, fps=24.0))
+    monkeypatch.setattr(memory_api, "video_family_on_platform", lambda config, family: None)
+
+    _video({"kind": "extension", "source": "/clips/a.mp4", "extend_frames": 48, "model": "ltx-8", **extra})
+
+    assert (jobs[0].width, jobs[0].height, jobs[0].frames, jobs[0].mode) == (1280, 704, 25 + 48, "extend")
+    assert (jobs[0].upscale, jobs[0].review) == expected
+
+
+def test_an_h3_extension_with_an_upscale_is_judged_as_upscaled(video_model, jobs, monkeypatch):
+    video_model.family = "h3"
+    monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=768, height=448, fps=24.0))
+    monkeypatch.setattr(memory_api, "video_family_on_platform", lambda config, family: None)
+
+    _video({"kind": "extension", "source": "/clips/a.mp4", "upscale": 2, "review": True})
+
+    assert (jobs[0].family, jobs[0].mode, jobs[0].upscale, jobs[0].review) == ("h3", "extend", True, True)
+
+
+def test_an_extension_with_a_bad_upscale_factor_is_a_value_error(video_model, monkeypatch):
+    monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=1280, height=704, fps=24.0))
+    monkeypatch.setattr(memory_api, "video_family_on_platform", lambda config, family: None)
+
+    with pytest.raises(ValueError):
+        _video({"kind": "extension", "source": "/clips/a.mp4", "model": "ltx-8", "upscale": 3})
+
+
 @pytest.mark.parametrize(
     "payload", [{"low_memory": "yes"}, {"upscale": 3}, {"frames": 0}, {"kind": "track"}, {"kind": "reference"}, {"kind": "extension"}, {"ratio": "3:1"}, {"size": "huge"}, {"steps": 0}]
 )

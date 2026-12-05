@@ -880,6 +880,8 @@ class H3MlxVideoBackend:
         step_callback: Any | None = None,
         audio_track: AudioTrack | None = None,
         references: Sequence[str] = (),
+        stage1_steps: int | None = None,
+        review: Callable[[Path], None] | None = None,
     ) -> ExtendSegment | None:
         """Generate the continuation of a clip as image-to-video from its last frame.
 
@@ -900,15 +902,18 @@ class H3MlxVideoBackend:
                 silent source), then the track from its start. No ``segment.wav`` is written; the Extend sound stage writes it
                 from the same window waveform.
             references: As for ``text_to_video``; they go with the last frame, which makes the clip image to video.
+            stage1_steps: Refused: MiniMax H3 on macOS has no upscale.
+            review: Refused, as *stage1_steps*.
 
         Returns:
             The generated segment: its video and, with audio, a 48 kHz WAV that starts at the new part.
 
         Raises:
-            ValueError: If ``extend_frames`` is not a positive multiple of 17, the source is not 24 fps or not a multiple of
+            ValueError: If an upscale option is set, ``extend_frames`` is not a positive multiple of 17, the source is not 24 fps or not a multiple of
                 32 in size, the model was loaded for text-to-video, or the preset has no schedule for *steps*.
             RuntimeError: If the clip's last frame cannot be read, or the pipeline returns fewer frames than asked.
         """
+        _reject_upscale({"stage1_steps": stage1_steps, "review": review})
         if extend_frames < H3_FRAMES_PER_CHUNK or extend_frames % H3_FRAMES_PER_CHUNK:
             raise ValueError(f"extend_frames must be a positive multiple of {H3_FRAMES_PER_CHUNK}, got {extend_frames}.")
         if abs(source.fps - H3_FPS) > EXTEND_FPS_TOLERANCE:

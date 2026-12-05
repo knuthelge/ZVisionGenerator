@@ -1076,6 +1076,7 @@ describe('WorkspacePage extend', () => {
       'workflow', 'model', 'preset', 'loras', 'prompt_source', 'prompt_scene', 'prompt_inline', 'prompt_enhance', 'prompt_enhance_auto',
       'prompt_file_path', 'prompt_file_option', 'prompt_file_preview', 'prompt_file_edit',
       'source_video', 'source_video_path', 'source_video_clear', 'extend_length', 'runs', 'steps', 'seed', 'audio', 'low_memory',
+      'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review',
     ];
     context.prompt_enhancer = ENHANCER;
     return context;
@@ -1159,11 +1160,11 @@ describe('WorkspacePage extend', () => {
       expect(text('[data-testid="extend-total"]')).toBe('—');
     });
 
-    it('has no Size, Duration, Reference image or upscale controls', async () => {
+    it('has no Size, Duration, Reference image or image upscale controls, and offers the video Upscale', async () => {
       await mountExtend();
       for (const section of ['size', 'reference', 'upscale']) expect(target.querySelector(`[data-section="${section}"]`)).toBeNull();
       expect(target.querySelector('#ws-duration')).toBeNull();
-      expect(target.querySelector('#ws-video-upscale')).toBeNull();
+      expect(target.querySelector('#ws-video-upscale')).not.toBeNull();
       expect(target.querySelector('[data-section="sampling"]')).not.toBeNull();
     });
 
@@ -1548,7 +1549,20 @@ describe('WorkspacePage extend', () => {
       expect(form?.get('extend_frames')).toBe('48');
       expect(form?.get('scene')).toBe('A woman on a rainy street.');
       expect(form?.get('prompt')).toBe('She waves.');
-      for (const name of ['ratio', 'size', 'width', 'height', 'frames', 'image_path', 'upscale', 'video_upscale_factor']) expect(form?.has(name)).toBe(false);
+      for (const name of ['ratio', 'size', 'width', 'height', 'frames', 'image_path', 'upscale', 'video_upscale_factor', 'review']) expect(form?.has(name)).toBe(false);
+    });
+
+    it('sends the upscale factor, and Review when it is on, with the source', async () => {
+      await mountExtend();
+      await chooseSource(sceneSource());
+      draft.update('videoUpscaleEnabled', true);
+      draft.update('videoUpscaleReview', true);
+      await settle();
+
+      const form = await submit();
+
+      expect(form?.get('source_video')).toBe(SOURCE);
+      expect([form?.get('upscale'), form?.get('video_upscale_factor'), form?.get('review')]).toEqual(['2', '2', 'true']);
     });
 
     it('records a blank scene as blank, not as the source\'s scene', async () => {
@@ -1621,7 +1635,8 @@ describe('WorkspacePage extend', () => {
       expect(form?.get('source_video')).toBe(SOURCE);
       expect(form?.get('prompt')).toBe('She waves.');
       expect(form?.get('steps')).toBe('6');
-      for (const name of ['ratio', 'size', 'width', 'height', 'frames', 'image_path', 'upscale', 'video_upscale_factor']) expect(form?.has(name)).toBe(false);
+      for (const name of ['ratio', 'size', 'width', 'height', 'frames', 'image_path']) expect(form?.has(name)).toBe(false);
+      expect([form?.get('upscale'), form?.get('video_upscale_factor'), form?.get('review')]).toEqual(['2', '2', 'true']);
     });
   });
 
@@ -1890,12 +1905,12 @@ describe('WorkspacePage extend', () => {
     });
 
     it('disables Extend with its reason in the menu when the video cannot be extended', async () => {
-      const asset = clip({ extend: { available: false, reason: "Upscaled videos can't be extended yet." } });
+      const asset = clip({ extend: { available: false, reason: "HDR copies can't be extended. Extend the original." } });
       await mountWithClip(asset);
       openMenu(asset);
       const item = document.querySelector('[role="menu"] [data-action="extend"]') as HTMLElement;
       expect(item.getAttribute('aria-disabled')).toBe('true');
-      expect(item.textContent).toContain("Upscaled videos can't be extended yet.");
+      expect(item.textContent).toContain("HDR copies can't be extended. Extend the original.");
       item.click();
       await settle();
       expect(draft.state.workflow).toBe('txt2vid');

@@ -1007,7 +1007,7 @@ def test_video_upscale_route_refusals(video_upscale_client, body, setup, status)
 )
 def test_video_upscale_route_refuses_a_clip_the_upscale_would_get_wrong(video_upscale_client, monkeypatch, overrides, audio_ok):
     probe = make_probe(**{"frame_count": 72, "color_space": "bt709", "color_primaries": "bt709", "color_trc": "bt709", **overrides})
-    problems = tuple(extend_source_problems(probe, None, audio_ok=audio_ok))
+    problems = tuple(extend_source_problems(probe, audio_ok=audio_ok))
     monkeypatch.setattr(web_server, "read_video_upscale_source", video_file_upscale_runner.read_video_upscale_source)
     monkeypatch.setattr(video_file_upscale_runner, "inspect_extend_source", lambda path: ExtendInspection(probe, None, problems, None))
 

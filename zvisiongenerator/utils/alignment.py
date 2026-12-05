@@ -6,6 +6,9 @@ import warnings
 
 from zvisiongenerator.core.video_family import FrameRule
 
+# An upscaled clip's width and height are multiples of this, so the half-size stage stays on the 32 grid.
+UPSCALE_ALIGNMENT = 64
+
 
 def round_to_alignment(value: int, alignment: int = 16) -> int:
     """Round *value* up to the nearest multiple of *alignment*."""
@@ -56,7 +59,7 @@ def aligned_video_dims(
 ) -> tuple[int, int, int]:
     """Round a video job's size and frame count to what its model accepts, warning about each correction.
 
-    An upscaled clip uses 64-alignment so its half-size stage stays 32-aligned; otherwise the model's own
+    An upscaled clip uses ``UPSCALE_ALIGNMENT`` so its half-size stage stays 32-aligned; otherwise the model's own
     alignment applies.
 
     Args:
@@ -71,5 +74,5 @@ def aligned_video_dims(
     Returns:
         The aligned ``(width, height, frames)``.
     """
-    aligned_w, aligned_h = align_resolution(width, height, 64 if upscale else resolution_alignment, family)
+    aligned_w, aligned_h = align_resolution(width, height, UPSCALE_ALIGNMENT if upscale else resolution_alignment, family)
     return aligned_w, aligned_h, _align_frames_warning(frames, frame_rule)

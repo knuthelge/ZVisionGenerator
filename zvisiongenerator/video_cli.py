@@ -69,7 +69,6 @@ _DEFAULT_PROMPTS_FILE = "prompts.yaml"
 _EXTEND_REFUSED_OPTIONS = (
     ("image_path", "--image", "an extension continues the source video, not an image"),
     ("end_image_path", "--end-image", "an extension continues the source video, not an image"),
-    ("upscale", "--upscale", "an extension is generated at the source's size"),
     ("ratio", "--ratio", "an extension keeps the source video's size"),
     ("size", "--size", "an extension keeps the source video's size"),
     ("width", "--width", "an extension keeps the source video's size"),
@@ -589,7 +588,7 @@ def main(*, prog: str = "ziv-video") -> None:
         parser.error(refusal)
     if source is not None:
         try:
-            require_extend_family(source, video_family(config, model_info.family))
+            require_extend_family(source, video_family(config, model_info.family), upscale=bool(args.upscale))
         except ValueError as e:
             parser.error(str(e))
     # Validate --image file exists

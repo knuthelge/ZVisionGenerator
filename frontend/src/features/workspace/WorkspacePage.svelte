@@ -1352,7 +1352,7 @@
     }
     const steps = stepOptionsFor(context, state.model) !== null;
     if (state.workflow === 'extend') {
-      memoryCheck.watch(extensionMemoryRequest(state, { lowMemory: caps.showLowMemory, steps, references, promptFile: caps.promptFileMode }));
+      memoryCheck.watch(extensionMemoryRequest(state, { lowMemory: caps.showLowMemory, steps, references, promptFile: caps.promptFileMode, upscale: caps.showVideoUpscale, review: caps.showVideoUpscaleReview }));
       return;
     }
     const { frameRule } = videoTimingFor(context, state.model);

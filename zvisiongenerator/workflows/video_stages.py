@@ -228,12 +228,13 @@ def extend_video_stage(request: VideoGenerationRequest, artifacts: VideoWorkingA
             audio_output=_extend_generates_sound(request),
             step_callback=request.step_callback,
             audio_track=request.audio_track,
+            **_upscale_kwargs(request, artifacts),
             **_reference_kwargs(request),
         )
     except BaseException:
         shutil.rmtree(segment_dir, ignore_errors=True)
         raise
-    artifacts.generation_time = time.monotonic() - t0
+    artifacts.generation_time = time.monotonic() - t0 - artifacts.review_wait
     if segment is None:
         shutil.rmtree(segment_dir, ignore_errors=True)
         artifacts.failure_message = "Extend produced no video segment."

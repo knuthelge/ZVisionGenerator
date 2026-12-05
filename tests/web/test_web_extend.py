@@ -143,7 +143,6 @@ def test_inspect_route_shows_the_displayed_size_of_a_rotated_source(clip):
     ("probe", "config", "audio_ok", "code"),
     [
         ({"width": 500, "coded_width": 500}, None, True, "off_grid"),
-        ({}, {"generation": {"upscale": {"factor": 2}}}, True, "upscaled"),
         ({}, None, False, "unreadable_audio"),
     ],
 )
@@ -484,9 +483,9 @@ def test_extend_submission_allows_an_empty_continuation(monkeypatch, tmp_path, c
     assert [job["context"]["prompt"] for job in submitted] == [_EXTEND_SCENE, ""]
 
 
-def test_extend_submission_ignores_size_reference_and_upscale_fields(monkeypatch, tmp_path, clip):
+def test_extend_submission_ignores_size_and_reference_fields(monkeypatch, tmp_path, clip):
     submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
-    ignored = {"ratio": "bogus", "size": "bogus", "width": "640", "height": "352", "frames": "121", "image_path": "/missing.png", "upscale": "2"}
+    ignored = {"ratio": "bogus", "size": "bogus", "width": "640", "height": "352", "frames": "121", "image_path": "/missing.png"}
 
     response = _post_extend({"source_video": str(clip.path), "prompt": "She walks away.", **ignored})
 
@@ -494,6 +493,60 @@ def test_extend_submission_ignores_size_reference_and_upscale_fields(monkeypatch
     args = submitted[0]["args"]
     assert (args.ratio, args.size, args.image_path, args.upscale) == (None, None, None, None)
     assert (args.width, args.height, args.num_frames) == (512, 256, 73)
+
+
+def test_an_upscaled_extension_keeps_its_upscale_and_review(monkeypatch, tmp_path, clip):
+    submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
+    monkeypatch.setattr(web_server, "supports_video_upscale_review", lambda: True)
+
+    response = _post_extend({"source_video": str(clip.path), "prompt": "She walks away.", "upscale": "2", "review": "on"})
+
+    assert response.status_code == 200
+    (job,) = submitted
+    args = job["args"]
+    assert (args.upscale, args.upscale_steps, args.review) == (2, 8, True)
+    assert (args.width, args.height) == (512, 256)
+    assert job["request"].upscale == 2 and job["request"].upscale_steps == 8
+
+
+def test_an_upscaled_extension_without_review_does_not_pause(monkeypatch, tmp_path, clip):
+    submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
+
+    assert _post_extend({"source_video": str(clip.path), "upscale": "2"}).status_code == 200
+
+    assert submitted[0]["args"].review is False
+
+
+def test_a_review_without_upscale_is_dropped_from_an_extension(monkeypatch, tmp_path, clip):
+    submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
+
+    assert _post_extend({"source_video": str(clip.path), "review": "on"}).status_code == 200
+
+    args = submitted[0]["args"]
+    assert (args.upscale, args.review) == (None, False)
+
+
+def test_an_upscaled_extension_of_an_off_grid_source_is_refused_and_not_queued(monkeypatch, tmp_path, clip):
+    submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
+    clip.probe = {"width": 864, "coded_width": 864, "height": 480, "coded_height": 480}
+
+    refused = _post_extend({"source_video": str(clip.path), "upscale": "2"})
+    plain = _post_extend({"source_video": str(clip.path)})
+
+    assert refused.status_code == 422
+    assert "clip.mp4 cannot be extended: The video is 864x480; with Upscale its width and height must be multiples of 64." in refused.json()["detail"]
+    assert plain.status_code == 200
+    assert [job["args"].upscale for job in submitted] == [None]
+
+
+def test_a_family_that_cannot_upscale_refuses_an_upscaled_extension(monkeypatch, tmp_path, clip):
+    submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
+    monkeypatch.setattr(web_server, "unsupported_video_request", lambda *_args, upscale=False, **_kwargs: "No upscale here." if upscale else None)
+
+    refused = _post_extend({"source_video": str(clip.path), "upscale": "2"})
+
+    assert refused.status_code == 422 and "No upscale here." in refused.json()["detail"]
+    assert submitted == []
 
 
 def test_extend_submission_checks_the_source_again(monkeypatch, tmp_path, clip):

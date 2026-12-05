@@ -492,6 +492,7 @@ def _refine(
     step_callback: Callable[[dict[str, Any]], None] | None,
     total: int,
     shared: _SharedTransformer | None = None,
+    tail: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Refine the enlarged *latents* window by window with the transformer and return them stitched into one latent.
 
@@ -499,7 +500,8 @@ def _refine(
     window that holds an image has the ``keyframe`` rows, the others the ``plain`` ones) and the user LoRAs, unless the
     caller passes a *shared* one (loaded with those keys). With references, every window holds the stage-1 reference latents
     (encoded once) ahead of its keyframe, so every window has the ``keyframe`` rows. One noise draw serves all windows. Window *i* reports progress after the
-    *spec.forwards* stage-1 steps and the forwards of the windows before it.
+    *spec.forwards* stage-1 steps and the forwards of the windows before it. An Extend's full-size *tail* latents are
+    held in the first window, so the new frames continue the source's own pixels.
     """
     from zvisiongenerator.backends.cuda.video.h3 import refine
 
@@ -507,7 +509,10 @@ def _refine(
     schedulers = schedule.build_schedulers(refine_schedule, model.files.repo_dir)
     forwards = refine_schedule.forwards - start
     held = [refine.window_conditioning(keyframes, spec.anchors, index, len(windows), references=stage1.references) for index in range(len(windows))]
-    transformer = shared.value if shared is not None else _load_transformer(model, _refine_fold_keys(schedulers, spec.anchors, len(windows), start, references=bool(stage1.references)))
+    if tail is not None:
+        held[0] = replace(held[0], tail_latents=tail)
+    keys = _refine_fold_keys(schedulers, spec.anchors, len(windows), start, references=bool(stage1.references), tail=tail is not None)
+    transformer = shared.value if shared is not None else _load_transformer(model, keys)
     noise_video, noise_audio = refine.draw_refine_noise(latents.shape, stage1.audio.shape, spec.seed)
     latent_frames, audio_latents = latents.shape[2], stage1.audio.shape[2]
     parts = []
@@ -535,15 +540,15 @@ def _refine(
     return refine.stitch(parts, windows, latent_frames, H3_REFINE_OVERLAP_LATENT_FRAMES)
 
 
-def _refine_fold_keys(schedulers: tuple[Any, Any], anchors: Sequence[str], windows: int, start: int, *, references: bool = False) -> list[Any]:
+def _refine_fold_keys(schedulers: tuple[Any, Any], anchors: Sequence[str], windows: int, start: int, *, references: bool = False, tail: bool = False) -> list[Any]:
     """Return the AdaLN fold keys of the refine's forwards from step *start*: those of every row set its windows use.
 
     A window that holds an image has the ``keyframe`` rows, the others the ``plain`` ones, which the clip's *anchors* settle.
-    With *references* every window holds them, so every window has the ``keyframe`` rows.
+    With *references* every window holds them, so every window has the ``keyframe`` rows; an Extend *tail* gives the first window them.
     """
     from zvisiongenerator.backends.cuda.video.h3 import refine
 
-    row_sets = dict.fromkeys("keyframe" if references or refine.window_conditioning(anchors, anchors, index, windows).keyframes else "plain" for index in range(windows))
+    row_sets = dict.fromkeys("keyframe" if references or (tail and index == 0) or refine.window_conditioning(anchors, anchors, index, windows).keyframes else "plain" for index in range(windows))
     return list(dict.fromkeys(key for row_set in row_sets for key in _fold_keys(schedulers, row_set, start)))
 
 
@@ -557,7 +562,7 @@ def _keeps_transformer(model: _H3Model, spec: _ClipSpec) -> bool:
         spec.height,
         spec.num_frames,
         _gpu_total_bytes(model.device),
-        mode=model.mode,
+        mode=spec.mode or model.mode,
         loras_bytes=lora_files_bytes(path for path, _weight in model.loras),
         references=tuple(image.size for image in spec.references),
     )
@@ -584,16 +589,19 @@ def _review_stage1(clip: _Rendered, review: Callable[[Path], None]) -> None:
 def _render_upscaled(
     model: _H3Model,
     spec: _ClipSpec,
-    output_path: Path,
     *,
     step_callback: Callable[[dict[str, Any]], None] | None,
     review: Callable[[Path], None] | None,
-) -> None:
-    """Render *spec* at half size, review it, enlarge its latents, refine them at the full size and write the video with the stage-1 sound.
+) -> _Rendered:
+    """Render *spec* at half size, review it, enlarge its latents, refine them at the full size and return the frames with the stage-1 sound.
 
     The stage-1 sound is decoded first and kept; the half-size video is decoded only for *review*. Progress is one run:
     the stage-1 forwards, then ``H3_REFINE_FORWARDS`` for each refine window. An exception from *review* or from the
-    progress callback ends the generation before anything is written.
+    progress callback ends the generation before anything is returned.
+
+    An Extend window (*spec* has a tail) is made at half size from the tail box-halved 2x2, with the source's sound held. The
+    source's full-size tail is encoded once, before stage 1, and held in the first refine window, so the new frames continue
+    the source's own pixels. *review* then sees the half-size window, the carried end included.
 
     Without *review* the transformer loads once, with the fold keys of both passes, where the stage-1 forwards need it (after
     the text, vision and keyframe encoders have let go, so its CPU side never overlaps theirs), and stays loaded through the
@@ -603,7 +611,9 @@ def _render_upscaled(
     windows = h3_refine_windows(h3_latent_frames(spec.num_frames))
     start = _refine_start(model.preset)
     total = spec.forwards + H3_REFINE_FORWARDS * len(windows)
-    small_spec = replace(spec, width=spec.width // 2, height=spec.height // 2, on_step=_progress(step_callback, _PHASE_STAGE_1, total=total))
+    tail_latents = _staged(_encode_visuals, model, spec, ())[1] if spec.tail is not None else None
+    small_tail = _half_frames(spec.tail) if spec.tail is not None else None
+    small_spec = replace(spec, width=spec.width // 2, height=spec.height // 2, tail=small_tail, on_step=_progress(step_callback, _PHASE_STAGE_1, total=total))
     shared = _shared_transformer(model, spec, len(windows), start) if review is None and _keeps_transformer(model, spec) else None
     try:
         small = _generate(model, small_spec, shared)
@@ -616,17 +626,18 @@ def _render_upscaled(
         latents = _staged(_upscale_latents, model, small.video)
         images = [fit_image(image, spec.width, spec.height) for image in spec.keyframes]
         keyframes = _staged(_encode_visuals, model, spec, images)[0] if images else ()  # the references were encoded in stage 1
-        refined = _staged(_refine, model, spec, latents, small, keyframes, windows, start, step_callback, total, shared)
+        refined = _staged(_refine, model, spec, latents, small, keyframes, windows, start, step_callback, total, shared, tail_latents)
     finally:
         if shared is not None and shared.drop():  # let go of the shared transformer, also when a stage fails or the job is cancelled
             release_memory()
     frames = _staged(_decode_frames, model, refined)
-    _write_video(_Rendered(frames=frames, waveform=waveform), output_path)
+    return _Rendered(frames=frames, waveform=waveform)
 
 
 def _shared_transformer(model: _H3Model, spec: _ClipSpec, windows: int, start: int) -> _SharedTransformer:
     """Return the transformer both passes of an upscale use, not yet loaded: its fold keys are those of the stage-1 forwards and of the refine's."""
-    refine_keys = _refine_fold_keys(schedule.build_schedulers(model.preset.schedules[H3_REFINE_SCHEDULE], model.files.repo_dir), spec.anchors, windows, start, references=bool(spec.references))
+    schedulers = schedule.build_schedulers(model.preset.schedules[H3_REFINE_SCHEDULE], model.files.repo_dir)
+    refine_keys = _refine_fold_keys(schedulers, spec.anchors, windows, start, references=bool(spec.references), tail=spec.tail is not None)
     return _SharedTransformer(refine_keys)
 
 
@@ -638,11 +649,9 @@ def _check_extend_arguments(model: _H3Model, source: ExtendSource, extend_frames
 
     Raises:
         RuntimeError: If the model was not loaded for extend.
-        ValueError: For an upscale model, a bad frame count, a source that is not 24 fps, or a size that is not a multiple of 32.
+        ValueError: For a bad frame count, a source that is not 24 fps, or a size that is not a multiple of 32.
     """
     _require_mode(model, "extend")
-    if model.upscale:
-        raise ValueError("Extending a video is not supported together with upscale.")
     if extend_frames < H3_FRAMES_PER_CHUNK or extend_frames % H3_FRAMES_PER_CHUNK:
         raise ValueError(f"extend_frames must be a positive multiple of {H3_FRAMES_PER_CHUNK}, got {extend_frames}.")
     if abs(source.fps - H3_FPS) > EXTEND_FPS_TOLERANCE:
@@ -687,9 +696,13 @@ def _extend(
     step_callback: Callable[[dict[str, Any]], None] | None,
     audio_track: AudioTrack | None = None,
     references: Sequence[Image.Image] = (),
+    upscale: bool = False,
+    review: Callable[[Path], None] | None = None,
 ) -> ExtendSegment:
     """Read the source's tail, render the window that starts with it, and write the new part.
 
+    With *upscale* the window is made at half the source's size and upscaled to it (see :func:`_render_upscaled`), and *review*
+    sees the half-size window.
     With an *audio_track* the window's whole sound is held: the source's sound under the tail, then the track. The model
     makes no sound, so no ``segment.wav`` is written: a workflow stage writes it from the same window waveform.
     """
@@ -714,8 +727,17 @@ def _extend(
         on_step=_progress(step_callback, _PHASE),
     )
     with _out_of_memory_as_error(source.width, source.height, window):
-        clip = _render(model, spec)
+        clip = _render_upscaled(model, spec, step_callback=step_callback, review=review) if upscale else _render(model, spec)
     return _write_segment(clip, source, extend_frames, directory, audio=audio_output and source.has_audio)
+
+
+def _half_frames(frames: np.ndarray) -> np.ndarray:
+    """Return 8-bit *frames* ``(n, height, width, 3)`` at half size, each output pixel the mean of its 2x2 block."""
+    import numpy as np
+
+    n, height, width, channels = frames.shape
+    blocks = frames.reshape(n, height // 2, 2, width // 2, 2, channels).astype(np.float32)
+    return np.clip(np.rint(blocks.mean(axis=(2, 4))), 0, 255).astype(np.uint8)
 
 
 # ---- The backend ----------------------------------------------------------------------------------------------------------
@@ -735,7 +757,7 @@ def _render_clip(
         if stage1_steps is None:
             _write_video(_render(model, replace(spec, on_step=_progress(step_callback, _PHASE))), output_path)
         else:
-            _render_upscaled(model, spec, output_path, step_callback=step_callback, review=review)
+            _write_video(_render_upscaled(model, spec, step_callback=step_callback, review=review), output_path)
 
 
 def _check_system_memory(loras: Sequence[tuple[Path, float]], *, vision: bool = False) -> None:
@@ -980,6 +1002,8 @@ class H3VideoBackend:
         step_callback: Any | None = None,
         audio_track: AudioTrack | None = None,
         references: Sequence[str] = (),
+        stage1_steps: int | None = None,
+        review: Callable[[Path], None] | None = None,
     ) -> ExtendSegment | None:
         """Generate the continuation of a clip: new frames, and their sound, that follow its last frame.
 
@@ -1002,17 +1026,25 @@ class H3VideoBackend:
                 Extend sound stage writes it from the same window waveform.
             references: Paths of reference images. The window is generated on the Ref2VA copy (a converted folder runs itself) with
                 them held at their own size, the prompt tagged, and the carried tail presented as ``<Video 1>``.
+            stage1_steps: With a model loaded with upscale, the forwards of the half-size render: the window is made at half
+                the source's size (from its tail halved, with the source's sound held), enlarged 2x and refined at the
+                source's size holding its full-size tail. The source's size must then be a multiple of 64.
+            review: Called with the path of the decoded half-size window (the carried end included) before the upscale
+                (see ``VideoBackend.text_to_video``). Needs *stage1_steps*.
 
         Returns:
             The generated segment: its video and, with audio, a 48 kHz WAV that starts at the new part.
 
         Raises:
-            ValueError: If the model was loaded for upscale, ``extend_frames`` is not a positive multiple of 17, the
-                source is not 24 fps or not a multiple of 32 in size, or *steps* is unsupported.
-            RuntimeError: If the model was not loaded for extend, the clip's tail cannot be read, or the GPU runs out of memory.
+            ValueError: If ``extend_frames`` is not a positive multiple of 17, the source is not 24 fps or off the size
+                grid (64 with the upscale), *steps* is unsupported, or the upscale arguments disagree (*review* without
+                *stage1_steps*, or an upscale model without it).
+            RuntimeError: If the model was not loaded for extend, *stage1_steps* is set but the model was not loaded with
+                upscale, the clip's tail cannot be read, or the GPU runs out of memory.
         """
         _check_extend_arguments(model, source, extend_frames)
-        forwards = _forwards(model.preset, steps)
+        _check_upscale_arguments(model, stage1_steps, review, source.width, source.height)
+        forwards = _forwards(model.preset, steps if stage1_steps is None else stage1_steps)
         try:
             return _extend(
                 model,
@@ -1026,6 +1058,8 @@ class H3VideoBackend:
                 step_callback=step_callback,
                 audio_track=audio_track,
                 references=tuple(load_h3_reference(path) for path in references),
+                upscale=stage1_steps is not None,
+                review=review,
             )
         finally:
             release_memory()

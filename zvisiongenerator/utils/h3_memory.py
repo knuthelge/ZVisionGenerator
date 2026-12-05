@@ -241,13 +241,22 @@ def h3_nominal_references(count: int, width: int, height: int) -> tuple[tuple[in
     return (h3_reference_size(width, height),) * count if count else ()
 
 
-def h3_sequence_rows(width: int, height: int, num_frames: int, *, keyframes: int = 0, tail_frames: int = 0, references: Sequence[tuple[int, int]] = ()) -> int:
+def h3_sequence_rows(
+    width: int,
+    height: int,
+    num_frames: int,
+    *,
+    keyframes: int = 0,
+    tail_frames: int = 0,
+    references: Sequence[tuple[int, int]] = (),
+    tail_canvas: tuple[int, int] | None = None,
+) -> int:
     """Return the length of the packed sequence: text, audio and video rows, plus the rows of conditioning keyframes and references.
 
     Each keyframe adds one latent frame of rows. An extend tail adds none to the video: its frames and audio are the first frames
     of the *num_frames* window, so *tail_frames* is only checked, not counted, except that a tail beside *references* is also shown
-    to the text encoder, as one vision block of the canvas's size. Each of the *references*, given as its prepared
-    ``(width, height)``, adds its latent rows and its tokens of the text block (:func:`h3_reference_block_rows`).
+    to the text encoder, as one vision block of the size *tail_canvas* (the canvas by default). Each of the *references*, given as its
+    prepared ``(width, height)``, adds its latent rows and its tokens of the text block (:func:`h3_reference_block_rows`).
 
     Raises:
         ValueError: If the canvas or frame count is invalid, *keyframes* is negative, a reference side is not a multiple of 32,
@@ -262,7 +271,7 @@ def h3_sequence_rows(width: int, height: int, num_frames: int, *, keyframes: int
     audio_rows = h3_audio_latents(num_frames) * H3_AUDIO_CHANNELS
     keyframe_rows = keyframes * _cell_rows(width, height)
     reference_rows = sum(h3_reference_block_rows(*size) for size in references)
-    tail_rows = _cell_rows(width, height) + _TAIL_FRAMING_TOKENS if tail_frames and references else 0
+    tail_rows = _cell_rows(*(tail_canvas or (width, height))) + _TAIL_FRAMING_TOKENS if tail_frames and references else 0
     return H3_TEXT_TOKENS + audio_rows + h3_video_rows(width, height, num_frames) + keyframe_rows + reference_rows + tail_rows
 
 
@@ -309,15 +318,15 @@ def estimate_h3_mlx_seconds(width: int, height: int, frames: int, *, forwards: i
     return round(_MLX_FIXED_SECONDS + forwards * (_MLX_LINEAR_SECONDS_PER_ROW * rows + _MLX_QUADRATIC_SECONDS_PER_ROW2 * rows**2))
 
 
-def _cuda_rows(width: int, height: int, frames: int, mode: str, references: Sequence[tuple[int, int]] = ()) -> int:
-    """Return the sequence rows of a CUDA clip; only an image-to-video clip carries a keyframe (an extension's tail adds no rows, but with references it enters the text block), and each reference its block.
+def _cuda_rows(width: int, height: int, frames: int, mode: str, references: Sequence[tuple[int, int]] = (), *, tail_canvas: tuple[int, int] | None = None) -> int:
+    """Return the sequence rows of a CUDA clip; only an image-to-video clip carries a keyframe (an extension's tail adds no rows, but with references it enters the text block at the size *tail_canvas*), and each reference its block.
 
     Raises:
         ValueError: If *mode* is unknown, or the canvas or frame count is invalid.
     """
     if mode not in _CUDA_MODES:
         raise ValueError(f"mode must be one of {', '.join(_CUDA_MODES)}, got {mode!r}.")
-    return h3_sequence_rows(width, height, frames, keyframes=1 if mode == "i2v" else 0, tail_frames=H3_TAIL_FRAMES if mode == "extend" else 0, references=references)
+    return h3_sequence_rows(width, height, frames, keyframes=1 if mode == "i2v" else 0, tail_frames=H3_TAIL_FRAMES if mode == "extend" else 0, references=references, tail_canvas=tail_canvas)
 
 
 def _cuda_vision(mode: str, references: Sequence[tuple[int, int]]) -> bool:
@@ -347,6 +356,15 @@ def _cuda_upsampler_bytes(width: int, height: int, frames: int) -> float:
     return _CUDA_UPSAMPLER_BASE_BYTES + _CUDA_UPSAMPLER_BYTES_PER_CELL * cells
 
 
+def _cuda_refine_rows(width: int, height: int, frames: int, mode: str, references: Sequence[tuple[int, int]]) -> int:
+    """Return the sequence rows of the largest refine window of an upscaled *frames*-frame clip at ``width x height``.
+
+    The refine reuses the text embeddings of stage 1, which saw an extension's tail halved, so its tail block stays at half size.
+    """
+    window_frames, _windows = _refine_windows_of(frames)
+    return _cuda_rows(width, height, window_frames, mode, references, tail_canvas=_stage_one_size(width, height, upscale=True))
+
+
 def _refine_windows_of(frames: int) -> tuple[int, int]:
     """Return ``(window frames, windows)`` of the refine of a *frames*-frame clip: the pixel frames of its largest window and how many windows there are.
 
@@ -372,8 +390,10 @@ def estimate_h3_cuda_clip_memory(
 
     The stages never overlap, so the GPU peak is the largest of the text encoder (with its vision tower for a
     keyframe), the streamed transformer at the sequence's rows (user LoRAs add 0.27 times their size), the video
-    decode at the output size, and, when upscaling, the latent upscaler and the transformer again for the refine. An upscaled clip renders stage 1 at half size; the refine works in windows of at most
-    73 frames at the full size, so its rows are those of the largest window. References keep their own size and are held
+    decode at the output size, and, when upscaling, the latent upscaler and the transformer again for the refine. An upscaled clip (an
+    ``"extend"`` window too) renders stage 1 at half size; the refine works in windows of at most
+    73 frames at the full size, so its rows are those of the largest window. An extension's carried tail is shown to the text
+    encoder at half size, and the refine reuses those embeddings, so its tail block is half-size in both passes. References keep their own size and are held
     in every pass, so their rows (:func:`h3_reference_block_rows`) are in each, and they load the vision tower in any mode. The latent upscaler grows linearly with
     the full-size latent volume. The full-size keyframe encode of an image mode stays below the decode, so it is not a
     stage of its own. System memory is the base, the vision tower, the LoRAs (2.9 times their size) and the decoded output frames.
@@ -406,8 +426,7 @@ def estimate_h3_cuda_clip_memory(
     stages = [text_encoder, transformer, decode]
     if upscale:
         stages.append(_cuda_upsampler_bytes(width, height, frames))
-        window_frames, _windows = _refine_windows_of(frames)
-        refine_rows = _cuda_rows(width, height, window_frames, mode, references)
+        refine_rows = _cuda_refine_rows(width, height, frames, mode, references)
         stages.append(_CUDA_DIT_REFERENCE_BYTES + _CUDA_DIT_BYTES_PER_ROW * (refine_rows - _CUDA_REFERENCE_ROWS) + lora)
         if keep_transformer:
             resident = _CUDA_RESIDENT_TRANSFORMER_BYTES  # user LoRAs sit in the streamed blocks (CPU) and the token refiner, which the figure covers
@@ -480,12 +499,12 @@ def h3_expected_seconds(
     elif references:
         seconds += _CUDA_IMAGE_ENCODE_SECONDS  # the references are encoded once, in stage 1
     if upscale:
-        window_frames, windows = _refine_windows_of(frames)
+        _window_frames, windows = _refine_windows_of(frames)
         refine_forwards = H3_REFINE_FORWARDS * windows
         seconds += (
             _CUDA_LATENT_UPSCALE_SECONDS
             + (0 if keep_transformer else _CUDA_REFINE_LOAD_SECONDS)
-            + refine_forwards * _cuda_forward_seconds(_cuda_rows(width, height, window_frames, mode, references)) * lora_factor
+            + refine_forwards * _cuda_forward_seconds(_cuda_refine_rows(width, height, frames, mode, references)) * lora_factor
         )
     return round(seconds)
 
@@ -503,7 +522,7 @@ def h3_upscale_keeps_transformer(width: int, height: int, frames: int, gpu_bytes
         height: Output height in pixels.
         frames: Output frame count.
         gpu_bytes: The card's memory.
-        mode: ``"t2v"`` or ``"i2v"``.
+        mode: ``"t2v"``, ``"i2v"`` or ``"extend"`` (an Extend's window, with the full-size tail encoded before the transformer loads).
         loras_bytes: Total size of the user LoRA files.
         references: The prepared ``(width, height)`` of each reference image.
 

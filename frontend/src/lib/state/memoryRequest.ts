@@ -75,6 +75,12 @@ export interface ClipMemoryControls {
   promptFile?: boolean;
 }
 
+/** The `upscale` factor (null when off or not shown) and, with Upscale on and Review shown and set, `review`, as both a clip and an extension send them. */
+function upscaleFields(state: DraftState, controls: Pick<ClipMemoryControls, 'upscale' | 'review'>): Pick<MemoryRequest, 'upscale' | 'review'> {
+  const upscale = controls.upscale && state.videoUpscaleEnabled ? state.videoUpscaleFactor : null;
+  return { upscale, ...(upscale !== null && controls.review && state.videoUpscaleReview ? { review: true } : {}) };
+}
+
 /** The size the form would submit: its custom width and height, or its ratio and size names; null while either is not complete yet. */
 function requestSize(state: DraftState): Pick<MemoryRequest, 'ratio' | 'size' | 'width' | 'height'> | null {
   if (state.dimensionMode === 'custom') return state.width > 0 && state.height > 0 ? { width: state.width, height: state.height } : null;
@@ -92,7 +98,6 @@ export function clipMemoryRequest(state: DraftState, controls: ClipMemoryControl
   if (!state.model || !(state.frameCount > 0)) return null;
   const size = requestSize(state);
   if (size === null) return null;
-  const upscale = controls.upscale && state.videoUpscaleEnabled ? state.videoUpscaleFactor : null;
   const lora = state.loraString.trim();
   return {
     media: 'video',
@@ -101,11 +106,10 @@ export function clipMemoryRequest(state: DraftState, controls: ClipMemoryControl
     ...size,
     frames: alignFrames(state.frameCount, controls.frameRule),
     low_memory: controls.lowMemory ? state.lowMemory : true,
-    upscale,
+    ...upscaleFields(state, controls),
     ...(state.workflow === 'img2vid' ? { image: true } : {}),
     ...(controls.steps && state.steps > 0 ? { steps: state.steps } : {}),
     ...(lora ? { lora } : {}),
-    ...(upscale !== null && controls.review && state.videoUpscaleReview ? { review: true } : {}),
     ...(controls.references ? { references: controls.references } : {}),
     ...(controls.endImage ? { end_image: true } : {}),
     ...(controls.promptFile ? { prompt_file: true } : {}),
@@ -118,7 +122,7 @@ export function clipMemoryRequest(state: DraftState, controls: ClipMemoryControl
  * The server judges the window the model generates, which it works out from the source clip and the length asked for (the default
  * length when none is set yet).
  */
-export function extensionMemoryRequest(state: DraftState, controls: Pick<ClipMemoryControls, 'lowMemory' | 'steps' | 'references' | 'promptFile'>): MemoryRequest | null {
+export function extensionMemoryRequest(state: DraftState, controls: Pick<ClipMemoryControls, 'lowMemory' | 'steps' | 'references' | 'promptFile' | 'upscale' | 'review'>): MemoryRequest | null {
   if (state.workflow !== 'extend' || !state.model || !state.extendSourcePath) return null;
   const lora = state.loraString.trim();
   return {
@@ -127,6 +131,7 @@ export function extensionMemoryRequest(state: DraftState, controls: Pick<ClipMem
     model: state.model,
     source: state.extendSourcePath,
     low_memory: controls.lowMemory ? state.lowMemory : true,
+    ...upscaleFields(state, controls),
     ...(state.extendFrames !== null ? { extend_frames: state.extendFrames } : {}),
     ...(controls.steps && state.steps > 0 ? { steps: state.steps } : {}),
     ...(lora ? { lora } : {}),

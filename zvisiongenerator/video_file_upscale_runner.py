@@ -31,8 +31,7 @@ from zvisiongenerator.utils.video_upscale import ltx_upscale_eta, upscale_progre
 if TYPE_CHECKING:
     import numpy as np
 
-# The problems that stop a job on a clip file; every other one that Extend reports (a short, off-grid, small, 10-bit or
-# already upscaled clip) is fine here.
+# The problems that stop a job on a clip file; every other one that Extend reports (a short, off-grid, small or 10-bit clip) is fine here.
 _REFUSED_CODES = frozenset({"no_video_stream", "unreadable", "unreadable_audio", "hdr", "variable_frame_rate", "interlaced", "non_square_pixels"})
 # The progress phase the job card shows as batches.
 _PHASE = "video_file_upscale"

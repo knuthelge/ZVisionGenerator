@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import create_autospec
 
 import numpy as np
 import pytest
@@ -14,6 +15,7 @@ from tests.backends.cuda._helpers import (
     _FakeConditionPipeline,
     _FakeImagePipeline,
     _FakeTextPipeline,
+    _FakeUpsamplePipeline,
     _PIN,
     _UPSAMPLER_SOURCE,
     _load_upscale_model,
@@ -29,6 +31,8 @@ import zvisiongenerator.backends.cuda.video.sampler as _sampler_module
 from zvisiongenerator.backends.cuda.video.backend import (
     DiffusersVideoBackend,
 )
+from zvisiongenerator.core.video_types import ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
+from zvisiongenerator.workflows import video_stages
 
 
 @pytest.fixture(autouse=True)
@@ -86,12 +90,12 @@ class TestExtendVideo:
         return calls
 
     @staticmethod
-    def _load(monkeypatch, *, mode="extend", upscale=False):
+    def _load(monkeypatch, *, mode="extend", upscale=False, repo="diffusers/LTX-2.3-Distilled-Diffusers", **kwargs):
         _patch_runtime(monkeypatch, _make_runtime())
         if upscale:
             _patch_upsampler_io(monkeypatch)
-            return DiffusersVideoBackend().load_model("diffusers/LTX-2.3-Distilled-Diffusers", quantize=4, mode=mode, upscale=True, latent_upsampler=_UPSAMPLER_SOURCE)[0]
-        return DiffusersVideoBackend().load_model("diffusers/LTX-2.3-Distilled-Diffusers", quantize=4, mode=mode)[0]
+            return DiffusersVideoBackend().load_model(repo, quantize=4, mode=mode, upscale=True, latent_upsampler=_UPSAMPLER_SOURCE, **kwargs)[0]
+        return DiffusersVideoBackend().load_model(repo, quantize=4, mode=mode, **kwargs)[0]
 
     @staticmethod
     def _extend(model, tmp_path, source=None, **overrides):
@@ -185,10 +189,29 @@ class TestExtendVideo:
         with pytest.raises(RuntimeError, match="extend"):
             self._extend(model, tmp_path)
 
-    def test_refuses_an_upscale_model(self, monkeypatch, tmp_path, segments):
+    def test_an_upscale_model_needs_stage1_steps(self, monkeypatch, tmp_path, segments):
         model = self._load(monkeypatch, upscale=True)
-        with pytest.raises(ValueError, match="upscale"):
+        with pytest.raises(ValueError, match="stage1_steps"):
             self._extend(model, tmp_path)
+        assert model.extend.calls == []
+
+    def test_stage1_steps_need_a_model_loaded_with_upscale(self, monkeypatch, tmp_path, segments):
+        model = self._load(monkeypatch)
+        with pytest.raises(RuntimeError, match="latent upsampler"):
+            self._extend(model, tmp_path, stage1_steps=4)
+        assert model.extend.calls == []
+
+    def test_review_needs_stage1_steps(self, monkeypatch, tmp_path, segments):
+        model = self._load(monkeypatch)
+        with pytest.raises(ValueError, match="review needs stage1_steps"):
+            self._extend(model, tmp_path, review=lambda path: None)
+        assert model.extend.calls == []
+
+    def test_a_source_off_the_64_grid_is_refused_before_anything_is_written(self, monkeypatch, tmp_path, segments):
+        model = self._load(monkeypatch, upscale=True)
+        with pytest.raises(ValueError, match="64"):
+            self._extend(model, tmp_path, make_extend_source(width=864, height=480), stage1_steps=4)
+        assert model.extend.calls == [] and segments.encoded == []
 
     def test_a_window_of_the_wrong_length_fails_before_anything_is_written(self, monkeypatch, tmp_path, segments):
         model = self._load(monkeypatch)
@@ -218,6 +241,167 @@ class TestExtendVideo:
         assert model.sampler == "euler_ancestral"
         assert model.extend.schedulers_at_call == [original]
         assert model.extend.scheduler is original
+
+    @staticmethod
+    def _log_calls(monkeypatch, segments):
+        """Note each pipeline call and each latent upsample in ``segments.events``, between the pin and the restore events."""
+        real_call = _FakeConditionPipeline.__call__
+        real_upsample = _FakeUpsamplePipeline.__call__
+
+        def _call(self, **kwargs):
+            segments.events.append("pipeline")
+            return real_call(self, **kwargs)
+
+        def _upsample(self, **kwargs):
+            segments.events.append("upsample")
+            return real_upsample(self, **kwargs)
+
+        monkeypatch.setattr(_FakeConditionPipeline, "__call__", _call)
+        monkeypatch.setattr(_FakeUpsamplePipeline, "__call__", _upsample)
+
+    def test_an_upscaled_extend_runs_the_window_at_half_size_then_at_the_source_size_with_the_tail_in_both(self, monkeypatch, tmp_path, segments):
+        model = self._load(monkeypatch, upscale=True)
+        self._extend(model, tmp_path, stage1_steps=4)
+        first, second = model.extend.calls
+        assert [(c["width"], c["height"], c["num_frames"]) for c in (first, second)] == [(256, 128, 41), (512, 256, 41)]
+        assert [c["frame_rate"] for c in (first, second)] == [24.0, 24.0]
+        for call in (first, second):
+            (condition,) = call["conditions"]
+            assert condition.frames is segments.tail and (condition.index, condition.strength) == (0, 1.0)
+        assert model.upsample_pipeline.calls[0]["latents"] == "video-latent"
+        assert second["latents"] == "upsampled-latent"
+        assert segments.tails == [make_extend_source()]  # read once, held in both passes
+
+    def test_the_carried_sound_is_pinned_in_both_passes_and_restored_on_each_result_before_it_is_used(self, monkeypatch, tmp_path, segments):
+        model = self._load(monkeypatch, upscale=True)
+        self._log_calls(monkeypatch, segments)
+        self._extend(model, tmp_path, stage1_steps=4)
+        assert segments.events == ["pin", "pipeline", "unpin", "restore", "upsample", "pin", "pipeline", "unpin", "restore"]
+        assert [(transformer, pinned) for transformer, pinned in segments.pinned] == [(model.extend.transformer_at_call[0], segments.carry)] * 2
+        first, second = model.extend.calls
+        (stage1_audio, carry_one), (stage2_audio, carry_two) = segments.restored
+        assert carry_one is carry_two is segments.carry
+        assert first["output_type"] == second["output_type"] == "latent"
+        assert second["audio_latents"] is stage1_audio  # stage 2 refines the audio that was restored
+        assert stage2_audio is not stage1_audio and model.extend.audio_vae.decoded == ["audio-latent"]  # stage 2's was restored before the decode
+        assert len(segments.carries) == 1  # the sound under the tail is encoded once
+
+    def test_review_sees_the_decoded_half_size_window_after_the_sound_is_restored_and_before_the_upsample(self, monkeypatch, tmp_path, segments):
+        model = self._load(monkeypatch, upscale=True)
+        shown: list[dict] = []
+
+        def review(path):
+            shown.append({"path": path, "events": list(segments.events), "pipeline_calls": len(model.extend.calls), "upsampled": len(model.upsample_pipeline.calls)})
+
+        self._extend(model, tmp_path, stage1_steps=4, review=review)
+
+        (seen,) = shown
+        assert seen["path"].suffix == ".mp4"
+        assert seen["events"] == ["pin", "unpin", "restore"]  # stage 1 pinned, restored, nothing else yet
+        assert (seen["pipeline_calls"], seen["upsampled"]) == (1, 0)
+        assert len(model.extend.calls) == 2
+        assert not seen["path"].exists()
+
+    def test_a_review_that_raises_ends_the_extension_without_a_segment(self, monkeypatch, tmp_path, segments):
+        model = self._load(monkeypatch, upscale=True)
+
+        class Discarded(Exception):
+            pass
+
+        def review(path):
+            raise Discarded
+
+        with pytest.raises(Discarded):
+            self._extend(model, tmp_path, stage1_steps=4, review=review)
+
+        assert len(model.extend.calls) == 1 and model.upsample_pipeline.calls == []
+        assert segments.encoded == [] and not (tmp_path / "segment.mp4").exists()
+
+    def test_a_silent_source_is_continued_in_both_passes_without_a_pin(self, monkeypatch, tmp_path, segments):
+        model = self._load(monkeypatch, upscale=True)
+        self._extend(model, tmp_path, make_extend_source(has_audio=False), stage1_steps=4)
+        assert len(model.extend.calls) == 2
+        assert segments.carries == [] and segments.pinned == [] and segments.restored == []
+
+    def test_only_the_new_frames_are_written_at_the_source_size(self, monkeypatch, tmp_path, segments):
+        model = self._load(monkeypatch, upscale=True)
+        segment = self._extend(model, tmp_path, stage1_steps=4)
+        ((frames, command),) = segments.encoded
+        assert [int(frame[0, 0, 0]) for frame in frames] == list(range(25, 41))
+        assert command[command.index("-s") + 1] == "512x256"
+        assert segment.video_path == tmp_path / "segment.mp4" and segment.audio_path == tmp_path / "segment.wav"
+
+    def test_both_passes_keep_the_stock_scheduler_whatever_the_sampler(self, monkeypatch, tmp_path, segments):
+        def _never(*_args, **_kwargs):
+            raise AssertionError("the ancestral scheduler was built for an Extend pass")
+
+        monkeypatch.setattr(_sampler_module, "ancestral_scheduler", _never)
+        model = self._load(monkeypatch, upscale=True, repo="unsloth/LTX-2.5-FP8@" + _PIN, sampler="euler_ancestral")
+        original = model.extend.scheduler
+
+        self._extend(model, tmp_path, stage1_steps=4)
+
+        stage1, stage2 = model.extend.schedulers_at_call
+        assert stage1 is original
+        assert stage2.overrides == {"use_dynamic_shifting": False, "shift_terminal": None}  # the static-shift refine scheduler
+        assert model.extend.scheduler is original
+
+    def test_a_track_is_held_in_both_passes_and_no_sound_is_carried(self, monkeypatch, tmp_path, segments):
+        from contextlib import contextmanager
+
+        tokens = object()
+        holds: list[tuple[object, object]] = []
+        monkeypatch.setattr(video_diffusers_module, "window_waveform", lambda *args, **kwargs: np.zeros((2, 16000), dtype=np.float32))
+        monkeypatch.setattr(video_diffusers_module, "_encode_track", lambda pipeline, waveform, frames, fps: tokens)
+
+        @contextmanager
+        def _hold(transformer, held):
+            holds.append((transformer, held))
+            yield
+
+        monkeypatch.setattr("zvisiongenerator.backends.cuda.video.audio_carry.pin_audio_track", _hold)
+        model = self._load(monkeypatch, upscale=True)
+
+        self._extend(model, tmp_path, stage1_steps=4, audio_track=object())
+
+        assert [held for _, held in holds] == [tokens, tokens]
+        assert segments.tail_audio == [] and segments.carries == [] and segments.pinned == [] and segments.restored == []
+        assert len(model.extend.calls) == 2
+
+    def test_the_transformer_is_attached_once_for_both_passes(self, monkeypatch, tmp_path, segments, fake_weights):
+        model = self._load(monkeypatch, upscale=True)
+        self._extend(model, tmp_path, stage1_steps=4)
+        assert len(fake_weights.transformers) == 1
+        assert model.extend.transformer_at_call == ["transformer-1"] * 2
+
+    @pytest.mark.parametrize(("mode", "extra"), [("extend", {}), ("t2v", {"also_extend": True}), ("i2v", {"also_extend": True})])
+    def test_a_load_for_extend_with_upscale_builds_the_upsampler_over_the_vae_the_extend_pipeline_shares(self, monkeypatch, mode, extra):
+        model = self._load(monkeypatch, mode=mode, upscale=True, **extra)
+        assert model.upsample_pipeline is not None and model.extend is not None
+        assert model.upsample_pipeline.vae is model.extend.vae
+
+    def test_the_stage_keywords_bind_on_the_backend_method(self, tmp_path):
+        backend = create_autospec(DiffusersVideoBackend, instance=True)
+        backend.extend_video.return_value = None
+        source = make_extend_source()
+        request = VideoGenerationRequest(
+            backend=backend,
+            model=object(),
+            prompt="a fox",
+            output_dir=str(tmp_path),
+            step_callback=lambda _event: None,
+            extend=ExtendSpec(source, 16),
+            upscale=2,
+            upscale_steps=4,
+            review=lambda _path: None,
+        )
+        artifacts = VideoWorkingArtifacts()
+        artifacts.filename = "clip.mp4"
+
+        video_stages.extend_video_stage(request, artifacts)
+
+        sent = backend.extend_video.call_args.kwargs
+        assert sent["stage1_steps"] == 4 and callable(sent["review"])
 
 
 class TestEndImage:

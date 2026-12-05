@@ -351,11 +351,19 @@ describe('cliCommand', () => {
     it('continues the source with the new frames and leaves out the size and length flags', () => {
       const { command } = cliCommand({
         ...extend, prompt: 'She turns and waves.', scene: 'A rainy street.',
-        ratio: '16:9', size: 'm', width: '848', height: '480', frames: '97', image_path: '/refs/a.png', video_upscale_factor: '2', upscale: '2',
+        ratio: '16:9', size: 'm', width: '848', height: '480', frames: '97', image_path: '/refs/a.png',
         audio: 'false',
       });
 
       expect(command).toBe("ziv video --extend '/clips/walk one.mp4' --extend-frames 48 --model ltx --prompt 'She turns and waves.' --scene 'A rainy street.' --steps 8 --no-audio");
+    });
+
+    it('adds --upscale, and --review when the upscale pauses for it, to an extension', () => {
+      const upscaled = { ...extend, prompt: 'She waves.', video_upscale_factor: '2', upscale: '2' };
+
+      expect(cliCommand(upscaled).command).toBe("ziv video --extend '/clips/walk one.mp4' --extend-frames 48 --model ltx --prompt 'She waves.' --steps 8 --upscale 2");
+      expect(cliCommand({ ...upscaled, review: 'true' }).command).toBe("ziv video --extend '/clips/walk one.mp4' --extend-frames 48 --model ltx --prompt 'She waves.' --steps 8 --upscale 2 --review");
+      expect(cliCommand({ ...extend, prompt: 'She waves.', review: 'true' }).command).not.toContain('--review');
     });
 
     it('continues from a point when one is set, and from the end when none is', () => {

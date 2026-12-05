@@ -232,6 +232,14 @@ def test_every_video_workflow_offers_the_audio_track_controls(workflow):
     assert set(AUDIO_TRACK_CONTROLS) <= set(WORKFLOW_DEFINITIONS[workflow]["visible_controls"])
 
 
+@pytest.mark.parametrize("workflow", ["txt2vid", "img2vid", "extend"])
+def test_every_video_workflow_offers_the_upscale_controls_and_does_not_clear_them(workflow):
+    definition = WORKFLOW_DEFINITIONS[workflow]
+
+    assert set(_UPSCALE_CONTROLS) <= set(definition["visible_controls"])
+    assert not set(_UPSCALE_CONTROLS) & set(definition["clear_fields"])
+
+
 @pytest.mark.parametrize("workflow", ["txt2img", "img2img"])
 def test_the_image_workflows_offer_no_audio_track_controls(workflow):
     assert not set(AUDIO_TRACK_CONTROLS) & set(WORKFLOW_DEFINITIONS[workflow]["visible_controls"])

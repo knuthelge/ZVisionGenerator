@@ -425,7 +425,7 @@ def refine(
         noise: ``(video noise shaped like latents, audio noise shaped like audio_rows)``.
         start: The schedule step to re-noise to; the loop runs ``start`` to the end.
         device: Where the sequence lives.
-        conditioning: The references and keyframes to hold, or ``None``. An Extend tail is refused.
+        conditioning: The references, keyframes and an Extend tail's video to hold, or ``None``. Tail audio is refused.
         keyframe_seed: Seed of the references' and keyframes' pre-noise, or ``None`` for the global generator.
         step_callback: Called after every step with ``{"phase", "current_step", "total_steps"}``, counted from *start*.
         phase: The ``phase`` the callback reports.
@@ -436,15 +436,15 @@ def refine(
 
     Raises:
         ValueError: If *start* is outside the schedule, the latents, audio rows or noise have the wrong shape, the
-            schedulers differ in length, or the conditioning holds an Extend tail or does not fit the geometry.
+            schedulers differ in length, or the conditioning holds tail audio or does not fit the geometry.
         Exception: Anything the transformer or *step_callback* raises (cancellation, out of memory) propagates.
     """
     import torch
 
     video_scheduler, audio_scheduler = (copy.deepcopy(scheduler) for scheduler in schedulers)
     conditioning = conditioning or Conditioning()
-    if conditioning.tail_latents is not None or conditioning.tail_audio is not None:
-        raise ValueError("A refine cannot hold an Extend tail.")
+    if conditioning.tail_audio is not None:
+        raise ValueError("A refine cannot hold Extend tail audio.")
     if not 0 <= start < len(video_scheduler.timesteps):
         raise ValueError(f"start must be within the {len(video_scheduler.timesteps)} steps of the schedule, got {start}.")
     video_shape = (1, _VIDEO_CHANNELS, geo.latent_frames, geo.latent_height, geo.latent_width)
@@ -461,9 +461,13 @@ def refine(
     layout = build_layout(text_token_tags, geo, device, conditioning)
     generator = torch.Generator(device="cpu").manual_seed(keyframe_seed) if keyframe_seed is not None else None
     keyframes = _held_rows(video_scheduler, conditioning, generator)
+    tail_video = _patchify(prenoise(video_scheduler, conditioning.tail_latents.float(), KEYFRAME_T, generator)) if conditioning.tail_latents is not None else None
     renoised_video = video_scheduler.scale_noise(latents.float(), float(video_scheduler.timesteps[start]), noise_video.float())
     renoised_audio = audio_scheduler.scale_noise(audio_rows.float(), float(audio_scheduler.timesteps[start]), noise_audio.float())
-    video = torch.cat([*(rows.to(device) for rows in keyframes), _patchify(renoised_video).to(device)])
+    video_rows = _patchify(renoised_video)
+    if tail_video is not None:
+        video_rows[: layout.tail_rows] = tail_video
+    video = torch.cat([*(rows.to(device) for rows in keyframes), video_rows.to(device)])
     audio = renoised_audio.to(device)
     _run_steps(transformer, embeds.to(device), layout, (video_scheduler, audio_scheduler), video, audio, start, step_callback, phase)
     return _unpatchify(video[layout.keyframe_rows :], geo)

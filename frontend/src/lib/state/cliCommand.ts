@@ -231,11 +231,9 @@ export function cliCommand(settings: JobSettings, options: CliCommandOptions = {
     if (checked(settings, 'auto_chain')) args.push('--auto-chain');
     // One flag per part box, positions kept: a blank box stays as an empty flag.
     for (const line of values(settings, 'next_part')) args.push('--next-part', line);
-    if (!isExtend) {
-      const upscale = text(settings, 'video_upscale_factor') ?? text(settings, 'upscale');
-      flag('--upscale', upscale);
-      if (upscale !== undefined && checked(settings, 'review')) args.push('--review');
-    }
+    const upscale = text(settings, 'video_upscale_factor') ?? text(settings, 'upscale');
+    flag('--upscale', upscale);
+    if (upscale !== undefined && checked(settings, 'review')) args.push('--review');
   } else {
     amountToggle(args, settings, 'sharpen', true);
     amountToggle(args, settings, 'contrast', false);

@@ -265,7 +265,7 @@ describe('AssetViewer, a paused frame', () => {
 
   describe('Extend that is not available', () => {
     it('reads Extend, disabled with its reason, and never says from', async () => {
-      await open({}, makeVideo({ extend: { available: false, reason: 'An upscaled video can\'t be extended' } }));
+      await open({}, makeVideo({ extend: { available: false, reason: 'HDR copies can\'t be extended' } }));
       api.seekTo(72);
       menuButton()!.click();
       flushSync();
@@ -273,7 +273,7 @@ describe('AssetViewer, a paused frame', () => {
       expect(menuRow('extend')!.getAttribute('aria-disabled')).toBe('true');
       expect(menuRow('extend')!.textContent).toContain('Extend');
       expect(menuRow('extend')!.textContent).not.toContain('Extend from');
-      expect(menuRow('extend')!.textContent).toContain('An upscaled video can\'t be extended');
+      expect(menuRow('extend')!.textContent).toContain('HDR copies can\'t be extended');
       expect(menuRow('frame-first')!.getAttribute('aria-disabled')).toBeNull();
     });
 

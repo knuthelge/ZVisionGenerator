@@ -241,14 +241,14 @@ describe('AssetTile', () => {
     });
 
     it('disables Extend with the reason when the video cannot be extended', () => {
-      const asset = video({ extend: { available: false, reason: "Upscaled videos can't be extended yet." } });
+      const asset = video({ extend: { available: false, reason: "HDR copies can't be extended. Extend the original." } });
       const onextend = vi.fn();
       mountTile({ asset, onextend });
       openMenu(asset);
 
       const item = document.querySelector('[data-action="extend"]') as HTMLElement;
       expect(item.getAttribute('aria-disabled')).toBe('true');
-      expect(item.textContent).toContain("Upscaled videos can't be extended yet.");
+      expect(item.textContent).toContain("HDR copies can't be extended. Extend the original.");
       item.click();
       expect(onextend).not.toHaveBeenCalled();
     });

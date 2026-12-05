@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 import dataclasses
 import inspect
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -79,6 +80,8 @@ ACCEPTED_PARAMS = [
     (DistilledPipeline.generate_and_save, ("prompt", "output_path", "height", "width", "num_frames", "frame_rate", "seed", "stage1_steps", "image", "images")),
     (A2VidDistilledPipeline.__init__, ("model_dir", "low_memory", "low_ram_streaming", "gemma_model_id")),
     (DistilledPipeline._stage1, ("prompt", "height", "width", "num_frames", "frame_rate", "seed", "stage1_steps", "image", "resume")),
+    (DistilledPipeline.generate_two_stage, ("prompt", "height", "width", "num_frames", "frame_rate", "seed", "stage1_steps")),
+    (DistilledPipeline._stage2, ("stage1", "video_upscaled", "num_frames", "frame_rate", "seed", "stage2_steps", "extra_conditionings")),
     (ImageConditioner.resolve_crf, ("images",)),
     (denoise_loop, ("model", "video_state", "audio_state", "video_text_embeds", "audio_text_embeds", "sigmas", "on_step")),
     (create_noised_state, ("base_shape", "conditionings", "spatial_dims", "positions", "seed", "sigma", "initial_latent", "legacy_scalar_blend", "frozen")),
@@ -95,7 +98,8 @@ KEYWORD_ONLY_PARAMS = [
     (BasePipeline._decode_and_save_video, ("frame_rate", "seed")),
     (BasePipeline._stepwise_hook, ("stage",)),
     (DistilledPipeline.generate_and_save, ("frame_rate", "seed", "stage1_steps", "image", "images")),
-    (DistilledPipeline.generate_two_stage, ("frame_rate", "seed", "stage2_steps", "stage1")),
+    (DistilledPipeline.generate_two_stage, ("frame_rate", "seed", "stage1_steps", "stage2_steps", "stage1")),
+    (DistilledPipeline._stage2, ("num_frames", "frame_rate", "seed", "stage2_steps", "extra_conditionings")),
     (PromptEncoder.__call__, ("free_after",)),
     (ImageConditioner.__call__, ("free_after",)),
     (AudioConditioner.__call__, ("free_after",)),
@@ -111,6 +115,10 @@ EXACT_PARAMS = [
     (BasePipeline._pre_denoise_flush, slice(None), ("video_state", "audio_state")),
     (BasePipeline._decode_and_save_video, slice(1, 4), ("video_latent", "audio_latent", "output_path")),
     (BasePipeline._load_decoders, slice(None), ("self",)),
+    (DistilledPipeline._stage1_video_conditionings, slice(None), ("self", "spatial_dims")),
+    (DistilledPipeline._stage1_audio_state, slice(None), ("self", "audio_shape", "audio_positions", "spatial_dims", "seed")),
+    (DistilledPipeline._stage2_audio_state, slice(None), ("self", "audio_tokens", "audio_positions", "spatial_dims", "seed", "sigma")),
+    (DistilledPipeline._stage2, slice(None, 3), ("self", "stage1", "video_upscaled")),
     (is_ltx25_pack, slice(None), ("model_dir",)),
     (VideoConditionByLatentIndex.__init__, slice(1, 4), ("frame_indices", "clean_latent", "strength")),
     (encode_video_tensor, slice(None), ("encoder", "video_tensor")),
@@ -209,6 +217,40 @@ class TestFileUpscaleContract:
 
     def test_the_audio_to_video_pipeline_holds_source_audio_tokens_in_stage2(self):
         assert "_source_audio_tokens" in inspect.getsource(A2VidDistilledPipeline._stage2_audio_state)
+
+
+class TestExtendUpscaleContract:
+    """What an upscaled extension relies on: the stage hooks of the two-stage pipeline, shadowed on the instance to pin the tail.
+
+    The tail is pinned at half size through ``_stage1_video_conditionings``, at full size through the ``extra_conditionings``
+    that ``generate_two_stage`` hands ``_stage2``, and its sound through the two audio-state hooks. A rename, or a call that
+    stops going through ``self``, would leave the tail unpinned without an error.
+    """
+
+    def test_two_stage_generation_calls_stage_2_through_the_instance_with_extra_conditionings_by_keyword(self):
+        source = inspect.getsource(DistilledPipeline.generate_two_stage)
+
+        assert re.search(r"self\._stage2\([^)]*extra_conditionings=", source, re.DOTALL)
+
+    def test_two_stage_generation_returns_the_unpatchified_window_latents(self):
+        assert re.search(r"return video, audio\b", inspect.getsource(DistilledPipeline.generate_two_stage))
+        assert "return video_latent, audio_latent" in inspect.getsource(DistilledPipeline._stage2)
+
+    def test_stage_1_builds_its_states_through_the_hooks(self):
+        source = inspect.getsource(DistilledPipeline._stage1)
+
+        assert "self._stage1_video_conditionings(" in source
+        assert "self._stage1_audio_state(" in source
+
+    def test_stage_2_builds_its_audio_state_through_the_hook_and_appends_the_extra_conditionings_to_the_anchors(self):
+        source = inspect.getsource(DistilledPipeline._stage2)
+
+        assert "self._stage2_audio_state(" in source
+        assert "*extra_conditionings" in source
+
+    def test_the_audio_to_video_pipeline_inherits_the_video_hooks_the_tail_shadows(self):
+        assert A2VidDistilledPipeline._stage2 is DistilledPipeline._stage2
+        assert A2VidDistilledPipeline._stage1_video_conditionings is DistilledPipeline._stage1_video_conditionings
 
 
 class TestBlockContract:

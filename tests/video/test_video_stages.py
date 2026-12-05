@@ -597,6 +597,42 @@ class TestExtendVideoStage:
             extend_video_stage(req, arts)
         assert arts.generation_time == 12.5
 
+    def test_a_plain_request_sends_neither_upscale_keyword(self, tmp_path):
+        req, arts, _ = self._run(tmp_path, upscale=None, review=lambda path: None)
+        extend_video_stage(req, arts)
+        assert not {"stage1_steps", "review"} & set(req.backend.extend_video.call_args.kwargs)
+
+    def test_an_upscaled_request_sends_the_stage_one_steps_and_a_review_that_waits(self, tmp_path):
+        review = MagicMock()
+        req, arts, _ = self._run(tmp_path, upscale=2, upscale_steps=4, review=review)
+        extend_video_stage(req, arts)
+        kwargs = req.backend.extend_video.call_args.kwargs
+        assert kwargs["stage1_steps"] == 4
+        kwargs["review"](Path("/tmp/small.mp4"))
+        review.assert_called_once_with(Path("/tmp/small.mp4"))
+
+    def test_an_upscaled_request_without_a_review_sends_no_review(self, tmp_path):
+        req, arts, _ = self._run(tmp_path, upscale=2, upscale_steps=4, review=None)
+        extend_video_stage(req, arts)
+        kwargs = req.backend.extend_video.call_args.kwargs
+        assert kwargs["stage1_steps"] == 4 and "review" not in kwargs
+
+    def test_generation_time_leaves_out_the_time_the_review_blocked(self, tmp_path, monkeypatch):
+        now = [100.0]
+        monkeypatch.setattr("zvisiongenerator.workflows.video_stages.time.monotonic", lambda: now[0])
+        req, arts, segment = self._run(tmp_path, upscale=2, upscale_steps=4, review=lambda path: now.__setitem__(0, now[0] + 90.0))
+
+        def extend_video(**kwargs):
+            now[0] += 5.0
+            kwargs["review"](Path("/tmp/small.mp4"))
+            now[0] += 7.0
+            return segment
+
+        req.backend.extend_video.side_effect = extend_video
+        extend_video_stage(req, arts)
+        assert arts.generation_time == pytest.approx(12.0)
+        assert arts.review_wait == pytest.approx(90.0)
+
     @pytest.mark.parametrize(("has_audio", "no_audio", "expected"), [(True, True, False), (False, False, False)])
     def test_audio_is_requested_only_for_a_source_with_sound_and_no_no_audio(self, tmp_path, has_audio, no_audio, expected):
         req, arts, _ = self._run(tmp_path, source=_source(tmp_path, has_audio=has_audio), no_audio=no_audio)

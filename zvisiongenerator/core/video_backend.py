@@ -6,6 +6,7 @@ capability that both LTX backends and the MiniMax H3 backends provide.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -125,10 +126,16 @@ class VideoExtender(Protocol):
         audio_output: bool,
         step_callback: Any | None = None,
         audio_track: AudioTrack | None = None,
+        stage1_steps: int | None = None,
+        review: Callable[[Path], None] | None = None,
     ) -> ExtendSegment | None:
         """Generate the segment that follows ``source``; returns its video and optional audio files, or None if failed.
 
         With ``audio_track`` the backend holds the window's sound (the source's sound under the carried frames, then the
         track) and writes no audio file; the Extend sound stage writes it.
+
+        Takes the same ``stage1_steps`` and ``review`` as ``text_to_video``: the window is made at half the source's size
+        and upscaled 2x to it; the source's size must be a multiple of 64. ``review`` sees the half-size window, the
+        carried end of the source included.
         """
         ...

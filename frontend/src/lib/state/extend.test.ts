@@ -115,12 +115,18 @@ describe('finalizeSceneFields', () => {
     expect(form.get('scene')).toBe('A wet street.');
   });
 
-  it('sends no size, frame, reference or upscale fields', () => {
-    const form = formWith({ ratio: '16:9', size: 'm', width: '848', height: '480', frames: '97', image_path: '/a.png', video_upscale_enabled: 'true', video_upscale_factor: '2', scene: 'x', steps: '8' });
+  it('sends no size, frame or image fields', () => {
+    const form = formWith({ ratio: '16:9', size: 'm', width: '848', height: '480', frames: '97', image_path: '/a.png', scene: 'x', steps: '8' });
     finalizeSceneFields(form, draftState());
-    for (const key of ['ratio', 'size', 'width', 'height', 'frames', 'image_path', 'video_upscale_enabled', 'video_upscale_factor']) expect(form.has(key)).toBe(false);
+    for (const key of ['ratio', 'size', 'width', 'height', 'frames', 'image_path']) expect(form.has(key)).toBe(false);
     expect(form.get('steps')).toBe('8');
     expect(form.get('scene')).toBe('x');
+  });
+
+  it('keeps the upscale and review fields of an extension', () => {
+    const form = formWith({ upscale: '2', video_upscale_factor: '2', review: 'true', scene: 'x' });
+    finalizeSceneFields(form, draftState());
+    expect([form.get('upscale'), form.get('video_upscale_factor'), form.get('review')]).toEqual(['2', '2', 'true']);
   });
 
   it('leaves out the new frames and the source until they are chosen', () => {

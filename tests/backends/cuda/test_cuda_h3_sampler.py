@@ -688,8 +688,27 @@ def test_a_refine_refuses_inputs_that_do_not_fit_the_window():
         sampler_module.refine(*args, latents, audio, (noise, noise_audio[:-1]), start=6, device=_CPU)
 
 
-def test_a_refine_refuses_an_extend_tail():
-    with pytest.raises(ValueError, match="tail"):
+def test_a_refine_holds_an_extend_tail_prenoised_in_its_first_rows_and_returns_the_whole_window():
+    tail = _latents(TAIL_LATENT_FRAMES, 3, _WINDOW)
+    transformer, result, (latents, _audio, (noise, _noise_audio)) = _refine(geo=_WINDOW, start=6, conditioning=Conditioning(tail_latents=tail), keyframe_seed=77)
+    scheduler = _schedulers()[0]
+    expected = patchify_video_latents(prenoise(scheduler, tail, KEYFRAME_T, torch.Generator().manual_seed(77)), (1, 2, 2))
+    tail_rows = TAIL_LATENT_FRAMES * _CELLS
+    assert len(transformer.calls) == 2
+    for call in transformer.calls:
+        assert call["video"].shape == (1, _WINDOW.video_rows, 96)
+        assert torch.equal(call["video"][0, :tail_rows], expected)
+        levels = call["timestep"][call["timestep_indices"][call["video_indices"]]]
+        assert torch.all(levels[:tail_rows] == torch.tensor(KEYFRAME_T, dtype=torch.float32))
+        assert not torch.all(levels[tail_rows:] == torch.tensor(KEYFRAME_T, dtype=torch.float32))
+    assert result.shape == latents.shape
+    t6 = float(scheduler.timesteps[6])
+    assert torch.allclose(result[:, :, TAIL_LATENT_FRAMES:], t6 * latents[:, :, TAIL_LATENT_FRAMES:] + (1 - t6) * noise[:, :, TAIL_LATENT_FRAMES:], atol=1e-5)  # only the rest is stepped
+    assert torch.allclose(result[:, :, :TAIL_LATENT_FRAMES], prenoise(scheduler, tail, KEYFRAME_T, torch.Generator().manual_seed(77)), atol=1e-5)
+
+
+def test_a_refine_refuses_extend_tail_audio():
+    with pytest.raises(ValueError, match="tail audio"):
         _refine(geo=_WINDOW, conditioning=_extend())
 
 

@@ -345,9 +345,9 @@ describe('assetPanel', () => {
     });
 
     it('keeps Extend greyed with its reason when the clip can not be extended, and never reads from', () => {
-      const panel = assetPanel(video({ extend: { available: false, reason: 'Upscaled videos can\'t be extended' } }), everything(), { point: point() });
+      const panel = assetPanel(video({ extend: { available: false, reason: 'HDR copies can\'t be extended' } }), everything(), { point: point() });
 
-      expect(itemIn(panel, 'extend')).toMatchObject({ disabled: true, hint: 'Upscaled videos can\'t be extended' });
+      expect(itemIn(panel, 'extend')).toMatchObject({ disabled: true, hint: 'HDR copies can\'t be extended' });
       // It never reads "from" a frame while the clip can't be extended: the label stays as it is without a frame.
       expect(itemIn(panel, 'extend')?.label).toBe(itemIn(assetPanel(video({ extend: { available: false, reason: 'x' } }), everything()), 'extend')?.label);
     });

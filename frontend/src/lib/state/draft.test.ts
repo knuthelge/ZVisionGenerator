@@ -3306,6 +3306,17 @@ describe('image slots', () => {
       expect(draft.state.workflow).toBe('img2vid');
     });
 
+    it('keeps Upscale and Review in each Video kind\'s own settings', () => {
+      draft.setTab('video');
+      openKind('video', 'extend', null);
+      draft.patch({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true });
+      openKind('video', 'new', null);
+      expect(draft.state).toMatchObject({ videoUpscaleEnabled: false, videoUpscaleReview: false });
+
+      openKind('video', 'extend', null);
+      expect(draft.state).toMatchObject({ workflow: 'extend', videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true });
+    });
+
     it('opens Video on the kind a prefill named, once the draft is left and entered again', () => {
       draft.setTab('video');
       openKind('video', 'new', null);

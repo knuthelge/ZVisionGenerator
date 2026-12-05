@@ -254,10 +254,10 @@ export function makeContext(overrides: Partial<WorkspaceContext> = {}): Workspac
         extend: {
           mode: 'video',
           model_kind: 'video',
-          visible_controls: ['workflow', 'model', 'preset', 'loras', 'prompt_source', 'prompt_scene', 'prompt_inline', 'source_video', 'source_video_path', 'source_video_clear', 'extend_length', 'references', 'references_clear', 'audio_track', 'audio_track_path', 'audio_track_start', 'runs', 'steps', 'seed', 'audio', 'low_memory'],
+          visible_controls: ['workflow', 'model', 'preset', 'loras', 'prompt_source', 'prompt_scene', 'prompt_inline', 'source_video', 'source_video_path', 'source_video_clear', 'extend_length', 'references', 'references_clear', 'audio_track', 'audio_track_path', 'audio_track_start', 'runs', 'steps', 'seed', 'audio', 'low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'],
           requires_reference_image: false,
           requires_source_video: true,
-          clear_fields: ['negative_prompt', 'guidance', 'quantize', 'ratio', 'size', 'width', 'height', 'frames', 'video_upscale_enabled', 'video_upscale_factor', 'transparent'],
+          clear_fields: ['negative_prompt', 'guidance', 'quantize', 'ratio', 'size', 'width', 'height', 'frames', 'transparent'],
         },
       },
       field_precedence: {

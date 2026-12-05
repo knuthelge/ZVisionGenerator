@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from zvisiongenerator.backends import video_family_on_platform
-from zvisiongenerator.core.video_family import UNDESCRIBED_UPSCALE_STEPS, VideoFamily, settle_video_steps
+from zvisiongenerator.core.video_family import VideoFamily
 from zvisiongenerator.utils.audio_memory import audio_verdict
 from zvisiongenerator.utils.audio_preset import AudioPreset
 from zvisiongenerator.utils.edit_request import parse_extend
@@ -351,7 +351,7 @@ def _video_response(
     references = json_field(payload, "references", int, "a non-negative whole number", minimum=0) or 0
     steps = json_field(payload, "steps", int, "a positive integer", minimum=1)
     if kind == EXTENSION_FRAME:
-        job, seconds, new_frames = _extension_job(payload, family, web_config, steps=steps, references=references, low_memory=low_memory, lora_bytes=lora_size.total)
+        job, seconds, new_frames = _extension_job(payload, model_info, web_config, steps=steps, references=references, low_memory=low_memory, lora_bytes=lora_size.total)
         end_image = False
     else:
         job, seconds = _clip_job(payload, web_config, model_info, steps=steps, references=references, low_memory=low_memory, lora_bytes=lora_size.total)
@@ -400,20 +400,36 @@ def _clip_job(payload: dict[str, Any], web_config: WebUiConfig, model_info: Any,
     return job, clip.num_frames / (model_info.default_fps or 24)
 
 
-def _extension_job(payload: dict[str, Any], family: str, web_config: WebUiConfig, *, steps: int | None, references: int, low_memory: bool, lora_bytes: int) -> tuple[MemoryJob, float, int]:
+def _extension_job(payload: dict[str, Any], model_info: Any, web_config: WebUiConfig, *, steps: int | None, references: int, low_memory: bool, lora_bytes: int) -> tuple[MemoryJob, float, int]:
     """Return the job of an extension, the seconds of its window and the new frames it adds: the window is the frames the model generates, the carried frames plus the new ones.
 
     A length in frames that is not a multiple of the model's step is judged at the nearest multiple (the job itself refuses it).
+    An ``upscale`` and ``review`` are judged as in a clip: the upscale's steps and the pause before it.
     """
     from zvisiongenerator.web.extend_api import load_source_video  # extend_api reaches the gallery, which reads the audio rows this module feeds
 
+    app_config = web_config.app_config
     source = load_source_video(payload.get("source"), key="source")
-    described = video_family_on_platform(web_config.app_config, family)
+    described = video_family_on_platform(app_config, model_info.family)
     extend_frames = json_field(payload, "extend_frames", int, "a positive integer", minimum=1)
     new_frames, _rounded = resolve_extend_frames(frames=extend_frames, seconds=None, fps=source.fps, strict=False, step=extend_step(described))
     window = window_frames(new_frames, described)
-    settled = settle_video_steps(steps, upscale=False, family=described, default_upscale_steps=UNDESCRIBED_UPSCALE_STEPS)
-    job = clip_memory_job(family, width=source.width, height=source.height, frames=window, low_memory=low_memory, mode="extend", references=references, steps=settled.steps, lora_bytes=lora_bytes)
+    upscale = json_field(payload, "upscale", int, "a positive integer", minimum=1)
+    require_upscale_factor(upscale)
+    settled = settled_video_steps(steps, bool(upscale), app_config, model_info)
+    job = clip_memory_job(
+        model_info.family,
+        width=source.width,
+        height=source.height,
+        frames=window,
+        low_memory=low_memory,
+        mode="extend",
+        references=references,
+        upscale=bool(upscale),
+        review=json_field(payload, "review", bool, "a boolean") is True,
+        steps=settled.steps,
+        lora_bytes=lora_bytes,
+    )
     return job, window / source.fps, new_frames
 
 
