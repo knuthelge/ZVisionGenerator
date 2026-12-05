@@ -18,3 +18,22 @@ export function timeAgo(epochSecs: number, nowMs: number): string {
   if (days <= RELATIVE_LIMIT_DAYS) return `${days} d ago`;
   return new Date(epochSecs * 1000).toLocaleDateString();
 }
+
+/** How far along its range a slider value sits, as a CSS percentage for the filled part of the track. */
+export function rangeFill(value: number, spec: { min: number; max: number }): string {
+  const share = (value - spec.min) / (spec.max - spec.min);
+  return `${Math.min(1, Math.max(0, share)) * 100}%`;
+}
+
+/** Format a file size for the list: whole bytes and KB, one decimal below 10 MB or GB. */
+export function formatBytes(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = unit >= 2 && value < 10 ? 1 : 0;
+  return `${value.toFixed(digits)} ${units[unit]}`;
+}

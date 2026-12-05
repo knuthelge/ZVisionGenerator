@@ -21,7 +21,8 @@
   import { workspaceCapabilities } from './capabilities';
   import { chipKeys, settingChanged } from './settingRows';
   import { randomSeed } from './seed';
-  import { rangeFill, SPEC, stepsSpec } from './settingsSpec';
+  import { SPEC, stepsSpec } from './settingsSpec';
+  import { rangeFill } from '$lib/format';
   import ExtendCutBar from './ExtendCutBar.svelte';
   import ExtendSourceThumb from './ExtendSourceThumb.svelte';
   import SourceVideoFeedback from './SourceVideoFeedback.svelte';

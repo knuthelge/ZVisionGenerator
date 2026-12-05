@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import math
 import os
 from collections.abc import Sequence
 from pathlib import Path
 
 from PIL import Image
 
-from zvisiongenerator.utils.input_images import IMAGE_EXTENSIONS, open_image_upright
+from zvisiongenerator.utils.input_images import IMAGE_EXTENSIONS, fit_area, open_image_upright
 from zvisiongenerator.utils.paths import is_existing_file
 
 # Both the diffusers and the mflux Klein pipelines scale a reference down to this many pixels, so a larger one only costs load time.
@@ -74,15 +73,6 @@ def load_reference_image(path: str) -> Image.Image:
     try:
         with Image.open(path) as probe:
             probe.verify()
-        return _fit_area(open_image_upright(path))
+        return fit_area(open_image_upright(path), MAX_REFERENCE_PIXELS)
     except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError(f"Reference is not a readable image: {path} ({exc})") from exc
-
-
-def _fit_area(image: Image.Image) -> Image.Image:
-    """Return *image* scaled down to at most :data:`MAX_REFERENCE_PIXELS`, keeping its aspect; smaller ones are unchanged."""
-    width, height = image.size
-    if width * height <= MAX_REFERENCE_PIXELS:
-        return image
-    scale = math.sqrt(MAX_REFERENCE_PIXELS / (width * height))
-    return image.resize((max(1, int(width * scale)), max(1, int(height * scale))), Image.Resampling.LANCZOS)

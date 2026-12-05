@@ -1,13 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { pushEscapeLayer } from '$lib/actions/escapeStack';
-  import { HOLD_MS } from '$lib/actions/hold';
+  import { trapTab } from '$lib/actions/trapTab';
   import { Button, Icon, Spinner } from '$lib/components/atoms';
   import ActionMenu, { type ActionMenuEntry } from '$lib/components/molecules/ActionMenu.svelte';
   import InspectorSection from '$lib/components/molecules/InspectorSection.svelte';
   import { requestConfirm } from '$lib/components/molecules/confirm.svelte';
   import type { AdjustSave } from '$lib/api/adjust';
-  import { isTyping } from '$lib/keyboard';
   import { adjustAndReconcile, loadAdjustSection, rememberReplaceAsked, replaceNeedsAsking, saveAdjustSection, type AdjustSection } from '$lib/state/adjust';
   import {
     fitAspect,
@@ -28,7 +27,7 @@
   import { layout } from '$lib/state/layoutMode.svelte';
   import { addToast } from '$lib/state/toasts.svelte';
   import type { GalleryAsset } from '$lib/types';
-  import { createCompare, RELEASE_KEYS } from './adjustCompare.svelte';
+  import { createCompare, createCompareGestures } from './adjustCompare.svelte';
   import AdjustPreview from './AdjustPreview.svelte';
   import CropControls from './CropControls.svelte';
   import CropFrame from './CropFrame.svelte';
@@ -196,86 +195,9 @@
   }
 
   // --- Compare ------------------------------------------------------------------------------------------------------
-  let press: { timer: ReturnType<typeof setTimeout>; holding: boolean } | null = null;
-  /** A pointer touched the button since its last click, so the click that follows is the pointer's and not a key's. */
-  let pointerTouched = false;
-
-  function toggleCompare(): void {
-    compare.toggle();
+  const gestures = createCompareGestures(compare, () => {
     announcement = compare.toggled ? 'Showing the original' : 'Showing your changes';
-  }
-
-  function comparePointerDown(event: PointerEvent): void {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    pointerTouched = true;
-    if (press) clearTimeout(press.timer);
-    const next = { timer: setTimeout(() => { next.holding = true; compare.hold('button'); }, HOLD_MS), holding: false };
-    press = next;
-  }
-
-  function comparePointerUp(): void {
-    if (!press) return;
-    clearTimeout(press.timer);
-    const { holding } = press;
-    press = null;
-    if (holding) compare.release('button');
-    else toggleCompare();
-  }
-
-  /** The pointer left or was taken over: no tap, and a hold ends. */
-  function comparePointerAway(): void {
-    if (!press) return;
-    clearTimeout(press.timer);
-    if (press.holding) compare.release('button');
-    press = null;
-    pointerTouched = false;
-  }
-
-  function compareClick(): void {
-    if (pointerTouched) {
-      pointerTouched = false;
-      return;
-    }
-    // Enter or Space: a key press clicks without any pointer.
-    toggleCompare();
-  }
-
-  let stopPictureHold: (() => void) | null = null;
-
-  function holdPicture(): void {
-    compare.hold('picture');
-    stopPictureHold?.();
-    const stop = (): void => {
-      compare.release('picture');
-      window.removeEventListener('pointerup', stop);
-      window.removeEventListener('pointercancel', stop);
-      stopPictureHold = null;
-    };
-    window.addEventListener('pointerup', stop);
-    window.addEventListener('pointercancel', stop);
-    stopPictureHold = stop;
-  }
-
-  let heldCode: string | null = null;
-
-  function onWindowKeydown(event: KeyboardEvent): void {
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.key !== 'm' && event.key !== 'M') return;
-    const target = event.target;
-    // A range is no place for typing: M still compares there. Any other field keeps its own M.
-    if (isTyping(target) && !(target instanceof HTMLInputElement && target.type === 'range')) return;
-    if (target instanceof Element && target.closest('[role="alertdialog"]')) return;
-    heldCode = event.code;
-    compare.hold('key');
-  }
-
-  function onWindowKeyup(event: KeyboardEvent): void {
-    if (compare.held !== 'key') return;
-    if (event.code === heldCode || RELEASE_KEYS.has(event.key)) {
-      heldCode = null;
-      compare.release('key');
-    }
-  }
+  });
 
   // --- Cancel and save ----------------------------------------------------------------------------------------------
   async function cancel(): Promise<void> {
@@ -316,8 +238,7 @@
 
   $effect(() => () => {
     clearTimeout(announceTimer);
-    if (press) clearTimeout(press.timer);
-    stopPictureHold?.();
+    gestures.destroy();
   });
 
   // --- Sections, tabs and focus -------------------------------------------------------------------------------------
@@ -351,32 +272,9 @@
     event.preventDefault();
     void selectTab(TABS[next].id, true);
   }
-
-  const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
-
-  /** Keep Tab inside the editor, wrapping at both ends, as the Edit painter does. */
-  function onRootKeydown(event: KeyboardEvent): void {
-    const root = rootEl;
-    if (!root || event.key !== 'Tab' || event.defaultPrevented) return;
-    const focusable = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest('[inert], [hidden]'));
-    if (focusable.length === 0) {
-      event.preventDefault();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const at = document.activeElement;
-    if (event.shiftKey && (at === first || at === root)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (at === last || at === root)) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} onkeyup={onWindowKeyup} onblur={() => compare.releaseAll()} />
+<svelte:window onkeydown={gestures.keydown} onkeyup={gestures.keyup} onblur={() => compare.releaseAll()} />
 <svelte:document onvisibilitychange={() => { if (document.visibilityState === 'hidden') compare.releaseAll(); }} />
 
 {#snippet cropOverlay(box: { frame: Size; scale: number })}
@@ -402,11 +300,11 @@
     aria-pressed={compare.showing}
     aria-label="Compare with the original"
     title="Compare — tap, or hold M"
-    onpointerdown={comparePointerDown}
-    onpointerup={comparePointerUp}
-    onpointercancel={comparePointerAway}
-    onpointerleave={comparePointerAway}
-    onclick={compareClick}
+    onpointerdown={gestures.pointerdown}
+    onpointerup={gestures.pointerup}
+    onpointercancel={gestures.pointeraway}
+    onpointerleave={gestures.pointeraway}
+    onclick={gestures.click}
   >{#if iconOnly}<Icon name="compare" size={18} />{:else}<Icon name="compare" size={14} />Compare <kbd class="adjust-kbd">M</kbd>{/if}</Button>
 {/snippet}
 
@@ -521,7 +419,7 @@
   data-own-drag
   data-layout={mode}
   data-busy={busy !== null ? '' : undefined}
-  onkeydown={onRootKeydown}
+  use:trapTab
 >
   <div class="adjust-panel">
     {#if mode === 'side' || mode === 'bottom'}
@@ -577,7 +475,7 @@
         original={compare.showing}
         onloaded={(loaded) => { size = { width: loaded.width, height: loaded.height }; }}
         onfail={pictureFailed}
-        onpicturehold={holdPicture}
+        onpicturehold={gestures.holdPicture}
         overlay={cropOverlay}
       />
 

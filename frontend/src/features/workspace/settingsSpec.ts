@@ -28,9 +28,3 @@ export function stepsSpec(options: readonly number[] | null | undefined, maxStep
   if (!options || options.length === 0) return maxSteps === null ? SPEC.steps : { ...SPEC.steps, max: Math.max(SPEC.steps.min, Math.min(SPEC.steps.max, maxSteps)) };
   return { step: options.length > 1 ? options[1] - options[0] : 1, min: options[0], max: options[options.length - 1] };
 }
-
-/** How far along its range a slider value sits, as a CSS percentage for the filled part of the track. */
-export function rangeFill(value: number, spec: { min: number; max: number }): string {
-  const share = (value - spec.min) / (spec.max - spec.min);
-  return `${Math.min(1, Math.max(0, share)) * 100}%`;
-}

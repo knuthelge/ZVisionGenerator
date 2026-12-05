@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image
 
 from tests._images import SIDEWAYS_UPRIGHT_SIZE, cmyk_profile, display_p3_profile, is_bluish, is_reddish, write_cutout, write_sideways_photo
-from zvisiongenerator.utils.input_images import flatten_alpha, open_image_upright, to_srgb, upright_image_copies, upright_size
+from zvisiongenerator.utils.input_images import fit_area, flatten_alpha, open_image_upright, to_srgb, upright_image_copies, upright_size
 
 
 def test_an_input_image_is_opened_upright_and_keeps_its_size(tmp_path):
@@ -114,3 +114,19 @@ def test_a_picture_without_a_profile_is_returned_as_it_is():
     plain = Image.new("RGB", (4, 4), (10, 200, 30))
 
     assert to_srgb(plain) is plain
+
+
+def test_fit_area_scales_a_large_picture_to_the_pixel_budget_keeping_its_aspect():
+    max_pixels = 1024 * 1024
+
+    fitted = fit_area(Image.new("RGB", (3000, 1500)), max_pixels)
+
+    width, height = fitted.size
+    assert max_pixels * 0.99 < width * height <= max_pixels
+    assert abs(width / height - 2.0) < 0.02
+
+
+def test_fit_area_returns_a_picture_within_the_budget_as_the_same_object():
+    image = Image.new("RGB", (32, 16))
+
+    assert fit_area(image, 32 * 16) is image

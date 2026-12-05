@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Icon } from '$lib/components/atoms';
   import type { IconName } from '$lib/components/atoms/Icon.svelte';
+  import { rangeFill } from '$lib/format';
   import { SLIDER_MAX, SLIDER_MIN, SLIDER_STEP } from '$lib/state/adjustMath';
   import { centredFill, signedLabel, signedValueText } from './adjustFormat';
   import BandSwatch from './BandSwatch.svelte';
@@ -17,14 +18,23 @@
     oninput: (value: number) => void;
     /** Called for a double click or a double tap: the caller sets the slider back to 0. */
     onreset: () => void;
+    /** A one-sided slider over this range: a plain track filled from the left, no centre mark, no icon and no "set" state. Without it the slider is the bipolar -100 to 100 one. */
+    range?: { min: number; max: number };
+    /** Whether the slider is off: the input is disabled, the row is dimmed and the value reads "Off". */
+    disabled?: boolean;
+    /** Called when the user lets go of the thumb or commits a key press, after the `oninput`s that led there. */
+    onchange?: (value: number) => void;
     /** The one large slider of a phone: no name or value row (the caller shows them), a taller track and a bigger thumb. */
     large?: boolean;
   }
 
-  let { label, icon, band, value, oninput, onreset, large = false }: Props = $props();
+  let { label, icon, band, value, oninput, onreset, range: span, disabled = false, onchange, large = false }: Props = $props();
 
   const uid = $props.id();
   const fill = $derived(centredFill(value));
+  const oneSided = $derived(span !== undefined);
+  const valueLabel = $derived(disabled ? 'Off' : span ? String(value) : signedLabel(value));
+  const valueText = $derived(disabled ? 'Off' : span ? String(value) : signedValueText(value));
 
   /** A second pointer-up this close in time and place is a double tap (a touch screen sends no dblclick for a range). */
   const DOUBLE_MS = 300;
@@ -46,18 +56,20 @@
   <input
     id="{uid}-range"
     class="ui-range"
-    class:ui-range-centred={!band}
+    class:ui-range-centred={!band && !oneSided}
     class:ui-range-hue={band}
     class:adj-big={large}
     type="range"
     aria-label={large ? label : undefined}
-    min={SLIDER_MIN}
-    max={SLIDER_MAX}
+    min={span ? span.min : SLIDER_MIN}
+    max={span ? span.max : SLIDER_MAX}
     step={SLIDER_STEP}
     {value}
-    aria-valuetext={signedValueText(value)}
-    style={band ? `--band: ${bandColour(band)}` : `--lo: ${fill.lo}%; --hi: ${fill.hi}%`}
+    {disabled}
+    aria-valuetext={valueText}
+    style={span ? `--fill: ${rangeFill(value, span)}` : band ? `--band: ${bandColour(band)}` : `--lo: ${fill.lo}%; --hi: ${fill.hi}%`}
     oninput={(event) => oninput(event.currentTarget.valueAsNumber)}
+    onchange={onchange ? (event) => onchange(event.currentTarget.valueAsNumber) : undefined}
     ondblclick={() => { lastUp = null; onreset(); }}
     {onpointerup}
   />
@@ -66,7 +78,7 @@
 {#if large}
   {@render range()}
 {:else}
-  <div class="adj-row" data-set={value !== 0 ? '' : undefined}>
+  <div class="adj-row" data-set={!oneSided && value !== 0 ? '' : undefined} data-disabled={disabled ? '' : undefined}>
     <div class="adj-row-head">
       {#if band}
         <span class="adj-swatch-slot"><BandSwatch {band} /></span>
@@ -74,7 +86,7 @@
         <Icon name={icon} size={14} />
       {/if}
       <label for="{uid}-range">{label}</label>
-      <span class="adj-value" aria-hidden="true">{signedLabel(value)}</span>
+      <span class="adj-value" class:adj-off={disabled} aria-hidden="true">{valueLabel}</span>
     </div>
     {@render range()}
   </div>
@@ -88,6 +100,9 @@
   .adj-row-head :global(svg) { color: var(--color-text-muted); }
   .adj-row-head label { flex: 1; font-size: var(--text-ui); font-weight: 500; color: var(--color-text-secondary); }
   .adj-value { min-width: 4ch; font-family: var(--font-mono); font-size: var(--text-ui); text-align: right; color: var(--color-text-muted); }
+  .adj-row[data-disabled] { opacity: 0.4; cursor: not-allowed; }
+  .adj-row[data-disabled] input { cursor: not-allowed; }
+  .adj-off { font-family: var(--font-sans); font-weight: 600; }
   .adj-row[data-set] .adj-value { color: var(--color-text-primary); }
   .adj-row[data-set] .adj-row-head :global(svg) { color: var(--color-primary-main); }
   .adj-row input, .adj-big { width: 100%; }

@@ -20,7 +20,8 @@ vi.mock('$lib/state/layoutMode.svelte', () => ({ layout: layoutMock }));
 
 import { projectPick } from '$lib/state/projectPick.svelte';
 import { projectsStore } from '$lib/state/projects.svelte';
-import { formatBytes, formatModified, formatModifiedShort, readBrowseView, readRecentPaths, SORT_CHOICES } from '$lib/state/pathBrowser';
+import { formatBytes } from '$lib/format';
+import { formatModified, formatModifiedShort, readBrowseView, readRecentPaths, SORT_CHOICES } from '$lib/state/pathBrowser';
 import { mountComponent, settle } from '../../../test-utils/mount';
 import { placesFor, stubBrowseInfo, stubBrowseMediaUrl, stubBrowsePreviewUrl } from '../../../test-utils/pathBrowser';
 import PathBrowser from './PathBrowser.svelte';

@@ -1,7 +1,8 @@
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stepTarget } from '$lib/state/framePoint';
-import { formatBytes, formatModifiedFull, previewFacts } from '$lib/state/pathBrowser';
+import { formatBytes } from '$lib/format';
+import { formatModifiedFull, previewFacts } from '$lib/state/pathBrowser';
 import { videoFacts } from '$lib/state/videoFacts.svelte';
 import type { BrowseEntry } from '$lib/types';
 

@@ -11,7 +11,8 @@
   import type { ImagesView } from './imagesView';
   import { referenceEditor, referenceWording } from './referenceEditor';
   import ReferenceSlot from './ReferenceSlot.svelte';
-  import { rangeFill, SPEC } from './settingsSpec';
+  import { SPEC } from './settingsSpec';
+  import { rangeFill } from '$lib/format';
 
   interface Props {
     context: WorkspaceContext;

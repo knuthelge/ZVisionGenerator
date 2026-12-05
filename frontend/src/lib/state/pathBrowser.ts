@@ -1,4 +1,5 @@
 import type { BrowseEntry, BrowseInfo, BrowsePreviewKind, BrowsePurposeName } from '$lib/types';
+import { formatBytes } from '$lib/format';
 import { formatClock } from './clock';
 
 export interface Crumb {
@@ -74,19 +75,6 @@ export function jumpToLetter(entries: BrowseEntry[], letter: string, from: numbe
     if (entries[index].name.toLowerCase().startsWith(lower)) return index;
   }
   return -1;
-}
-
-/** Format a file size for the list: whole bytes and KB, one decimal below 10 MB or GB. */
-export function formatBytes(bytes: number): string {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  const digits = unit >= 2 && value < 10 ? 1 : 0;
-  return `${value.toFixed(digits)} ${units[unit]}`;
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');

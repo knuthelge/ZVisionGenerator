@@ -6,6 +6,7 @@ A start image, a video's first or last frame and a reference all go through here
 from __future__ import annotations
 
 import io
+import math
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -111,3 +112,12 @@ def flatten_alpha(image: Image.Image, background: tuple[int, int, int] = (255, 2
         backdrop = Image.new("RGBA", rgba.size, (*background, 255))
         return Image.alpha_composite(backdrop, rgba).convert("RGB")
     return image.convert("RGB")
+
+
+def fit_area(image: Image.Image, max_pixels: int) -> Image.Image:
+    """Return *image* scaled down to at most *max_pixels*, keeping its aspect; smaller ones are unchanged."""
+    width, height = image.size
+    if width * height <= max_pixels:
+        return image
+    scale = math.sqrt(max_pixels / (width * height))
+    return image.resize((max(1, int(width * scale)), max(1, int(height * scale))), Image.Resampling.LANCZOS)

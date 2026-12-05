@@ -47,7 +47,8 @@ const screen = vi.hoisted(() => {
 
 vi.mock('$lib/api/browse', () => browseApiMocks);
 
-import { formatBytes, formatModified, itemCountLabel, readBrowseView } from '$lib/state/pathBrowser';
+import { formatBytes } from '$lib/format';
+import { formatModified, itemCountLabel, readBrowseView } from '$lib/state/pathBrowser';
 import { mountComponent, settle } from '../../../test-utils/mount';
 import { placesFor, stubBrowseInfo, stubBrowseMediaUrl, stubBrowsePreviewUrl } from '../../../test-utils/pathBrowser';
 import PathBrowser from './PathBrowser.svelte';

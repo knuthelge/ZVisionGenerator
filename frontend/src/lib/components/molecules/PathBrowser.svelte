@@ -3,12 +3,12 @@
   import { browsePlaces, createFolder, errorText, listDirectory } from '$lib/api';
   import { Button, Icon, Toggle } from '$lib/components/atoms';
   import type { IconName } from '$lib/components/atoms/Icon.svelte';
+  import { formatBytes } from '$lib/format';
   import { layout } from '$lib/state/layoutMode.svelte';
   import { projectsStore } from '$lib/state/projects.svelte';
   import {
     breadcrumbs,
     DEFAULT_BROWSE_VIEW,
-    formatBytes,
     formatModified,
     formatModifiedShort,
     gridMove,

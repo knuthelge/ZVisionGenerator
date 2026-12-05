@@ -6,7 +6,8 @@
   import type { ImagesView } from './imagesView';
   import PopoverImagePicker from './PopoverImagePicker.svelte';
   import PopoverReferences from './PopoverReferences.svelte';
-  import { rangeFill, SPEC } from './settingsSpec';
+  import { SPEC } from './settingsSpec';
+  import { rangeFill } from '$lib/format';
 
   interface Props {
     context: WorkspaceContext;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { promptFirstLine, timeAgo } from './format';
+import { formatBytes, promptFirstLine, timeAgo } from './format';
 
 const NOW_MS = Date.UTC(2026, 5, 15, 12, 0, 0);
 const NOW_S = NOW_MS / 1000;
@@ -34,5 +34,13 @@ describe('timeAgo', () => {
   it('shows the local date after a week', () => {
     const old = NOW_S - 8 * 86400;
     expect(timeAgo(old, NOW_MS)).toBe(new Date(old * 1000).toLocaleDateString());
+  });
+});
+
+describe('formatBytes', () => {
+  it('formats sizes', () => {
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(144 * 1024 * 1024)).toBe('144 MB');
+    expect(formatBytes(6.4 * 1024 ** 3)).toBe('6.4 GB');
   });
 });

@@ -5,7 +5,6 @@ import {
   completedPath,
   completionTarget,
   DEFAULT_BROWSE_VIEW,
-  formatBytes,
   formatModified,
   formatModifiedShort,
   formatModifiedFull,
@@ -89,12 +88,6 @@ describe('helpers', () => {
     expect(jumpToLetter(entries, 'a', 0)).toBe(2);
     expect(jumpToLetter(entries, 'a', 2)).toBe(0);
     expect(jumpToLetter(entries, 'z', 0)).toBe(-1);
-  });
-
-  it('formats sizes', () => {
-    expect(formatBytes(512)).toBe('512 B');
-    expect(formatBytes(144 * 1024 * 1024)).toBe('144 MB');
-    expect(formatBytes(6.4 * 1024 ** 3)).toBe('6.4 GB');
   });
 });
 

@@ -5,7 +5,7 @@
   import { vibeDetail, vibeOf } from '$lib/state/speechDelivery';
   import type { AudioSettingsVocabulary, SpeechDeliveryValues } from '$lib/types';
   import FilledMark from './FilledMark.svelte';
-  import { rangeFill } from './settingsSpec';
+  import { rangeFill } from '$lib/format';
 
   interface Props {
     /** The delivery vocabulary the Workspace payload serves: the Vibes and the choices of every setting. */

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { browseInfo, browseMediaUrl, browsePreviewUrl } from '$lib/api/browse';
   import { Icon } from '$lib/components/atoms';
-  import { formatBytes, formatModifiedFull, previewFacts, type PreviewFact } from '$lib/state/pathBrowser';
+  import { formatBytes } from '$lib/format';
+  import { formatModifiedFull, previewFacts, type PreviewFact } from '$lib/state/pathBrowser';
   import type { BrowseEntry, BrowseInfo, BrowsePreviewKind, BrowsePurposeName } from '$lib/types';
   import MediaPlayer from './MediaPlayer.svelte';
 

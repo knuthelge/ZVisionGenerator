@@ -1,6 +1,7 @@
 <script lang="ts">
   import { defaultsFor, draft, extendStepFor, maxStepsFor, offeredSizes, snapSteps, stepOptionsFor, videoTimingFor } from '$lib/state/draft.svelte';
-  import { rangeFill, SPEC, stepsSpec } from './settingsSpec';
+  import { SPEC, stepsSpec } from './settingsSpec';
+  import { rangeFill } from '$lib/format';
   import { Icon, InspectorNumber, Toggle } from '$lib/components/atoms';
   import { ActionBar, InspectorRow, InspectorSection, LicenceMark, Select } from '$lib/components/molecules';
   import { extendGuard } from '$lib/state/extend';
