@@ -182,14 +182,14 @@ A clip too large for your computer's memory can be made in parts: each part cont
 
 Auto chain acts only on a job the [memory tag](../concepts/memory.md#the-memory-tag) calls **Too large**, as you have set it. A job that is **Tight** or **Fits** is made as one clip.
 
-- **When a job can't be split,** the hint says why and the job is made as one clip: a **Last frame** is set, the prompts come from a **Prompt file** (*A prompt file runs each prompt as one clip.*), or no part **Fits** comfortably on this computer (*No part fits comfortably on this computer, so this runs as one clip.*). Auto chain never changes **Low memory**: on LTX with it off, a job that has no part that fits but would with it on reads *Turn on Low memory to make it fit.* Turn it on yourself; see [Fit a clip in memory](#fit-a-clip-in-memory).
+- **When a job can't be split,** the hint says why and the job is made as one clip: a **Last frame** is set, the prompts come from a **Prompt file** (*A prompt file runs each prompt as one clip.*), or even the shortest part is **Too large** for this computer (*Even the shortest part is too large for this computer, so this runs as one clip.*). Auto chain never changes **Low memory**: on LTX with it off, a job whose shortest part is **Too large** but would not be with it on reads *Turn on Low memory to make it fit.* Turn it on yourself; see [Fit a clip in memory](#fit-a-clip-in-memory).
 - **With Upscale on,** the job is judged with the upscale counted in, and every part is made small and upscaled.
 - **A chain has no time estimate.**
 
 ### How the parts are made
 
-- **New:** the first part is the longest clip that fits, then the fewest Extends that fit, split evenly.
-- **Extend:** the fewest Extends that fit, split evenly. The result is your clip followed by the new length, in one file; your clip itself is never changed or removed.
+- **New:** the first part is the longest clip that is not **Too large**, then the fewest Extends that are not, each as long as it can be, the last taking what's left. A part may be **Tight**, as a single clip may.
+- **Extend:** the fewest Extends that are not **Too large**, each as long as it can be, the last taking what's left. The result is your clip followed by the new length, in one file; your clip itself is never changed or removed.
 - **The seed** of part *k* is your seed plus *k* − 1, so a locked seed makes the same video again.
 - **The Scene goes into every part, and each part has its own action.** Part *k* is sent the Scene and the action for its own seconds, so write the Scene as how things look and keep what happens out of it; see [Give each part its own text](#part-text).
 - **With the [enhancer](../concepts/prompt-enhancer.md) on,** it writes the Scene and the actions once, before the first part is made.

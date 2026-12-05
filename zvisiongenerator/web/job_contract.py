@@ -88,6 +88,7 @@ def public_job_snapshot(
         "supports_controls": list(supported_controls),
         "paused": paused,
         # ``{"iteration": n, "attempt": k}`` while a render waits for approve, retake or discard, else None; never a filesystem path.
+        # A video's review also holds ``"version"``, which counts the job's paused reviews so each one has its own preview URL.
         "review": dict(review) if review is not None else None,
         "result_path": result_path,
         # The latest ``memory_usage`` reading of an exclusive job; None otherwise.

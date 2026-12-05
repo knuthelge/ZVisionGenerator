@@ -10,7 +10,7 @@ import pytest
 
 from zvisiongenerator.utils.config import load_config, video_family
 from zvisiongenerator.utils.video_extend import window_frames
-from zvisiongenerator.utils.video_parts import ExtendPart, clean_part_lines, fewest_parts, is_new_chain, part_seed, part_texts, plan_new, split_extension
+from zvisiongenerator.utils.video_parts import ExtendPart, clean_part_lines, fewest_parts, is_new_chain, part_seed, part_texts, plan_new
 from zvisiongenerator.utils.video_parts import _first_clip_frames as first_clip_frames
 
 LTX = video_family(load_config(), "ltx")
@@ -30,64 +30,6 @@ def _windows(parts):
 def _fits_up_to(limit):
     """Return a fit check that passes every length up to *limit*."""
     return lambda frames: frames <= limit
-
-
-class TestSplitExtension:
-    @pytest.mark.parametrize(
-        ("family", "new_frames", "count", "frames", "windows"),
-        [
-            ("ltx", 480, 7, [72] * 4 + [64] * 3, [97] * 4 + [89] * 3),
-            ("h3_cuda", 476, 5, [102] * 3 + [85] * 2, [124] * 3 + [107] * 2),
-            ("h3_mac", 476, 4, [119] * 4, [124] * 4),
-        ],
-    )
-    def test_the_worked_examples(self, family, new_frames, count, frames, windows):
-        parts = split_extension(new_frames, count, FAMILIES[family])
-
-        assert _frames(parts) == frames
-        assert _windows(parts) == windows
-        assert sum(_frames(parts)) == new_frames
-
-    @pytest.mark.parametrize("family", list(FAMILIES))
-    def test_a_window_is_the_family_window_of_the_frames(self, family):
-        parts = split_extension(8 * 17 * 3, 5, FAMILIES[family])
-
-        assert all(part.window == window_frames(part.frames, FAMILIES[family]) for part in parts)
-
-    @pytest.mark.parametrize("family", list(FAMILIES))
-    def test_an_exact_multiple_splits_into_equal_parts(self, family):
-        step = 8 if family == "ltx" else 17
-
-        parts = split_extension(step * 12, 4, FAMILIES[family])
-
-        assert _frames(parts) == [step * 3] * 4
-
-    @pytest.mark.parametrize("family", list(FAMILIES))
-    @pytest.mark.parametrize(("steps", "count"), [(7, 3), (10, 4), (5, 5), (9, 1), (13, 6)])
-    def test_the_remainder_sits_on_the_earliest_parts(self, family, steps, count):
-        step = 8 if family == "ltx" else 17
-
-        parts = split_extension(steps * step, count, FAMILIES[family])
-
-        lengths = _frames(parts)
-        assert sum(lengths) == steps * step
-        assert max(lengths) - min(lengths) <= step
-        assert lengths == sorted(lengths, reverse=True)
-        assert all(length > 0 and length % step == 0 for length in lengths)
-
-    def test_one_part_is_the_whole_extension(self):
-        assert split_extension(80, 1, LTX) == (ExtendPart(frames=80, window=105),)
-
-    def test_every_step_can_be_its_own_part(self):
-        assert _frames(split_extension(24, 3, LTX)) == [8, 8, 8]
-
-    @pytest.mark.parametrize(
-        ("new_frames", "count", "message"),
-        [(20, 2, "multiple of 8"), (0, 1, "multiple of 8"), (-8, 1, "multiple of 8")],
-    )
-    def test_a_job_that_cannot_be_split_is_refused(self, new_frames, count, message):
-        with pytest.raises(ValueError, match=message):
-            split_extension(new_frames, count, LTX)
 
 
 class TestFirstClipFrames:
@@ -140,23 +82,57 @@ class TestFirstClipFrames:
         assert len(calls) <= math.ceil(math.log2(60)) + 2
 
 
+def _count(parts):
+    return None if parts is None else len(parts)
+
+
 class TestFewestParts:
     @pytest.mark.parametrize(
-        ("family", "new_frames", "window_limit", "expected"),
-        [("ltx", 480, 97, 7), ("h3_cuda", 476, 124, 5), ("h3_mac", 476, 124, 4)],
+        ("family", "new_frames", "window_limit", "frames", "windows"),
+        [
+            ("ltx", 480, 97, [72] * 6 + [48], [97] * 6 + [73]),
+            ("h3_cuda", 476, 124, [102] * 4 + [68], [124] * 4 + [90]),
+            ("h3_mac", 476, 124, [119] * 4, [124] * 4),
+        ],
     )
-    def test_the_worked_examples(self, family, new_frames, window_limit, expected):
-        assert fewest_parts(new_frames, FAMILIES[family], _fits_up_to(window_limit)) == expected
+    def test_the_worked_examples(self, family, new_frames, window_limit, frames, windows):
+        parts = fewest_parts(new_frames, FAMILIES[family], _fits_up_to(window_limit))
+
+        assert _frames(parts) == frames
+        assert _windows(parts) == windows
+        assert sum(_frames(parts)) == new_frames
+
+    @pytest.mark.parametrize("family", list(FAMILIES))
+    def test_a_window_is_the_family_window_of_the_frames(self, family):
+        parts = fewest_parts(8 * 17 * 3, FAMILIES[family], _fits_up_to(150))
+
+        assert all(part.window == window_frames(part.frames, FAMILIES[family]) for part in parts)
+
+    @pytest.mark.parametrize("family", list(FAMILIES))
+    def test_an_exact_multiple_gives_equal_parts(self, family):
+        step = 8 if family == "ltx" else 17
+
+        parts = fewest_parts(step * 12, FAMILIES[family], _fits_up_to(window_frames(step * 3, FAMILIES[family])))
+
+        assert _frames(parts) == [step * 3] * 4
+
+    @pytest.mark.parametrize("family", list(FAMILIES))
+    def test_the_rest_can_be_one_step(self, family):
+        step = 8 if family == "ltx" else 17
+
+        parts = fewest_parts(step * 7, FAMILIES[family], _fits_up_to(window_frames(step * 3, FAMILIES[family])))
+
+        assert _frames(parts) == [step * 3, step * 3, step]
 
     def test_a_window_that_fits_whole_gives_one_part(self):
-        assert fewest_parts(480, LTX, lambda frames: True) == 1
+        assert fewest_parts(480, LTX, lambda frames: True) == (ExtendPart(frames=480, window=window_frames(480, LTX)),)
 
     def test_not_even_one_step_fitting_gives_none(self):
         assert fewest_parts(480, LTX, lambda frames: False) is None
         assert fewest_parts(480, LTX, _fits_up_to(window_frames(8, LTX) - 1)) is None
 
     def test_one_step_fitting_gives_one_part_per_step(self):
-        assert fewest_parts(480, LTX, _fits_up_to(window_frames(8, LTX))) == 60
+        assert _frames(fewest_parts(480, LTX, _fits_up_to(window_frames(8, LTX)))) == [8] * 60
 
     @pytest.mark.parametrize("family", list(FAMILIES))
     def test_the_count_equals_a_linear_scan(self, family):
@@ -166,18 +142,24 @@ class TestFewestParts:
             for steps in (1, 2, 5, 11, 28, 60):
                 best = max((n for n in range(1, steps + 1) if fits(window_frames(n * step, FAMILIES[family]))), default=None)
                 expected = None if best is None else math.ceil(steps / best)
-                assert fewest_parts(steps * step, FAMILIES[family], fits) == expected
+                assert _count(fewest_parts(steps * step, FAMILIES[family], fits)) == expected
 
     @pytest.mark.parametrize("family", list(FAMILIES))
-    def test_every_part_of_the_split_fits(self, family):
+    def test_every_part_is_the_largest_that_fits_and_the_last_takes_the_rest(self, family):
         step = 8 if family == "ltx" else 17
-        fits = _fits_up_to(110)
-
-        count = fewest_parts(step * 45, FAMILIES[family], fits)
-
-        parts = split_extension(step * 45, count, FAMILIES[family])
-        assert all(fits(part.window) for part in parts)
-        assert not all(fits(part.window) for part in split_extension(step * 45, count - 1, FAMILIES[family])) if count > 1 else True
+        for limit in range(0, 300, 7):
+            fits = _fits_up_to(limit)
+            for steps in (1, 2, 3, 5, 8, 11, 28, 45):
+                parts = fewest_parts(steps * step, FAMILIES[family], fits)
+                if parts is None:
+                    assert not fits(window_frames(step, FAMILIES[family]))
+                    continue
+                lengths = _frames(parts)
+                largest = max(n for n in range(1, steps + 1) if fits(window_frames(n * step, FAMILIES[family])))
+                assert sum(lengths) == steps * step
+                assert all(length == largest * step for length in lengths[:-1])
+                assert 1 <= lengths[-1] // step <= largest
+                assert all(fits(part.window) for part in parts)
 
     @pytest.mark.parametrize("new_frames", [0, 20, -8])
     def test_a_length_off_the_step_is_refused(self, new_frames):
@@ -189,9 +171,9 @@ class TestPlanNew:
     @pytest.mark.parametrize(
         ("family", "first_limit", "extend_limit", "frames"),
         [
-            ("ltx", 161, 97, [161] + [64] * 5),
-            ("h3_cuda", 158, 124, [158, 85, 85, 85, 68]),
-            ("h3_mac", 158, 124, [158, 119, 102, 102]),
+            ("ltx", 161, 97, [161, 72, 72, 72, 72, 32]),
+            ("h3_cuda", 158, 124, [158, 102, 102, 102, 17]),
+            ("h3_mac", 158, 124, [158, 119, 119, 85]),
         ],
     )
     def test_the_worked_examples(self, family, first_limit, extend_limit, frames):
@@ -203,7 +185,7 @@ class TestPlanNew:
         parts = plan_new(481, LTX, _fits_up_to(161), _fits_up_to(97))
 
         assert parts[0] == ExtendPart(frames=161, window=161)
-        assert _windows(parts) == [161] + [89] * 5
+        assert _windows(parts) == [161] + [97] * 4 + [57]
 
     def test_the_first_clip_is_judged_as_a_new_clip_and_the_extends_as_extends(self):
         first_asked: list[int] = []

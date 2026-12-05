@@ -41,12 +41,12 @@ class TestDecide:
         MemoryLimits(new=450, extend=121).install(monkeypatch)  # 481 is within 10% above: Tight
         assert _decide(_args()) == AutoChainDecision()
 
-    def test_a_too_large_new_clip_is_the_longest_clip_that_fits_then_the_fewest_extends(self, monkeypatch):
+    def test_a_too_large_new_clip_is_the_longest_clip_that_is_not_too_large_then_the_fewest_extends(self, monkeypatch):
         MemoryLimits(new=161, extend=121).install(monkeypatch)
 
         decision = _decide(_args())
 
-        assert [part.frames for part in decision.parts] == [161, 80, 80, 80, 80]
+        assert [part.frames for part in decision.parts] == [177, 104, 104, 96]
         assert decision.reason is None
 
     @pytest.mark.parametrize("image_path", [None, "start.png"], ids=["t2v", "i2v"])
@@ -60,7 +60,7 @@ class TestDecide:
 
         decision = _decide(args)
 
-        assert [part.frames for part in decision.parts] == [161, 80, 80, 80, 80]
+        assert [part.frames for part in decision.parts] == [177, 104, 104, 96]
         assert decision.reason is None
         assert {job.mode for job in judged} == {"t2v" if image_path is None else "i2v", "extend"}
         assert all(job.upscale for job in judged)
@@ -77,7 +77,7 @@ class TestDecide:
 
         decision = _decide(_args(low_memory=False))
 
-        assert [part.frames for part in decision.parts] == [161, 80, 80, 80, 80]
+        assert [part.frames for part in decision.parts] == [177, 104, 104, 96]
 
     @pytest.mark.parametrize("on", [pytest.param({"new": 481}, id="one-clip-fits"), pytest.param({"new": 161, "extend": 121}, id="parts-fit")])
     def test_an_ltx_job_with_low_memory_off_that_has_no_part_but_would_with_it_on_says_to_turn_it_on(self, monkeypatch, on):
@@ -139,7 +139,7 @@ class TestDecide:
 
         assert decision.parts is None and decision.reason == "refused" and decision.detail == "LTX can't extend a clip."
 
-    @pytest.mark.parametrize(("new", "extend", "extending"), [(17, 17, False), (1000, 17, True), (161, 30, False), (1000, 30, True)])
+    @pytest.mark.parametrize(("new", "extend", "extending"), [(17, 17, False), (1000, 17, True), (161, 20, False), (1000, 20, True)])
     def test_a_job_whose_shortest_part_does_not_fit_is_one_clip_with_a_reason(self, monkeypatch, new, extend, extending):
         MemoryLimits(new=new, extend=extend).install(monkeypatch)
 
@@ -251,8 +251,8 @@ class TestAutoChain:
         decision = self._run(args)
 
         assert args.video_parts == decision.parts
-        assert [part.frames for part in args.video_parts] == [161, 80, 80, 80, 80]
-        assert args.num_frames == 161
+        assert [part.frames for part in args.video_parts] == [177, 104, 104, 96]
+        assert args.num_frames == 177
         assert is_new_chain(args)
 
     def test_the_parts_of_an_extension_size_part_ones_window_and_keep_the_new_frames(self, monkeypatch):

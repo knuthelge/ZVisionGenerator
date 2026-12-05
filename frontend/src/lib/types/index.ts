@@ -365,14 +365,14 @@ export interface MemoryRow {
   sentence: string;
   /** What was judged at this level, small and muted (`1152×1728 · q4 · 3 references`); empty when there is nothing to name. */
   details: string;
-  /** Clip and extension, a row that is Too large: the same job made in the fewest parts that fit at this level (Auto chain), or null when it can't be split. */
+  /** Clip and extension, a row that is Too large: the same job made in the fewest parts that are not Too large at this level (Auto chain), or null when it can't be split. */
   chain?: MemoryChain | null;
 }
 
 /** A Too large row made in parts: the count, and the verdict of one part (the largest part window), in the row's own words. */
 export interface MemoryChain {
   parts: number;
-  /** Part 1's frames (New: the longest first clip that fits; Extend: part 1's new frames). */
+  /** Part 1's frames (New: the longest first clip that is not Too large; Extend: part 1's new frames). */
   part_frames: number;
   /** Each part's length in seconds (`part_frames` over the frame rate, two decimals); one per part. */
   part_seconds: number[];

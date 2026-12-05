@@ -130,7 +130,7 @@ You write the action and pick the model. Each part is a switch you can turn off:
 **Continue a clip.** Continuing is a different thing from making a clip between two frames. It is the existing Extend: the new part follows on from the end of the clip, its motion and sound, rather than starting from one still frame. On macOS, H3 continues from the clip's last frame only.
 
 - If the range starts exactly at the end of an untrimmed clip, the panel offers a choice: **Continue that clip**, or **a new clip from frames**, which uses the first and last frame as above.
-- Continue isn't offered for an upscaled clip, or one shorter than about a second, which Extend can't take.
+- Continue isn't offered for a clip shorter than about a second, which Extend can't take.
 - The continued part follows the audio under the range from the range's start.
 - On the timeline, the continued clip replaces the original, and the original stays in the gallery.
 

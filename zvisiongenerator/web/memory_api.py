@@ -20,9 +20,9 @@ The answer is ``None`` when the machine has no memory budget or the weights cann
 - ``expected_seconds``: MiniMax H3's estimated generation time, else ``None``.
 - ``rows[].chain`` and ``parts_reason``: only on the answer of a clip or an extension whose model can extend here. Each row that grades ``too_large``
   gains ``chain``, the same job made in parts at that row's level: ``{"parts", "part_frames", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}``. ``parts`` is the
-  fewest that fit, ``part_frames`` part 1's frames, and the verdict is one part's (the larger of a New chain's first clip and the largest Extend window; it Fits) in the row's own words,
+  fewest that are not Too large, ``part_frames`` part 1's frames, and the verdict is one part's (the larger of a New chain's first clip and the largest Extend window; it Fits or is Tight) in the row's own words,
   with ``details`` naming that part. A row that cannot be split has ``"chain": null``, and the answer's ``parts_reason`` says why (``"prompt_file"``, ``"end_image"``,
-  ``"low_memory"``: the Low memory off row of an LTX clip that would be made with Low memory on, or ``"too_large"``: no part Fits). A chain has no time estimate; ``expected_seconds`` is the job as set. The answer never depends on whether the Web UI's Auto chain is on.
+  ``"low_memory"``: the Low memory off row of an LTX clip that would be made with Low memory on, or ``"too_large"``: even the shortest part is Too large). A chain has no time estimate; ``expected_seconds`` is the job as set. The answer never depends on whether the Web UI's Auto chain is on.
 - ``notes``: present only when the job was judged on something other than what was asked: short sentences naming each LoRA that is not
   available (counted as 0 bytes). Only LoRAs produce notes; an Extend length that is not a multiple of the model's step is judged at the
   nearest multiple without one.

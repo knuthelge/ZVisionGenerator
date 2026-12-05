@@ -18,7 +18,7 @@
     selectable?: readonly string[];
     /** The answer is of the previous model or job while the new one is asked: the badge is dimmed and its rows cannot be chosen. */
     pending?: boolean;
-    /** After the word, while the job is made in parts (Auto chain): `5 parts` reads `Fits · 5 parts`. */
+    /** After the word, while the job is made in parts (Auto chain): `5 parts` reads `Fits · 5 parts` or `Tight · 5 parts`. */
     suffix?: string | null;
     testId?: string;
   }

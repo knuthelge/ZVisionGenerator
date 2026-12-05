@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from zvisiongenerator.utils.lora_size import lora_files_bytes
-from zvisiongenerator.utils.memory_grade import FITS
+from zvisiongenerator.utils.memory_grade import TOO_LARGE
 from zvisiongenerator.utils.memory_verdict import MemoryJob, MemoryVerdict, MemoryWeights, judge
 from zvisiongenerator.utils.model_files import find_local_model_dir
-from zvisiongenerator.utils.video_parts import ExtendPart, fewest_parts, plan_new, split_extension
+from zvisiongenerator.utils.video_parts import ExtendPart, fewest_parts, plan_new
 from zvisiongenerator.utils.weight_totals import resolve_ltx_weights
 
 if TYPE_CHECKING:
@@ -115,11 +115,11 @@ def video_weights(family: str, name: str, resolved_path: str, *, find_local_dir:
 
 @dataclass(frozen=True)
 class ChainPlan:
-    """A job made in parts and how one part fits.
+    """A job made in parts and how one part grades.
 
     Attributes:
         parts: The parts in order (a New chain's part 1 first); at least two, as only a Too large job is planned.
-        verdict: The verdict of one part: the larger of part 1 (New only) and the largest Extend window. Every part Fits.
+        verdict: The verdict of one part: the larger of part 1 (New only) and the largest Extend window. No part is Too large (Fits or Tight).
         frames: The frames the model generates for that part, which *verdict* judged.
     """
 
@@ -129,7 +129,7 @@ class ChainPlan:
 
 
 def _fit_check(job: MemoryJob, machine: MemoryBudget, weights: MemoryWeights) -> Callable[[int], bool]:
-    """Return the question "does *job* with this many frames fit?": ``True`` for a verdict of Fits. A frame count the engine cannot judge does not fit.
+    """Return the question "does *job* with this many frames fit?": ``True`` for a verdict that is not Too large (Fits or Tight), the rule a single clip follows. A frame count the engine cannot judge does not fit.
 
     Args:
         job: The job in the mode and at the level it is judged at; its ``frames`` are replaced by the count asked about.
@@ -139,7 +139,7 @@ def _fit_check(job: MemoryJob, machine: MemoryBudget, weights: MemoryWeights) ->
 
     def fits(frames: int) -> bool:
         try:
-            return judge(replace(job, frames=frames), machine, weights).status == FITS
+            return judge(replace(job, frames=frames), machine, weights).status != TOO_LARGE
         except ValueError:
             return False
 
@@ -147,7 +147,7 @@ def _fit_check(job: MemoryJob, machine: MemoryBudget, weights: MemoryWeights) ->
 
 
 def plan_new_chain(job: MemoryJob, family: VideoFamily, machine: MemoryBudget, weights: MemoryWeights) -> ChainPlan | None:
-    """Return the parts of a Too large New clip *job*: the longest clip that fits in its own mode, then the fewest Extends that fit; ``None`` when it cannot be split.
+    """Return the parts of a Too large New clip *job*: the longest clip that is not Too large in its own mode, then the fewest Extends that are not; ``None`` when it cannot be split.
 
     Args:
         job: The clip as set (t2v or i2v, with its references); ``frames`` is the whole length asked, on the family's frame rule.
@@ -163,7 +163,7 @@ def plan_new_chain(job: MemoryJob, family: VideoFamily, machine: MemoryBudget, w
 
 
 def plan_extend_chain(job: MemoryJob, new_frames: int, family: VideoFamily, machine: MemoryBudget, weights: MemoryWeights) -> ChainPlan | None:
-    """Return the parts of a Too large Extend *job*: the fewest Extends that fit; ``None`` when it cannot be split.
+    """Return the parts of a Too large Extend *job*: the fewest Extends that are not Too large, each as long as it can be and the last taking the rest; ``None`` when it cannot be split.
 
     Args:
         job: The extension as set (mode ``"extend"``); ``frames`` is its whole window.
@@ -172,10 +172,10 @@ def plan_extend_chain(job: MemoryJob, new_frames: int, family: VideoFamily, mach
         machine: The memory this machine offers.
         weights: What the model's files hold.
     """
-    count = fewest_parts(new_frames, family, _fit_check(job, machine, weights))
-    if count is None:
+    parts = fewest_parts(new_frames, family, _fit_check(job, machine, weights))
+    if parts is None:
         return None
-    return _plan(split_extension(new_frames, count, family), None, job, machine, weights)
+    return _plan(parts, None, job, machine, weights)
 
 
 def _plan(parts: tuple[ExtendPart, ...], first_job: MemoryJob | None, extend_job: MemoryJob, machine: MemoryBudget, weights: MemoryWeights) -> ChainPlan:

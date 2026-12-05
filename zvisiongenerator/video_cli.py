@@ -130,7 +130,7 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         default=False,
         help="When the video is too large for memory in one go, make it in parts, each continuing the last; the parts are private to the run, and when it ends "
         "the newest finished part is saved as the one video. "
-        "The same plan as the Web UI's Auto chain: a new clip's first part is the longest that fits, the rest are the fewest Extends that fit (a clip whose shortest part does not fit is made in one go). "
+        "The same plan as the Web UI's Auto chain: a new clip's first part is the longest that is not Too large, the rest are the fewest Extends that are not (a clip whose shortest part is still Too large is made in one go). "
         "Parts are planned at your --low-memory setting; with it off, the run says when --low-memory would make it fit. Not with --end-image (the video is then made in one go). With --upscale every part is upscaled.",
     )
     parser.add_argument(
@@ -411,7 +411,7 @@ def _one_clip_reason(decision: AutoChainDecision) -> str:
         PROMPT_FILE: "A prompts file runs each prompt as one clip.",
         REFUSED: f"{decision.detail} This runs as one clip.",
         LOW_MEMORY: "use --low-memory to make it fit; this runs as one clip.",
-        NO_PART_FITS: "No part fits comfortably on this computer, so this runs as one clip.",
+        NO_PART_FITS: "Even the shortest part is too large for this computer, so this runs as one clip.",
     }
     return reasons[decision.reason]
 

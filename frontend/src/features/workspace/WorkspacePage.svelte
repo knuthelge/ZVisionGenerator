@@ -457,7 +457,7 @@
   // empty reply). After a change of model or of kind of job the previous answer stays, dimmed, until the reply for the new one arrives
   // (`tagPending`). An audio model's verdict does not depend on the form, so the model's own is the job's and is never pending.
   const tagPending = $derived(!isAudio && memoryCheck.pending);
-  // Auto chain: the tag shows how the job will run. While it is made in parts the tag judges one part (`Fits · 5 parts`) and the
+  // Auto chain: the tag shows how the job will run. While it is made in parts the tag judges one part (`Fits · 5 parts` or `Tight · 5 parts`) and the
   // phone's All warning follows that; while the switch is off and the job could be split, the popover points at the switch.
   const chainTagView = $derived.by(() => {
     const answer = memoryCheck.answer;

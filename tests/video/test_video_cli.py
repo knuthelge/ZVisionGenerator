@@ -1708,7 +1708,7 @@ class TestEstimatedTimeLine:
         message = str(caught[0].message)
         assert message.startswith("Memory for this clip (14.4 s · 1920×1088):")
         assert "Low memory" not in message and "ltx" not in message
-        assert message.endswith("Continuing.")
+        assert "Continuing." in message
 
     def test_a_too_large_clip_that_parts_would_fit_names_the_flag(self, monkeypatch):
         limits = MemoryLimits(new=161, extend=121).install(monkeypatch)
@@ -1918,24 +1918,31 @@ class TestVideoCliAutoChain:
         args = captured["args"]
         family = video_family_on_platform(video_config(), "ltx")
         assert args.video_parts == plan_new(481, family, lambda frames: frames <= 161, lambda frames: frames <= 121)
-        assert [part.frames for part in args.video_parts] == [161, 80, 80, 80, 80]
+        assert [part.frames for part in args.video_parts] == [161, 96, 96, 96, 32]
         assert args.num_frames == 161
         load = captured["backend"].load_model.call_args.kwargs
         assert (load["mode"], load["also_extend"]) == ("t2v", True)
         assert is_new_chain(args)
         assert captured["memory_warnings"] == []
 
-    def test_a_job_with_no_part_that_fits_is_one_clip_and_says_why(self, monkeypatch, tmp_path, capsys):
-        caps = {"t2v": 161, "i2v": 161, "extend": 121}
-
-        def judge(job, *_):
-            return _verdict("tight" if job.frames <= caps[job.mode] else "too_large")
+    def test_a_job_whose_shortest_part_is_too_large_is_one_clip_and_says_why(self, monkeypatch, tmp_path, capsys):
+        judge = _by_mode_judge(clip=10, extend=10)
 
         captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], default_frames=481, memory=judge, chain_judge=judge)
 
         assert not hasattr(captured["args"], "video_parts")
         assert captured["args"].num_frames == 481
-        assert "No part fits comfortably on this computer, so this runs as one clip." in capsys.readouterr().out
+        assert "Even the shortest part is too large for this computer, so this runs as one clip." in capsys.readouterr().out
+
+    def test_a_part_that_grades_tight_is_made_and_one_that_is_too_large_is_not(self, monkeypatch, tmp_path):
+        def judge(job, *_):
+            return _verdict("fits" if job.frames <= 121 else "tight" if job.frames <= 177 else "too_large")
+
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], default_frames=481, memory=judge, chain_judge=judge)
+
+        parts = captured["args"].video_parts
+        assert parts[0].frames == 177
+        assert all(part.window <= 177 for part in parts)
 
     def test_a_too_large_h3_clip_is_the_plan_the_web_ui_makes_and_loads_one_handle(self, monkeypatch, tmp_path):
         import zvisiongenerator.backends as backends_module
@@ -1968,15 +1975,11 @@ class TestVideoCliAutoChain:
         assert is_new_chain(args)
 
     def test_a_too_large_extension_is_split_into_the_fewest_extends_that_fit(self, monkeypatch, tmp_path):
-        from zvisiongenerator.backends import video_family_on_platform
-        from zvisiongenerator.utils.video_parts import split_extension
-
         options = {"source": self._source(frame_count=120), **self._too_large_beyond(clip=1000, extend=121)}
         captured = self._main(monkeypatch, tmp_path, [*self._EXTEND, "--auto-chain"], **options)
 
         args = captured["args"]
-        family = video_family_on_platform(video_config(), "ltx")
-        assert args.video_parts == split_extension(480, 5, family)
+        assert [part.frames for part in args.video_parts] == [96] * 5
         assert (args.extend_frames, args.num_frames) == (480, args.video_parts[0].window)
         assert captured["backend"].load_model.call_args.kwargs["also_extend"] is False
         assert not is_new_chain(args)
@@ -2005,7 +2008,7 @@ class TestVideoCliAutoChain:
 
         assert captured["args"].low_memory is False
         assert captured["backend"].load_model.call_args.kwargs["low_memory"] is False
-        assert [part.frames for part in captured["args"].video_parts] == [161, 80, 80, 80, 80]
+        assert [part.frames for part in captured["args"].video_parts] == [161, 96, 96, 96, 32]
 
     def test_low_memory_off_that_has_no_part_but_would_with_it_on_names_the_flag(self, monkeypatch, tmp_path, capsys):
         judge = self._by_low_memory_judge(off=17, on=481)
@@ -2056,7 +2059,7 @@ class TestVideoCliAutoChain:
     def test_an_upscaled_clip_is_made_in_parts_and_stays_upscaled(self, monkeypatch, tmp_path):
         captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--upscale", "2", "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
 
-        assert [part.frames for part in captured["args"].video_parts] == [161, 80, 80, 80, 80]
+        assert [part.frames for part in captured["args"].video_parts] == [161, 96, 96, 96, 32]
         assert captured["args"].upscale == 2
         assert captured["backend"].load_model.call_args.kwargs["also_extend"] is True
         assert captured["backend"].load_model.call_args.kwargs["upscale"] is True

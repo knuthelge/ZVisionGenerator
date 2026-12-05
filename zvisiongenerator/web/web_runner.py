@@ -254,7 +254,7 @@ class _JobRecord:
     result_path: str | None = None
     outputs: list[dict[str, Any]] = field(default_factory=list)
     paused: bool = False
-    # ``{"iteration": n, "attempt": k}`` from the pause of a render until ``job_resumed``; reconnecting browsers see it in the snapshot.
+    # ``{"iteration": n, "attempt": k}`` (a video's also ``"version"``) from the pause of a render until ``job_resumed``; reconnecting browsers see it in the snapshot.
     review: dict[str, Any] | None = None
     review_decided: bool = False
     # Temporary video of the small render under review; server-side only, never in events or snapshots.

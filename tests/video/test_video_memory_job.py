@@ -39,13 +39,13 @@ def _job(family: str, frames: int, *, mode: str = "t2v", low_memory: bool = True
 
 
 class TestPlanNewChain:
-    def test_it_splits_a_new_clip_into_the_longest_clip_that_fits_then_the_fewest_extends(self, monkeypatch):
+    def test_it_splits_a_new_clip_into_the_longest_clip_that_is_not_too_large_then_the_fewest_extends(self, monkeypatch):
         limits = MemoryLimits(new=161, extend=97).install(monkeypatch)
 
         plan = plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS)
 
-        assert [part.frames for part in plan.parts] == [161, 64, 64, 64, 64, 64]
-        assert [part.window for part in plan.parts] == [161, 89, 89, 89, 89, 89]
+        assert [part.frames for part in plan.parts] == [177, 80, 80, 80, 64]
+        assert [part.window for part in plan.parts] == [177, 105, 105, 105, 89]
         assert {mode for mode, _, _ in limits.calls} == {"t2v", "extend"}
 
     def test_part_one_is_judged_in_its_own_mode_and_the_extends_as_extends(self, monkeypatch):
@@ -61,15 +61,27 @@ class TestPlanNewChain:
 
         plan = plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS)
 
-        assert plan.parts[0].frames == 161
-        assert len(plan.parts) == 1 + 10  # 320 frames = 40 steps, 4 steps (a 57-frame window) at most
+        assert plan.parts[0].frames == 177
+        assert len(plan.parts) == 1 + 10  # 304 frames = 38 steps, 4 steps (a 57-frame window) at most
 
     def test_the_verdict_is_the_largest_part_judged_at_that_parts_frames(self, monkeypatch):
         MemoryLimits(new=161, extend=97).install(monkeypatch)
 
         plan = plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS)
 
-        assert (plan.verdict.status, plan.frames, plan.verdict.gpu_bytes) == ("fits", 161, 161 * GIB // 100)
+        assert (plan.verdict.status, plan.frames, plan.verdict.gpu_bytes) == ("tight", 177, 177 * GIB // 100)
+
+    def test_a_part_that_grades_tight_is_accepted_and_one_that_is_too_large_is_not(self, monkeypatch):
+        limits = MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+        plan = plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS)
+
+        first = plan.parts[0].frames
+        assert limits.judge(_job("ltx", first), MACHINE, WEIGHTS).status == "tight"
+        assert limits.judge(_job("ltx", first + 8), MACHINE, WEIGHTS).status == "too_large"
+        longest_extend = max(part.window for part in plan.parts[1:])
+        assert limits.judge(_job("ltx", longest_extend, mode="extend"), MACHINE, WEIGHTS).status == "tight"
+        assert limits.judge(_job("ltx", longest_extend + 8, mode="extend"), MACHINE, WEIGHTS).status == "too_large"
 
     def test_a_larger_extend_window_can_be_the_worst_part(self, monkeypatch):
         MemoryLimits(new=41, extend=161).install(monkeypatch)
@@ -95,7 +107,7 @@ class TestPlanNewChain:
 
 
 class TestPlanExtendChain:
-    @pytest.mark.parametrize(("family", "new_frames", "extend_limit", "first", "count"), [("ltx", 480, 97, 72, 7), ("h3", 476, 124, 102, 5)])
+    @pytest.mark.parametrize(("family", "new_frames", "extend_limit", "first", "count"), [("ltx", 480, 97, 80, 6), ("h3", 476, 124, 102, 5)])
     def test_it_makes_the_fewest_extends_that_fit(self, monkeypatch, family, new_frames, extend_limit, first, count):
         MemoryLimits(new=0, extend=extend_limit).install(monkeypatch)
         job = _job(family, window_frames(new_frames, FAMILIES[family]), mode="extend")
@@ -105,7 +117,7 @@ class TestPlanExtendChain:
         assert (plan.parts[0].frames, len(plan.parts)) == (first, count)
         assert sum(part.frames for part in plan.parts) == new_frames
         assert plan.frames == plan.parts[0].window
-        assert plan.verdict.status == "fits"
+        assert plan.verdict.status != "too_large"
 
     def test_it_has_no_plan_when_not_even_one_step_fits(self, monkeypatch):
         MemoryLimits(new=0, extend=20).install(monkeypatch)
@@ -119,7 +131,7 @@ class TestPlanCost:
     def test_a_very_long_new_clip_is_planned_with_a_few_dozen_judgements(self, monkeypatch):
         limits = MemoryLimits(new=161, extend=97).install(monkeypatch)
 
-        plan = plan_new_chain(_job("ltx", 8001), FAMILIES["ltx"], MACHINE, WEIGHTS)
+        plan = plan_new_chain(_job("ltx", 12001), FAMILIES["ltx"], MACHINE, WEIGHTS)
 
         assert len(plan.parts) > 100
         assert len(limits.calls) <= 30
@@ -127,7 +139,7 @@ class TestPlanCost:
     def test_a_very_long_extension_is_planned_with_a_few_dozen_judgements(self, monkeypatch):
         limits = MemoryLimits(new=0, extend=97).install(monkeypatch)
 
-        plan = plan_extend_chain(_job("ltx", 8001, mode="extend"), 8000, FAMILIES["ltx"], MACHINE, WEIGHTS)
+        plan = plan_extend_chain(_job("ltx", 12001, mode="extend"), 12000, FAMILIES["ltx"], MACHINE, WEIGHTS)
 
         assert len(plan.parts) > 100
         assert len(limits.calls) <= 30

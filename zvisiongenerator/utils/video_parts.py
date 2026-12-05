@@ -1,7 +1,7 @@
 """Split a long video job into parts: a New clip followed by Extends, or a run of Extends.
 
 Everything here is pure. A fit check is a callable from a frame count to whether the model fits it in memory; the caller injects one per mode (part 1 judged as a
-New clip, the Extends judged as Extends), and "fits" is monotonic: a longer length never fits where a shorter one does not.
+New clip, the Extends judged as Extends), and "fits" (not Too large) is monotonic: a longer length never fits where a shorter one does not.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
     from zvisiongenerator.core.video_family import VideoFamily
 
-__all__ = ["ExtendPart", "clean_part_lines", "fewest_parts", "is_new_chain", "part_seed", "part_texts", "plan_new", "split_extension"]
+__all__ = ["ExtendPart", "clean_part_lines", "fewest_parts", "is_new_chain", "part_seed", "part_texts", "plan_new"]
 
 
 @dataclass(frozen=True)
@@ -64,23 +64,6 @@ def _step_count(new_frames: int, family: VideoFamily) -> tuple[int, int]:
     return step, new_frames // step
 
 
-def split_extension(new_frames: int, parts: int, family: VideoFamily) -> tuple[ExtendPart, ...]:
-    """Split *new_frames* into *parts* Extends of whole steps, within one step of each other, the longer first.
-
-    Args:
-        new_frames: The frames to add; a positive multiple of the family's extend step.
-        parts: How many Extends to split it into, from 1 to the steps *new_frames* holds.
-        family: The model's family, which gives the step, the carried frames and the frame rule.
-
-    Raises:
-        ValueError: If *new_frames* is not a positive multiple of the step.
-    """
-    step, steps = _step_count(new_frames, family)
-    each, longer = divmod(steps, parts)
-    lengths = [(each + (1 if index < longer else 0)) * step for index in range(parts)]
-    return tuple(ExtendPart(frames=frames, window=window_frames(frames, family)) for frames in lengths)
-
-
 def _shortest_extendable(family: VideoFamily) -> int:
     """Return the shortest clip on the family's frame rule that an Extend can continue from.
 
@@ -120,8 +103,8 @@ def _first_clip_frames(total: int, family: VideoFamily, first_fits: Callable[[in
     return None if index is None else rule.alignment * index + rule.offset
 
 
-def fewest_parts(new_frames: int, family: VideoFamily, fits: Callable[[int], bool]) -> int | None:
-    """Return the fewest Extends that make *new_frames*, each window passing *fits*; ``None`` when not even one step fits.
+def fewest_parts(new_frames: int, family: VideoFamily, fits: Callable[[int], bool]) -> tuple[ExtendPart, ...] | None:
+    """Return the fewest Extends that make *new_frames*: each as long as it fits, the last taking the rest; ``None`` when not even one step fits.
 
     Args:
         new_frames: The frames to add; a positive multiple of the family's extend step.
@@ -133,11 +116,15 @@ def fewest_parts(new_frames: int, family: VideoFamily, fits: Callable[[int], boo
     """
     step, steps = _step_count(new_frames, family)
     largest = _binary_search_last(1, steps, lambda count: fits(window_frames(count * step, family)))
-    return None if largest is None else -(-steps // largest)
+    if largest is None:
+        return None
+    full, rest = divmod(steps, largest)
+    lengths = [largest * step] * full + ([rest * step] if rest else [])
+    return tuple(ExtendPart(frames=frames, window=window_frames(frames, family)) for frames in lengths)
 
 
 def plan_new(total: int, family: VideoFamily, first_fits: Callable[[int], bool], extend_fits: Callable[[int], bool]) -> tuple[ExtendPart, ...] | None:
-    """Return the parts of a New job at its own level: the longest clip that fits, then the fewest Extends that fit; ``None`` when no plan fits.
+    """Return the parts of a New job at its own level: the longest clip that fits (is not Too large), then the fewest Extends that fit, each as long as it can be; ``None`` when no plan fits.
 
     The job is too large as one clip, so part 1 is shorter than *total* and there are at least two parts.
 
@@ -153,7 +140,7 @@ def plan_new(total: int, family: VideoFamily, first_fits: Callable[[int], bool],
     extends = fewest_parts(total - first, family, extend_fits)
     if extends is None:
         return None
-    return (ExtendPart(frames=first, window=first), *split_extension(total - first, extends, family))
+    return (ExtendPart(frames=first, window=first), *extends)
 
 
 def part_seed(seed: int, part: int, seed_min: int, seed_max: int) -> int:

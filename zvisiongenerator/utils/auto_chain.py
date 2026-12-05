@@ -66,7 +66,7 @@ class AutoChainDecision:
 
     Attributes:
         parts: The parts to make the job in (a New clip's part 1 first), or ``None`` for one clip.
-        reason: Why the job runs as one clip although Auto chain is on (no estimate, it cannot be split, or no part fits), as a code (``NO_ESTIMATE``,
+        reason: Why the job runs as one clip although Auto chain is on (no estimate, it cannot be split, or even its shortest part is Too large), as a code (``NO_ESTIMATE``,
             ``END_IMAGE``, ``PROMPT_FILE``, ``REFUSED``, ``LOW_MEMORY`` or ``NO_PART_FITS``); ``None`` otherwise.
         detail: The family's own refusal, for ``REFUSED``; ``None`` otherwise.
     """
@@ -105,8 +105,8 @@ def decide_auto_chain(
 ) -> AutoChainDecision:
     """Return what Auto chain does to the job *args* describe: the plan of the Web UI's tag, or nothing. It changes nothing.
 
-    Only a Too large job changes. It is made in parts at the Low memory level the job has: a New clip as the longest first clip that fits and then the fewest Extends that fit,
-    an Extend as the fewest Extends that fit. A Too large job that cannot be split, that cannot be judged, or that has no part that fits is one clip with a reason.
+    Only a Too large job changes. It is made in parts at the Low memory level the job has: a New clip as the longest first clip that is not Too large and then the fewest Extends that are not,
+    an Extend as the fewest Extends that are not Too large; a part may be Tight. A Too large job that cannot be split, that cannot be judged, or whose shortest part is still Too large is one clip with a reason.
 
     Args:
         args: The run's arguments (``extend_source`` set makes it an extension that adds ``extend_frames``; ``end_image_path`` is a last frame).
@@ -146,7 +146,7 @@ def plan_chain(job: MemoryJob, family: VideoFamily, machine: MemoryBudget, weigh
 
     Returns:
         ``(plan, None)``, or ``(None, code)`` where *code* is ``"low_memory"`` (an LTX job with Low memory off that Low memory on would not leave Too large) or ``"too_large"``
-        (no part fits comfortably).
+        (even the shortest part is Too large).
     """
     plan = _plan(job, family, machine, weights, new_frames)
     if plan is not None:

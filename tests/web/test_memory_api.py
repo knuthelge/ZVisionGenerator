@@ -808,8 +808,8 @@ def test_a_too_large_new_clip_row_carries_the_chain_of_its_own_level(chain_model
     rows = _rows(answer)
     assert [row["status"] for row in answer["rows"]] == ["too_large", "too_large"]
     assert set(rows["on"]["chain"]) == _CHAIN_KEYS
-    assert (rows["on"]["chain"]["parts"], rows["on"]["chain"]["part_frames"]) == (6, 161)
-    assert (rows["off"]["chain"]["parts"], rows["off"]["chain"]["part_frames"]) == (18, 81)
+    assert (rows["on"]["chain"]["parts"], rows["on"]["chain"]["part_frames"]) == (5, 177)
+    assert (rows["off"]["chain"]["parts"], rows["off"]["chain"]["part_frames"]) == (18, 89)
     assert "parts_reason" not in answer
 
 
@@ -829,10 +829,10 @@ def test_a_chain_is_the_verdict_of_one_part_in_the_rows_own_words_with_its_detai
     answer = _video({"model": "ltx-8"})
 
     chain = _rows(answer)["on"]["chain"]
-    assert (chain["status"], chain["word"]) == ("fits", "Fits")
-    assert chain["sentence"] == memory_api.memory_sentence("fits", "gpu")
-    assert (chain["gpu_gb"], chain["ram_gb"]) == (round(161 / 100, 1), round(161 / 200, 1))
-    assert chain["details"] == "6.7 s · 736×448 · Low memory on"
+    assert (chain["status"], chain["word"]) == ("tight", "Tight")
+    assert chain["sentence"] == memory_api.memory_sentence("tight", "gpu")
+    assert (chain["gpu_gb"], chain["ram_gb"]) == (round(177 / 100, 1), round(177 / 200, 1))
+    assert chain["details"] == "7.4 s · 736×448 · Low memory on"
     assert "expected_seconds" not in chain
 
 
@@ -948,8 +948,8 @@ def test_an_h3_clip_has_a_chain_on_its_one_row_and_keeps_todays_expected_time(ch
     assert answer["expected_seconds"] == 481 and "expected_seconds" not in chain
 
 
-@pytest.mark.parametrize(("family", "extend_frames", "limit", "parts", "part_frames"), [("ltx", 480, 97, 7, 72), ("h3", 476, 124, 5, 102)])
-def test_a_too_large_extension_row_carries_the_fewest_extends_that_fit(chain_model, monkeypatch, family, extend_frames, limit, parts, part_frames):
+@pytest.mark.parametrize(("family", "extend_frames", "limit", "parts", "part_frames", "status"), [("ltx", 480, 97, 6, 80, "tight"), ("h3", 476, 124, 5, 102, "fits")])
+def test_a_too_large_extension_row_carries_the_fewest_extends_that_are_not_too_large(chain_model, monkeypatch, family, extend_frames, limit, parts, part_frames, status):
     import zvisiongenerator.backends as backends_module
 
     monkeypatch.setattr(backends_module.sys, "platform", "linux")  # macOS carries one frame into an H3 extend, so it needs fewer parts
@@ -959,7 +959,7 @@ def test_a_too_large_extension_row_carries_the_fewest_extends_that_fit(chain_mod
     answer = _video(payload)
 
     chain = answer["rows"][0]["chain"]
-    assert (chain["parts"], chain["part_frames"], chain["status"]) == (parts, part_frames, "fits")
+    assert (chain["parts"], chain["part_frames"], chain["status"]) == (parts, part_frames, status)
     assert "parts_reason" not in answer
     assert answer["title"] == "Memory for this extension"
 
@@ -989,7 +989,7 @@ def test_a_clip_with_a_last_frame_cannot_be_split(chain_model, monkeypatch):
 
     assert [row["chain"] for row in answer["rows"]] == [None, None]
     assert answer["parts_reason"] == "end_image"
-    assert _video({"model": "ltx-8", "image": True, "end_image": False})["rows"][0]["chain"]["parts"] == 6
+    assert _video({"model": "ltx-8", "image": True, "end_image": False})["rows"][0]["chain"]["parts"] == 5
 
 
 def test_a_clip_from_a_prompt_file_cannot_be_split(chain_model, monkeypatch):
@@ -999,7 +999,7 @@ def test_a_clip_from_a_prompt_file_cannot_be_split(chain_model, monkeypatch):
 
     assert [row["chain"] for row in answer["rows"]] == [None, None]
     assert answer["parts_reason"] == "prompt_file"
-    assert _video({"model": "ltx-8", "prompt_file": False})["rows"][0]["chain"]["parts"] == 6
+    assert _video({"model": "ltx-8", "prompt_file": False})["rows"][0]["chain"]["parts"] == 5
 
 
 def test_a_prompt_file_comes_before_the_other_reasons_and_applies_to_an_extension(chain_model, monkeypatch):

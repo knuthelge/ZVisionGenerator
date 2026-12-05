@@ -835,9 +835,9 @@ def test_a_too_large_new_clip_is_made_in_the_servers_plan(new_clip, monkeypatch)
     assert response.status_code == 200
     (job,) = new_clip
     args = job["args"]
-    assert [part.frames for part in args.video_parts] == [161, 80, 80, 80, 80]
-    assert (args.num_frames, job["request"].num_frames) == (161, 161)
-    assert job["context"]["meta"].endswith("481 frames · 8 steps · 5 parts")
+    assert [part.frames for part in args.video_parts] == [177, 104, 104, 96]
+    assert (args.num_frames, job["request"].num_frames) == (177, 177)
+    assert job["context"]["meta"].endswith("481 frames · 8 steps · 4 parts")
     assert job["context"]["settings"]["auto_chain"] == "true"
     assert not {"parts", "first_frames"} & set(job["context"]["settings"])
 
@@ -911,7 +911,7 @@ def test_the_plan_is_the_servers_whatever_parts_the_form_carries(new_clip, monke
     assert _post_new({"auto_chain": "true", "parts": "2", "first_frames": "25"}).status_code == 200
 
     (job,) = new_clip
-    assert [part.frames for part in job["args"].video_parts] == [161, 80, 80, 80, 80]
+    assert [part.frames for part in job["args"].video_parts] == [177, 104, 104, 96]
 
 
 def test_a_too_large_h3_clip_is_made_in_the_servers_plan(new_clip, monkeypatch):
@@ -976,7 +976,7 @@ def test_a_too_large_clip_with_low_memory_off_is_made_in_parts_at_that_level_eve
     (job,) = new_clip
     args = job["args"]
     assert args.low_memory is False
-    assert len(args.video_parts) == 5
+    assert len(args.video_parts) == 4
 
 
 def test_a_clip_with_low_memory_already_on_that_is_too_large_is_made_in_parts(new_clip, monkeypatch):
@@ -986,7 +986,7 @@ def test_a_clip_with_low_memory_already_on_that_is_too_large_is_made_in_parts(ne
 
     (job,) = new_clip
     assert job["args"].low_memory is True
-    assert len(job["args"].video_parts) == 5
+    assert len(job["args"].video_parts) == 4
 
 
 def test_a_too_large_new_clip_with_an_upscale_is_made_in_parts_and_stays_upscaled(new_clip, monkeypatch):
@@ -995,7 +995,7 @@ def test_a_too_large_new_clip_with_an_upscale_is_made_in_parts_and_stays_upscale
     assert _post_new({"auto_chain": "true", "upscale": "2"}).status_code == 200
 
     (job,) = new_clip
-    assert len(job["args"].video_parts) == 5
+    assert len(job["args"].video_parts) == 4
     assert job["args"].upscale == 2
 
 

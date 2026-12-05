@@ -28,7 +28,7 @@ const REASONS: Record<NonNullable<JobMemory['parts_reason']>, string> = {
   end_image: 'A clip with a last frame can’t be made in parts, so this runs as one clip.',
   prompt_file: 'A prompt file runs each prompt as one clip.',
   low_memory: 'Turn on Low memory to make it fit.',
-  too_large: 'No part fits comfortably on this computer, so this runs as one clip.',
+  too_large: 'Even the shortest part is too large for this computer, so this runs as one clip.',
 };
 
 /** How the job as set will run with Auto chain: one clip, or in parts (the row's own `chain`, at the level the form holds). */
@@ -55,7 +55,7 @@ export function chainPlanFor(answer: JobMemory | null, state: Pick<DraftState, '
 /** What the memory tag shows: the answer, its word's suffix, and while chaining the rows of one part. */
 export interface ChainTag {
   memory: JobMemory;
-  /** `5 parts` after the word (`Fits · 5 parts`) while chaining; null otherwise. */
+  /** `5 parts` after the word (`Fits · 5 parts` or `Tight · 5 parts`) while chaining; null otherwise. */
   suffix: string | null;
 }
 

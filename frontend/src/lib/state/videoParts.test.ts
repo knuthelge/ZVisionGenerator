@@ -71,13 +71,13 @@ describe('chainPlan', () => {
     ['end_image', 'A clip with a last frame can’t be made in parts, so this runs as one clip.'],
     ['prompt_file', 'A prompt file runs each prompt as one clip.'],
     ['low_memory', 'Turn on Low memory to make it fit.'],
-    ['too_large', 'No part fits comfortably on this computer, so this runs as one clip.'],
+    ['too_large', 'Even the shortest part is too large for this computer, so this runs as one clip.'],
   ] as const)('says why a Too large job that cannot be split runs as one clip (%s)', (reason, sentence) => {
     expect(chainPlan(h3Clip(null, { parts_reason: reason }), FACTS)).toEqual({ on: true, level: null, chaining: false, parts: null, partFrames: null, partSeconds: null, value: 'One clip', hint: sentence });
   });
 
-  it('gives the no-part-fits reason for a Too large row with no chain and no reason', () => {
-    expect(chainPlan(h3Clip(null), FACTS).hint).toContain('No part fits comfortably');
+  it('gives the shortest-part-too-large reason for a Too large row with no chain and no reason', () => {
+    expect(chainPlan(h3Clip(null), FACTS).hint).toContain('Even the shortest part is too large');
   });
 });
 
@@ -92,6 +92,16 @@ describe('chainTag', () => {
     expect(memory.title).toBe('Memory for one part of this clip');
     expect(memory.notes).toEqual(['Made in 5 parts with Auto chain. The table shows the largest part.']);
     expect(memory.rows[0]).toMatchObject({ key: 'off', status: 'fits', word: 'Fits', sentence: 'One part: the sentence of fits.', gpu_gb: 7.5, ram_gb: 20, details: 'One part of 5' });
+  });
+
+  it('shows a part that grades Tight as Tight, since a part only has to avoid Too large', () => {
+    const answer = h3Clip(memoryChain(2, 328, 'tight'));
+    const plan = chainPlan(answer, FACTS);
+    const { memory, suffix } = chainTag(answer, plan);
+
+    expect(plan).toMatchObject({ chaining: true, parts: 2, partFrames: 328 });
+    expect(suffix).toBe('2 parts');
+    expect(memory.rows[0]).toMatchObject({ status: 'tight', word: 'Tight' });
   });
 
   it('keeps the verdict of a row that has no chain', () => {
