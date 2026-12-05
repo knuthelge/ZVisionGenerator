@@ -6,6 +6,7 @@ import {
   defaultExtendFrames,
   durationSpec,
   extendFramesFromSeconds,
+  longestPartView,
   extendTotal,
   framesToSeconds,
   secondsToFrames,
@@ -102,6 +103,32 @@ describe('extend length', () => {
     expect(snapExtendFrames(Number.NaN, 17)).toBe(17);
     expect(extendFramesFromSeconds(2, 24, 17)).toBe(51);
     expect(defaultExtendFrames(24, 17)).toBe(51);
+  });
+
+  it('rounds up in whole steps with the up option, ties to even before the step is taken', () => {
+    // H3 at 24 fps: 15 s is 360 frames, 21.2 steps, so 22 steps.
+    expect(extendFramesFromSeconds(15, 24, 17, 'up')).toBe(374);
+    expect(extendFramesFromSeconds(10, 24, 17, 'up')).toBe(255);
+    expect(extendFramesFromSeconds(10, 24, 8, 'up')).toBe(240);
+    // 13.62 s at 25 fps is 340.5 frames: the tie goes to 340, which is exactly 20 steps (Python's round, then the ceiling).
+    expect(extendFramesFromSeconds(13.62, 25, 17, 'up')).toBe(340);
+    expect(extendFramesFromSeconds(13.62, 25, 17)).toBe(340);
+    expect(extendFramesFromSeconds(0.1, 24, 17, 'up')).toBe(17);
+  });
+
+  it('shows the cap a Longest part stands for: the whole steps and their seconds to two places', () => {
+    expect(longestPartView(15, 24, 17)).toEqual({ frames: 374, seconds: 15.58 });
+    expect(longestPartView(10, 24, 17)).toEqual({ frames: 255, seconds: 10.63 });
+    expect(longestPartView(10, 24, 8)).toEqual({ frames: 240, seconds: 10 });
+    expect(longestPartView(null, 24, 17)).toBeNull();
+    expect(longestPartView(15, null, 17)).toBeNull();
+  });
+
+  it('re-commits the shown cap to the same number of steps', () => {
+    for (const [seconds, fps, step] of [[15, 24, 17], [10, 24, 8], [7.3, 30, 17], [20, 60, 17], [3.1, 25, 8]] as const) {
+      const shown = longestPartView(seconds, fps, step)!;
+      expect(longestPartView(shown.seconds, fps, step)!.frames).toBe(shown.frames);
+    }
   });
 
   it('defaults to two seconds at the source frame rate', () => {

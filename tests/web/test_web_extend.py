@@ -842,6 +842,41 @@ def test_a_too_large_new_clip_is_made_in_the_servers_plan(new_clip, monkeypatch)
     assert not {"parts", "first_frames"} & set(job["context"]["settings"])
 
 
+def test_a_new_clip_that_fits_but_is_longer_than_the_longest_part_is_made_in_parts(new_clip, monkeypatch):
+    _limit_memory(monkeypatch, new=1000, extend=1000)
+
+    response = _post_new({"auto_chain": "true", "longest_part": "10"})
+
+    assert response.status_code == 200
+    (job,) = new_clip
+    args = job["args"]
+    assert [part.frames for part in args.video_parts] == [241, 240]
+    assert (args.num_frames, job["request"].num_frames) == (241, 241)
+    assert job["context"]["meta"].endswith("481 frames · 8 steps · 2 parts")
+    assert args.longest_part == 10
+
+
+@pytest.mark.parametrize("fields", [{"auto_chain": "true", "longest_part": "30"}, {"auto_chain": "true"}, {"longest_part": "10"}], ids=["within-cap", "no-cap", "auto-chain-off"])
+def test_a_new_clip_that_fits_stays_one_clip_unless_auto_chain_and_a_shorter_cap_are_set(new_clip, monkeypatch, fields):
+    _limit_memory(monkeypatch, new=1000, extend=1000)
+
+    assert _post_new(fields).status_code == 200
+
+    (job,) = new_clip
+    assert not hasattr(job["args"], "video_parts") and job["args"].num_frames == 481
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf", "soon"])
+def test_a_longest_part_that_is_not_a_positive_number_is_refused(new_clip, monkeypatch, value):
+    _limit_memory(monkeypatch, new=1000, extend=1000)
+
+    response = _post_new({"auto_chain": "true", "longest_part": value})
+
+    assert response.status_code == 422
+    assert "longest part" in response.json()["detail"].lower() or "longest_part" in response.json()["detail"]
+    assert new_clip == []
+
+
 def test_the_next_parts_of_the_form_are_cleaned_and_keep_their_positions(new_clip, monkeypatch):
     _limit_memory(monkeypatch, new=161, extend=121)
 

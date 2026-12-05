@@ -228,7 +228,10 @@ export function cliCommand(settings: JobSettings, options: CliCommandOptions = {
     if (settings.audio !== undefined && !checked(settings, 'audio')) args.push('--no-audio');
     if (settings.low_memory !== undefined && !checked(settings, 'low_memory')) args.push('--no-low-memory');
     // The Auto chain switch as set, whether or not this job needed parts: the command makes the same plan itself when the job is too large.
-    if (checked(settings, 'auto_chain')) args.push('--auto-chain');
+    if (checked(settings, 'auto_chain')) {
+      args.push('--auto-chain');
+      flag('--longest-part', text(settings, 'longest_part'));
+    }
     // One flag per part box, positions kept: a blank box stays as an empty flag.
     for (const line of values(settings, 'next_part')) args.push('--next-part', line);
     const upscale = text(settings, 'video_upscale_factor') ?? text(settings, 'upscale');

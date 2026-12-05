@@ -20,7 +20,7 @@ export interface ChainPlan {
   partSeconds: number[] | null;
   /** Beside the switch: `One clip` or `3 parts`; null while off (today's row, nothing new). */
   value: string | null;
-  /** The line under the row; null when there is nothing to explain. */
+  /** The reason a job can't be made in parts; null otherwise. */
   hint: string | null;
 }
 
@@ -38,10 +38,11 @@ export function chainPlan(answer: JobMemory | null, { on, level }: Pick<ChainPla
   const one: ChainPlan = { ...off, value: 'One clip' };
   if (!answer) return one;
   const row = currentRow(answer, level);
-  if (row.status !== 'too_large') return one;
+  // A row over the Longest part chains whatever its status; one that was not planned has no `chain` key.
+  if (row.status !== 'too_large' && row.chain === undefined) return one;
   if (!row.chain) return { ...one, hint: REASONS[answer.parts_reason ?? 'too_large'] };
   const { parts, part_frames: partFrames, part_seconds: partSeconds } = row.chain;
-  return { ...off, chaining: true, parts, partFrames, partSeconds, value: `${parts} parts`, hint: `Made in ${parts} parts, each continuing the last. Seams can show.` };
+  return { ...off, chaining: true, parts, partFrames, partSeconds, value: `${parts} parts`, hint: null };
 }
 
 /**

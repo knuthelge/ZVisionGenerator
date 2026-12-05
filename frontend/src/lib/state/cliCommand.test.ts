@@ -319,6 +319,12 @@ describe('cliCommand', () => {
       expect(command).toBe('ziv video --model h3 --prompt waves --frames 481 --steps 8 --auto-chain --next-part \'She waves.\' --next-part \'\' --next-part \'She says "Bye."\'');
     });
 
+    it('writes --longest-part after --auto-chain, and only with the switch on', () => {
+      expect(cliCommand({ ...clip, auto_chain: 'true', longest_part: '10' }).command).toBe('ziv video --model h3 --prompt waves --frames 481 --steps 8 --auto-chain --longest-part 10');
+      expect(cliCommand({ ...clip, auto_chain: 'true', longest_part: '' }).command).not.toContain('--longest-part');
+      expect(cliCommand({ ...clip, longest_part: '10' }).command).not.toContain('--longest-part');
+    });
+
     it('writes nothing while the switch is off or absent', () => {
       expect(cliCommand({ ...clip, auto_chain: 'false' }).command).not.toContain('--auto-chain');
       expect(cliCommand({ ...clip }).command).not.toContain('--auto-chain');

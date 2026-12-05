@@ -16,7 +16,7 @@
   import { extendGuard, extendSourceFacts, extendSourceUsable } from '$lib/state/extend';
   import { extendCutView, extendCuttable } from '$lib/state/extendCut';
   import { extendInspection } from '$lib/state/extendInspection.svelte';
-  import { durationSpec, extendFramesFromSeconds, framesToSeconds, roundSeconds, secondsToFrames } from '$lib/state/videoDuration';
+  import { durationSpec, extendFramesFromSeconds, framesToSeconds, longestPartView, roundSeconds, secondsToFrames } from '$lib/state/videoDuration';
   import type { ModelOption, WorkspaceContext } from '$lib/types';
   import { workspaceCapabilities } from './capabilities';
   import { chipKeys, settingChanged } from './settingRows';
@@ -121,10 +121,6 @@
   const timing = $derived(videoTimingFor(context, s.model));
   const secondsSpec = $derived(durationSpec(timing.fps, timing.frameRule));
   const shownSeconds = $derived(roundSeconds(framesToSeconds(s.frameCount, timing.fps)));
-  // The estimated time of the clip or the extension, from the memory answer for the job as set up (MiniMax H3 only).
-  // The previous model's estimate is not shown while the new answer is on its way.
-  const jobTime = $derived(clipTimeText(memoryCheck.pending ? null : memoryCheck.answer));
-
   function setSeconds(seconds: number | null): void {
     if (seconds !== null) draft.update('frameCount', secondsToFrames(seconds, timing.fps, timing.frameRule));
   }
@@ -178,8 +174,20 @@
     if (seconds !== null && sourceFps) draft.update('extendFrames', extendFramesFromSeconds(seconds, sourceFps, extendStep));
   }
 
-  // Auto chain's plan for the job as set; the time line under the length stays as it is, whatever the switch holds.
+  // Auto chain's plan for the job as set. A job made in parts shows no time line under the length.
   const chain = $derived(chainPlanFor(memoryCheck.answer, s, caps));
+  // The estimated time of the clip or the extension, from the memory answer for the job as set up (MiniMax H3 only).
+  // The previous model's estimate is not shown while the new answer is on its way.
+  const jobTime = $derived(chain.chaining ? null : clipTimeText(memoryCheck.pending ? null : memoryCheck.answer));
+
+  // Longest part: the typed seconds are kept as typed (two decimals); the field shows the cap they stand for, in whole Extend steps,
+  // at the model's frame rate for a New clip and the source's for an Extend, with the Extend by field's bounds.
+  const longest = $derived(longestPartView(s.longestPart, s.workflow === 'extend' ? sourceFps : timing.fps, extendStep));
+  const longestSpec = $derived(s.workflow === 'extend' ? extendSecondsSpec : durationSpec(timing.fps, { alignment: extendStep }));
+  const longestNudgeFrom = $derived((s.workflow === 'extend' ? shownExtendSeconds : shownSeconds) ?? undefined);
+  function setLongestPart(seconds: number | null): void {
+    draft.update('longestPart', seconds === null ? null : roundSeconds(seconds));
+  }
 
   // --- Seed ---
   const latestSeed = $derived(galleryStore.allRecent[0]?.seed ?? null);
@@ -285,7 +293,12 @@
 
 {#snippet chainSwitch()}
   {#if caps.showAutoChain}
-    <label class="pop-row">Auto chain{#if chain.value}<span class="pop-plan" class:accent={chain.chaining} class:pop-dim={memoryCheck.pending} aria-busy={memoryCheck.pending || undefined}>{chain.value}</span>{/if}<Toggle ariaLabel="Auto chain" title="When a video is too large to make in one go, make it in parts, each continuing the last." ariaDescribedby={chain.hint ? 'pop-chain-hint' : undefined} checked={s.autoChain} onchange={(e) => draft.update('autoChain', (e.currentTarget as HTMLInputElement).checked)} /></label>
+    <label class="pop-row">Auto chain{#if chain.value}<span class="pop-plan" class:accent={chain.chaining} class:pop-dim={memoryCheck.pending} aria-busy={memoryCheck.pending || undefined}>{chain.value}</span>{/if}<Toggle ariaLabel="Auto chain" title="When a video is too large to make in one go, or longer than Longest part, make it in parts, each continuing the last." ariaDescribedby={chain.hint ? 'pop-chain-hint' : undefined} checked={s.autoChain} onchange={(e) => draft.update('autoChain', (e.currentTarget as HTMLInputElement).checked)} /></label>
+    {#if s.autoChain}
+      <div class="pop-row"><label for="pop-chain-part">Longest part (s)</label>
+        <span class="pop-part"><InspectorNumber id="pop-chain-part" ariaLabel="Longest part in seconds, empty for Auto" value={longest?.seconds ?? null} {...longestSpec} nullable commitOnly free placeholder="Auto" nudgeFrom={longestNudgeFrom} stepper size="lg" disabled={s.workflow === 'extend' && sourceFps === null} onchange={setLongestPart} /></span>
+      </div>
+    {/if}
     <div class="pop-live" aria-live="polite">{#if chain.hint}<p id="pop-chain-hint" class="ui-help">{chain.hint}</p>{/if}</div>
   {/if}
 {/snippet}
@@ -525,6 +538,7 @@
   .pop-item.pop-kind small { max-width: none; font-family: inherit; }
   .pop-item-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pop-item-text.muted { color: var(--color-text-muted); }
+  .pop-part { display: flex; flex: none; width: 224px; }
   .pop-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; font-size: 15px; }
   .pop-lora { display: flex; align-items: center; gap: 10px; min-height: 48px; font-size: 15px; }
   .pop-lora :global(.inspector-number-wrap) { flex: none; width: 170px; }

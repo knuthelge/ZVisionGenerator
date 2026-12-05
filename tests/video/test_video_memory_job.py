@@ -106,6 +106,50 @@ class TestPlanNewChain:
         assert plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS) is None
 
 
+class TestPlanNewChainWithLongestPart:
+    def test_a_clip_that_fits_is_cut_at_the_cap_and_the_verdict_is_that_of_its_largest_part(self, monkeypatch):
+        MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+        plan = plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS, longest=241)
+
+        assert [part.frames for part in plan.parts] == [241, 240]
+        assert plan.verdict.status == "fits"
+        assert plan.frames == 265  # the Extend window, the 240 new frames and the 25 carried
+
+    def test_memory_still_shortens_the_parts_under_the_cap(self, monkeypatch):
+        MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+        plan = plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS, longest=241)
+
+        assert plan.parts[0].frames == 177
+        assert all(part.frames <= 240 for part in plan.parts[1:])
+        assert sum(part.frames for part in plan.parts) == 481
+
+    def test_a_cap_looser_than_memory_changes_nothing(self, monkeypatch):
+        MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+        assert plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS, longest=481 - 8) == plan_new_chain(_job("ltx", 481), FAMILIES["ltx"], MACHINE, WEIGHTS)
+
+
+class TestPlanExtendChainWithLongestPart:
+    def test_an_extension_that_fits_is_cut_at_the_cap(self, monkeypatch):
+        MemoryLimits(new=0, extend=1000).install(monkeypatch)
+        job = _job("h3", window_frames(476, FAMILIES["h3"]), mode="extend")
+
+        plan = plan_extend_chain(job, 476, FAMILIES["h3"], MACHINE, WEIGHTS, longest=255)
+
+        assert [part.frames for part in plan.parts] == [255, 221]
+        assert plan.frames == plan.parts[0].window
+
+    def test_memory_still_shortens_the_parts_under_the_cap(self, monkeypatch):
+        MemoryLimits(new=0, extend=124).install(monkeypatch)
+        job = _job("h3", window_frames(476, FAMILIES["h3"]), mode="extend")
+
+        plan = plan_extend_chain(job, 476, FAMILIES["h3"], MACHINE, WEIGHTS, longest=255)
+
+        assert [part.frames for part in plan.parts] == [102, 102, 102, 102, 68]
+
+
 class TestPlanExtendChain:
     @pytest.mark.parametrize(("family", "new_frames", "extend_limit", "first", "count"), [("ltx", 480, 97, 80, 6), ("h3", 476, 124, 102, 5)])
     def test_it_makes_the_fewest_extends_that_fit(self, monkeypatch, family, new_frames, extend_limit, first, count):

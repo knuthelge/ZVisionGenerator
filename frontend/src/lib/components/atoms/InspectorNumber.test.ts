@@ -147,4 +147,26 @@ describe('InspectorNumber', () => {
     release(up);
     expect(onchange).not.toHaveBeenCalled();
   });
+
+  it('snaps a committed value to the step, and keeps it as typed with free', () => {
+    const snapped = vi.fn();
+    app = flushSync(() => mount(InspectorNumber, { target, props: { value: null, step: 0.7, min: 0.7, nullable: true, commitOnly: true, onchange: snapped } }));
+    const input = target.querySelector('input')!;
+    input.value = '15';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(snapped).toHaveBeenLastCalledWith(14.7);
+  });
+
+  it('keeps a committed value as typed with free, within the bounds', async () => {
+    const onchange = vi.fn();
+    app = flushSync(() => mount(InspectorNumber, { target, props: { value: null, step: 0.7, min: 0.7, nullable: true, commitOnly: true, free: true, onchange } }));
+    const input = target.querySelector('input')!;
+    input.value = '15';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(onchange).toHaveBeenLastCalledWith(15);
+
+    input.value = '0.1';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(onchange).toHaveBeenLastCalledWith(0.7);
+  });
 });

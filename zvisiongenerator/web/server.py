@@ -2280,6 +2280,7 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
         review=bool(upscale) and _checkbox(form, "review"),
         next_parts=clean_part_lines(str(value) for value in _form_values(form, "next_part")),
         next_parts_input=clean_part_lines(str(value) for value in _form_values(form, "next_part_input")),
+        longest_part=_optional_float(form, "longest_part"),
     )
     if review_enabled(args) and not supports_video_upscale_review():
         raise HTTPException(status_code=400, detail="Review before upscaling is not available for video on this platform.")
@@ -3068,6 +3069,8 @@ def _validate_video_args(args: argparse.Namespace) -> None:
     if args.steps is not None and args.steps < 1:
         raise ValueError("Steps must be at least 1.")
     require_upscale_factor(args.upscale)
+    if args.longest_part is not None and (not math.isfinite(args.longest_part) or args.longest_part <= 0):
+        raise ValueError("Longest part must be a number of seconds greater than 0.")
 
 
 def _normalize_video_steps(args: argparse.Namespace, config: dict[str, Any], model_info: VideoModelInfo) -> None:

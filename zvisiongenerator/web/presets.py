@@ -60,6 +60,7 @@ _VIDEO_KEYS: dict[str, type] = {
     "audio": bool,
     "low_memory": bool,
     "auto_chain": bool,
+    "longest_part": float,
     "video_upscale_factor": int,
     "review": bool,
 }

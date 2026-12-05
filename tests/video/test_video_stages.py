@@ -648,8 +648,8 @@ class TestExtendVideoStage:
 
     def test_backend_error_removes_the_directory_and_propagates(self, tmp_path):
         req, arts, _ = self._run(tmp_path)
-        req.backend.extend_video.side_effect = ValueError("upscaled models cannot extend")
-        with pytest.raises(ValueError, match="upscaled"):
+        req.backend.extend_video.side_effect = ValueError("boom")
+        with pytest.raises(ValueError, match="boom"):
             extend_video_stage(req, arts)
         assert self._leftovers(tmp_path) == []
 

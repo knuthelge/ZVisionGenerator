@@ -191,6 +191,14 @@ describe('jobSettingsPrefill', () => {
     expect(none.patch.autoChain).toBe(false);
   });
 
+  it('restores the Longest part with Auto chain, and Auto (null) when the job sent none', () => {
+    const capped = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'waves', auto_chain: 'true', longest_part: '15.58' });
+    const none = jobSettingsPrefill({ mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'waves', auto_chain: 'true' });
+
+    expect(capped.patch.longestPart).toBe(15.58);
+    expect(none.patch.longestPart).toBeNull();
+  });
+
   it('restores your boxes from the recorded inputs and fills each Enhanced box that differs from its input', () => {
     const { patch } = jobSettingsPrefill({
       mode: 'video', workflow: 'txt2vid', model: 'ltx-8', prompt: 'He walks the pier.', prompt_input: 'He walks.', scene: 'A harbour.', scene_input: 'A harbour.',

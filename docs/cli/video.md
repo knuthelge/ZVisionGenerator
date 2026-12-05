@@ -73,7 +73,7 @@ ziv-video --extend clip.mp4 --extend-seconds 20 --auto-chain --prompt "She walks
 
 `--auto-chain` is the command-line [Auto chain](../guides/video.md#auto-chain), with the same plan; the guide says when a video is made in parts and how.
 
-- Before the model loads, a **Too large** job prints the plan, for example `Auto chain: 5 parts, each continuing the last.`, or the reason it is made as one clip.
+- Before the model loads, a **Too large** job, or one longer than `--longest-part`, prints the plan, for example `Auto chain: 5 parts, each continuing the last.`, or the reason it is made as one clip.
 - **A prompts file is never made in parts.** With `-p` (or no prompt source at all, which reads the default file), a **Too large** job prints `Auto chain: A prompts file runs each prompt as one clip.` and each prompt is made as one clip.
 - A video you stop with `q` or `n`, or that fails after its first part, is still saved.
 
@@ -198,6 +198,7 @@ Every flag, with its default and limits, is in the [command reference](reference
 | `--extend-from` | Continue from a point inside it | **Extend from** |
 | `--extend-seconds`, `--extend-frames` | How much to add | **Extend by (s)** |
 | `--auto-chain` | Make a video that is too large in parts, each continuing the last | **Auto chain** |
+| `--longest-part` | The longest a part may be, in seconds | **Longest part (s)** |
 | `--next-part` | The action of one part after the first, repeated for more parts | **Parts** boxes |
 | `--lora` | LoRAs and their weights | **LoRAs** |
 | `--upscale 2`, `--review` | Upscale while generating, and approve each small render | **Upscale**, **Review** |

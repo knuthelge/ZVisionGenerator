@@ -166,6 +166,7 @@ def chain_config_payload(
     generation_time: float,
     parts: int,
     extend_frames: int | None = None,
+    longest_part: float | None = None,
 ) -> dict[str, Any]:
     """Return the config payload of a chain's file after part *parts*, made from part 1's payload *first*.
 
@@ -173,7 +174,8 @@ def chain_config_payload(
     ``source_video`` and ``extend_from`` of an Extend chain, enhance record). What changes is what the file holds now:
     ``frame_count`` (the file's frames), ``audio_track_end`` (where the sound ends; dropped when unknown, so part 1's end
     never stands for a longer file), ``generation.time`` (the summed part times) and ``parts`` (the parts made so far, from 2 on).
-    An Extend chain also takes ``extend_frames`` (the new frames so far). *first* is not modified: what changes is set on a copy, and
+    An Extend chain also takes ``extend_frames`` (the new frames so far). A chain made under a Longest part records it as ``longest_part`` (seconds as set; omitted without one).
+    *first* is not modified: what changes is set on a copy, and
     ``generation`` is replaced rather than updated.
     """
     payload = dict(first)
@@ -186,6 +188,8 @@ def chain_config_payload(
     payload["parts"] = parts
     if extend_frames is not None:
         payload["extend_frames"] = extend_frames
+    if longest_part is not None:
+        payload["longest_part"] = longest_part
     return payload
 
 
@@ -523,6 +527,8 @@ class RecordedSettings:
     extend_from: float | None = None
     # The parts a video was made in (an Auto chain, saved as a new file as each part landed, replacing the previous one); None for a single clip.
     parts: int | None = None
+    # The Longest part, in seconds, a video made in parts was planned under; None when it had no cap.
+    longest_part: float | None = None
     # The text sent to parts 2..N of a video made in parts, by position, and the user's own text for each box when any was sent enhanced.
     next_parts: tuple[str, ...] = ()
     next_parts_input: tuple[str, ...] = ()
@@ -572,6 +578,7 @@ def recorded_settings(config: dict[str, Any]) -> RecordedSettings:
         extend_frames=optional_int(config.get("extend_frames")),
         extend_from=optional_float(config.get("extend_from")),
         parts=optional_int(config.get("parts")),
+        longest_part=optional_float(config.get("longest_part")),
         next_parts=_text_list(config.get("next_parts")),
         next_parts_input=_text_list(config.get("next_parts_input")),
         audio_track_path=_local_path(optional_text(config.get("audio_track_path"))),

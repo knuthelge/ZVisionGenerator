@@ -36,7 +36,7 @@ When it says **Tight** or **Too large**, pick a row that **Fits**, make the pict
 
 ### A video made in parts { #the-tag-in-parts }
 
-On the **Video** tab, [Auto chain](../guides/video.md#auto-chain) makes a **Too large** job in parts, each continuing the last, and the tag then judges one part, not the whole clip.
+On the **Video** tab, [Auto chain](../guides/video.md#auto-chain) makes a **Too large** job, or one longer than **Longest part**, in parts, each continuing the last, and the tag then judges one part, not the whole clip.
 
 ## The memory check { #the-memory-check }
 

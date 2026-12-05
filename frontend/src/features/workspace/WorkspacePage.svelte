@@ -1352,11 +1352,11 @@
     }
     const steps = stepOptionsFor(context, state.model) !== null;
     if (state.workflow === 'extend') {
-      memoryCheck.watch(extensionMemoryRequest(state, { lowMemory: caps.showLowMemory, steps, references, promptFile: caps.promptFileMode, upscale: caps.showVideoUpscale, review: caps.showVideoUpscaleReview }));
+      memoryCheck.watch(extensionMemoryRequest(state, { lowMemory: caps.showLowMemory, steps, references, promptFile: caps.promptFileMode, upscale: caps.showVideoUpscale, review: caps.showVideoUpscaleReview, autoChain: caps.showAutoChain }));
       return;
     }
     const { frameRule } = videoTimingFor(context, state.model);
-    memoryCheck.watch(clipMemoryRequest(state, { frameRule, lowMemory: caps.showLowMemory, upscale: caps.showVideoUpscale, steps, review: caps.showVideoUpscaleReview, references, endImage: (images?.sent.end ?? null) !== null, promptFile: caps.promptFileMode }));
+    memoryCheck.watch(clipMemoryRequest(state, { frameRule, lowMemory: caps.showLowMemory, upscale: caps.showVideoUpscale, steps, review: caps.showVideoUpscaleReview, references, endImage: (images?.sent.end ?? null) !== null, promptFile: caps.promptFileMode, autoChain: caps.showAutoChain }));
   });
 
   // A LoRA added, removed or listed after a download changes what the server says about the job (a missing file is not counted in
@@ -1613,7 +1613,11 @@
     // Outside an extension a blank scene is no scene: today's form data, without the field. An extension always sends it.
     finalizeSceneFields(formData, draft.state);
     // Auto chain: the switch alone, sent only while it is on (an absent field is off); the server judges the job and makes the plan.
-    if (!isImageMode && pageCaps.showAutoChain && draft.state.autoChain) formData.set('auto_chain', 'true');
+    // The Longest part goes with it while it is set (an absent field is no cap).
+    if (!isImageMode && pageCaps.showAutoChain && draft.state.autoChain) {
+      formData.set('auto_chain', 'true');
+      if (draft.state.longestPart !== null) formData.set('longest_part', String(draft.state.longestPart));
+    }
     // The later parts go with it while Auto chain is on, whatever the memory answer says: the server makes the plan and runs a job that fits as one clip.
     if (nextPartsSent(pageCaps, draft.state)) {
       for (const part of sentTexts(draft.state).nextParts) formData.append('next_part', part);

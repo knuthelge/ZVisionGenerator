@@ -115,7 +115,7 @@ Recents are kept in the app database on the server, not in the browser, so they 
 | Group | Has | How to use it |
 |---|---|---|
 | **Size** | **Ratio**, **Resolution**, or a custom **W × H** | [Pick a size](../guides/images.md#pick-a-size) |
-| **Sampling** | **Steps**, **Guidance**, **Scheduler**, **Seed**, **Batch size**; in Video, **Duration (s)** and, in the Extend kind, **Extend by (s)** and **Total**, each followed by [**Auto chain**](#auto-chain) | [Set steps, guidance and seed](../guides/images.md#set-steps-guidance-and-seed) |
+| **Sampling** | **Steps**, **Guidance**, **Scheduler**, **Seed**, **Batch size**; in Video, **Duration (s)** and, in the Extend kind, **Extend by (s)** and **Total**, each followed by [**Auto chain**](#auto-chain) and, while it is on, **Longest part (s)** | [Set steps, guidance and seed](../guides/images.md#set-steps-guidance-and-seed) |
 | **Images** | The start image, [references](#references), or a video's first and last frame. See [Images](#images) | [Start from an image](../guides/images.md#start-from-an-image) |
 | **Image to edit** | In the Edit kind of Image, the picture to change and its paint. See [Edit an image](#edit-an-image) | [Edit a picture](../guides/images.md#edit) |
 | **Source video** | In the Extend kind of Video, the clip to continue. See [Source video](#source-video) | [Extend a clip](../guides/video.md#extend-a-clip) |
@@ -131,9 +131,9 @@ Groups and rows only show when the model and tab use them.
 
 ### Auto chain { #auto-chain }
 
-In **Video**, in the **New** and **Extend** kinds, models that can extend have an **Auto chain** switch in **Sampling**, under **Duration (s)** in **New** and under **Total** in **Extend**. On a phone it is in the **Length** sheet. It makes a job that is too large for memory in parts that each continue the last; what it does and when is in [Make a long video in parts](../guides/video.md#auto-chain).
+In **Video**, in the **New** and **Extend** kinds, models that can extend have an **Auto chain** switch in **Sampling**, under **Duration (s)** in **New** and under **Total** in **Extend**. On a phone it is in the **Length** sheet. It makes a job that is too large for memory in parts that each continue the last; what it does and when is in [Make a long video in parts](../guides/video.md#auto-chain). While it is on, **Longest part (s)** sits under it (on a phone, in the same sheet) and caps each part.
 
-- **Like Low memory,** it belongs to the job: each kind keeps its own, a dot marks it changed, **Reset** turns it off, a [preset](#presets) saves it, and **Load settings** and **Reuse settings** restore it.
+- **Like Low memory,** it belongs to the job: each kind keeps its own, a dot marks it changed, **Reset** turns it off, a [preset](#presets) saves it, and **Load settings** and **Reuse settings** restore it. **Reuse settings** sets **Longest part (s)** as the video was made, empty when it had none.
 - **Parts:** while the job is made in parts, each part has its own box; see [Parts of a video](#parts).
 - **The memory tag** judges one part while the job is made in parts; see [A video made in parts](../concepts/memory.md#the-tag-in-parts).
 

@@ -76,6 +76,22 @@ describe('clipMemoryRequest', () => {
     expect(JSON.stringify(clipMemoryRequest(draftState({ autoChain: true }), CONTROLS))).not.toContain('chain');
   });
 
+  it('sends the Longest part while the switch is shown, on and a cap is set, for a clip and an extension', () => {
+    const capped = { autoChain: true, longestPart: 15 };
+    expect(clipMemoryRequest(draftState(capped), { ...CONTROLS, autoChain: true })).toMatchObject({ longest_part: 15 });
+    const extend = draftState({ ...capped, workflow: 'extend', extendSourcePath: '/out/a.mp4', extendFrames: 160 });
+    expect(extensionMemoryRequest(extend, { lowMemory: true, upscale: false, autoChain: true })).toMatchObject({ longest_part: 15 });
+  });
+
+  it('sends no Longest part while the switch is off or hidden, or no cap is set (Auto)', () => {
+    const controls = { ...CONTROLS, autoChain: true };
+    expect(clipMemoryRequest(draftState({ autoChain: false, longestPart: 15 }), controls)).not.toHaveProperty('longest_part');
+    expect(clipMemoryRequest(draftState({ autoChain: true, longestPart: 15 }), CONTROLS)).not.toHaveProperty('longest_part');
+    expect(clipMemoryRequest(draftState({ autoChain: true, longestPart: null }), controls)).not.toHaveProperty('longest_part');
+    const extend = draftState({ autoChain: false, longestPart: 15, workflow: 'extend', extendSourcePath: '/out/a.mp4', extendFrames: 160 });
+    expect(extensionMemoryRequest(extend, { lowMemory: true, upscale: false, autoChain: true })).not.toHaveProperty('longest_part');
+  });
+
   it('sends the selected LoRAs as the job form submits them, and none when there are none', () => {
     expect(clipMemoryRequest(draftState({ loraString: 'detail:0.8,style:1' }), CONTROLS)?.lora).toBe('detail:0.8,style:1');
     expect(clipMemoryRequest(draftState({ loraString: '  ' }), CONTROLS)).not.toHaveProperty('lora');

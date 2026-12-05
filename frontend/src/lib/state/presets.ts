@@ -11,7 +11,7 @@ const IMAGE_KEYS = [
   'sharpen_enabled', 'sharpen_amount', 'contrast_enabled', 'contrast_amount', 'saturation_enabled', 'saturation_amount', 'transparent',
   'upscale', 'upscale_denoise', 'upscale_steps', 'upscale_guidance', 'upscale_sharpen', 'review',
 ] as const;
-const VIDEO_KEYS = ['lora', 'ratio', 'size', 'width', 'height', 'runs', 'steps', 'frames', 'audio', 'low_memory', 'auto_chain', 'video_upscale_factor', 'review'] as const;
+const VIDEO_KEYS = ['lora', 'ratio', 'size', 'width', 'height', 'runs', 'steps', 'frames', 'audio', 'low_memory', 'auto_chain', 'longest_part', 'video_upscale_factor', 'review'] as const;
 
 /** The settings every preset of a mode holds, in file order. */
 export const PRESET_KEYS: Record<PresetMode, readonly string[]> = { image: IMAGE_KEYS, video: VIDEO_KEYS, audio: [] };
@@ -36,7 +36,7 @@ const IMAGE_DRAFT_KEYS: Record<string, DraftKey[]> = {
 };
 const VIDEO_DRAFT_KEYS: Record<string, DraftKey[]> = {
   ...COMMON_DRAFT_KEYS,
-  frames: ['frameCount'], audio: ['audio'], low_memory: ['lowMemory'], auto_chain: ['autoChain'],
+  frames: ['frameCount'], audio: ['audio'], low_memory: ['lowMemory'], auto_chain: ['autoChain'], longest_part: ['longestPart'],
   video_upscale_factor: ['videoUpscaleEnabled', 'videoUpscaleFactor'], review: ['videoUpscaleReview'],
 };
 const DRAFT_KEYS: Record<PresetMode, Record<string, DraftKey[]>> = { image: IMAGE_DRAFT_KEYS, video: VIDEO_DRAFT_KEYS, audio: {} };
@@ -76,6 +76,7 @@ export function presetSettingsFromDraft(state: DraftState, ctx: WorkspaceContext
       audio: state.audio,
       low_memory: state.lowMemory,
       auto_chain: state.autoChain,
+      longest_part: state.longestPart,
       video_upscale_factor: state.videoUpscaleEnabled ? state.videoUpscaleFactor : null,
       review: _whenOn(state.videoUpscaleEnabled, state.videoUpscaleReview),
     });
@@ -207,6 +208,8 @@ export function presetPrefill(preset: SettingsPreset, state: DraftState, ctx: Wo
     patch.upscaleReview = isSet('upscale') && s.review === true;
   } else {
     _assign(patch, [['audio', s.audio], ['lowMemory', s.low_memory], ['autoChain', s.auto_chain], ['videoUpscaleFactor', s.video_upscale_factor]]);
+    // No cap is a choice (Auto), so a null is written, unlike a missing toggle.
+    patch.longestPart = s.longest_part as number | null;
     patch.videoUpscaleEnabled = isSet('video_upscale_factor');
     patch.videoUpscaleReview = isSet('video_upscale_factor') && s.review === true;
   }

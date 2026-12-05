@@ -95,7 +95,7 @@ describe('presetSettingsFromDraft', () => {
 
   it('reads video frames, toggles and the upscale factor', () => {
     expect(presetSettingsFromDraft(videoState({ audio: false, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true }), ctx).settings).toEqual({
-      lora: '', ratio: '16:9', size: 'm', width: null, height: null, runs: 1, steps: 8, frames: 97, audio: false, low_memory: true, auto_chain: false, video_upscale_factor: 2, review: true,
+      lora: '', ratio: '16:9', size: 'm', width: null, height: null, runs: 1, steps: 8, frames: 97, audio: false, low_memory: true, auto_chain: false, longest_part: null, video_upscale_factor: 2, review: true,
     });
   });
 });
@@ -254,7 +254,7 @@ describe('presetPrefill', () => {
     const preset = presetOf(videoState(), { model: 'ltx-2' }, { frames: 49, audio: false, low_memory: false, video_upscale_factor: 2, review: true, steps: 6 });
     const result = presetPrefill(preset, videoState(), ctx);
     expect(result).toMatchObject({ model: 'ltx-2', params: { frames: '49', steps: '6', lora: '', ratio: '16:9', size: 'm' } });
-    expect(result.patch).toEqual({ runs: 1, audio: false, lowMemory: false, autoChain: false, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true });
+    expect(result.patch).toEqual({ runs: 1, audio: false, lowMemory: false, autoChain: false, longestPart: null, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true });
     expect(presetPrefill({ ...preset, settings: { ...preset.settings, video_upscale_factor: null } }, videoState(), ctx).patch).toMatchObject({ videoUpscaleEnabled: false, videoUpscaleReview: false });
   });
 
@@ -264,6 +264,16 @@ describe('presetPrefill', () => {
     expect(PRESET_KEYS.video).toContain('auto_chain');
     expect(presetPrefill(presetOf(chained), videoState(), ctx).patch).toMatchObject({ autoChain: true });
     expect(presetDraftKeys(videoState())).toContain('autoChain');
+  });
+
+  it('holds the Longest part in a video preset, and applies a null (Auto) as a choice', () => {
+    const capped = videoState({ autoChain: true, longestPart: 15 });
+    expect(presetSettingsFromDraft(capped, ctx).settings.longest_part).toBe(15);
+    expect(presetSettingsFromDraft(videoState({ autoChain: true }), ctx).settings.longest_part).toBeNull();
+    expect(PRESET_KEYS.video).toContain('longest_part');
+    expect(presetPrefill(presetOf(capped), videoState(), ctx).patch).toMatchObject({ longestPart: 15 });
+    expect(presetPrefill(presetOf(videoState()), videoState({ longestPart: 15 }), ctx).patch).toMatchObject({ longestPart: null });
+    expect(presetDraftKeys(videoState())).toContain('longestPart');
   });
 
   it('leaves Auto chain as it is for a preset saved without it', () => {
@@ -278,7 +288,7 @@ describe('presetPrefill', () => {
     const result = presetPrefill(preset, extend, ctx);
     expect(result.model).toBe('ltx-8');
     expect(result.params).toEqual({ lora: 'style-a:1', ratio: '9:16', size: 's', steps: '6', frames: '49' });
-    expect(result.patch).toEqual({ runs: 1, audio: false, lowMemory: true, autoChain: false, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true });
+    expect(result.patch).toEqual({ runs: 1, audio: false, lowMemory: true, autoChain: false, longestPart: null, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true });
   });
 });
 

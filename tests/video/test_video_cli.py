@@ -2093,6 +2093,94 @@ class TestVideoCliAutoChain:
         assert captured["args"].num_frames == 481
         assert "Auto chain: No memory estimate" in capsys.readouterr().out
 
+    def test_the_longest_part_is_a_number_of_seconds_that_is_off_by_default(self):
+        parser = _build_video_parser()
+
+        assert parser.parse_args(["-m", "m"]).longest_part is None
+        assert parser.parse_args(["-m", "m", "--auto-chain", "--longest-part", "10.5"]).longest_part == 10.5
+
+    @pytest.mark.parametrize(("extra", "message"), [([], "--longest-part needs --auto-chain"), (["--auto-chain", "--longest-part", "0"], "greater than 0")])
+    def test_a_longest_part_without_auto_chain_or_without_seconds_is_refused(self, monkeypatch, tmp_path, capsys, extra, message):
+        argv = [*self._CLIP, "--longest-part", "10"] if not extra else [*self._CLIP, *extra]
+
+        with pytest.raises(SystemExit, match="2"):
+            self._main(monkeypatch, tmp_path, argv)
+
+        assert message in capsys.readouterr().err
+
+    @pytest.mark.parametrize("value", ["-3", "nan", "inf"])
+    def test_a_longest_part_that_is_not_a_positive_finite_number_is_refused(self, monkeypatch, tmp_path, capsys, value):
+        with pytest.raises(SystemExit, match="2"):
+            self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain", "--longest-part", value])
+
+        assert "--longest-part must be a finite number" in capsys.readouterr().err
+
+    def test_a_clip_that_fits_but_is_longer_than_the_cap_is_made_in_parts_and_prints_the_usual_line(self, monkeypatch, tmp_path, capsys):
+        judge = _by_mode_judge(clip=1000, extend=1000)
+
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain", "--longest-part", "10"], default_frames=481, memory=judge, chain_judge=judge)
+
+        assert [part.frames for part in captured["args"].video_parts] == [241, 240]
+        assert captured["args"].num_frames == 241
+        assert "Auto chain: 2 parts, each continuing the last." in capsys.readouterr().out
+
+    def test_an_h3_clip_of_481_frames_at_10_seconds_is_260_and_221(self, monkeypatch, tmp_path, capsys):
+        import zvisiongenerator.backends as backends_module
+
+        monkeypatch.setattr(backends_module.sys, "platform", "linux")
+        judge = _by_mode_judge(clip=1000, extend=1000)
+
+        captured = self._main(
+            monkeypatch,
+            tmp_path,
+            ["-m", "h3", "--prompt", "a dog", "--auto-chain", "--longest-part", "10"],
+            default_frames=481,
+            memory=judge,
+            chain_judge=judge,
+            detect=lambda _model: make_ltx_info(family="h3", backend="h3", frame_alignment=17),
+            config=_H3_CONFIG,
+            resolve=_h3_repo,
+            local_models=None,
+        )
+
+        assert [part.frames for part in captured["args"].video_parts] == [260, 221]
+        assert "Auto chain: 2 parts, each continuing the last." in capsys.readouterr().out
+
+    def test_a_clip_within_the_cap_is_one_clip(self, monkeypatch, tmp_path, capsys):
+        judge = _by_mode_judge(clip=1000, extend=1000)
+
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain", "--longest-part", "30"], default_frames=481, memory=judge, chain_judge=judge)
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert "Auto chain" not in capsys.readouterr().out
+
+    def test_a_last_frame_over_the_cap_prints_why_it_is_one_clip(self, monkeypatch, tmp_path, capsys):
+        judge = _by_mode_judge(clip=1000, extend=1000)
+        end_image = tmp_path / "end.png"
+        end_image.write_bytes(b"x")
+        start_image = tmp_path / "start.png"
+        start_image.write_bytes(b"x")
+
+        captured = self._main(
+            monkeypatch,
+            tmp_path,
+            [*self._CLIP, "--image", str(start_image), "--end-image", str(end_image), "--auto-chain", "--longest-part", "10"],
+            default_frames=481,
+            memory=judge,
+            chain_judge=judge,
+        )
+
+        assert not hasattr(captured["args"], "video_parts")
+        assert "Auto chain: --end-image can't be made in parts" in capsys.readouterr().out
+
+    def test_an_extension_over_the_cap_is_made_in_parts(self, monkeypatch, tmp_path):
+        judge = _by_mode_judge(clip=1000, extend=1000)
+        options = {"source": self._source(frame_count=120), "memory": judge, "chain_judge": judge}
+
+        captured = self._main(monkeypatch, tmp_path, [*self._EXTEND, "--auto-chain", "--longest-part", "10"], **options)
+
+        assert [part.frames for part in captured["args"].video_parts] == [240, 240]
+
     def test_the_help_does_not_claim_the_flag_turns_low_memory_on(self):
         help_text = " ".join(_build_video_parser().format_help().split())
         auto_chain = help_text[help_text.index("--auto-chain") :]

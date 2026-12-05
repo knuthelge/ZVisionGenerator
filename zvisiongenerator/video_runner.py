@@ -421,6 +421,7 @@ def run_video_batch(
                                 seeds=(seed_min, seed_max),
                                 completed_iterations=completed_iterations,
                                 total_iterations=total_iterations,
+                                longest_part=getattr(args, "longest_part", None),
                             )
                         else:
                             outcome = _run_workflow_with_progress(
@@ -581,6 +582,7 @@ def _run_parts(
     seeds: tuple[int, int],
     completed_iterations: int,
     total_iterations: int,
+    longest_part: float | None = None,
 ) -> tuple[StageOutcome, VideoGenerationRequest]:
     """Make one video in parts: part 1 on *workflow*, every later part an Extend of the file the earlier ones made.
 
@@ -613,6 +615,7 @@ def _run_parts(
         seeds: The ``(seed_min, seed_max)`` the part seeds wrap in.
         completed_iterations: Finished iterations, for the pause events.
         total_iterations: Iterations in the batch.
+        longest_part: The Longest part in seconds the parts were planned under, recorded in the video; ``None`` without one.
 
     Returns:
         The outcome and the last request that ran (the end of the audio track range).
@@ -667,6 +670,7 @@ def _run_parts(
                             earlier_time=spent,
                             parts=index,
                             extend_frames=done + part.frames if extends else None,
+                            longest_part=longest_part,
                         )
                         last = replace(last, record=record)
                         print(_part_line(index, count, part, last.seed, extends=True))
@@ -786,7 +790,14 @@ def _sent_scene(request: VideoGenerationRequest) -> str:
 
 
 def _chain_record(
-    first: dict[str, Any], *, frame_count: int, audio_track_end: float | None, earlier_time: float, parts: int, extend_frames: int | None
+    first: dict[str, Any],
+    *,
+    frame_count: int,
+    audio_track_end: float | None,
+    earlier_time: float,
+    parts: int,
+    extend_frames: int | None,
+    longest_part: float | None,
 ) -> Callable[[VideoWorkingArtifacts], dict[str, Any]]:
     """Return the builder of the payload a chain's file carries after part *parts* (part 1's payload brought up to date)."""
 
@@ -798,6 +809,7 @@ def _chain_record(
             generation_time=earlier_time + artifacts.generation_time,
             parts=parts,
             extend_frames=extend_frames,
+            longest_part=longest_part,
         )
 
     return _record

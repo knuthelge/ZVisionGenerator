@@ -129,7 +129,7 @@ Extend continues a clip from where it ends: it generates what happens next, with
 2. Write in **Action** what happens next, and set **Extend by (s)**.
 3. Press **Generate**.
 
-The extension takes the source's size and frame rate, and starts from its model and LoRAs when they're still installed. In the Web UI, Extend keeps its own prompt, model, settings, **Batch size** and **Seed** apart from **New**'s, and offers only the models that can extend: choosing a source never changes what **New** holds. **Reuse settings** on an extension brings back its source, scene, prompt and length, and **Auto chain** when it was made in parts. **On a phone,** the **Extend** kind's **Source** chip takes the place of **Images**.
+The extension takes the source's size and frame rate, and starts from its model and LoRAs when they're still installed. In the Web UI, Extend keeps its own prompt, model, settings, **Batch size** and **Seed** apart from **New**'s, and offers only the models that can extend: choosing a source never changes what **New** holds. **Reuse settings** on an extension brings back its source, scene, prompt, length, **Upscale** as it was made, and **Auto chain** when it was made in parts. **On a phone,** the **Extend** kind's **Source** chip takes the place of **Images**.
 
 **Upscale** works in Extend as it does in **New**: the new part is made at half the clip's size, upscaled 2× and joined, so the clip keeps its size. Turn on **Review** to look at the half-size render first; it shows the whole window, which opens with about a second of the clip's end. The clip's width and height must be multiples of 64 (clips made with Upscale always are). A clip made with Upscale can be extended with Upscale on or off; with it off the extension is made at full size. MiniMax H3 upscales on Windows and Linux only. See [Video as it's made](../concepts/upscaling.md#video-upscale).
 
@@ -180,7 +180,9 @@ A clip too large for your computer's memory can be made in parts: each part cont
 
 ### When it makes parts
 
-Auto chain acts only on a job the [memory tag](../concepts/memory.md#the-memory-tag) calls **Too large**, as you have set it. A job that is **Tight** or **Fits** is made as one clip.
+Auto chain acts on a job the [memory tag](../concepts/memory.md#the-memory-tag) calls **Too large**, as you have set it, and on a job longer than **Longest part**. Any other job is made as one clip.
+
+**Longest part (s)** sits under **Auto chain** while it is on, and empty (*Auto*) means no cap. It caps how long each part is, rounded up to whole Extend steps, so a longer video is made in parts even when it would fit in one go. Memory can still make parts shorter. A job with a **Last frame**, or from a **Prompt file**, runs as one clip.
 
 - **When a job can't be split,** the hint says why and the job is made as one clip: a **Last frame** is set, the prompts come from a **Prompt file** (*A prompt file runs each prompt as one clip.*), or even the shortest part is **Too large** for this computer (*Even the shortest part is too large for this computer, so this runs as one clip.*). Auto chain never changes **Low memory**: on LTX with it off, a job whose shortest part is **Too large** but would not be with it on reads *Turn on Low memory to make it fit.* Turn it on yourself; see [Fit a clip in memory](#fit-a-clip-in-memory).
 - **With Upscale on,** the job is judged with the upscale counted in, and every part is made small and upscaled.
@@ -188,8 +190,8 @@ Auto chain acts only on a job the [memory tag](../concepts/memory.md#the-memory-
 
 ### How the parts are made
 
-- **New:** the first part is the longest clip that is not **Too large**, then the fewest Extends that are not, each as long as it can be, the last taking what's left. A part may be **Tight**, as a single clip may.
-- **Extend:** the fewest Extends that are not **Too large**, each as long as it can be, the last taking what's left. The result is your clip followed by the new length, in one file; your clip itself is never changed or removed.
+- **New:** the first part is the longest clip that is not **Too large** and no longer than **Longest part**, then the fewest Extends that are not, each as long as it can be, the last taking what's left. A part may be **Tight**, as a single clip may.
+- **Extend:** the fewest Extends that are not **Too large** and no longer than **Longest part**, each as long as it can be, the last taking what's left. The result is your clip followed by the new length, in one file; your clip itself is never changed or removed.
 - **The seed** of part *k* is your seed plus *k* − 1, so a locked seed makes the same video again.
 - **The Scene goes into every part, and each part has its own action.** Part *k* is sent the Scene and the action for its own seconds, so write the Scene as how things look and keep what happens out of it; see [Give each part its own text](#part-text).
 - **With the [enhancer](../concepts/prompt-enhancer.md) on,** it writes the Scene and the actions once, before the first part is made.
@@ -237,7 +239,7 @@ What happens depends on which boxes hold text:
 - **A note above Generate** says when parts would get only the Scene, and when there is no Scene to keep people and places the same. It never stops **Generate**.
 - **From an Idea,** the enhancer writes a Scene of looks and one action for every part, so the boxes are hidden; see [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
 
-**One clip has no parts.** The boxes are hidden, and **Generate** sends the Scene and the Action alone, when Auto chain is off, when the job fits as one clip, when a **Last frame** is set, and with a **Prompt file**, which runs each prompt as one clip. On a job that is **Too large**, the Auto chain hint says *A prompt file runs each prompt as one clip.*
+**One clip has no parts.** The boxes are hidden, and **Generate** sends the Scene and the Action alone, when Auto chain is off, when the job fits as one clip and is no longer than **Longest part**, when a **Last frame** is set, and with a **Prompt file**, which runs each prompt as one clip. On a job that is **Too large**, the Auto chain hint says *A prompt file runs each prompt as one clip.*
 
 !!! tip "Speech across parts"
 
@@ -262,7 +264,7 @@ What happens depends on which boxes hold text:
 
 ### What the file records
 
-The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. **Reuse settings** turns **Auto chain** on and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene and then **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings). A later part you retook used a seed of its own, so the recorded seed doesn't make the video again.
+The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. **Reuse settings** turns **Auto chain** on, sets **Longest part** as the video was made (empty when it had none), sets **Upscale** as it was made, and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene and then **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings). A later part you retook used a seed of its own, so the recorded seed doesn't make the video again.
 
 ## Make an HDR copy { #hdr }
 

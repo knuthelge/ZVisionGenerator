@@ -18,8 +18,8 @@ The answer is ``None`` when the machine has no memory budget or the weights cann
   Every word comes from :mod:`zvisiongenerator.utils.memory_wording`.
 - ``download_size_label``: the download a model that is not on disk needs, as the model metadata words it (such as ``"35 GB"``), else ``None``.
 - ``expected_seconds``: MiniMax H3's estimated generation time, else ``None``.
-- ``rows[].chain`` and ``parts_reason``: only on the answer of a clip or an extension whose model can extend here. Each row that grades ``too_large``
-  gains ``chain``, the same job made in parts at that row's level: ``{"parts", "part_frames", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}``. ``parts`` is the
+- ``rows[].chain`` and ``parts_reason``: only on the answer of a clip or an extension whose model can extend here. Each row that grades ``too_large``, or
+  is longer than the request's ``longest_part``, gains ``chain``, the same job made in parts at that row's level: ``{"parts", "part_frames", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}``. ``parts`` is the
   fewest that are not Too large, ``part_frames`` part 1's frames, and the verdict is one part's (the larger of a New chain's first clip and the largest Extend window; it Fits or is Tight) in the row's own words,
   with ``details`` naming that part. A row that cannot be split has ``"chain": null``, and the answer's ``parts_reason`` says why (``"prompt_file"``, ``"end_image"``,
   ``"low_memory"``: the Low memory off row of an LTX clip that would be made with Low memory on, or ``"too_large"``: even the shortest part is Too large). A chain has no time estimate; ``expected_seconds`` is the job as set. The answer never depends on whether the Web UI's Auto chain is on.
@@ -30,6 +30,7 @@ The answer is ``None`` when the machine has no memory budget or the weights cann
 
 from __future__ import annotations
 
+import math
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -52,6 +53,7 @@ from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
 from zvisiongenerator.utils.model_metadata import alias_map, model_download_size_label
 from zvisiongenerator.utils.paths import resolve_model_path
 from zvisiongenerator.utils.video_extend import extend_step, resolve_extend_frames, window_frames
+from zvisiongenerator.utils.video_parts import longest_part_frames
 from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, plan_chain, unsplittable
 from zvisiongenerator.utils.video_memory_job import ChainPlan, clip_memory_job, video_weights
 from zvisiongenerator.utils.weight_totals import resolve_image_weights
@@ -100,11 +102,13 @@ class _ChainSpec:
         family: The model's family on this platform.
         new_frames: The frames an extension adds; ``None`` for a New clip, whose ``job.frames`` are the whole length.
         blocked: Why the job can never be split (``"prompt_file"`` or ``"end_image"``, the codes of :func:`~zvisiongenerator.utils.auto_chain.unsplittable`), or ``None``.
+        longest_part: The Longest part in seconds, or ``None`` for no cap.
     """
 
     family: VideoFamily
     new_frames: int | None
     blocked: str | None
+    longest_part: float | None = None
 
 
 def reference_video_memory(
@@ -275,6 +279,7 @@ def memory_response(
     - **Video:** ``low_memory`` (default on); a clip sends ``ratio``, ``size``, ``width``, ``height``, ``frames``, ``upscale``, ``steps``, ``image``
       (an image to video clip), ``end_image`` (a last frame is set, which keeps a Too large clip from being split), ``prompt_file`` (the prompts come from a prompts file, which runs each prompt as one clip and keeps a Too large job from being split), ``review``, ``references`` (how many) and ``lora``. An extension sends ``source`` (the clip's path),
       ``extend_frames`` (the default length when absent), ``steps``, ``references``, ``prompt_file`` and ``lora``; the window the model generates is judged.
+      Either may send ``longest_part`` (seconds, greater than 0, the Longest part of Auto chain): a job longer than that gets a ``chain`` even when it fits.
 
     Args:
         payload: The request body.
@@ -358,11 +363,14 @@ def _video_response(
         new_frames = None
         end_image = json_field(payload, "end_image", bool, "a boolean") is True
     prompt_file = json_field(payload, "prompt_file", bool, "a boolean") is True
-    chain = _chain_spec(web_config, family, new_frames=new_frames, upscale=job.upscale, end_image=end_image, prompt_file=prompt_file)
+    longest_part = json_field(payload, "longest_part", (int, float), "a number of seconds greater than 0")
+    if longest_part is not None and not 0 < longest_part < math.inf:
+        raise ValueError("longest_part must be a number of seconds greater than 0.")
+    chain = _chain_spec(web_config, family, new_frames=new_frames, upscale=job.upscale, end_image=end_image, prompt_file=prompt_file, longest_part=longest_part)
     return video_memory(name, resolved_path, job, frame=kind, seconds=seconds, budget=budget, downloaded=downloaded, loras=loras, notes=notes, chain=chain, find_local_dir=find_local_dir)
 
 
-def _chain_spec(web_config: WebUiConfig, family: str, *, new_frames: int | None, upscale: bool, end_image: bool, prompt_file: bool) -> _ChainSpec | None:
+def _chain_spec(web_config: WebUiConfig, family: str, *, new_frames: int | None, upscale: bool, end_image: bool, prompt_file: bool, longest_part: float | None) -> _ChainSpec | None:
     """Return what planning a chain needs, or ``None`` when this machine cannot extend a clip of *family* (its rows then have no chain).
 
     A job from a prompts file is blocked (``"prompt_file"``) only where its model could otherwise extend, so a model that cannot never reports it.
@@ -373,7 +381,7 @@ def _chain_spec(web_config: WebUiConfig, family: str, *, new_frames: int | None,
     if described is None or (reason is not None and reason.code != END_IMAGE):
         return None
     blocked = PROMPT_FILE if prompt_file else None if reason is None else reason.code
-    return _ChainSpec(family=described, new_frames=new_frames, blocked=blocked)
+    return _ChainSpec(family=described, new_frames=new_frames, blocked=blocked, longest_part=longest_part)
 
 
 def _clip_job(payload: dict[str, Any], web_config: WebUiConfig, model_info: Any, *, steps: int | None, references: int, low_memory: bool, lora_bytes: int) -> tuple[MemoryJob, float]:
@@ -532,12 +540,15 @@ def _answer(
 
 
 def _add_chains(answer: dict[str, Any], jobs: Mapping[str, MemoryJob], spec: _ChainSpec, budget: MemoryBudget, weights: MemoryWeights, judged: dict[str, Any], *, fps: float) -> None:
-    """Add ``chain`` to each Too large row of *answer* (in place), and ``parts_reason`` when one cannot be split; a row that is not Too large is left as it is."""
+    """Add ``chain`` to each row of *answer* that is Too large or longer than the Longest part (in place), and ``parts_reason`` when one cannot be split; any other row is left as it is."""
     reason = None
+    longest = None if spec.longest_part is None else longest_part_frames(spec.longest_part, fps, spec.family, extending=spec.new_frames is not None)
     for row in answer["rows"]:
-        if row["status"] != TOO_LARGE:
+        job = jobs[row["key"]]
+        length = job.frames if spec.new_frames is None else spec.new_frames
+        if row["status"] != TOO_LARGE and (longest is None or length <= longest):
             continue
-        plan, why = (None, spec.blocked) if spec.blocked else plan_chain(jobs[row["key"]], spec.family, budget, weights, new_frames=spec.new_frames)
+        plan, why = (None, spec.blocked) if spec.blocked else plan_chain(job, spec.family, budget, weights, new_frames=spec.new_frames, longest=longest)
         reason = reason or why
         row["chain"] = None if plan is None else _chain_json(plan, judged, answer["control"], row["key"], fps)
     if reason:

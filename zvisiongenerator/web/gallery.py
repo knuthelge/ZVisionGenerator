@@ -124,6 +124,8 @@ class GalleryAsset:
     extend_from: float | None = None
     # How many parts a video made with Auto chain has so far (2 or more); None for a video made in one go.
     parts: int | None = None
+    # The Longest part, in seconds, a video made with Auto chain was planned under; None when it had no cap.
+    longest_part: float | None = None
     # The text sent to parts 2..N of a video made with Auto chain, by position, and the user's own text for each box when any was sent enhanced.
     next_parts: tuple[str, ...] = ()
     next_parts_input: tuple[str, ...] = ()
@@ -408,8 +410,13 @@ def gallery_asset_to_json(asset: GalleryAsset, web_config: WebUiConfig) -> dict[
         if video_extend and asset.kind == "video" and asset.parts is not None:
             # A video made in parts comes back as one job with Auto chain on; the plan is made again for this machine.
             reuse_params["auto_chain"] = "1"
+            # Always named, even blank: the video is remade as it was made, with the cap it had or none.
+            reuse_params["longest_part"] = "" if asset.longest_part is None else _seconds_param(asset.longest_part)
         if asset.kind == "video":
             reuse_params.update(_reuse_next_part_params(asset))
+            if asset.source is None:
+                # Always named, even blank: the video is remade as it was made, upscaled with the recorded factor or not at all. A video upscaled from a file names nothing.
+                reuse_params["video_upscale_factor"] = _reuse_video_upscale(asset)
         if extending:
             # An extension takes its size, frame rate and length from the source; only the source and the new frames carry over.
             reuse_params.update(_extend_reuse_params(asset, source_missing="missing_source_video" in fallback_reasons))
@@ -661,6 +668,14 @@ def _reuse_next_part_params(asset: GalleryAsset) -> dict[str, list[str]]:
     if any(enhanced):
         params["enhanced_next_part"] = enhanced
     return params
+
+
+def _reuse_video_upscale(asset: GalleryAsset) -> str:
+    """Return the factor a generated video was upscaled by while it was made (a record without ``method``), or ``""`` when it was not."""
+    upscale = asset.generation.get("upscale")
+    if not isinstance(upscale, dict) or "method" in upscale or upscale.get("factor") is None:
+        return ""
+    return str(upscale["factor"])
 
 
 def _reuse_enhance_params(asset: GalleryAsset) -> dict[str, str]:
@@ -1016,6 +1031,7 @@ def _build_gallery_asset(root: Path, file: ScannedFile, facts: dict[str, Any], s
         extend_frames=metadata["extend_frames"],
         extend_from=metadata["extend_from"],
         parts=metadata["parts"],
+        longest_part=metadata["longest_part"],
         next_parts=metadata["next_parts"],
         next_parts_input=metadata["next_parts_input"],
         audio={**metadata["audio"], "bytes": file.size} if metadata["audio"] else metadata["audio"],
@@ -1102,6 +1118,7 @@ def _asset_metadata(asset_path: Path, kind: str, facts: dict[str, Any]) -> dict[
         "extend_frames": recorded.extend_frames,
         "extend_from": recorded.extend_from,
         "parts": recorded.parts,
+        "longest_part": recorded.longest_part,
         "next_parts": recorded.next_parts,
         "next_parts_input": recorded.next_parts_input,
         "audio": audio_asset_facts(config, facts.get("audio")) if kind == "audio" else {},

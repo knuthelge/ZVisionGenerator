@@ -365,7 +365,7 @@ export interface MemoryRow {
   sentence: string;
   /** What was judged at this level, small and muted (`1152×1728 · q4 · 3 references`); empty when there is nothing to name. */
   details: string;
-  /** Clip and extension, a row that is Too large: the same job made in the fewest parts that are not Too large at this level (Auto chain), or null when it can't be split. */
+  /** Clip and extension, a row that is Too large or longer than the Longest part: the same job made in the fewest parts that are not Too large at this level (Auto chain), or null when it can't be split. Absent when the row was not planned. */
   chain?: MemoryChain | null;
 }
 
@@ -408,7 +408,7 @@ export interface JobMemory {
   download_size_label: string | null;
   /** MiniMax H3 only: the estimated generation time, in seconds. */
   expected_seconds: number | null;
-  /** Clip and extension, a row that is Too large but has no `chain`: why it can't be made in parts. */
+  /** Clip and extension, a row that is Too large or longer than the Longest part but has no `chain`: why it can't be made in parts. */
   parts_reason?: 'end_image' | 'prompt_file' | 'low_memory' | 'too_large' | null;
   /** Present when the job was judged on something other than what was asked (a LoRA that is not available). */
   notes?: string[];
@@ -1382,6 +1382,8 @@ export interface DraftState {
   lowMemory: boolean;
   /** Auto chain: a job that is Too large for memory in one go is made in parts, each continuing the last. A setting like Low memory, kept per kind. */
   autoChain: boolean;
+  /** Longest part as typed, in seconds: with Auto chain on, the most new footage a part may have. Null is Auto (no cap). Kept per kind. */
+  longestPart: number | null;
   upscaleEnabled: boolean;
   upscaleFactor: number;
   quantize: number | null;

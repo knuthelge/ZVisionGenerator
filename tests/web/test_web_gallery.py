@@ -339,6 +339,57 @@ def test_reuse_of_a_video_made_in_parts_leaves_auto_chain_off_without_the_extend
     assert "auto_chain" not in params
 
 
+@pytest.mark.parametrize(("recorded", "expected"), [({"longest_part": 15.58}, "15.58"), ({"longest_part": 10.0}, "10"), ({}, "")])
+def test_reuse_of_a_video_made_in_parts_always_names_the_longest_part(tmp_path, monkeypatch, recorded, expected):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+
+    _, params = _video_reuse(tmp_path, {"frame_count": 481, "parts": 3, **recorded})
+
+    assert (params["auto_chain"], params["longest_part"]) == ("1", expected)
+
+
+def test_reuse_of_a_video_made_in_one_go_names_no_longest_part(tmp_path, monkeypatch):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+
+    _, params = _video_reuse(tmp_path, {"frame_count": 481, "longest_part": 15.58})
+
+    assert "longest_part" not in params
+
+
+def test_reuse_of_a_chained_extend_names_the_longest_part(tmp_path, monkeypatch):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+
+    _, params = _video_reuse(tmp_path, _extend_config(Path("/clips/walk.mp4"), parts=3, extend_frames=476, frame_count=600, longest_part=10.63))
+
+    assert (params["workflow"], params["longest_part"]) == ("extend", "10.63")
+
+
+@pytest.mark.parametrize(
+    ("generation", "expected"),
+    [
+        ({"upscale": {"factor": 2, "steps": 3}}, "2"),
+        ({"time": 12.5}, ""),
+        ({}, ""),
+    ],
+)
+@pytest.mark.parametrize("extra", [{}, {"parts": 3}, "extend"])
+def test_reuse_of_a_generated_video_names_the_upscale_it_was_made_with(tmp_path, monkeypatch, generation, expected, extra):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+    overrides = _extend_config(Path("/clips/walk.mp4")) if extra == "extend" else {"frame_count": 481, **extra}
+
+    _, params = _video_reuse(tmp_path, {**overrides, "generation": generation})
+
+    assert params["video_upscale_factor"] == expected
+
+
+def test_reuse_of_a_video_upscaled_from_a_file_names_no_video_upscale(tmp_path, monkeypatch):
+    source = {"schema": "zvisiongenerator.config.v1", "workflow": "txt2vid", "model": "ltx-8", "seed": 5, "steps": 8, "prompt": "A knight rides in.", "frame_count": 97, "width": 512, "height": 256}
+
+    _, params = _upscaled_video_json(tmp_path, monkeypatch, source)
+
+    assert "video_upscale_factor" not in params
+
+
 @pytest.mark.parametrize(
     ("overrides", "params_include", "params_absent", "payload_include"),
     [
@@ -536,6 +587,7 @@ def test_reuse_of_an_extend_output_returns_to_extend_with_source_length_and_text
         "lora": "/loras/style.safetensors:0.8",
         "steps": "8",
         "seed": "1",
+        "video_upscale_factor": "",
     }
     assert payload["reuse_state"]["resolved_workflow"] == "extend"
     assert payload["reuse_state"]["workflow_available"] is True

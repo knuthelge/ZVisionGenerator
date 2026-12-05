@@ -32,7 +32,7 @@
   import type { ImagesView } from './imagesView';
   import SourceVideoSection from './SourceVideoSection.svelte';
   import WaitingLabel from './WaitingLabel.svelte';
-  import { durationSpec, extendFramesFromSeconds, framesToSeconds, roundSeconds, secondsToFrames } from '$lib/state/videoDuration';
+  import { durationSpec, extendFramesFromSeconds, framesToSeconds, longestPartView, roundSeconds, secondsToFrames, type LongestPartView } from '$lib/state/videoDuration';
 
   interface Props {
     context: WorkspaceContext;
@@ -124,6 +124,15 @@
     if (seconds !== null && sourceFps) draft.update('extendFrames', extendFramesFromSeconds(seconds, sourceFps, extendStep));
   }
 
+  // Longest part: the typed seconds are kept as typed (two decimals); the field shows the cap they stand for, in whole Extend steps.
+  // It counts new frames at the model's frame rate for a New clip and at the source's for an Extend, with the Extend by field's bounds.
+  const newLongest = $derived(longestPartView(s.longestPart, timing.fps, extendStep));
+  const extendLongest = $derived(longestPartView(s.longestPart, sourceFps, extendStep));
+  const newLongestSpec = $derived(durationSpec(timing.fps, { alignment: extendStep }));
+  function setLongestPart(seconds: number | null): void {
+    draft.update('longestPart', seconds === null ? null : roundSeconds(seconds));
+  }
+
   const dimensionSpec = $derived<NumberSpec>({ step: caps.dimensionStep, min: caps.dimensionMin, max: caps.dimensionMax ?? undefined });
 
   function pickRatio(ratio: string): void {
@@ -212,12 +221,18 @@
   }
 </script>
 
-{#snippet chainRow(id: string, rowId: RowId)}
+{#snippet chainRow(id: string, rowId: RowId, longest: LongestPartView | null, longestSpec: NumberSpec, nudgeFrom: number | null, disabled: boolean)}
   {#if caps.showAutoChain}
     <InspectorRow label="Auto chain" forId={id} changed={isChanged(rowId)} onreset={() => resetRow(rowId)}>
-      <Toggle {id} ariaLabel="Auto chain" ariaDescribedby={chain.hint ? `${id}-hint` : undefined} title="When a video is too large to make in one go, make it in parts, each continuing the last." checked={s.autoChain} onchange={(e) => draft.update('autoChain', (e.currentTarget as HTMLInputElement).checked)} />
+      <Toggle {id} ariaLabel="Auto chain" ariaDescribedby={chain.hint ? `${id}-hint` : undefined} title="When a video is too large to make in one go, or longer than Longest part, make it in parts, each continuing the last." checked={s.autoChain} onchange={(e) => draft.update('autoChain', (e.currentTarget as HTMLInputElement).checked)} />
       {#if chain.value}<span class="frame-count chain-value" class:accent={chain.chaining} class:dim={chainDim} aria-busy={chainDim || undefined} data-testid="chain-value">{chain.value}</span>{/if}
     </InspectorRow>
+    {#if s.autoChain}
+      <InspectorRow label="Longest part (s)" forId="{id}-part" scrubber={scrubber(longest?.seconds ?? nudgeFrom, longestSpec, setLongestPart, disabled)} onreset={() => resetRow(rowId)}>
+        <InspectorNumber id="{id}-part" value={longest?.seconds ?? null} {...longestSpec} nullable commitOnly free placeholder="Auto" nudgeFrom={nudgeFrom ?? undefined} {disabled} onchange={setLongestPart} />
+        <span class="frame-count" data-testid="{id}-part-frames">{longest ? `${longest.frames} frames` : ''}</span>
+      </InspectorRow>
+    {/if}
   {/if}
 {/snippet}
 
@@ -329,7 +344,7 @@
         <div aria-live="polite">
           {#if jobTime}{@render timeNoteLine(jobTime, 'clip-time-note')}{/if}
         </div>
-        {@render chainRow('ws-chain', 'chain')}
+        {@render chainRow('ws-chain', 'chain', newLongest, newLongestSpec, shownSeconds, false)}
         <div aria-live="polite">
           {@render chainHint('ws-chain')}
         </div>
@@ -352,7 +367,7 @@
         <div aria-live="polite">
           {#if jobTime}{@render timeNoteLine(jobTime, 'extend-time-note')}{/if}
         </div>
-        {@render chainRow('ws-extend-chain', 'extendChain')}
+        {@render chainRow('ws-extend-chain', 'extendChain', extendLongest, extendSecondsSpec, shownExtendSeconds, sourceFps === null)}
         <div aria-live="polite">
           {@render chainHint('ws-extend-chain')}
         </div>

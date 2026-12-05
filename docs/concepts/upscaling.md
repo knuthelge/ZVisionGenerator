@@ -74,7 +74,7 @@ On a 10 GB GPU, **4× creative** on a MOSS-Image picture runs out of memory at a
 
 ## Video as it's made { #video-upscale }
 
-`--upscale 2`, or **Upscale** 2× in the **Video** group of *Settings*, renders the clip at half the width and height, enlarges it 2× in latent space and refines it at full size. The finished clip has the size you asked for. **Size** must be a multiple of 64 (every preset is), and is aligned with a warning when it isn't. [Review before upscaling](#review-before-upscaling) works too. Upscale also works when you [extend a clip](../guides/video.md#extend-a-clip) and for [every part of a long video](../guides/video.md#auto-chain).
+`--upscale 2`, or **Upscale** 2× in the **Video** group of *Settings*, renders the clip at half the width and height, enlarges it 2× in latent space and refines it at full size. The finished clip has the size you asked for. **Size** must be a multiple of 64 (every preset is), and is aligned with a warning when it isn't. [Review before upscaling](#review-before-upscaling) works too. Upscale also works when you [extend a clip](../guides/video.md#extend-a-clip) and for [every part of a long video](../guides/video.md#auto-chain). **Reuse settings** brings **Upscale** back as the video was made.
 
 ??? note "What each video model does"
 

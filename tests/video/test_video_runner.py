@@ -1255,6 +1255,18 @@ class TestVideoChains:
         assert all(p["workflow"] == "img2vid" for p in payloads)
         assert all("extend_frames" not in p for p in payloads)
 
+    @pytest.mark.parametrize("new", [True, False], ids=["new", "extend"])
+    def test_a_chain_made_under_a_longest_part_records_it_from_part_two(self, tmp_path, new):
+        _, _, _, workflows = self._run(tmp_path, new=new, longest_part=15.58)
+
+        records = workflows[1].records if new else workflows[0].records
+        assert [p["longest_part"] for p in records] == [15.58, 15.58]
+
+    def test_a_chain_without_a_longest_part_records_none(self, tmp_path):
+        _, _, _, (_, later) = self._run(tmp_path)
+
+        assert all("longest_part" not in p for p in later.records)
+
     def test_an_extend_chain_records_the_new_frames_so_far(self, tmp_path):
         _, _, _, (first, _) = self._run(tmp_path, new=False)
 

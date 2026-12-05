@@ -51,9 +51,28 @@ export function snapExtendFrames(frames: number, step: number = EXTEND_FRAME_STE
   return Math.max(step, roundHalfEven(frames / step) * step);
 }
 
-/** Convert a length in seconds to the new frames at the source's frame rate: a multiple of *step*, ties to even, as the server does. */
-export function extendFramesFromSeconds(seconds: number, fps: number, step: number = EXTEND_FRAME_STEP): number {
-  return snapExtendFrames(seconds * fps, step);
+/**
+ * Convert a length in seconds to the new frames at the source's frame rate: a multiple of *step*, ties to even, as the server does.
+ *
+ * With *round* `up` the whole frames (ties to even) go up to the next multiple of *step*, as the Longest part snaps.
+ */
+export function extendFramesFromSeconds(seconds: number, fps: number, step: number = EXTEND_FRAME_STEP, round: 'nearest' | 'up' = 'nearest'): number {
+  if (round === 'nearest') return snapExtendFrames(seconds * fps, step);
+  const frames = roundHalfEven(seconds * fps);
+  return Number.isFinite(frames) ? Math.max(step, Math.ceil(frames / step) * step) : step;
+}
+
+/** The cap a Longest part stands for: whole Extend steps of new frames, and those frames in seconds as the field shows them. */
+export interface LongestPartView {
+  frames: number;
+  seconds: number;
+}
+
+/** Return the cap the typed Longest part stands for (rounded up to whole steps at *fps*), or null for Auto or while the frame rate is unknown. */
+export function longestPartView(seconds: number | null, fps: number | null, step: number): LongestPartView | null {
+  if (seconds === null || fps === null) return null;
+  const frames = extendFramesFromSeconds(seconds, fps, step, 'up');
+  return { frames, seconds: roundSeconds(frames / fps) };
 }
 
 /** Return the frames a 2 s extension adds at the source's frame rate. */

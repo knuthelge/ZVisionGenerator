@@ -21,17 +21,20 @@ MACHINE = MemoryBudget(16 * GIB)
 WEIGHTS = MemoryWeights()
 
 
-def _args(frames: int = 481, *, extend: bool = False, low_memory: bool = True, upscale: bool = False, end_image: bool = False) -> argparse.Namespace:
-    """Return the arguments of a New clip of *frames*, or of an extension of 48 frames whose window is *frames*."""
+def _args(
+    frames: int = 481, *, extend: bool = False, low_memory: bool = True, upscale: bool = False, end_image: bool = False, new_frames: int = 48, longest_part: float | None = None
+) -> argparse.Namespace:
+    """Return the arguments of a New clip of *frames*, or of an extension of *new_frames* whose window is *frames*, at 24 fps."""
     return argparse.Namespace(
         width=704, height=448, num_frames=frames, low_memory=low_memory, upscale=2 if upscale else None, steps=None,
-        extend_source=make_extend_source() if extend else None, extend_frames=48 if extend else None,
+        extend_source=make_extend_source() if extend else None, extend_frames=new_frames if extend else None,
         end_image_path="end.png" if end_image else None, image_path=None, reference_paths=None, lora_paths=None,
+        fps=24, longest_part=longest_part,
     )  # fmt: skip
 
 
-def _decide(args, *, machine=MACHINE, weights=WEIGHTS, prompt_file=False):
-    return decide_auto_chain(args, CONFIG, "ltx", weights, machine, prompt_file=prompt_file)
+def _decide(args, *, machine=MACHINE, weights=WEIGHTS, prompt_file=False, family="ltx"):
+    return decide_auto_chain(args, CONFIG, family, weights, machine, prompt_file=prompt_file)
 
 
 class TestDecide:
@@ -156,6 +159,83 @@ class TestDecide:
         decision = _decide(_args())
 
         assert decision.parts is None and decision.reason == "no_estimate"
+
+
+class TestLongestPart:
+    """A job longer than its Longest part is made in parts even when it fits; every part obeys the cap."""
+
+    @pytest.mark.parametrize("longest_part", [None, 30, 100])
+    def test_a_job_that_fits_and_is_within_the_cap_changes_nothing(self, monkeypatch, longest_part):
+        MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+        assert _decide(_args(481, longest_part=longest_part)) == AutoChainDecision()
+
+    @pytest.mark.parametrize(("frames", "expected"), [(481, [241, 240]), (721, [241, 240, 240])])
+    def test_a_new_clip_that_fits_but_is_longer_than_the_cap_is_made_in_parts(self, monkeypatch, frames, expected):
+        MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+        decision = _decide(_args(frames, longest_part=10))
+
+        assert [part.frames for part in decision.parts] == expected
+        assert decision.reason is None
+
+    def test_an_h3_extension_that_fits_but_adds_more_than_the_cap_is_made_in_parts(self, monkeypatch):
+        MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+        args = _args(22 + 476, extend=True, new_frames=476, longest_part=10)
+
+        decision = _decide(args, family="h3")
+
+        assert [part.frames for part in decision.parts] == [255, 221]
+
+    def test_an_extension_that_adds_no_more_than_the_cap_is_one_clip(self, monkeypatch):
+        MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+        assert _decide(_args(25 + 240, extend=True, new_frames=240, longest_part=10)) == AutoChainDecision()
+        assert [part.frames for part in _decide(_args(25 + 248, extend=True, new_frames=248, longest_part=10)).parts] == [240, 8]
+
+    def test_a_too_large_job_with_a_cap_keeps_every_part_within_both_limits(self, monkeypatch):
+        MemoryLimits(new=161, extend=121).install(monkeypatch)
+        without = [part.frames for part in _decide(_args()).parts]
+
+        with_cap = [part.frames for part in _decide(_args(longest_part=3)).parts]
+
+        assert max(with_cap[1:]) <= 72
+        assert with_cap[0] <= 73
+        assert sum(with_cap) == 481
+        assert max(with_cap) <= max(without)
+
+    def test_a_cap_longer_than_memory_allows_changes_nothing_about_a_too_large_job(self, monkeypatch):
+        MemoryLimits(new=161, extend=121).install(monkeypatch)
+
+        assert _decide(_args(longest_part=60)) == _decide(_args())
+
+    @pytest.mark.parametrize(
+        ("case", "reason"),
+        [pytest.param({"args": {"end_image": True}}, END_IMAGE, id="end-image"), pytest.param({"prompt_file": True}, PROMPT_FILE, id="prompt-file")],
+    )
+    def test_a_job_over_the_cap_that_cannot_be_split_is_one_clip_with_the_reason(self, monkeypatch, case, reason):
+        MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+        args = _args(481, longest_part=10, **case.get("args", {}))
+
+        decision = _decide(args, prompt_file=case.get("prompt_file", False))
+
+        assert decision == AutoChainDecision(reason=reason)
+
+    def test_a_job_with_no_estimate_ignores_the_cap(self, monkeypatch):
+        MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+        assert _decide(_args(481, longest_part=10), machine=None) == AutoChainDecision(reason="no_estimate")
+
+    def test_applying_the_decision_sets_the_parts_of_a_job_that_fits(self, monkeypatch):
+        monkeypatch.setattr(auto_chain_module, "video_weights", lambda *_args, **_kwargs: WEIGHTS)
+        MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+        args = _args(481, longest_part=10)
+
+        decision = auto_chain(args, CONFIG, "ltx", "ltx-8", "ltx-8", MACHINE)
+
+        assert [part.frames for part in args.video_parts] == [241, 240]
+        assert args.num_frames == 241
+        assert decision.parts == args.video_parts
 
 
 def _unsplittable(*, extending=False, upscale=False, end_image=False, prompt_file=False):

@@ -40,7 +40,7 @@ describe('chainPlan', () => {
   it('reads N parts in the accent, and carries part 1 for the form', () => {
     const plan = chainPlan(h3Clip(memoryChain(5, 97)), FACTS);
 
-    expect(plan).toEqual({ on: true, level: null, chaining: true, parts: 5, partFrames: 97, partSeconds: [4.04, 4.04, 4.04, 4.04, 4.04], value: '5 parts', hint: 'Made in 5 parts, each continuing the last. Seams can show.' });
+    expect(plan).toEqual({ on: true, level: null, chaining: true, parts: 5, partFrames: 97, partSeconds: [4.04, 4.04, 4.04, 4.04, 4.04], value: '5 parts', hint: null });
   });
 
   it('carries each part\'s seconds while chaining, and none otherwise', () => {
@@ -49,8 +49,20 @@ describe('chainPlan', () => {
     expect(chainPlan(h3Clip(memoryChain(3, 97)), { ...FACTS, on: false }).partSeconds).toBeNull();
   });
 
-  it('says nothing of time', () => {
-    expect(chainPlan(h3Clip(memoryChain(5, 97), { expected_seconds: 1500 }), FACTS).hint).not.toMatch(/min|estimated|\bs\b/i);
+  it('has no hint while chaining, even for a Too large job that can be split', () => {
+    expect(chainPlan(h3Clip(memoryChain(5, 97), { expected_seconds: 1500 }), FACTS).hint).toBeNull();
+  });
+
+  it('chains a Fits row that has a chain (over the Longest part), and keeps One clip for a row with none or no key', () => {
+    const fits = singleMemory('fits');
+    fits.rows = [withChain(fits.rows[0], memoryChain(2, 374, 'fits', { part_seconds: [15.79, 14.88] }))];
+
+    expect(chainPlan(fits, FACTS)).toMatchObject({ chaining: true, parts: 2, partFrames: 374, partSeconds: [15.79, 14.88], value: '2 parts', hint: null });
+
+    const unsplittable = singleMemory('fits', { parts_reason: 'end_image' });
+    unsplittable.rows = [withChain(unsplittable.rows[0], null)];
+    expect(chainPlan(unsplittable, FACTS)).toMatchObject({ chaining: false, value: 'One clip', hint: 'A clip with a last frame can’t be made in parts, so this runs as one clip.' });
+    expect(chainPlan(singleMemory('fits'), FACTS)).toMatchObject({ chaining: false, value: 'One clip', hint: null });
   });
 
   it('follows the level the form holds: each Too large row has its own part count', () => {

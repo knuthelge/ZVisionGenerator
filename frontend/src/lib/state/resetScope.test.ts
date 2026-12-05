@@ -50,7 +50,7 @@ const MARKED: DraftState = {
   editSourcePath: '/out/edit.png', editSourceUpload: 'edit.png', editMode: 'extend', editMaskUpload: 'mask.png', editPaintedShare: 0.2, editExtendSide: 'top', editExtendAmount: 320, editRepaint: true,
   audioTrackPath: '/audio/song.mp3', audioTrackUpload: 'memo.m4a', audioTrackStart: 90,
   extendAudioTrackPath: '/audio/other.mp3', extendAudioTrackUpload: 'extend.m4a', extendAudioTrackStart: 12,
-  referenceImageStrength: 0.9, frameCount: 33, fps: 30, audio: false, lowMemory: false, autoChain: true, upscaleEnabled: true, upscaleFactor: 4, quantize: 4,
+  referenceImageStrength: 0.9, frameCount: 33, fps: 30, audio: false, lowMemory: false, autoChain: true, longestPart: 15, upscaleEnabled: true, upscaleFactor: 4, quantize: 4,
   historyCollapsed: true, sidebarCollapsed: true, settingsCollapsed: true, lyricsAsText: true, lastGeneratedAt: '2026-01-01T00:00:00Z', version: 3, scheduler: 'beta',
   postprocessSharpenEnabled: false, postprocessSharpenAmount: 0.6, postprocessContrastEnabled: true, postprocessContrastAmount: 1.3,
   postprocessSaturationEnabled: true, postprocessSaturationAmount: 1.2, postprocessTransparent: true,

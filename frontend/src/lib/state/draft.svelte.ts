@@ -79,6 +79,7 @@ const DEFAULT_DRAFT: DraftState = {
   audio: false,
   lowMemory: false,
   autoChain: false,
+  longestPart: null,
   upscaleEnabled: false,
   upscaleFactor: 2,
   quantize: null,
@@ -146,6 +147,7 @@ const _URL_PARAM_CONTROL_IDS: Partial<Record<string, string>> = {
   width: 'custom_dimensions',
   height: 'custom_dimensions',
   frames: 'frame_count',
+  video_upscale_factor: 'video_upscale_enabled',
   lora: 'loras',
   quantize: 'quantize',
   source_video: 'source_video',
@@ -400,7 +402,7 @@ export const SETTING_KEYS = [
   'postprocessSharpenEnabled', 'postprocessSharpenAmount', 'postprocessContrastEnabled', 'postprocessContrastAmount',
   'postprocessSaturationEnabled', 'postprocessSaturationAmount', 'postprocessTransparent',
   'upscaleEnabled', 'upscaleFactor', 'upscaleDenoise', 'upscaleSteps', 'upscaleGuidance', 'upscaleSharpen', 'upscaleReview',
-  'audio', 'lowMemory', 'autoChain', 'videoUpscaleEnabled', 'videoUpscaleFactor', 'videoUpscaleReview', 'audioSeconds',
+  'audio', 'lowMemory', 'autoChain', 'longestPart', 'videoUpscaleEnabled', 'videoUpscaleFactor', 'videoUpscaleReview', 'audioSeconds',
 ] as const satisfies readonly (keyof DraftState)[];
 
 export type SettingKey = (typeof SETTING_KEYS)[number];
@@ -891,6 +893,16 @@ export const draft = {
     }
     // A file made in parts reuses with Auto chain on; one made in one go names no such param, so the kind keeps its own (off by default).
     if (params.auto_chain !== undefined && workflowMode(workflow) === 'video') prefill.autoChain = params.auto_chain === '1';
+    // A file made in parts always names its Longest part: the recorded cap, or blank for one made with none (Auto).
+    if (params.longest_part !== undefined && workflowMode(workflow) === 'video') prefill.longestPart = params.longest_part === '' ? null : Number(params.longest_part);
+    // Upscale as the video was made: on with the recorded factor, or off when blank. A model that hides Upscale (H3 on macOS) keeps it off, which `canApply` cannot see.
+    if (params.video_upscale_factor !== undefined && workflowMode(workflow) === 'video' && canApply('video_upscale_factor')) {
+      const hidden = (ctx ? (_modelDefaultsFor(ctx, workflow, prefill.model ?? _draft.model) as VideoModelDefaults | null)?.hidden_controls : null) ?? [];
+      if (!hidden.includes('video_upscale_enabled')) {
+        prefill.videoUpscaleEnabled = params.video_upscale_factor !== '';
+        if (prefill.videoUpscaleEnabled) prefill.videoUpscaleFactor = Number(params.video_upscale_factor);
+      }
+    }
     // A named but blank list clears the LoRAs: a reused job runs with exactly its source's.
     if (params.lora !== undefined && canApply('lora') && !declined) prefill.loraString = params.lora;
     // A named but blank level clears the quantization, like the LoRAs: a reused image has exactly its source's level.

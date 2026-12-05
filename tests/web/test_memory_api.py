@@ -1043,6 +1043,98 @@ def test_an_extension_with_no_part_that_fits_has_no_chain_and_says_too_large(cha
     assert answer["parts_reason"] == "too_large"
 
 
+# --- Longest part: a row that fits but is longer than the cap is made in parts too -----------------------------------------------------
+
+
+def test_a_clip_that_fits_but_is_longer_than_the_cap_has_a_chain_on_every_row(chain_model, monkeypatch):
+    MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8", "longest_part": 10})
+
+    assert [row["status"] for row in answer["rows"]] == ["fits", "fits"]
+    assert [(row["chain"]["parts"], row["chain"]["part_frames"]) for row in answer["rows"]] == [(2, 241), (2, 241)]
+    assert "parts_reason" not in answer
+
+
+def test_the_same_clip_without_a_longest_part_has_no_chain(chain_model, monkeypatch):
+    MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8"})
+
+    assert all("chain" not in row for row in answer["rows"]) and "parts_reason" not in answer
+
+
+@pytest.mark.parametrize("longest_part", [20, 30, 100])
+def test_a_clip_within_the_cap_has_no_chain(chain_model, monkeypatch, longest_part):
+    MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8", "longest_part": longest_part})
+
+    assert all("chain" not in row for row in answer["rows"]) and "parts_reason" not in answer
+
+
+def test_a_too_large_row_obeys_the_cap_as_well(chain_model, monkeypatch):
+    MemoryLimits(new=161, extend=97).install(monkeypatch)
+
+    chain = _rows(_video({"model": "ltx-8", "longest_part": 3}))["on"]["chain"]
+
+    assert chain["part_frames"] <= 73
+    assert chain["parts"] > 5
+
+
+def test_an_h3_clip_of_736_frames_at_15_seconds_lists_the_seconds_of_each_part(chain_model, monkeypatch):
+    import zvisiongenerator.backends as backends_module
+
+    monkeypatch.setattr(backends_module.sys, "platform", "linux")
+    chain_model.family = "h3"
+    chain_model.clip = VideoClip(steps=8, width=768, height=448, num_frames=736)
+    MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+    chain = _video({"model": "h3", "longest_part": 15})["rows"][0]["chain"]
+
+    assert chain["part_seconds"] == [15.79, 14.88]
+
+
+def test_an_h3_extension_that_fits_but_adds_more_than_the_cap_is_planned_in_parts(chain_model, monkeypatch):
+    import zvisiongenerator.backends as backends_module
+
+    monkeypatch.setattr(backends_module.sys, "platform", "linux")
+    MemoryLimits(new=0, extend=1000).install(monkeypatch)
+    payload = _extension(chain_model, monkeypatch, family="h3", extend_frames=476)
+
+    chain = _video({**payload, "longest_part": 10})["rows"][0]["chain"]
+
+    assert (chain["parts"], chain["part_frames"], chain["part_seconds"]) == (2, 255, [10.62, 9.21])
+    assert "chain" not in _video(payload)["rows"][0]
+
+
+@pytest.mark.parametrize(("extra", "reason"), [({"image": True, "end_image": True}, "end_image"), ({"prompt_file": True}, "prompt_file")])
+def test_a_clip_over_the_cap_that_cannot_be_split_has_a_null_chain_and_says_why(chain_model, monkeypatch, extra, reason):
+    MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+    answer = _video({"model": "ltx-8", "longest_part": 10, **extra})
+
+    assert [row["chain"] for row in answer["rows"]] == [None, None]
+    assert answer["parts_reason"] == reason
+
+
+def test_a_model_that_cannot_extend_here_ignores_the_cap(chain_model, monkeypatch):
+    MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=False, upscale=True))
+
+    answer = _video({"model": "ltx-8", "longest_part": 10})
+
+    assert all("chain" not in row for row in answer["rows"]) and "parts_reason" not in answer
+
+
+@pytest.mark.parametrize("value", [0, -2, "10", True, float("inf")])
+def test_a_longest_part_that_is_not_a_positive_number_is_a_value_error(chain_model, monkeypatch, value):
+    MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+    with pytest.raises(ValueError, match="longest_part"):
+        _video({"model": "ltx-8", "longest_part": value})
+
+
 def test_a_model_that_cannot_extend_here_has_no_chains(chain_model, monkeypatch):
     MemoryLimits(new=161, extend=97).install(monkeypatch)
     monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=False, upscale=True))

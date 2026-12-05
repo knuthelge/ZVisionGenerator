@@ -66,7 +66,7 @@ describe('the Extend length (C3)', () => {
     expect(rowChanged('extendLength', state, defaults)).toBe(true);
     expect(chipChanged('extendSeconds', caps, state, defaults)).toBe(true);
     expect(changedRowCount(caps, state, defaults)).toBe(1);
-    expect(chipKeys('extendSeconds', caps, state)).toEqual(['extendFrames', 'autoChain']);
+    expect(chipKeys('extendSeconds', caps, state)).toEqual(['extendFrames', 'autoChain', 'longestPart']);
   });
 
   it('is unchanged at the default length', () => {
@@ -276,7 +276,16 @@ describe('the Auto chain setting', () => {
     const { defaults } = onKind('new');
     draft.update('autoChain', true);
 
-    expect(rowDefaults('chain', defaults)).toEqual({ autoChain: false });
+    expect(rowDefaults('chain', defaults)).toEqual({ autoChain: false, longestPart: null });
+  });
+
+  it('counts a Longest part as the Auto chain row changed, and the row\'s reset clears it', () => {
+    const { defaults } = onKind('new');
+    draft.update('longestPart', 15);
+
+    expect(rowChanged('chain', draft.state, defaults)).toBe(true);
+    draft.patch(rowDefaults('chain', defaults));
+    expect(draft.state.longestPart).toBeNull();
   });
 
   it('counts once where both kinds could show it, never twice', () => {

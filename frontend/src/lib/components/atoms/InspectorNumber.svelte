@@ -1,7 +1,7 @@
 <script lang="ts">
   import { flushSync } from 'svelte';
   import { holdRepeat } from '$lib/actions/holdRepeat';
-  import { nudgeValue, snapToSpec, type NumberSpec } from '$lib/actions/scrub';
+  import { clampToSpec, nudgeValue, snapToSpec, type NumberSpec } from '$lib/actions/scrub';
   import { layout } from '$lib/state/layoutMode.svelte';
 
   interface Props extends NumberSpec {
@@ -16,6 +16,8 @@
     disabled?: boolean;
     /** Report typed values only on commit, for a value the parent reshapes (e.g. converts and snaps). */
     commitOnly?: boolean;
+    /** Keep a typed value as typed (within the bounds) instead of snapping it to a multiple of `step`; `step` still sizes arrow and stepper moves. */
+    free?: boolean;
     ariaLabel?: string;
     /** Tooltip, e.g. why the field is disabled. */
     title?: string;
@@ -41,6 +43,7 @@
     nudgeFrom,
     disabled = false,
     commitOnly = false,
+    free = false,
     ariaLabel,
     title,
     stepper = 'auto',
@@ -86,7 +89,7 @@
     }
     const parsed = Number(input.value);
     if (!Number.isFinite(parsed)) return;
-    report(snapToSpec(parsed, { step, min, max }));
+    report(free ? clampToSpec(parsed, { step, min, max }) : snapToSpec(parsed, { step, min, max }));
     showKept(input);
   }
 

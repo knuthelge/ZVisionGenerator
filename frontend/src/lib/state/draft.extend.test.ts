@@ -436,6 +436,67 @@ describe('Auto chain, a setting each kind keeps for itself', () => {
     openKind('video', 'new', ctx);
     expect(draft.state.autoChain).toBe(false);
   });
+
+  it('sets the Longest part from the Reuse param, and Auto from a named empty one', () => {
+    setUpNewVideo();
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', frames: '481', auto_chain: '1', longest_part: '15.58' }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state).toMatchObject({ autoChain: true, longestPart: 15.58 });
+
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', frames: '481', auto_chain: '1', longest_part: '' }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state).toMatchObject({ autoChain: true, longestPart: null });
+
+    // A file made in one go names no Longest part, so the kind keeps its own.
+    draft.update('longestPart', 10);
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', frames: '97' }, ctx, { replaceSlots: true });
+    expect(draft.state.longestPart).toBe(10);
+  });
+
+  it('keeps the Longest part per kind and puts it back with a Reset of its kind', () => {
+    setUpNewVideo();
+    draft.update('longestPart', 15);
+    openKind('video', 'extend', ctx);
+    expect(draft.state.longestPart).toBeNull();
+    draft.update('longestPart', 5);
+    draft.resetSelections(ctx);
+    expect(draft.state.longestPart).toBeNull();
+    openKind('video', 'new', ctx);
+
+    expect(draft.state.longestPart).toBe(15);
+  });
+
+  it('sets Upscale as the video was made from the Reuse param: on with the factor, off when it names none', () => {
+    setUpNewVideo();
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', frames: '97', video_upscale_factor: '2' }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state).toMatchObject({ videoUpscaleEnabled: true, videoUpscaleFactor: 2 });
+
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', frames: '97', video_upscale_factor: '' }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state.videoUpscaleEnabled).toBe(false);
+
+    draft.loadFromUrl({ workflow: 'extend', source_video: '/clips/walk.mp4', extend_frames: '160', video_upscale_factor: '2' }, ctx, { replaceSlots: true, exact: true });
+    expect(draft.state).toMatchObject({ workflow: 'extend', videoUpscaleEnabled: true, videoUpscaleFactor: 2 });
+  });
+
+  it('leaves Upscale alone when the Reuse param names none, as for a file upscale', () => {
+    setUpNewVideo();
+    draft.patch({ videoUpscaleEnabled: true, videoUpscaleFactor: 4 });
+    draft.loadFromUrl({ workflow: 'txt2vid', scene: 'A street.', frames: '97' }, ctx, { replaceSlots: true });
+
+    expect(draft.state).toMatchObject({ videoUpscaleEnabled: true, videoUpscaleFactor: 4 });
+  });
+
+  it('skips Upscale for a model that hides it (H3 on macOS)', () => {
+    const hidden = makeExtendModelsContext();
+    hidden.video_model_defaults!.h3 = { ...hidden.video_model_defaults!.h3, hidden_controls: ['video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'] };
+    draft.hydrateFromContext(hidden, null);
+    draft.setTab('video');
+    draft.onTabChange(hidden);
+    draft.hydrateFromContext(hidden, 'h3');
+    draft.loadFromUrl({ workflow: 'txt2vid', model: 'h3', scene: 'A street.', frames: '97', video_upscale_factor: '4' }, hidden, { replaceSlots: true, exact: true });
+
+    // Nothing was applied: Upscale stays off and the factor stays the model's own.
+    expect(draft.state.videoUpscaleEnabled).toBe(false);
+    expect(draft.state.videoUpscaleFactor).toBe(2);
+  });
 });
 
 describe('the later parts, text each kind keeps for itself', () => {

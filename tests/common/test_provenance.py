@@ -1196,6 +1196,27 @@ class TestChainConfigPayload:
         assert settings.workflow == "extend" and settings.generation["time"] == 45.0
 
 
+class TestRecordedLongestPart:
+    def test_a_chain_made_under_a_cap_records_it_and_one_without_leaves_the_key_out(self):
+        first = _new_first_payload()
+
+        assert chain_config_payload(first, frame_count=193, audio_track_end=None, generation_time=60.0, parts=2, longest_part=15.58)["longest_part"] == 15.58
+        assert "longest_part" not in chain_config_payload(first, frame_count=193, audio_track_end=None, generation_time=60.0, parts=2)
+        assert "longest_part" not in first
+
+    def test_the_cap_round_trips_through_the_file_tag(self):
+        payload = chain_config_payload(_extend_first_payload(), frame_count=157, audio_track_end=6.0, generation_time=45.0, parts=2, extend_frames=96, longest_part=15.58)
+
+        assert recorded_settings(json.loads(json.dumps(payload))).longest_part == 15.58
+
+    @pytest.mark.parametrize(("recorded", "expected"), [(15.58, 15.58), (10, 10.0), ("10.5", 10.5), (None, None), ("long", None), (True, None)])
+    def test_longest_part_is_read_as_a_top_level_number(self, recorded, expected):
+        assert recorded_settings({"workflow": "txt2vid", "longest_part": recorded}).longest_part == expected
+
+    def test_a_file_without_the_key_has_no_longest_part(self):
+        assert recorded_settings(build_video_config_payload(_make_video_request(), VideoWorkingArtifacts())).longest_part is None
+
+
 class TestRecordedParts:
     @pytest.mark.parametrize(("recorded", "expected"), [(3, 3), ("3", 3), (None, None), ("many", None), (True, None), ("", None)])
     def test_parts_is_read_as_a_top_level_int(self, recorded, expected):

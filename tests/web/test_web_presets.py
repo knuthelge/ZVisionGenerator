@@ -112,6 +112,17 @@ def test_a_video_preset_stores_auto_chain_and_a_file_without_it_reads_as_unset(c
     assert "auto_chain" not in client.post("/api/presets", json=_body(name="Img", auto_chain=True)).json()["settings"]
 
 
+def test_a_video_preset_stores_the_longest_part_with_null_for_none(client):
+    capped = client.post("/api/presets", json=_body(name="Capped", mode="video", auto_chain=True, longest_part=15.58)).json()["settings"]
+    whole = client.post("/api/presets", json=_body(name="Whole", mode="video", auto_chain=True, longest_part=10)).json()["settings"]
+    none = client.post("/api/presets", json=_body(name="None", mode="video", auto_chain=True, longest_part=None)).json()["settings"]
+    unset = client.post("/api/presets", json=_body(name="Unset", mode="video", auto_chain=True)).json()["settings"]
+
+    assert (capped["longest_part"], whole["longest_part"], none["longest_part"], unset["longest_part"]) == (15.58, 10.0, None, None)
+    assert "longest_part" not in client.post("/api/presets", json=_body(name="Img", longest_part=10)).json()["settings"]
+    assert client.post("/api/presets", json=_body(name="Bad", mode="video", longest_part="ten")).status_code == 422
+
+
 def test_unknown_keys_are_ignored(client):
     response = client.post("/api/presets", json={**_body(steps=5, bogus=1, frames=49), "extra": 1})
 

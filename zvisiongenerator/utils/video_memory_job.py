@@ -118,7 +118,7 @@ class ChainPlan:
     """A job made in parts and how one part grades.
 
     Attributes:
-        parts: The parts in order (a New chain's part 1 first); at least two, as only a Too large job is planned.
+        parts: The parts in order (a New chain's part 1 first); at least two, as only a Too large job or one longer than Longest part is planned.
         verdict: The verdict of one part: the larger of part 1 (New only) and the largest Extend window. No part is Too large (Fits or Tight).
         frames: The frames the model generates for that part, which *verdict* judged.
     """
@@ -146,24 +146,25 @@ def _fit_check(job: MemoryJob, machine: MemoryBudget, weights: MemoryWeights) ->
     return fits
 
 
-def plan_new_chain(job: MemoryJob, family: VideoFamily, machine: MemoryBudget, weights: MemoryWeights) -> ChainPlan | None:
-    """Return the parts of a Too large New clip *job*: the longest clip that is not Too large in its own mode, then the fewest Extends that are not; ``None`` when it cannot be split.
+def plan_new_chain(job: MemoryJob, family: VideoFamily, machine: MemoryBudget, weights: MemoryWeights, *, longest: int | None = None) -> ChainPlan | None:
+    """Return the parts of a New clip *job* that is Too large or longer than *longest*: the longest clip that is not Too large in its own mode, then the fewest Extends that are not; ``None`` when it cannot be split.
 
     Args:
         job: The clip as set (t2v or i2v, with its references); ``frames`` is the whole length asked, on the family's frame rule.
         family: The model's family on this platform.
         machine: The memory this machine offers.
         weights: What the model's files hold.
+        longest: The longest part 1 may be (``longest_part_frames`` with ``extending=False``), shorter than the whole job; ``None`` for no cap.
     """
     extend_job = replace(job, mode="extend")
-    parts = plan_new(job.frames, family, _fit_check(job, machine, weights), _fit_check(extend_job, machine, weights))
+    parts = plan_new(job.frames, family, _fit_check(job, machine, weights), _fit_check(extend_job, machine, weights), longest=longest)
     if parts is None:
         return None
     return _plan(parts, job, extend_job, machine, weights)
 
 
-def plan_extend_chain(job: MemoryJob, new_frames: int, family: VideoFamily, machine: MemoryBudget, weights: MemoryWeights) -> ChainPlan | None:
-    """Return the parts of a Too large Extend *job*: the fewest Extends that are not Too large, each as long as it can be and the last taking the rest; ``None`` when it cannot be split.
+def plan_extend_chain(job: MemoryJob, new_frames: int, family: VideoFamily, machine: MemoryBudget, weights: MemoryWeights, *, longest: int | None = None) -> ChainPlan | None:
+    """Return the parts of an Extend *job* that is Too large or adds more than *longest*: the fewest Extends that are not Too large, each as long as it can be and the last taking the rest; ``None`` when it cannot be split.
 
     Args:
         job: The extension as set (mode ``"extend"``); ``frames`` is its whole window.
@@ -171,8 +172,9 @@ def plan_extend_chain(job: MemoryJob, new_frames: int, family: VideoFamily, mach
         family: The model's family on this platform.
         machine: The memory this machine offers.
         weights: What the model's files hold.
+        longest: The most frames one Extend may add (``longest_part_frames`` with ``extending=True``); ``None`` for no cap.
     """
-    parts = fewest_parts(new_frames, family, _fit_check(job, machine, weights))
+    parts = fewest_parts(new_frames, family, _fit_check(job, machine, weights), longest=longest)
     if parts is None:
         return None
     return _plan(parts, None, job, machine, weights)

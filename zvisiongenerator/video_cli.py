@@ -128,10 +128,18 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         "--auto-chain",
         action="store_true",
         default=False,
-        help="When the video is too large for memory in one go, make it in parts, each continuing the last; the parts are private to the run, and when it ends "
+        help="When the video is too large for memory in one go, or longer than --longest-part, make it in parts, each continuing the last; the parts are private to the run, and when it ends "
         "the newest finished part is saved as the one video. "
         "The same plan as the Web UI's Auto chain: a new clip's first part is the longest that is not Too large, the rest are the fewest Extends that are not (a clip whose shortest part is still Too large is made in one go). "
         "Parts are planned at your --low-memory setting; with it off, the run says when --low-memory would make it fit. Not with --end-image (the video is then made in one go). With --upscale every part is upscaled.",
+    )
+    parser.add_argument(
+        "--longest-part",
+        type=float,
+        default=None,
+        metavar="S",
+        help="With --auto-chain: the most new footage one part makes, in seconds, rounded up to whole Extend steps. A video longer than that is made in parts even when it fits in memory in one go. "
+        "Memory can still make parts shorter. Not set: only memory limits a part.",
     )
     parser.add_argument(
         "--next-part",
@@ -379,7 +387,7 @@ def _warn_if_memory_tight(args: argparse.Namespace, *, extending: bool, config: 
 def _auto_chain(args: argparse.Namespace, config: dict[str, Any], *, prompt_file: bool) -> None:
     """Apply Auto chain to the job as set, as the Web UI does, and print what it did.
 
-    Only a job that grades Too large changes; every other job is made as one clip, as without the flag. A Too large job is made in the parts of the Web UI's plan, which sets
+    Only a job that grades Too large, or runs longer than the Longest part, changes; every other job is made as one clip, as without the flag. Such a job is made in the parts of the Web UI's plan, which sets
     ``args.video_parts``, at the Low memory level the run has. A job that cannot be judged or split prints why and runs as one clip. See
     :func:`~zvisiongenerator.utils.auto_chain.auto_chain`. A *prompt_file* job (its prompts come from a prompts file) is never made in parts.
     """
@@ -477,6 +485,10 @@ def main(*, prog: str = "ziv-video") -> None:
         parser.error("--audio-start must be a finite number of seconds, 0 or more.")
     if args.audio_file is not None and not args.audio_file.strip():
         parser.error("--audio-file needs a path.")
+    if args.longest_part is not None and not args.auto_chain:
+        parser.error("--longest-part needs --auto-chain.")
+    if args.longest_part is not None and (not math.isfinite(args.longest_part) or args.longest_part <= 0):
+        parser.error("--longest-part must be a finite number of seconds greater than 0.")
     if args.review and args.upscale is None:
         parser.error("--review needs --upscale: without an upscale there is no half-size render to review.")
     if args.review and not supports_video_upscale_review():

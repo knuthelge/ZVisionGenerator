@@ -54,6 +54,8 @@ export interface MemoryRequest {
   /** Extension: the video it continues, and the new frames it adds. */
   source?: string;
   extend_frames?: number;
+  /** Video, with Auto chain on: the most new footage a part may have, in seconds, as typed. Absent for no cap. */
+  longest_part?: number;
 }
 
 /** Which video controls the model offers, as they decide what the job form submits. */
@@ -69,6 +71,8 @@ export interface ClipMemoryControls {
   review?: boolean;
   /** How many reference images the job would send. */
   references?: number;
+  /** The Auto chain switch is shown; the Longest part is sent only then (and only while the switch is on). */
+  autoChain?: boolean;
   /** A last-frame image would be sent with the clip. */
   endImage?: boolean;
   /** The prompts come from a prompts file. */
@@ -79,6 +83,11 @@ export interface ClipMemoryControls {
 function upscaleFields(state: DraftState, controls: Pick<ClipMemoryControls, 'upscale' | 'review'>): Pick<MemoryRequest, 'upscale' | 'review'> {
   const upscale = controls.upscale && state.videoUpscaleEnabled ? state.videoUpscaleFactor : null;
   return { upscale, ...(upscale !== null && controls.review && state.videoUpscaleReview ? { review: true } : {}) };
+}
+
+/** `longest_part` while the Auto chain switch is shown and on and a cap is set, as both a clip and an extension send it. */
+function longestPartField(state: DraftState, controls: Pick<ClipMemoryControls, 'autoChain'>): Pick<MemoryRequest, 'longest_part'> {
+  return controls.autoChain && state.autoChain && state.longestPart !== null ? { longest_part: state.longestPart } : {};
 }
 
 /** The size the form would submit: its custom width and height, or its ratio and size names; null while either is not complete yet. */
@@ -107,6 +116,7 @@ export function clipMemoryRequest(state: DraftState, controls: ClipMemoryControl
     frames: alignFrames(state.frameCount, controls.frameRule),
     low_memory: controls.lowMemory ? state.lowMemory : true,
     ...upscaleFields(state, controls),
+    ...longestPartField(state, controls),
     ...(state.workflow === 'img2vid' ? { image: true } : {}),
     ...(controls.steps && state.steps > 0 ? { steps: state.steps } : {}),
     ...(lora ? { lora } : {}),
@@ -122,7 +132,7 @@ export function clipMemoryRequest(state: DraftState, controls: ClipMemoryControl
  * The server judges the window the model generates, which it works out from the source clip and the length asked for (the default
  * length when none is set yet).
  */
-export function extensionMemoryRequest(state: DraftState, controls: Pick<ClipMemoryControls, 'lowMemory' | 'steps' | 'references' | 'promptFile' | 'upscale' | 'review'>): MemoryRequest | null {
+export function extensionMemoryRequest(state: DraftState, controls: Pick<ClipMemoryControls, 'lowMemory' | 'steps' | 'references' | 'promptFile' | 'upscale' | 'review' | 'autoChain'>): MemoryRequest | null {
   if (state.workflow !== 'extend' || !state.model || !state.extendSourcePath) return null;
   const lora = state.loraString.trim();
   return {
@@ -132,6 +142,7 @@ export function extensionMemoryRequest(state: DraftState, controls: Pick<ClipMem
     source: state.extendSourcePath,
     low_memory: controls.lowMemory ? state.lowMemory : true,
     ...upscaleFields(state, controls),
+    ...longestPartField(state, controls),
     ...(state.extendFrames !== null ? { extend_frames: state.extendFrames } : {}),
     ...(controls.steps && state.steps > 0 ? { steps: state.steps } : {}),
     ...(lora ? { lora } : {}),

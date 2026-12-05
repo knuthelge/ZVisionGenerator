@@ -11,7 +11,8 @@
     "seed": "1",
     "source_video": "/clips/walk.mp4",
     "extend_frames": "48",
-    "missing_source_video": "true"
+    "missing_source_video": "true",
+    "video_upscale_factor": ""
   },
   "blank_text": {
     "workflow": "extend",
@@ -23,7 +24,8 @@
     "extend_frames": "48",
     "missing_source_video": "true",
     "scene": "",
-    "prompt": ""
+    "prompt": "",
+    "video_upscale_factor": ""
   },
   "extend_from": {
     "workflow": "extend",
@@ -36,6 +38,7 @@
     "source_video": "/clips/walk.mp4",
     "extend_frames": "48",
     "extend_from": "3.208333",
-    "missing_source_video": "true"
+    "missing_source_video": "true",
+    "video_upscale_factor": ""
   }
 }

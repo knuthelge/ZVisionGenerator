@@ -146,9 +146,10 @@ const notes = () => Array.from(tag()?.querySelectorAll('[data-testid="memory-not
 const requests = () => memoryApiMocks.checkMemory.mock.calls.map((call) => call[0]);
 
 /** H3's answer: one level; Too large as one clip, made in `parts` of one part that fits. */
-function h3Answer(over: Partial<JobMemory> = {}, status: 'fits' | 'tight' | 'too_large' = 'too_large', chain: ReturnType<typeof memoryChain> | null = memoryChain(5, 97)): JobMemory {
+function h3Answer(over: Partial<JobMemory> = {}, status: 'fits' | 'tight' | 'too_large' = 'too_large', chain: ReturnType<typeof memoryChain> | null | undefined = status === 'too_large' ? memoryChain(5, 97) : undefined): JobMemory {
   const base = singleMemory(status, { title: 'Memory for this clip', ...over });
-  base.rows = [withChain(base.rows[0], status === 'too_large' ? chain : null)];
+  // A row that is not Too large carries no `chain` key unless the test names one (a job over the Longest part).
+  base.rows = [chain === undefined ? base.rows[0] : withChain(base.rows[0], chain)];
   return base;
 }
 
@@ -162,6 +163,13 @@ function ltxAnswer(current: 'on' | 'off', on: 'fits' | 'tight' | 'too_large' = '
 
 function extendContext(): WorkspaceContext {
   return makeExtendModelsContext();
+}
+
+/** The extend context with H3's Extend step (17 frames at 24 fps), the grid the Longest part rounds up on. */
+function h3StepContext(): WorkspaceContext {
+  const context = makeExtendModelsContext();
+  context.video_model_defaults!.h3 = { ...context.video_model_defaults!.h3, extend_frame_step: 17 };
+  return context;
 }
 
 async function mountKind(kind: 'new' | 'extend', model = 'h3', context: WorkspaceContext = extendContext()): Promise<void> {
@@ -195,7 +203,7 @@ describe('Auto chain: the row', () => {
     expect(chainSwitch()!.disabled).toBe(false);
     expect(value()).toBeNull();
     expect(hint()).toBeNull();
-    expect(chainSwitch()!.closest('label')?.getAttribute('title')).toBe('When a video is too large to make in one go, make it in parts, each continuing the last.');
+    expect(chainSwitch()!.closest('label')?.getAttribute('title')).toBe('When a video is too large to make in one go, or longer than Longest part, make it in parts, each continuing the last.');
     expect(target.querySelectorAll('input[name="auto_chain"]')).toHaveLength(0);  // the form's field is set from the switch at submit, not by the inputs
   });
 
@@ -237,9 +245,9 @@ describe('Auto chain: the row', () => {
 
     expect(value()?.textContent).toBe('5 parts');
     expect(value()?.classList.contains('accent')).toBe(true);
-    expect(hint()?.textContent).toBe('Made in 5 parts, each continuing the last. Seams can show.');
+    expect(hint()).toBeNull();
     expect(timeNote()).toBeNull();
-    expect(chainSwitch()!.getAttribute('aria-describedby')).toBe(hint()!.id);
+    expect(chainSwitch()!.getAttribute('aria-describedby')).toBeNull();
 
     await setSwitch(false);
 
@@ -263,7 +271,7 @@ describe('Auto chain: the row', () => {
     await setSwitch(true);
 
     expect(value()?.textContent).toBe('4 parts');
-    expect(hint()?.textContent).toMatch(/^Made in 4 parts, each continuing the last\./);
+    expect(hint()).toBeNull();
     expect(target.querySelector('[data-testid="extend-total"]')!.compareDocumentPosition(chainSwitch()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -616,7 +624,7 @@ describe('Auto chain: the phone', () => {
     expect(allMark()).not.toBeNull();
   });
 
-  it('puts the switch, the plan and the hint in the Length sheet, after the frames and the time', async () => {
+  it('puts the switch and the plan in the Length sheet, after the frames and the time, with no time line once it chains', async () => {
     memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({ expected_seconds: 1900 }));
     await mountKind('new');
     chip('seconds')!.click();
@@ -633,11 +641,44 @@ describe('Auto chain: the phone', () => {
 
     expect(draft.state.autoChain).toBe(true);
     expect(popover()!.querySelector('.pop-plan')?.textContent).toBe('5 parts');
-    expect(popover()!.querySelector('#pop-chain-hint')?.textContent).toBe('Made in 5 parts, each continuing the last. Seams can show.');
+    expect(popover()!.querySelector('#pop-chain-hint')).toBeNull();
     expect(popover()!.querySelector('.pop-live')?.getAttribute('aria-live')).toBe('polite');
-    expect(Array.from(popover()!.querySelectorAll('.ui-help')).some((line) => line.textContent === 'About 32 min (estimated).')).toBe(true);
+    // A job made in parts has no time estimate.
+    expect(Array.from(popover()!.querySelectorAll('.ui-help')).some((line) => line.textContent === 'About 32 min (estimated).')).toBe(false);
     expect(timeLine.compareDocumentPosition(sheetSwitch()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(sheetSwitch().getAttribute('aria-describedby')).toBe('pop-chain-hint');
+    expect(sheetSwitch().getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('has a Longest part stepper in the Length sheet while Auto chain is on, and none while it is off', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer());
+    await mountKind('new');
+    chip('seconds')!.click();
+    await settle();
+    const phoneField = () => popover()!.querySelector<HTMLInputElement>('#pop-chain-part');
+    expect(phoneField()).toBeNull();
+
+    popover()!.querySelector<HTMLInputElement>('input[aria-label="Auto chain"]')!.click();
+    await settle();
+
+    expect(phoneField()).not.toBeNull();
+    expect(phoneField()!.placeholder).toBe('Auto');
+    const up = popover()!.querySelector<HTMLButtonElement>('#pop-chain-part ~ [data-step="up"]')!;
+    up.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+    up.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
+    await settle();
+    expect(draft.state.longestPart).not.toBeNull();
+  });
+
+  it('shows the cap in the Length sheet', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer());
+    await mountKind('new', 'h3', h3StepContext());
+    draft.update('autoChain', true);
+    draft.update('longestPart', 15);
+    await settle();
+    chip('seconds')!.click();
+    await settle();
+
+    expect(popover()!.querySelector<HTMLInputElement>('#pop-chain-part')!.value).toBe('15.58');
   });
 
   it('has the same row in the Extend length sheet', async () => {
@@ -664,6 +705,144 @@ describe('Auto chain: the phone', () => {
     await settle();
 
     expect(draft.state.autoChain).toBe(false);
+  });
+});
+
+describe('Auto chain: Longest part', () => {
+  const field = () => target.querySelector<HTMLInputElement>('#ws-chain-part');
+  const extendField = () => target.querySelector<HTMLInputElement>('#ws-extend-chain-part');
+  const frames = (id = 'ws-chain') => target.querySelector(`[data-testid="${id}-part-frames"]`)?.textContent;
+
+  async function type(input: HTMLInputElement, text: string): Promise<void> {
+    input.value = text;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+  }
+
+  it('is a row under the switch only while Auto chain is on', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer());
+    await mountKind('new', 'h3', h3StepContext());
+    expect(field()).toBeNull();
+
+    await setSwitch(true);
+
+    expect(field()).not.toBeNull();
+    expect(field()!.placeholder).toBe('Auto');
+    expect(field()!.value).toBe('');
+    expect(chainSwitch()!.compareDocumentPosition(field()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await setSwitch(false);
+
+    expect(field()).toBeNull();
+  });
+
+  it('shows the cap the typed seconds round up to, and keeps what was typed in the draft', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer());
+    await mountKind('new', 'h3', h3StepContext());
+    await setSwitch(true);
+
+    await type(field()!, '15');
+
+    expect(draft.state.longestPart).toBe(15);
+    expect(field()!.value).toBe('15.58');
+    expect(frames()).toBe('374 frames');
+
+    // Committing the shown cap again keeps the same number of steps.
+    await type(field()!, '15.58');
+
+    expect(field()!.value).toBe('15.58');
+    expect(frames()).toBe('374 frames');
+  });
+
+  it('is emptied back to Auto', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer());
+    await mountKind('new', 'h3', h3StepContext());
+    draft.update('autoChain', true);
+    draft.update('longestPart', 10);
+    await settle();
+
+    await type(field()!, '');
+
+    expect(draft.state.longestPart).toBeNull();
+    expect(frames()).toBe('');
+  });
+
+  it('starts an arrow nudge from the shown Duration and stores two-decimal seconds', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer());
+    await mountKind('new', 'h3', h3StepContext());
+    await setSwitch(true);
+    const duration = Number((target.querySelector('#ws-duration') as HTMLInputElement).value);
+
+    field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    await settle();
+
+    const stored = draft.state.longestPart!;
+    expect(stored).toBeGreaterThan(duration);
+    expect(stored).toBe(Math.round(stored * 100) / 100);
+  });
+
+  it('sends the memory request and the submit its value only while Auto chain is on and a cap is set', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'fits', memoryChain(2, 374)));
+    workspaceApiMocks.submitGenerate.mockResolvedValue({ job_id: 'job-1' } as JobContext);
+    await mountKind('new', 'h3', h3StepContext());
+    await setSwitch(true);
+    expect(requests().at(-1)).not.toHaveProperty('longest_part');
+
+    await type(field()!, '15');
+    await waitDebounce();
+
+    expect(requests().at(-1)).toMatchObject({ longest_part: 15 });
+    expect(value()?.textContent).toBe('2 parts');
+    expect(hint()).toBeNull();
+    (target.querySelector('#ws-scene') as HTMLTextAreaElement | null)?.dispatchEvent(new Event('input', { bubbles: true }));
+    draft.update('scene', 'A harbour.');
+    await settle();
+    expect((await submitForm(target)).getAll('longest_part')).toEqual(['15']);
+
+    await setSwitch(false);
+    await waitDebounce();
+
+    expect(requests().at(-1)).not.toHaveProperty('longest_part');
+    expect((await submitForm(target)).has('longest_part')).toBe(false);
+  });
+
+  it('sends no longest_part while Auto is empty', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({}, 'fits'));
+    workspaceApiMocks.submitGenerate.mockResolvedValue({ job_id: 'job-1' } as JobContext);
+    await mountKind('new', 'h3', h3StepContext());
+    await setSwitch(true);
+    (target.querySelector('#ws-scene') as HTMLTextAreaElement | null)?.dispatchEvent(new Event('input', { bubbles: true }));
+    draft.update('scene', 'A harbour.');
+    await settle();
+
+    expect((await submitForm(target)).has('longest_part')).toBe(false);
+  });
+
+  it('counts for the Auto chain row: its dot shows and its Reset clears it', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer());
+    await mountKind('new', 'h3', h3StepContext());
+    draft.update('autoChain', true);
+    draft.update('longestPart', 15);
+    await settle();
+
+    const reset = target.querySelector<HTMLButtonElement>('button[aria-label="Reset Auto chain to default"]')!;
+    reset.click();
+    await settle();
+
+    expect(draft.state.autoChain).toBe(false);
+    expect(draft.state.longestPart).toBeNull();
+  });
+
+  it('rounds an Extend job\'s cap at the source\'s frame rate', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({ title: 'Memory for this extension' }, 'too_large', memoryChain(4, 40)));
+    await mountKind('extend', 'h3', h3StepContext());
+    await setSwitch(true);
+
+    await type(extendField()!, '5');
+
+    expect(draft.state.longestPart).toBe(5);
+    expect(requests().at(-1)).toMatchObject({ kind: 'extension' });
+    expect(frames('ws-extend-chain')).toMatch(/^\d+ frames$/);
   });
 });
 
