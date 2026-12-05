@@ -122,7 +122,7 @@ The copy is saved as `<name>_adjusted.png`, with a counter when that name exists
 
 ## Get a larger image { #upscale-while-generating }
 
-Set **Upscale** to 2× or 4× and the image is made at a smaller size, enlarged and refined, so it keeps the size you picked. It is faster than making the large image directly. Turn on **Review** to see each small render first and approve or discard it before the enlarging.
+Set **Upscale** to 2× or 4× and the image is made at a smaller size, enlarged and refined, so it keeps the size you picked. It is faster than making the large image directly. Turn on **Review** to see each small render first and approve, retake or discard it before the enlarging.
 
 How the refinement works, the other settings and upscaling a finished image are in [Upscaling](../concepts/upscaling.md). The presets in [the size table](#pick-a-size) keep their exact size under a 2× upscale, and `m`, `l` and `xl` do under 4×.
 

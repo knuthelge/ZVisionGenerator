@@ -51,12 +51,14 @@ The picture is made to match the sound, and the clip's sound is exactly that tra
 ziv-video --extend clip.mp4 --prompt "She turns back to the sea."
 ziv-video --extend clip.mp4 --extend-seconds 4 --prompt "She turns back to the sea."
 ziv-video --extend clip.mp4 --extend-from 3.2 --prompt "She turns back to the sea."
+ziv-video --extend clip.mp4 --upscale 2 --prompt "She turns back to the sea."
 ```
 
 You get a new file: the clip, followed by what happens next, with sound. The source is never changed. It uses the source's size, frame rate, scene, model and LoRAs unless you name others, so leave `-m` out. `--prompt` is what happens next and may be empty, which continues naturally.
 
 - `--extend-seconds 4` sets the length to add (the default is `2`), and `--extend-frames 96` does the same in frames. The length is rounded to whole steps of 8 frames, or 17 with MiniMax H3.
 - `--extend-from 3.2` continues from 3.2 seconds into the clip instead of its end: the frame there is the last one kept, and what follows it is dropped from the new file. The clip needs at least 25 frames before that point.
+- `--upscale 2` makes the new part at half the clip's size and upscales it to the clip's size, so the file keeps its size. The clip's width and height must then be multiples of 64, which a clip made with `--upscale` always has. `--review` pauses before the upscale, as in [Upscale while generating](#upscale-while-generating).
 - The size and length are the source's, so the options that choose them are refused; the list is in the [command reference](reference.md#ziv-video).
 - To carry a track on, extend with the same file: `ziv-video --extend clip.mp4 --audio-file song.mp3`. Without `--audio-start`, the extension starts where the source's sound ended.
 
@@ -112,7 +114,7 @@ MiniMax H3 is stronger on dynamic scenes and much larger and slower than LTX. It
 - **Steps** are `4` or `8`; the default is `8`. Another count moves to the nearest, a tie to `8`.
 - **The estimated time** of the job is printed when it starts. It leaves out the one-time preparation of the first run.
 - **Upscale** (`--upscale 2`) works on Windows and Linux only, and not for a clip made from `--audio-file`.
-- **Extend** takes only 24 fps sources whose width and height are multiples of 32. Clips the app made pass.
+- **Extend** takes only 24 fps sources whose width and height are multiples of 32 (64 with `--upscale`). Clips the app made pass.
 - **`--low-memory`** changes nothing: H3 always streams its blocks.
 - **`--lora`** takes MiniMax H3 LoRAs only.
 
@@ -131,7 +133,7 @@ ziv-video -m h3 --extend clip.mp4 --reference man.png --extend-seconds 4 --promp
 ziv-video -m ltx-4 --upscale 2 --review --prompt "A sailing boat crossing a bay at golden hour"
 ```
 
-The clip is rendered at half size, enlarged 2× and refined at full size. Width and height are rounded to 64 pixels so the half-size stage stays on the 32 pixel grid. `--review` pauses after each half-size render: press ++y++ to upscale it, ++n++ to discard it or ++q++ to quit. The first use downloads the upsampler on Windows and Linux. See [Upscaling](../concepts/upscaling.md#video-upscale).
+The clip is rendered at half size, enlarged 2× and refined at full size. Width and height are rounded to 64 pixels so the half-size stage stays on the 32 pixel grid. `--review` pauses after each half-size render: press ++y++ to upscale it, ++r++ to make it again with a new seed, ++n++ to discard it or ++q++ to quit. `--upscale` also works with `--extend` and `--auto-chain`; with `--auto-chain` every part is upscaled and pauses for review. The first use downloads the upsampler on Windows and Linux. See [Upscaling](../concepts/upscaling.md#video-upscale).
 
 ## Use a LoRA or save memory
 

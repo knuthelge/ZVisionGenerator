@@ -491,15 +491,15 @@ export function jobControls(job: ActiveJobState): JobControls {
   return { job: jobScope, item };
 }
 
-/** Whether the job is waiting for the user to approve or discard a small render. */
+/** Whether the job is waiting for the user to approve, retake or discard a small render. */
 export function isReviewing(job: ActiveJobState | null | undefined): boolean {
   return !!job && isActive(job) && !!job.review;
 }
 
 /** The decisions the user can make now about the render under review, in display order; empty outside a review. */
-export function reviewDecisions(job: ActiveJobState): ('approve' | 'discard')[] {
+export function reviewDecisions(job: ActiveJobState): ('approve' | 'retake' | 'discard')[] {
   if (!isReviewing(job)) return [];
-  return (['approve', 'discard'] as const).filter((action) => supports(job, action));
+  return (['approve', 'retake', 'discard'] as const).filter((action) => supports(job, action));
 }
 
 /** Pixel size of a render, as shown in the review line. */
@@ -518,7 +518,7 @@ export function reviewFactor(job: ActiveJobState): number | null {
 /** The video under review, served by the job's review route; null for an image, whose render is the job preview. */
 export function reviewVideoUrl(job: ActiveJobState): string | null {
   if (!isReviewing(job) || !isVideo(job)) return null;
-  return jobReviewUrl(job.job_id, job.review?.iteration ?? 0, job.review?.attempt ?? 1);
+  return jobReviewUrl(job.job_id, job.review?.version ?? 0);
 }
 
 /** Whether the video under review keeps its sound: only when the job was submitted with Audio on. */
@@ -527,12 +527,14 @@ export function reviewHasSound(job: ActiveJobState): boolean {
 }
 
 /**
- * The line under the render being reviewed: its position in the job, then the small size and the size it upscales to.
+ * The line under the render being reviewed: its position in the job, the part of a video made in parts, then the small size and the size it upscales to.
  *
  * A size that is not known yet is left out, so the line never shows a guess.
  */
 export function reviewLine(job: ActiveJobState, size: ReviewSize | null): string {
-  const position = `Review ${job.review?.iteration ?? iterations(job).index + 1} of ${iterations(job).total}`;
+  const chain = job.videoPart && job.videoPart.parts > 1 ? job.videoPart : null;
+  const review = `Review ${job.review?.iteration ?? iterations(job).index + 1} of ${iterations(job).total}`;
+  const position = chain ? `${review} · Part ${chain.part} of ${chain.parts}` : review;
   if (!size || !(size.width > 0) || !(size.height > 0)) return position;
   const factor = reviewFactor(job);
   const small = `${size.width}×${size.height}`;

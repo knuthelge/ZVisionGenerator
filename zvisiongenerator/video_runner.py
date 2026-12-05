@@ -26,7 +26,7 @@ from zvisiongenerator.core.progress_events import run_workflow_with_progress as 
 from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.core.workflow import GenerationWorkflow
-from zvisiongenerator.job_controls import announce_repeat, pause_until_resumed, seed_range, unwritten_outcome
+from zvisiongenerator.job_controls import announce_repeat, announce_retake, pause_until_resumed, seed_range, unwritten_outcome
 from zvisiongenerator.review import REVIEW_PROMPT, await_review_decision, review_enabled
 from zvisiongenerator.utils.enhance_record import planned_enhance_record
 from zvisiongenerator.utils.filename import generate_filename, unique_output_path
@@ -54,6 +54,10 @@ class _VideoDiscarded(Exception):
     """Raised from the review callable when the user discards the small render, so the upscale is skipped."""
 
 
+class _VideoRetaken(Exception):
+    """Raised from the review callable when the user retakes the small render, so the same step is made again with a new seed."""
+
+
 def _make_video_review(
     skip_signal: SkipSignal,
     *,
@@ -66,8 +70,8 @@ def _make_video_review(
     """Build the ``review`` callable of one video generation.
 
     The callable is called with the path of the decoded half-size render, shows it and waits for the decision. It
-    returns on approve only: it raises ``_VideoDiscarded`` on discard, ``_VideoSkipped`` on Next (which declines the upscale)
-    and ``_VideoCancelled`` on Quit (which stays queued).
+    returns on approve only: it raises ``_VideoDiscarded`` on discard, ``_VideoRetaken`` on retake, ``_VideoSkipped`` on Next
+    (which declines the upscale) and ``_VideoCancelled`` on Quit (which stays queued).
 
     Args:
         skip_signal: The job's control signal; its review state carries the decision.
@@ -96,6 +100,8 @@ def _make_video_review(
             raise _VideoCancelled
         if decision == "discard":
             raise _VideoDiscarded
+        if decision == "retake":
+            raise _VideoRetaken
         if decision == "skip":
             raise _VideoSkipped
 
@@ -437,11 +443,15 @@ def run_video_batch(
                             )
                         _emit_cancelled(progress_callback, completed_iterations, total_iterations)
                         return None
+                    except _VideoRetaken:
+                        # The small render is thrown away and the same video is made again: the next attempt, not a finished item.
+                        seed = announce_retake(seed_min=seed_min, seed_max=seed_max)
+                        continue
                     except (_VideoDiscarded, _VideoSkipped) as stop:
                         next_stopped = isinstance(stop, _VideoSkipped)
                         print("  Video skipped." if next_stopped else "  Small render discarded; skipping the upscale.")
-                        if next_stopped:
-                            _print_partial_video(artifacts)
+                        # A discard in part 1 saved nothing, so this prints nothing then; later parts leave the finished ones as the video.
+                        _print_partial_video(artifacts)
                         outcome = StageOutcome.skipped
                         skipped_generations += 1
                         # A discarded small render took real time, so it counts toward the ETA (without the wait for the
@@ -524,7 +534,7 @@ def run_video_batch(
     return (last_failure or "Video generation failed.") if batch_failed else None
 
 
-_CONTROL_EXCEPTIONS = (_VideoCancelled, _VideoSkipped, _VideoDiscarded)
+_CONTROL_EXCEPTIONS = (_VideoCancelled, _VideoSkipped, _VideoDiscarded, _VideoRetaken)
 
 # Hidden (the gallery skips ``.ziv-tmp-`` names) folder in the save folder that holds the parts of one video while it is made; the process id follows the prefix.
 _CHAIN_FOLDER_PREFIX = ".ziv-tmp-chain-"
@@ -580,7 +590,7 @@ def _run_parts(
     newest finished part is copied to a new visible file, which is the video; the folder is then removed. A failure of part 1
     saves nothing. The source an Extend chain started from is never touched.
 
-    Pause waits before a part, Quit and Next stop the video there (``_VideoCancelled`` / ``_VideoSkipped``) and Repeat stays
+    Pause waits before a part, Quit and Next stop the video there (``_VideoCancelled`` / ``_VideoSkipped``), a retake in a part after the first makes that part again with a new seed (``_VideoRetaken``) and Repeat stays
     queued for the batch. The control exceptions of a part pass through. A failed stage ends the video as ``failed`` with
     ``Part k of N failed: reason``; any other error is raised as a ``RuntimeError`` with that message for the batch loop's
     handler, which fails the video the same way.
@@ -631,33 +641,43 @@ def _run_parts(
         last = request
         _emit_part_finished(progress_callback, event_context, 1, count, newest)
         for index, part in enumerate(parts[1:], start=2):
-            _between_parts(skip, progress_callback=progress_callback, part=index, count=count, completed_iterations=completed_iterations, total_iterations=total_iterations)
-            part_artifacts = VideoWorkingArtifacts()
-            with _part_errors(index, count):
-                source = replace(load_extend_source(newest), prompt=None)
-                step_callback = _interruptible_step_callback(_make_step_progress_callback(progress_callback, **step_context, part=index, n_parts=count), skip)
-                last = _part_request(
-                    request,
-                    part,
-                    source=source,
-                    folder=folder,
-                    name=f"part-{index}{suffix}",
-                    done=done,
-                    seed=part_seed(request.seed, index, *seeds),
-                    action=expand_random_choices(texts[index - 2]),
-                    step_callback=step_callback,
-                )
-                record = _chain_record(
-                    first,
-                    frame_count=source.frame_count + part.frames,
-                    audio_track_end=last.audio_track_end,
-                    earlier_time=spent,
-                    parts=index,
-                    extend_frames=done + part.frames if extends else None,
-                )
-                last = replace(last, record=record)
-                print(_part_line(index, count, part, last.seed, extends=True))
-                outcome = _run_workflow_with_progress(extend_workflow, last, part_artifacts, progress_callback=progress_callback, event_context={**event_context, "part": index, "n_parts": count})
+            seed = part_seed(request.seed, index, *seeds)
+            while True:
+                _between_parts(skip, progress_callback=progress_callback, part=index, count=count, completed_iterations=completed_iterations, total_iterations=total_iterations)
+                part_artifacts = VideoWorkingArtifacts()
+                try:
+                    with _part_errors(index, count):
+                        source = replace(load_extend_source(newest), prompt=None)
+                        step_callback = _interruptible_step_callback(_make_step_progress_callback(progress_callback, **step_context, part=index, n_parts=count), skip)
+                        last = _part_request(
+                            request,
+                            part,
+                            source=source,
+                            folder=folder,
+                            name=f"part-{index}{suffix}",
+                            done=done,
+                            seed=seed,
+                            action=expand_random_choices(texts[index - 2]),
+                            step_callback=step_callback,
+                        )
+                        record = _chain_record(
+                            first,
+                            frame_count=source.frame_count + part.frames,
+                            audio_track_end=last.audio_track_end,
+                            earlier_time=spent,
+                            parts=index,
+                            extend_frames=done + part.frames if extends else None,
+                        )
+                        last = replace(last, record=record)
+                        print(_part_line(index, count, part, last.seed, extends=True))
+                        outcome = _run_workflow_with_progress(
+                            extend_workflow, last, part_artifacts, progress_callback=progress_callback, event_context={**event_context, "part": index, "n_parts": count}
+                        )
+                except _VideoRetaken:
+                    # Only this part is made again, with a new seed; the finished parts stay.
+                    seed = announce_retake(seed_min=seeds[0], seed_max=seeds[1])
+                    continue
+                break
             if outcome is not StageOutcome.success:
                 artifacts.failure_message = part_artifacts.failure_message
                 artifacts.generation_time = spent

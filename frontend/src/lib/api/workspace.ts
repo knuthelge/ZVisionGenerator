@@ -48,9 +48,9 @@ export function jobPartUrl(jobId: string, version: number): string {
   return `/jobs/${jobId}/part?v=${version}`;
 }
 
-/** URL of the small render of a video that waits for review; `iteration` and `attempt` make each review load fresh. */
-export function jobReviewUrl(jobId: string, iteration: number, attempt: number): string {
-  return `/jobs/${jobId}/review?v=${iteration}-${attempt}`;
+/** URL of the small render of a video that waits for review; the review version, which the server raises on each pause, makes each review load fresh. */
+export function jobReviewUrl(jobId: string, version: number): string {
+  return `/jobs/${jobId}/review?v=${version}`;
 }
 
 export function cancelJob(jobId: string): Promise<void> {

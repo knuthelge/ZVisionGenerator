@@ -68,7 +68,6 @@ describe('chainPlan', () => {
   });
 
   it.each([
-    ['upscale', 'Upscale can’t be made in parts, so this runs as one clip.'],
     ['end_image', 'A clip with a last frame can’t be made in parts, so this runs as one clip.'],
     ['prompt_file', 'A prompt file runs each prompt as one clip.'],
     ['low_memory', 'Turn on Low memory to make it fit.'],
@@ -142,7 +141,7 @@ describe('chainTag', () => {
     const off = (answer: JobMemory, level: string | null): ChainPlan => chainPlan(answer, { ...FACTS, on: false, level });
 
     expect(chainTag(fitting, off(fitting, 'on'))).toEqual({ memory: fitting, suffix: null });
-    const stuck = h3Clip(null, { parts_reason: 'upscale' });
+    const stuck = h3Clip(null, { parts_reason: 'end_image' });
     expect(chainTag(stuck, off(stuck, null))).toEqual({ memory: stuck, suffix: null });
   });
 

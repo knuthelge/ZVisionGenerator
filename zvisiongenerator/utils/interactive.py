@@ -16,7 +16,7 @@ def stdin_is_interactive() -> bool:
 class SkipSignal:
     _INTERRUPT_ACTIONS = frozenset({"skip", "quit"})
     _KNOWN_ACTIONS = frozenset({"skip", "quit", "pause", "repeat"})
-    _REVIEW_DECISIONS = frozenset({"approve", "discard"})
+    _REVIEW_DECISIONS = frozenset({"approve", "retake", "discard"})
     _REVIEW_POLL_SECONDS = 0.2
 
     def __init__(self, live_line: LiveLine | None = None):
@@ -109,10 +109,10 @@ class SkipSignal:
             self._waiting_for_resume = False
 
     def set_review_decision(self, decision: str) -> None:
-        """Record the decision of a review (``"approve"`` or ``"discard"``) and wake the waiter; the first decision wins.
+        """Record the decision of a review (``"approve"``, ``"retake"`` or ``"discard"``) and wake the waiter; the first decision wins.
 
         Raises:
-            ValueError: If *decision* is neither ``"approve"`` nor ``"discard"``.
+            ValueError: If *decision* is not ``"approve"``, ``"retake"`` or ``"discard"``.
         """
         if decision not in self._REVIEW_DECISIONS:
             raise ValueError(f"Unknown review decision '{decision}'.")
@@ -131,7 +131,7 @@ class SkipSignal:
             self._review_open = True
 
     def wait_for_review(self) -> str:
-        """Block until the review is decided and return ``"approve"``, ``"discard"``, ``"skip"`` or ``"quit"``.
+        """Block until the review is decided and return ``"approve"``, ``"retake"``, ``"discard"``, ``"skip"`` or ``"quit"``.
 
         A Quit or Skip (Next) queued before the review returns at once and stays queued for the runner to consume (a
         decision already made wins over a Skip); a Skip ends the review without an upscale. A queued Pause or Repeat stays queued and takes effect after the
@@ -174,6 +174,10 @@ class SkipSignal:
             self._review_decision = "discard"
             self._review_event.set()
             return "✖  [n] discarded."
+        if ch == "r":
+            self._review_decision = "retake"
+            self._review_event.set()
+            return "🔁  [r] retake — rendering again with a new seed."
         if ch == "q":
             self._set_action("quit")
             self._review_event.set()

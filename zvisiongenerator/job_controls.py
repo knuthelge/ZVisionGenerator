@@ -1,4 +1,4 @@
-"""Shared steps of the runners' job controls: the pause and the repeat."""
+"""Shared steps of the runners' job controls: the pause, the repeat and the retake."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from zvisiongenerator.core.progress_events import ProgressCallback, emit_progres
 from zvisiongenerator.utils.interactive import SkipSignal
 from zvisiongenerator.utils.prompt_idea import IDEA_FAILED_ITEM, IDEA_SKIPPED_ITEM
 
-__all__ = ["announce_repeat", "pause_until_resumed", "seed_range", "unwritten_outcome"]
+__all__ = ["announce_repeat", "announce_retake", "pause_until_resumed", "seed_range", "unwritten_outcome"]
 
 
 def seed_range(config: dict[str, Any]) -> tuple[int, int]:
@@ -51,6 +51,12 @@ def announce_repeat(
     emit_progress(progress_callback, "generation_repeat", mode=mode, completed_iterations=completed_iterations, total_iterations=total_iterations)
     print("\n🔁 Repeating prompt with new seed...\n")
     return seed
+
+
+def announce_retake(*, seed_min: int, seed_max: int) -> int:
+    """Print the retake notice and return the new seed to render the reviewed step again with."""
+    print("\n🔁 Retaking with a new seed...\n")
+    return random.randint(seed_min, seed_max)
 
 
 def unwritten_outcome(iteration: IterationPlan) -> tuple[str, str]:

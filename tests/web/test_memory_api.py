@@ -383,7 +383,7 @@ def _video(payload=None, *, budget=_CARD, **kwargs):
 def test_an_ltx_clip_has_a_row_for_low_memory_on_and_off(video_model, jobs):
     answer = _video({"model": "ltx-8", "frames": 121, "upscale": 2})
 
-    assert set(answer) == _ANSWER_KEYS | {"parts_reason"}  # the upscaled off row is Too large and cannot be split
+    assert set(answer) == _ANSWER_KEYS | {"parts_reason"}  # the upscaled off row is Too large and Low memory would make it fit
     assert (answer["control"], answer["current"]) == ("low_memory", "on")
     assert [row["key"] for row in answer["rows"]] == ["on", "off"]
     assert [job.low_memory for job in jobs] == [True, False]
@@ -786,7 +786,7 @@ _CHAIN_KEYS = {"parts", "part_frames", "part_seconds", "status", "word", "senten
 def chain_model(video_model, monkeypatch):
     """Serve an LTX model that can extend here, with a 481-frame clip as set."""
     video_model.clip = VideoClip(steps=8, width=736, height=448, num_frames=481)
-    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=True))
+    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=True, upscale=True))
     return video_model
 
 
@@ -839,7 +839,7 @@ def test_a_chain_is_the_verdict_of_one_part_in_the_rows_own_words_with_its_detai
 def test_the_job_as_set_is_answered_as_it_is_without_a_chain(chain_model, monkeypatch):
     MemoryLimits(new=161, extend=97).install(monkeypatch)
     with_chain = _video({"model": "ltx-8", "low_memory": False})
-    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=False))
+    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=False, upscale=True))
     without = _video({"model": "ltx-8", "low_memory": False})
 
     stripped = {**with_chain, "rows": [{key: value for key, value in row.items() if key != "chain"} for row in with_chain["rows"]]}
@@ -964,13 +964,22 @@ def test_a_too_large_extension_row_carries_the_fewest_extends_that_fit(chain_mod
     assert answer["title"] == "Memory for this extension"
 
 
-def test_an_upscaled_clip_cannot_be_split(chain_model, monkeypatch):
+def test_an_upscaled_clip_is_made_in_parts_like_any_other(chain_model, monkeypatch):
     MemoryLimits(new=161, extend=97).install(monkeypatch)
 
     answer = _video({"model": "ltx-8", "upscale": 2})
 
-    assert [row["chain"] for row in answer["rows"]] == [None, None]
-    assert answer["parts_reason"] == "upscale"
+    assert all(row["chain"]["parts"] > 1 for row in answer["rows"])
+    assert "parts_reason" not in answer
+
+
+def test_an_upscaled_clip_on_a_model_that_cannot_upscale_an_extension_has_no_chains(chain_model, monkeypatch):
+    MemoryLimits(new=161, extend=97).install(monkeypatch)
+    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=True, upscale=False))
+
+    answer = _video({"model": "ltx-8", "upscale": 2})
+
+    assert all("chain" not in row for row in answer["rows"]) and "parts_reason" not in answer
 
 
 def test_a_clip_with_a_last_frame_cannot_be_split(chain_model, monkeypatch):
@@ -996,7 +1005,7 @@ def test_a_clip_from_a_prompt_file_cannot_be_split(chain_model, monkeypatch):
 def test_a_prompt_file_comes_before_the_other_reasons_and_applies_to_an_extension(chain_model, monkeypatch):
     MemoryLimits(new=161, extend=97).install(monkeypatch)
 
-    assert _video({"model": "ltx-8", "upscale": 2, "prompt_file": True})["parts_reason"] == "prompt_file"
+    assert _video({"model": "ltx-8", "end_image": True, "image": True, "prompt_file": True})["parts_reason"] == "prompt_file"
     answer = _video({**_extension(chain_model, monkeypatch), "prompt_file": True})
     assert [row["chain"] for row in answer["rows"]] == [None, None]
     assert answer["parts_reason"] == "prompt_file"
@@ -1036,7 +1045,7 @@ def test_an_extension_with_no_part_that_fits_has_no_chain_and_says_too_large(cha
 
 def test_a_model_that_cannot_extend_here_has_no_chains(chain_model, monkeypatch):
     MemoryLimits(new=161, extend=97).install(monkeypatch)
-    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=False))
+    monkeypatch.setattr(video_support, "video_capabilities", lambda config, family: SimpleNamespace(extend=False, upscale=True))
 
     answer = _video({"model": "ltx-8", "upscale": 2})
 

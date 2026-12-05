@@ -1303,14 +1303,14 @@ def test_submit_image_job_upscale_sharpen_follows_the_model_default_unless_sent(
 @pytest.mark.parametrize(
     ("form", "review", "controls"),
     [
-        ({"upscale": "2", "review": "on"}, True, ["next", "pause", "resume", "repeat", "approve", "discard", "quit"]),
+        ({"upscale": "2", "review": "on"}, True, ["next", "pause", "resume", "repeat", "approve", "retake", "discard", "quit"]),
         ({"upscale": "2"}, False, ["next", "pause", "resume", "repeat", "quit"]),
         ({"review": "on"}, False, ["next", "pause", "resume", "repeat", "quit"]),
         ({"upscale": "2", "review": "off"}, False, ["next", "pause", "resume", "repeat", "quit"]),
     ],
 )
 def test_submit_image_job_review_needs_upscale(monkeypatch, tmp_path, form, review, controls):
-    """Review is carried only with upscale on, and only then do approve and discard become controls."""
+    """Review is carried only with upscale on, and only then do approve, retake and discard become controls."""
     web_config = make_web_config()
     web_config.output_dir = str(tmp_path)
     submitted: list[dict[str, object]] = []
@@ -1338,14 +1338,14 @@ def _patch_video_submit_dependencies(monkeypatch, *, review_supported: bool, sub
 @pytest.mark.parametrize(
     ("form", "review", "controls"),
     [
-        ({"upscale": "2", "review": "on"}, True, ["next", "pause", "resume", "repeat", "approve", "discard", "quit"]),
+        ({"upscale": "2", "review": "on"}, True, ["next", "pause", "resume", "repeat", "approve", "retake", "discard", "quit"]),
         ({"upscale": "2"}, False, ["next", "pause", "resume", "repeat", "quit"]),
         ({"review": "on"}, False, ["next", "pause", "resume", "repeat", "quit"]),
         ({"upscale": "2", "review": "off"}, False, ["next", "pause", "resume", "repeat", "quit"]),
     ],
 )
 def test_submit_video_job_review_needs_upscale(monkeypatch, tmp_path, form, review, controls):
-    """A video review is carried only with upscale on, and only then do approve and discard become controls."""
+    """A video review is carried only with upscale on, and only then do approve, retake and discard become controls."""
     web_config = make_web_config()
     web_config.output_dir = str(tmp_path)
     submitted: list[dict[str, object]] = []

@@ -87,7 +87,7 @@ A batch can take a while. In the Web UI, the job card steers it; see [While a jo
 
 In a terminal, `ziv-image`, `ziv-video` and `ziv-audio` read single keys: ++n++ skips to the next prompt, ++q++ ends the batch, ++p++ pauses after the current one (any key resumes) and ++r++ repeats the current one with a new seed. They work only in an interactive terminal, not when the output is piped or the command runs in the background.
 
-With `--review`, each small render waits for ++y++ to upscale it, ++n++ to discard it or ++q++ to quit; see [Review before upscaling](../concepts/upscaling.md#review-before-upscaling).
+With `--review`, each small render waits for ++y++ to upscale it, ++r++ to make it again with a new seed, ++n++ to discard it or ++q++ to quit; see [Review before upscaling](../concepts/upscaling.md#review-before-upscaling).
 
 ## If a prompt fails { #if-a-prompt-fails }
 

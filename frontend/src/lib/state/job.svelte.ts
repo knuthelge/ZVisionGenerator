@@ -32,7 +32,7 @@ export const QUEUE_SYNC_IDLE_MS = 15000;
 /** `reason` of a `job_cancelled` event for a job removed from the queue before it started. */
 const REMOVED_REASON = 'removed';
 const PAUSED_MESSAGE = 'Job paused. Resume to continue.';
-const REVIEW_MESSAGE = 'Review: approve to upscale, or discard.';
+const REVIEW_MESSAGE = 'Review: approve to upscale, retake, or discard.';
 
 export type JobLifecycleCallbacks = {
   onComplete?: (outputs: GalleryAsset[]) => void | Promise<void>;
@@ -62,6 +62,11 @@ function eventFieldString(event: Record<string, unknown> | null | undefined, key
   return typeof value === 'string' ? value : '';
 }
 
+/** The `version` a video review pause carries, as a field to spread into a `JobReview`; empty when the pause has none (an image review). */
+function reviewVersion(version: unknown): { version?: number } {
+  return typeof version === 'number' && Number.isFinite(version) ? { version } : {};
+}
+
 /** The review a `job_paused` event starts; null for a plain pause. */
 function eventReview(event: Record<string, unknown> | null | undefined): JobReview | null {
   const value = event?.review;
@@ -71,6 +76,7 @@ function eventReview(event: Record<string, unknown> | null | undefined): JobRevi
   return {
     iteration: typeof iteration === 'number' && Number.isFinite(iteration) ? iteration : 0,
     attempt: typeof attempt === 'number' && Number.isFinite(attempt) ? attempt : 1,
+    ...reviewVersion((value as { version?: unknown }).version),
   };
 }
 
@@ -278,7 +284,7 @@ function makeInitialJobState(ctx: JobContext): ActiveJobState {
 function makeJobStateFromSnapshot(snapshot: JobSnapshot): ActiveJobState {
   const lastEvent = snapshot.last_event ?? null;
   const isPaused = snapshot.paused || snapshot.status === 'paused';
-  const review = isPaused && snapshot.review ? { iteration: snapshot.review.iteration, attempt: snapshot.review.attempt ?? 1 } : null;
+  const review = isPaused && snapshot.review ? { iteration: snapshot.review.iteration, attempt: snapshot.review.attempt ?? 1, ...reviewVersion(snapshot.review.version) } : null;
   const batchIndex = eventFieldNumber(lastEvent, 'run_index');
   const completedIterations = eventFieldNumber(lastEvent, 'completed_iterations');
   const totalIterations = eventFieldNumber(lastEvent, 'total_iterations');

@@ -21,21 +21,21 @@ MEMORY_EVENT = "memory_usage"
 # ``reason`` of a ``job_cancelled`` event for a job removed from the queue before it started.
 REMOVED_REASON = "removed"
 GENERATION_CONTROLS = ("next", "pause", "resume", "repeat", "quit")
-REVIEW_DECISION_CONTROLS = ("approve", "discard")
+REVIEW_DECISION_CONTROLS = ("approve", "retake", "discard")
 UPSCALE_SUPPORTED_CONTROLS = ("quit",)
 HDR_SUPPORTED_CONTROLS = ("quit",)
 CUTOUT_SUPPORTED_CONTROLS = ("quit",)
 
 
 def _with_review_decisions(controls: tuple[str, ...], *, review: bool) -> tuple[str, ...]:
-    """Return *controls*; with *review* on, approve and discard are inserted before the final quit."""
+    """Return *controls*; with *review* on, approve, retake and discard are inserted before the final quit."""
     if not review:
         return controls
     return (*controls[:-1], *REVIEW_DECISION_CONTROLS, controls[-1])
 
 
 def generation_supported_controls(*, review: bool) -> tuple[str, ...]:
-    """Return the controls of an image or video job; with *review* on, they include approve and discard before quit."""
+    """Return the controls of an image or video job; with *review* on, they include approve, retake and discard before quit."""
     return _with_review_decisions(GENERATION_CONTROLS, review=review)
 
 
@@ -87,7 +87,7 @@ def public_job_snapshot(
         "supported_controls": list(supported_controls),
         "supports_controls": list(supported_controls),
         "paused": paused,
-        # ``{"iteration": n, "attempt": k}`` while a render waits for approve or discard, else None; never a filesystem path.
+        # ``{"iteration": n, "attempt": k}`` while a render waits for approve, retake or discard, else None; never a filesystem path.
         "review": dict(review) if review is not None else None,
         "result_path": result_path,
         # The latest ``memory_usage`` reading of an exclusive job; None otherwise.

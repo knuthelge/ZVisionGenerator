@@ -11,10 +11,12 @@ describe('ReviewStage', () => {
   let target: HTMLElement;
   let component: ReturnType<typeof mountComponent> | null = null;
   let onapprove: ReturnType<typeof vi.fn>;
+  let onretake: ReturnType<typeof vi.fn>;
   let ondiscard: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     onapprove = vi.fn();
+    onretake = vi.fn();
     ondiscard = vi.fn();
   });
 
@@ -25,17 +27,17 @@ describe('ReviewStage', () => {
       job_id: 'job-review', workflow: 'txt2img', prompt: 'P', model: 'zit', runs: 8, created_at: '', status: 'paused', paused: true,
       phase: 'generate', currentStep: 8, totalSteps: 8, elapsed: 0, remaining: 0, stageName: 'review', stageIndex: 1, batchLabel: '',
       batchIndex: 2, message: '', outputs: [], previewUrl: '/jobs/job-review/preview?v=4', review: { iteration: 3 },
-      supported_controls: ['approve', 'discard', 'quit'], settings: { upscale: '2' }, ...overrides,
+      supported_controls: ['approve', 'retake', 'discard', 'quit'], settings: { upscale: '2' }, ...overrides,
     };
   }
 
   function render(job: ActiveJobState = makeJob(), extra: Record<string, unknown> = {}): void {
-    component = mountComponent(ReviewStage, { job, onapprove, ondiscard, ...extra });
+    component = mountComponent(ReviewStage, { job, onapprove, onretake, ondiscard, ...extra });
     target = component.target;
   }
 
   const videoJob = (overrides: Partial<ActiveJobState> = {}) => makeJob({
-    workflow: 'txt2vid', previewUrl: null, review: { iteration: 2 }, settings: { upscale: '2', audio: ['on', 'false'] }, ...overrides,
+    workflow: 'txt2vid', previewUrl: null, review: { iteration: 2, version: 1 }, settings: { upscale: '2', audio: ['on', 'false'] }, ...overrides,
   });
 
   const button = (decision: string) => target.querySelector<HTMLButtonElement>(`button[data-decision="${decision}"]`);
@@ -71,7 +73,35 @@ describe('ReviewStage', () => {
   it('offers only the decisions the job supports', () => {
     render(makeJob({ supported_controls: ['quit'] }));
     expect(button('approve')).toBeNull();
+    expect(button('retake')).toBeNull();
     expect(button('discard')).toBeNull();
+  });
+
+  it('puts Retake between Approve and Discard, and sends it with the button and with R', () => {
+    render();
+    const order = [...target.querySelectorAll<HTMLElement>('[data-decision]')].map((element) => element.dataset.decision);
+    expect(order).toEqual(['approve', 'retake', 'discard']);
+    button('retake')!.click();
+    flushSync();
+    expect(onretake).toHaveBeenCalledWith('job-review');
+    expect(button('approve')!.disabled).toBe(true);
+    expect(button('retake')!.disabled).toBe(true);
+    press('r');
+    expect(onretake).toHaveBeenCalledTimes(1);
+    expect(onapprove).not.toHaveBeenCalled();
+    expect(ondiscard).not.toHaveBeenCalled();
+  });
+
+  it.each(['r', 'R'])('retakes with %s', (key) => {
+    render();
+    expect(press(key).defaultPrevented).toBe(true);
+    expect(onretake).toHaveBeenCalledWith('job-review');
+  });
+
+  it('does not retake with R when the job does not support it', () => {
+    render(makeJob({ supported_controls: ['approve', 'discard', 'quit'] }));
+    expect(press('r').defaultPrevented).toBe(false);
+    expect(onretake).not.toHaveBeenCalled();
   });
 
   it('approves and discards with the buttons, and only once', () => {
@@ -101,7 +131,7 @@ describe('ReviewStage', () => {
   it('ignores other keys, held keys and keys typed into a field', () => {
     render();
     expect(press('p').defaultPrevented).toBe(false);
-    expect(press('r').defaultPrevented).toBe(false);
+    expect(press('x').defaultPrevented).toBe(false);
     const field = document.createElement('textarea');
     document.body.appendChild(field);
     press('y', field);
@@ -166,11 +196,13 @@ describe('ReviewStage', () => {
   it.each([
     ['an image', () => makeJob(), () => makeJob({ previewUrl: '/jobs/job-review/preview?v=9', review: { iteration: 4 } })],
     ['an image without a preview', () => makeJob({ previewUrl: null }), () => makeJob({ previewUrl: null, review: { iteration: 4 } })],
-    ['a video', () => videoJob(), () => videoJob({ review: { iteration: 3 } })],
+    ['a video', () => videoJob(), () => videoJob({ review: { iteration: 3, version: 2 } })],
+    ['a video in its next part', () => videoJob(), () => videoJob({ review: { iteration: 2, version: 2 } })],
     ['an image repeated after a discard', () => makeJob(), () => makeJob({ review: { iteration: 3, attempt: 2 } })],
-    ['a video repeated after a discard', () => videoJob(), () => videoJob({ review: { iteration: 2, attempt: 2 } })],
+    ['a video repeated after a discard', () => videoJob(), () => videoJob({ review: { iteration: 2, attempt: 2, version: 2 } })],
+    ['a video part retaken', () => videoJob(), () => videoJob({ review: { iteration: 1, attempt: 1, version: 2 } })],
   ])('allows a decision for the next review of the same job, for %s', (_name, first, next) => {
-    const props = reactiveProps({ job: first(), onapprove, ondiscard });
+    const props = reactiveProps({ job: first(), onapprove, onretake, ondiscard });
     component = mountComponent(ReviewStage, props);
     target = component.target;
     button('approve')!.click();
@@ -193,7 +225,7 @@ describe('ReviewStage', () => {
 
     it('loads the render from the review route, paused on its first frame', () => {
       render(videoJob());
-      expect(video()?.getAttribute('src')).toBe('/jobs/job-review/review?v=2-1');
+      expect(video()?.getAttribute('src')).toBe('/jobs/job-review/review?v=1');
       expect(video()?.autoplay).toBe(false);
       expect(video()?.paused).toBe(true);
       expect(image()).toBeNull();
@@ -239,13 +271,13 @@ describe('ReviewStage', () => {
     });
 
     it('shows the size of the next video, not the last one, once it is reviewed', () => {
-      const props = reactiveProps({ job: videoJob(), onapprove, ondiscard });
+      const props = reactiveProps({ job: videoJob(), onapprove, onretake, ondiscard });
       component = mountComponent(ReviewStage, props);
       target = component.target;
       size(video()!, 704, 448);
-      props.job = videoJob({ review: { iteration: 3 } });
+      props.job = videoJob({ review: { iteration: 3, version: 2 } });
       flushSync();
-      expect(video()?.getAttribute('src')).toBe('/jobs/job-review/review?v=3-1');
+      expect(video()?.getAttribute('src')).toBe('/jobs/job-review/review?v=2');
       expect(target.querySelector('.review-line')?.textContent).not.toContain('704×448');
     });
 
@@ -257,12 +289,19 @@ describe('ReviewStage', () => {
       expect(button('discard')!.disabled).toBe(true);
     });
 
+    it('says a discard keeps the finished parts from part 2 on, and saves nothing in part 1', () => {
+      render(videoJob({ videoPart: { part: 2, parts: 3, finished: 1 } }));
+      expect(button('discard')!.title).toBe('End the video here; keeps the parts that finished (N)');
+      render(videoJob({ videoPart: { part: 1, parts: 3, finished: 0 } }));
+      expect(button('discard')!.title).toBe('Skip this video: no upscale, nothing saved (N)');
+    });
+
     it('stops the player and drops its source when the review closes, so the browser stops buffering', () => {
       const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause');
       const load = vi.spyOn(HTMLMediaElement.prototype, 'load');
       render(videoJob());
       const player = video()!;
-      expect(player.getAttribute('src')).toBe('/jobs/job-review/review?v=2-1');
+      expect(player.getAttribute('src')).toBe('/jobs/job-review/review?v=1');
       flushSync(() => void component!.unmount());
       expect(pause).toHaveBeenCalled();
       expect(player.hasAttribute('src')).toBe(false);

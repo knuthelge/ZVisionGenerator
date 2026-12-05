@@ -166,7 +166,7 @@ On macOS, `ltx-4` and `ltx-8` download only the files the app loads, at fixed re
 - **Steps:** 4 or 8, with 8 the default. Four steps take about a quarter less time and give the same scene, slightly softer; fast motion can blur.
 - **Length:** clips are 17n+5 frames long (22, 39 … 124, 141 …), and a count in between moves up to the next. The default is 5 s (124 frames at 24 fps). The model was trained on 4 to 15 s clips; outside that range quality isn't guaranteed.
 - **Sizes:** the same presets as LTX, in multiples of 32 (64 with upscaling). `xl` is above the size the model was trained on.
-- **Extend** works from 24 fps clips whose size is a multiple of 32. See [Extending a video](../guides/video.md#extend-a-clip).
+- **Extend** works from 24 fps clips whose size is a multiple of 32 (64 with upscaling). See [Extending a video](../guides/video.md#extend-a-clip).
 - **References:** up to 2 reference images; see [Keep a person or place in a clip](../guides/video.md#references). The first use downloads about 17 GB more, under the same licence: the reference model and its own turbo LoRA. Deleting H3 removes the copy below. A [converted](../guides/models.md#minimax-h3-video-fine-tunes) model runs itself with references and needs none of this.
 - **LoRAs** must be MiniMax H3 LoRAs. See [LoRAs](../concepts/loras.md).
 - **Some H3 checkpoints don't follow the start image.** A few community checkpoints ignore the start image in image to video, first and last frame and Extend. If a converted model does, use stock `h3` for those modes.

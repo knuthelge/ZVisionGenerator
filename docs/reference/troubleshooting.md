@@ -347,7 +347,11 @@ A last frame is set but the first frame is not, so **Generate** stays off. Add a
 
 ### "… cannot be extended: …" { #a-video-cant-be-extended }
 
-A clip can't be extended. The message names the file and lists every problem. Common ones: the clip was upscaled (extend the original), it has a variable frame rate, or its size isn't a multiple of 32; every video model needs that, so resize or crop the clip first. Clips made by the app always fit. MiniMax H3 also extends 24 fps clips only; use an LTX model for another rate. See [What can be extended](../guides/video.md#what-can-be-extended).
+A clip can't be extended. The message names the file and lists every problem. Common ones: it has a variable frame rate, or its size isn't a multiple of 32; every video model needs that, so resize or crop the clip first. Clips made by the app always fit. MiniMax H3 also extends 24 fps clips only; use an LTX model for another rate. See [What can be extended](../guides/video.md#what-can-be-extended).
+
+#### "The video is …x…; with Upscale its width and height must be multiples of …."
+
+An extension with **Upscale** on (`--upscale 2`) is made at half the clip's size, so the clip's width and height must be multiples of 64. Turn **Upscale** off to make the extension at full size, or extend a clip whose size is on that grid. Clips made with **Upscale** always are. See [Extend a clip](../guides/video.md#extend-a-clip).
 
 #### "MiniMax H3 extends 24 fps clips only; the source runs at … fps."
 
@@ -731,11 +735,11 @@ A creative upscale needs an image model to redraw detail. Choose a default image
 
 ### A job control is refused { #a-job-control-is-refused }
 
-Pause, skip or stop can't be used in this state. Approve or discard a render that waits for review, or resume or quit a paused job, then send the control again. See [Review before upscaling](../concepts/upscaling.md#review-before-upscaling) and [The queue](../web-ui/workspace.md#the-queue).
+Pause, skip or stop can't be used in this state. Approve, retake or discard a render that waits for review, or resume or quit a paused job, then send the control again. See [Review before upscaling](../concepts/upscaling.md#review-before-upscaling) and [The queue](../web-ui/workspace.md#the-queue).
 
 #### "A render is waiting for review: …"
 
-Approve or discard the render, or quit, then send the control again.
+Approve, retake or discard the render, or quit, then send the control again.
 
 #### "Resume or quit the paused job before sending another control"
 

@@ -486,6 +486,18 @@ class TestRunVideoBatchReview:
         assert events[-1]["type"] == "batch_completed"
         assert events[-1]["completed_iterations"] == 2
 
+    def test_a_retake_makes_the_video_again_and_finishes_once(self):
+        events: list[dict] = []
+        backend, workflow = _review_workflow()
+
+        _run_batch(_decided("retake", "approve"), callback=events.append, backend=backend, workflow=workflow)
+
+        assert [e["review"] for e in events if e["type"] == "job_paused"] == [{"iteration": 1, "attempt": 1}, {"iteration": 1, "attempt": 2}]
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success"]
+        assert backend.text_to_video.call_count == 2
+        assert events[-1]["type"] == "batch_completed"
+        assert events[-1]["completed_iterations"] == events[-1]["total_iterations"] == 1
+
     def test_a_batch_where_everything_is_discarded_still_completes(self):
         events: list[dict] = []
         backend, workflow = _review_workflow()

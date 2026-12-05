@@ -409,7 +409,7 @@ export interface JobMemory {
   /** MiniMax H3 only: the estimated generation time, in seconds. */
   expected_seconds: number | null;
   /** Clip and extension, a row that is Too large but has no `chain`: why it can't be made in parts. */
-  parts_reason?: 'upscale' | 'end_image' | 'prompt_file' | 'low_memory' | 'too_large' | null;
+  parts_reason?: 'end_image' | 'prompt_file' | 'low_memory' | 'too_large' | null;
   /** Present when the job was judged on something other than what was asked (a LoRA that is not available). */
   notes?: string[];
 }
@@ -1644,6 +1644,8 @@ export interface JobReview {
   iteration: number;
   /** 1-based attempt at that generation: a repeat after a discard is a new attempt of the same iteration; a missing value is 1. */
   attempt?: number;
+  /** Counts the video review pauses of the job, so each pause has its own preview URL; a missing value is 0. */
+  version?: number;
 }
 
 /** What a job uses an input as: the picture or clip it works on (`source`), the first (`start`) or last (`end`) frame of a video, or a `reference`. */
@@ -1784,7 +1786,7 @@ export interface PhaseMarks {
 }
 
 /** A job control the server accepts (`POST /jobs/{id}/controls/{action}`). */
-export type JobControlAction = 'pause' | 'resume' | 'next' | 'repeat' | 'approve' | 'discard' | 'quit';
+export type JobControlAction = 'pause' | 'resume' | 'next' | 'repeat' | 'approve' | 'retake' | 'discard' | 'quit';
 
 /** Per-iteration auto-enhancement outcome reported on `prompt_started`. */
 export type EnhanceStatus = 'off' | 'enhanced' | 'failed' | 'skipped';

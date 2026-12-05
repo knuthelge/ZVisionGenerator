@@ -7,9 +7,9 @@ const PHASE_RANK: Record<JobPhase, number> = { queue: 0, enhance: 1, load: 1, ge
 const GENERATE_EVENTS: ReadonlySet<string> = new Set([
   'batch_started', 'prompt_started', 'workflow_started', 'workflow_stage_started', 'step_progress', 'audio_progress', 'generation_finished',
 ]);
-const CONTROL_ACTIONS: ReadonlySet<string> = new Set(['pause', 'resume', 'next', 'repeat', 'approve', 'discard', 'quit']);
+const CONTROL_ACTIONS: ReadonlySet<string> = new Set(['pause', 'resume', 'next', 'repeat', 'approve', 'retake', 'discard', 'quit']);
 /** Controls whose control_queued event does not become the card's pending label: Resume acts at once, a review decision is the overlay's. */
-const UNQUEUED_ACTIONS: ReadonlySet<string> = new Set(['resume', 'approve', 'discard']);
+const UNQUEUED_ACTIONS: ReadonlySet<string> = new Set(['resume', 'approve', 'retake', 'discard']);
 const TERMINAL_EVENTS: ReadonlySet<string> = new Set(['job_completed', 'job_failed', 'job_cancelled']);
 
 /** Events after which a queued control has taken effect. Quit ends the job, so it never settles here. */
@@ -20,6 +20,7 @@ const SETTLED_BY: Record<JobControlAction, ReadonlySet<string>> = {
   repeat: new Set(['prompt_started', 'generation_finished', 'generation_repeat']),
   // A review decision is never queued here: it must not replace the pause, repeat or next still waiting to apply.
   approve: new Set(),
+  retake: new Set(),
   discard: new Set(),
   quit: new Set(),
 };

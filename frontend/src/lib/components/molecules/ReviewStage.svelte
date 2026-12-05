@@ -7,24 +7,29 @@
   import ActionBar from './ActionBar.svelte';
   import Alert from './Alert.svelte';
 
-  type Decision = 'approve' | 'discard';
+  type Decision = 'approve' | 'retake' | 'discard';
   type DecisionCallback = (jobId: string) => void | Promise<unknown>;
 
   interface Props {
     /** The job whose small render waits for a decision. */
     job: ActiveJobState;
     onapprove: DecisionCallback;
+    onretake: DecisionCallback;
     ondiscard: DecisionCallback;
   }
 
-  let { job, onapprove, ondiscard }: Props = $props();
+  let { job, onapprove, onretake, ondiscard }: Props = $props();
 
-  const KEYS: Record<string, Decision> = { y: 'approve', n: 'discard' };
+  const KEYS: Record<string, Decision> = { y: 'approve', r: 'retake', n: 'discard' };
   const decisions = $derived(reviewDecisions(job));
   const offline = $derived(job.connection === 'reconnecting');
 
   const videoUrl = $derived(reviewVideoUrl(job));
   const noun = $derived(itemNoun(job));
+  // A discard in part 2 or later ends the video there and saves the parts that finished; in part 1 and elsewhere it saves nothing.
+  const discardTitle = $derived(
+    (job.videoPart?.part ?? 1) > 1 ? 'End the video here; keeps the parts that finished (N)' : `Skip this ${noun}: no upscale, nothing saved (N)`
+  );
   // Sound is for jobs submitted with Audio on. Without it the video is muted and has no volume control: the native
   // controls cannot hide the volume, so a plain play/pause button stands in for them.
   const sound = $derived(reviewHasSound(job));
@@ -38,7 +43,7 @@
   let root = $state<HTMLElement | null>(null);
   let failedUrl = $state<string | null>(null);
   // The decision sent and the reason the server refused one; both belong to the review they were made for. Each
-  // review has its own iteration and attempt (a repeat after a discard is another attempt of the same iteration)
+  // review has its own iteration and attempt (a repeat after a discard or a retake is another attempt of the same iteration)
   // and, when it has a preview, its own preview version.
   let sending = $state<{ jobId: string; render: string | null; iteration: number; attempt: number } | null>(null);
   let rejected = $state<{ jobId: string; render: string | null; iteration: number; attempt: number; reason: string } | null>(null);
@@ -50,6 +55,8 @@
   const line = $derived(reviewLine(job, size));
   const iteration = $derived(job.review?.iteration ?? 0);
   const attempt = $derived(job.review?.attempt ?? 1);
+  // A retake inside a video made in parts is the same iteration and attempt again; only the server's review version tells its pause apart.
+  const version = $derived(job.review?.version ?? 0);
   const busy = $derived(sending?.jobId === job.job_id && sending.render === mediaUrl && sending.iteration === iteration && sending.attempt === attempt);
   const refusal = $derived(
     rejected?.jobId === job.job_id && rejected.render === mediaUrl && rejected.iteration === iteration && rejected.attempt === attempt ? rejected : null
@@ -58,7 +65,7 @@
 
   async function decide(action: Decision): Promise<void> {
     if (busy || offline || !decisions.includes(action)) return;
-    const callback = action === 'approve' ? onapprove : ondiscard;
+    const callback = { approve: onapprove, retake: onretake, discard: ondiscard }[action];
     const target = { jobId: job.job_id, render: mediaUrl, iteration, attempt };
     rejected = null;
     sending = target;
@@ -84,6 +91,7 @@
   $effect(() => {
     void iteration;
     void attempt;
+    void version;
     const active = document.activeElement;
     const idle = !active || active === document.body || active === document.documentElement
       || !!root?.contains(active) || (active instanceof HTMLButtonElement && active.disabled);
@@ -125,7 +133,7 @@
   });
 </script>
 
-<div bind:this={root} class="review-stage" role="dialog" aria-modal="false" aria-label="Review" data-review={`${iteration}-${attempt}`}>
+<div bind:this={root} class="review-stage" role="dialog" aria-modal="false" aria-label="Review" data-review={`${iteration}-${attempt}-${version}`}>
   <div class="review-media">
     {#if shownUrl && videoUrl}
       <div class="review-player">
@@ -158,7 +166,7 @@
         onerror={(event) => { failedUrl = event.currentTarget.getAttribute('src'); }}
       />
     {:else}
-      <p class="ui-help">The small render is not available to show. You can still approve or discard it.</p>
+      <p class="ui-help">The small render is not available to show. You can still approve, retake or discard it.</p>
     {/if}
   </div>
   <p class="review-line" role="status">{line}</p>
@@ -169,8 +177,13 @@
         <Icon name="check" size={14} />Approve<kbd aria-hidden="true">Y</kbd>
       </Button>
     {/if}
+    {#if decisions.includes('retake')}
+      <Button data-decision="retake" disabled={busy || offline} aria-label="Retake" title={`Make this ${noun} again with a new seed (R)`} onclick={() => void decide('retake')}>
+        <Icon name="reuse" size={14} />Retake<kbd aria-hidden="true">R</kbd>
+      </Button>
+    {/if}
     {#if decisions.includes('discard')}
-      <Button data-decision="discard" disabled={busy || offline} aria-label="Discard" title={`Skip this ${noun}: no upscale, nothing saved (N)`} onclick={() => void decide('discard')}>
+      <Button data-decision="discard" disabled={busy || offline} aria-label="Discard" title={discardTitle} onclick={() => void decide('discard')}>
         <Icon name="close" size={14} />Discard<kbd aria-hidden="true">N</kbd>
       </Button>
     {/if}

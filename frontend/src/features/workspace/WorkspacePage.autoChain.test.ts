@@ -247,13 +247,13 @@ describe('Auto chain: the row', () => {
   });
 
   it('says why a Too large job runs as one clip', async () => {
-    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({ parts_reason: 'upscale' }, 'too_large', null));
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({ parts_reason: 'end_image' }, 'too_large', null));
     await mountKind('new');
 
     await setSwitch(true);
 
     expect(value()?.textContent).toBe('One clip');
-    expect(hint()?.textContent).toBe('Upscale can’t be made in parts, so this runs as one clip.');
+    expect(hint()?.textContent).toBe('A clip with a last frame can’t be made in parts, so this runs as one clip.');
   });
 
   it('plans an extension from its new seconds', async () => {

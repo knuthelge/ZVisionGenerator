@@ -371,7 +371,7 @@ describe('jobView', () => {
 });
 
 describe('review before upscaling', () => {
-  const REVIEW_CONTROLS = [...IMAGE_CONTROLS.slice(0, -1), 'approve', 'discard', 'quit'];
+  const REVIEW_CONTROLS = [...IMAGE_CONTROLS.slice(0, -1), 'approve', 'retake', 'discard', 'quit'];
   const reviewing = (overrides: Partial<ActiveJobState> = {}) => batch({
     status: 'paused', paused: true, review: { iteration: 3 }, supported_controls: REVIEW_CONTROLS, stageName: 'review',
     stageNames: ['text_to_image', 'review', 'upscale'], stageSteps: { text_to_image: 8 }, currentStep: 8, totalSteps: 8,
@@ -384,7 +384,7 @@ describe('review before upscaling', () => {
   });
 
   it('offers the decisions the job lists, only while a review waits', () => {
-    expect(reviewDecisions(reviewing())).toEqual(['approve', 'discard']);
+    expect(reviewDecisions(reviewing())).toEqual(['approve', 'retake', 'discard']);
     expect(reviewDecisions(reviewing({ supported_controls: ['quit'] }))).toEqual([]);
     expect(reviewDecisions(reviewing({ review: null }))).toEqual([]);
     expect(isReviewing(reviewing({ status: 'cancelled' }))).toBe(false);
@@ -414,12 +414,12 @@ describe('review before upscaling', () => {
   });
 
   describe('for a video', () => {
-    const video = (overrides: Partial<ActiveJobState> = {}) => reviewing({ workflow: 'txt2vid', supported_controls: ['approve', 'discard', 'quit'], settings: { upscale: '2', audio: ['on', 'false'] }, ...overrides });
+    const video = (overrides: Partial<ActiveJobState> = {}) => reviewing({ workflow: 'txt2vid', supported_controls: ['approve', 'retake', 'discard', 'quit'], settings: { upscale: '2', audio: ['on', 'false'] }, ...overrides });
 
-    it('serves the render from the review route, one URL per video of the batch', () => {
-      expect(reviewVideoUrl(video())).toBe('/jobs/j/review?v=3-1');
-      expect(reviewVideoUrl(video({ review: { iteration: 4 } }))).toBe('/jobs/j/review?v=4-1');
-      expect(reviewVideoUrl(video({ review: { iteration: 3, attempt: 2 } }))).toBe('/jobs/j/review?v=3-2');
+    it('serves the render from the review route, one URL per review pause', () => {
+      expect(reviewVideoUrl(video())).toBe('/jobs/j/review?v=0');
+      expect(reviewVideoUrl(video({ review: { iteration: 3, version: 1 } }))).toBe('/jobs/j/review?v=1');
+      expect(reviewVideoUrl(video({ review: { iteration: 3, version: 2 } }))).toBe('/jobs/j/review?v=2');
     });
 
     it('has no video URL for an image, outside a review, or after the job ended', () => {
@@ -429,7 +429,7 @@ describe('review before upscaling', () => {
     });
 
     it('offers Approve and Discard, and only Stop with the job', () => {
-      expect(reviewDecisions(video())).toEqual(['approve', 'discard']);
+      expect(reviewDecisions(video())).toEqual(['approve', 'retake', 'discard']);
       expect(jobControls(video())).toEqual({ job: ['quit'], item: [] });
       expect(itemActivity(video())).toBe('reviewing');
       expect(headline(video())).toBe('Waiting for your review');
@@ -444,6 +444,13 @@ describe('review before upscaling', () => {
 
     it('describes the video by its position and its sizes before and after the upscale', () => {
       expect(reviewLine(video(), { width: 704, height: 448 })).toBe('Review 3 of 24 · 704×448 → 1408×896');
+    });
+
+    it('names the part of a video made in parts, and not for a one-clip video', () => {
+      const chained = video({ videoPart: { part: 2, parts: 3, finished: 1 } });
+      expect(reviewLine(chained, { width: 704, height: 448 })).toBe('Review 3 of 24 · Part 2 of 3 · 704×448 → 1408×896');
+      expect(reviewLine(chained, null)).toBe('Review 3 of 24 · Part 2 of 3');
+      expect(reviewLine(video({ videoPart: { part: 1, parts: 1, finished: 0 } }), null)).toBe('Review 3 of 24');
     });
   });
 

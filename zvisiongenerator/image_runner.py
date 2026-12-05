@@ -28,7 +28,7 @@ from zvisiongenerator.core.progress_events import make_step_progress_callback as
 from zvisiongenerator.core.progress_events import run_workflow_with_progress as _run_workflow_with_progress
 from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.image_review import make_image_review
-from zvisiongenerator.job_controls import announce_repeat, pause_until_resumed, seed_range, unwritten_outcome
+from zvisiongenerator.job_controls import announce_repeat, announce_retake, pause_until_resumed, seed_range, unwritten_outcome
 from zvisiongenerator.matte_room import MatteRoom
 from zvisiongenerator.review import ReviewOutcome, review_enabled
 from zvisiongenerator.utils.model_metadata import model_display_name
@@ -521,6 +521,10 @@ def run_batch(
                             progress_callback=progress_callback,
                             event_context=event_context,
                         )
+                        if outcome is StageOutcome.skipped and review_outcome.decision == "retake":
+                            # The reviewed render is thrown away and the same image is made again: the next attempt, not a finished item.
+                            seed = announce_retake(seed_min=seed_min, seed_max=seed_max)
+                            continue
                         if outcome is StageOutcome.skipped:
                             _emit_generation_finished(
                                 progress_callback,

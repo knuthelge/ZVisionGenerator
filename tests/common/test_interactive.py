@@ -119,7 +119,7 @@ class TestSkipSignalReview:
         assert signal._reviewing
         return thread, result
 
-    @pytest.mark.parametrize(("key", "decision"), [("y", "approve"), ("N", "discard")])
+    @pytest.mark.parametrize(("key", "decision"), [("y", "approve"), ("N", "discard"), ("r", "retake"), ("R", "retake")])
     def test_keys_decide_during_a_review(self, key, decision):
         from zvisiongenerator.utils.interactive import SkipSignal
 
@@ -130,6 +130,26 @@ class TestSkipSignalReview:
 
         assert result == [decision]
         assert signal.pending() is None
+
+    def test_retake_during_a_review_does_not_queue_a_repeat(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        thread, result = self._wait_in_thread(signal)
+        signal._on_key("r")
+        thread.join(timeout=1.0)
+
+        assert result == ["retake"]
+        assert signal.pending() is None
+
+    def test_a_retake_decision_is_accepted(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("retake")
+
+        assert signal.wait_for_review() == "retake"
 
     def test_q_quits_during_a_review_and_stays_queued(self):
         from zvisiongenerator.utils.interactive import SkipSignal

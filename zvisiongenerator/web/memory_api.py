@@ -21,7 +21,7 @@ The answer is ``None`` when the machine has no memory budget or the weights cann
 - ``rows[].chain`` and ``parts_reason``: only on the answer of a clip or an extension whose model can extend here. Each row that grades ``too_large``
   gains ``chain``, the same job made in parts at that row's level: ``{"parts", "part_frames", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}``. ``parts`` is the
   fewest that fit, ``part_frames`` part 1's frames, and the verdict is one part's (the larger of a New chain's first clip and the largest Extend window; it Fits) in the row's own words,
-  with ``details`` naming that part. A row that cannot be split has ``"chain": null``, and the answer's ``parts_reason`` says why (``"prompt_file"``, ``"upscale"``, ``"end_image"``,
+  with ``details`` naming that part. A row that cannot be split has ``"chain": null``, and the answer's ``parts_reason`` says why (``"prompt_file"``, ``"end_image"``,
   ``"low_memory"``: the Low memory off row of an LTX clip that would be made with Low memory on, or ``"too_large"``: no part Fits). A chain has no time estimate; ``expected_seconds`` is the job as set. The answer never depends on whether the Web UI's Auto chain is on.
 - ``notes``: present only when the job was judged on something other than what was asked: short sentences naming each LoRA that is not
   available (counted as 0 bytes). Only LoRAs produce notes; an Extend length that is not a multiple of the model's step is judged at the
@@ -52,7 +52,7 @@ from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
 from zvisiongenerator.utils.model_metadata import alias_map, model_download_size_label
 from zvisiongenerator.utils.paths import resolve_model_path
 from zvisiongenerator.utils.video_extend import extend_step, resolve_extend_frames, window_frames
-from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, UPSCALE, plan_chain, unsplittable
+from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, plan_chain, unsplittable
 from zvisiongenerator.utils.video_memory_job import ChainPlan, clip_memory_job, video_weights
 from zvisiongenerator.utils.weight_totals import resolve_image_weights
 from zvisiongenerator.web.config import WebUiConfig
@@ -99,7 +99,7 @@ class _ChainSpec:
     Attributes:
         family: The model's family on this platform.
         new_frames: The frames an extension adds; ``None`` for a New clip, whose ``job.frames`` are the whole length.
-        blocked: Why the job can never be split (``"prompt_file"``, ``"upscale"`` or ``"end_image"``, the codes of :func:`~zvisiongenerator.utils.auto_chain.unsplittable`), or ``None``.
+        blocked: Why the job can never be split (``"prompt_file"`` or ``"end_image"``, the codes of :func:`~zvisiongenerator.utils.auto_chain.unsplittable`), or ``None``.
     """
 
     family: VideoFamily
@@ -370,7 +370,7 @@ def _chain_spec(web_config: WebUiConfig, family: str, *, new_frames: int | None,
     app_config = web_config.app_config
     described = video_family_on_platform(app_config, family)
     reason = unsplittable(app_config, family, extending=new_frames is not None, upscale=upscale, end_image=end_image)
-    if described is None or (reason is not None and reason.code not in (UPSCALE, END_IMAGE)):
+    if described is None or (reason is not None and reason.code != END_IMAGE):
         return None
     blocked = PROMPT_FILE if prompt_file else None if reason is None else reason.code
     return _ChainSpec(family=described, new_frames=new_frames, blocked=blocked)

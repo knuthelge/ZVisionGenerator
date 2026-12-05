@@ -589,13 +589,13 @@ describe('JobCard', () => {
     });
 
     describe('while a review waits', () => {
-      const REVIEW_CONTROLS = ['next', 'pause', 'resume', 'repeat', 'approve', 'discard', 'quit'];
+      const REVIEW_CONTROLS = ['next', 'pause', 'resume', 'repeat', 'approve', 'retake', 'discard', 'quit'];
       const reviewing = { status: 'paused', paused: true, review: { iteration: 2 }, supported_controls: REVIEW_CONTROLS } as const;
 
       it('keeps only Stop on the card', () => {
         mountCard({ ...reviewing });
         expect(control('quit')).not.toBeNull();
-        for (const name of ['pause-resume', 'next', 'repeat', 'approve', 'discard']) expect(control(name)).toBeNull();
+        for (const name of ['pause-resume', 'next', 'repeat', 'approve', 'retake', 'discard']) expect(control(name)).toBeNull();
       });
 
       it('leaves the job keys to the review', () => {

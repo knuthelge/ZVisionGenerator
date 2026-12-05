@@ -776,7 +776,7 @@ describe('WorkspacePage', () => {
         review: { iteration: 3 },
         preview_version: 4,
         runs: 8,
-        supported_controls: ['next', 'pause', 'resume', 'repeat', 'approve', 'discard', 'quit'],
+        supported_controls: ['next', 'pause', 'resume', 'repeat', 'approve', 'retake', 'discard', 'quit'],
         settings: { upscale: '2' },
         last_event: { type: 'job_paused', event_id: 9, review: { iteration: 3 }, preview_version: 4 },
         ...extra,
@@ -854,6 +854,7 @@ describe('WorkspacePage', () => {
 
     it.each([
       ['y', 'approve'],
+      ['r', 'retake'],
       ['n', 'discard'],
     ])('sends %s as %s', async (key, action) => {
       workspaceApiMocks.listJobs.mockResolvedValue({ active_job: reviewSnapshot(), queued_jobs: [] });
@@ -892,7 +893,7 @@ describe('WorkspacePage', () => {
     });
 
     it('does not decide anything with Y or N for a plain pause or a job that runs without a review', async () => {
-      const controls = ['next', 'pause', 'resume', 'repeat', 'approve', 'discard', 'quit'];
+      const controls = ['next', 'pause', 'resume', 'repeat', 'approve', 'retake', 'discard', 'quit'];
       const plain = jobSnap('job-plain', 'paused', { paused: true, review: null, supported_controls: controls, last_event: { type: 'job_paused', event_id: 4 } });
       const running = jobSnap('job-run', 'running', { supported_controls: controls, last_event: { type: 'step_progress', event_id: 4 } });
       const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
@@ -909,7 +910,7 @@ describe('WorkspacePage', () => {
           app = null;
           jobStore.clearJob();
         }
-        const decisions = fetchMock.mock.calls.filter(([url]) => /\/controls\/(approve|discard)$/.test(String(url)));
+        const decisions = fetchMock.mock.calls.filter(([url]) => /\/controls\/(approve|retake|discard)$/.test(String(url)));
         expect(decisions).toHaveLength(0);
       } finally {
         vi.unstubAllGlobals();
@@ -930,9 +931,9 @@ describe('WorkspacePage', () => {
 
       function videoReviewSnapshot(extra: Partial<JobSnapshot> = {}): JobSnapshot {
         return jobSnap('job-vreview', 'paused', {
-          workflow: 'txt2vid', job_type: 'Text to Video', model: 'ltx-8', paused: true, review: { iteration: 2 }, runs: 4,
+          workflow: 'txt2vid', job_type: 'Text to Video', model: 'ltx-8', paused: true, review: { iteration: 2, version: 1 }, runs: 4,
           supported_controls: ['approve', 'discard', 'quit'], settings: { upscale: '2', audio: ['on', 'false'] },
-          last_event: { type: 'job_paused', event_id: 9, review: { iteration: 2 } },
+          last_event: { type: 'job_paused', event_id: 9, review: { iteration: 2, version: 1 } },
           ...extra,
         });
       }
@@ -1003,7 +1004,7 @@ describe('WorkspacePage', () => {
 
         const region = target.querySelector<HTMLElement>('[data-testid="review-overlay"]')!;
         const video = region.querySelector('video')!;
-        expect(video.getAttribute('src')).toBe('/jobs/job-vreview/review?v=2-1');
+        expect(video.getAttribute('src')).toBe('/jobs/job-vreview/review?v=1');
         expect(video.autoplay).toBe(false);
         expect(video.controls).toBe(true);
         expect(video.muted).toBe(false);

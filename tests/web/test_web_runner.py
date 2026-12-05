@@ -1459,7 +1459,7 @@ class TestWebRunner:
             job_id = _submit_image(monkeypatch, runner, prompts_data={"default": [("prompt", None)]}, config={}, args=_make_args(upscale=2, review=True))
             assert started.wait(timeout=1.0)
 
-            for action in ("approve", "discard"):
+            for action in ("approve", "retake", "discard"):
                 with pytest.raises(web_runner_module.UnsupportedJobControlError, match="No render is waiting"):
                     runner.queue_job_control(job_id, action)
             assert runner.get_job_snapshot(job_id)["review"] is None
@@ -1467,7 +1467,7 @@ class TestWebRunner:
             release.set()
             runner.shutdown()
 
-    @pytest.mark.parametrize(("action", "decision"), [("approve", "approve"), ("discard", "discard")])
+    @pytest.mark.parametrize(("action", "decision"), [("approve", "approve"), ("retake", "retake"), ("discard", "discard")])
     def test_a_decision_ends_the_review_and_the_second_one_conflicts(self, monkeypatch, action, decision):
         reached = threading.Event()
         decisions: list[str] = []
@@ -1592,7 +1592,7 @@ class TestWebRunner:
             assert reached.wait(timeout=1.0)
 
             snapshot = runner.get_job_snapshot(job_id)
-            assert snapshot["review"] == {"iteration": 1, "attempt": 1}
+            assert snapshot["review"] == {"iteration": 1, "attempt": 1, "version": 1}
             assert snapshot["last_event"]["type"] == "job_paused"
             assert "review_path" not in snapshot["last_event"]
             assert small_render not in json.dumps(snapshot)
@@ -1606,6 +1606,51 @@ class TestWebRunner:
             assert small_render not in json.dumps(final)
             assert all("review_path" not in event for event in runner._get_job(job_id).history)
         finally:
+            runner.shutdown()
+
+    def test_each_video_review_pause_gets_its_own_review_version_even_for_the_same_iteration_and_attempt(self, monkeypatch, tmp_path):
+        """The parts of a video made in parts pause with the same iteration and attempt; the version tells their renders apart."""
+        reached = [threading.Event(), threading.Event()]
+        released = threading.Event()
+
+        def _fake_run_video_batch(backend, model, model_info, workflow, prompts_data, config, args, *, plan, progress_callback, skip_signal):
+            progress_callback({"type": "batch_started", "mode": "video", "total_iterations": 1, "total_runs": 1})
+            for index, event in enumerate(reached):
+                skip_signal.begin_review()
+                progress_callback(
+                    {
+                        "type": "job_paused",
+                        "mode": "video",
+                        "completed_iterations": 0,
+                        "total_iterations": 1,
+                        "review": {"iteration": 1, "attempt": 1},
+                        "review_path": str(tmp_path / f"part-{index}.mp4"),
+                    }
+                )
+                event.set()
+                skip_signal.wait_for_review()
+                progress_callback({"type": "job_resumed", "mode": "video", "completed_iterations": 0, "total_iterations": 1})
+            released.wait(timeout=1.0)
+            progress_callback({"type": "generation_finished", "mode": "video", "status": "success"})
+            progress_callback({"type": "batch_completed", "mode": "video", "completed_iterations": 1, "total_iterations": 1})
+
+        monkeypatch.setattr(web_runner_module, "run_video_batch", _fake_run_video_batch)
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = _submit_video(monkeypatch, runner, prompts_data={"default": [("prompt", None)]}, config={}, args=_make_video_args(upscale=2, review=True, output=str(tmp_path)))
+            seen = []
+            for index, event in enumerate(reached):
+                assert event.wait(timeout=1.0)
+                snapshot = runner.get_job_snapshot(job_id)
+                seen.append((snapshot["review"], snapshot["last_event"]["review"]))
+                assert runner.get_job_review_path(job_id) == str(tmp_path / f"part-{index}.mp4")
+                runner._get_job(job_id).control_signal.set_review_decision("approve")
+
+            assert seen == [({"iteration": 1, "attempt": 1, "version": 1},) * 2, ({"iteration": 1, "attempt": 1, "version": 2},) * 2]
+            released.set()
+            wait_for_status(runner, job_id, "completed")
+        finally:
+            released.set()
             runner.shutdown()
 
     def test_the_review_stays_in_the_snapshot_between_the_decision_and_job_resumed(self, monkeypatch):
@@ -2290,7 +2335,7 @@ def test_a_video_review_over_http_serves_the_small_render_until_the_job_resumes(
             assert (first.status_code, first.content, first.headers["cache-control"]) == (200, b"first-render", "no-store")
             # A reconnecting browser sees the review in the snapshot, without any filesystem path.
             snapshot = client.get(f"/jobs/{job_id}")
-            assert snapshot.json()["review"] == {"iteration": 1, "attempt": 1}
+            assert snapshot.json()["review"] == {"iteration": 1, "attempt": 1, "version": 1}
             assert str(tmp_path) not in snapshot.text
             assert client.post(f"/jobs/{job_id}/controls/resume").status_code == 409
             assert client.post(f"/jobs/{job_id}/controls/pause").status_code == 409
@@ -2298,13 +2343,13 @@ def test_a_video_review_over_http_serves_the_small_render_until_the_job_resumes(
             assert client.post(f"/jobs/{job_id}/controls/approve").status_code == 200
             assert client.post(f"/jobs/{job_id}/controls/discard").status_code == 409
             assert client.get(f"/jobs/{job_id}/review?v=1").content == b"first-render"
-            assert client.get(f"/jobs/{job_id}").json()["review"] == {"iteration": 1, "attempt": 1}
+            assert client.get(f"/jobs/{job_id}").json()["review"] == {"iteration": 1, "attempt": 1, "version": 1}
 
             proceed[0].set()
             assert reached[1].wait(timeout=1.0)
             second = client.get(f"/jobs/{job_id}/review?v=2")
             assert second.content == b"second-render"
-            assert client.get(f"/jobs/{job_id}").json()["review"] == {"iteration": 2, "attempt": 1}
+            assert client.get(f"/jobs/{job_id}").json()["review"] == {"iteration": 2, "attempt": 1, "version": 2}
 
             assert client.post(f"/jobs/{job_id}/controls/discard").status_code == 200
             proceed[1].set()

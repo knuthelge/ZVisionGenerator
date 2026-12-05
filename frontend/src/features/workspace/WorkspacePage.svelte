@@ -2324,7 +2324,7 @@
           <!-- Scoped to the preview area: settings, history, navigation and menus stay usable. The job card stays under the backdrop. -->
           <div class="review-overlay absolute inset-0 z-20 flex items-center justify-center bg-scrim p-3 sm:p-6" data-testid="review-overlay">
             <div class="ui-overlay relative flex h-full w-full max-w-4xl min-h-0 min-w-0 flex-col">
-              <ReviewStage {job} onapprove={sendControl('approve')} ondiscard={sendControl('discard')} />
+              <ReviewStage {job} onapprove={sendControl('approve')} onretake={sendControl('retake')} ondiscard={sendControl('discard')} />
               {#if mascotAt === 'review'}
                 <!-- Blob waits beside the decision. -->
                 <MascotSpot mood={mascotMood} tool={mascotTool} size={compact ? 48 : 72} class="review-mascot" />

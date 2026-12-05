@@ -6,10 +6,12 @@ import argparse
 
 import pytest
 
+import zvisiongenerator.backends as backends_module
 from tests._factories import make_extend_source, video_config
 from tests._memory_limits import MemoryLimits
 from zvisiongenerator.utils import auto_chain as auto_chain_module
-from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, UPSCALE, AutoChainDecision, auto_chain, decide_auto_chain, unsplittable
+from zvisiongenerator.utils import video_memory_job as video_memory_job_module
+from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, AutoChainDecision, auto_chain, decide_auto_chain, unsplittable
 from zvisiongenerator.utils.memory_verdict import MemoryWeights
 from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
 from zvisiongenerator.utils.video_parts import is_new_chain
@@ -46,6 +48,22 @@ class TestDecide:
 
         assert [part.frames for part in decision.parts] == [161, 80, 80, 80, 80]
         assert decision.reason is None
+
+    @pytest.mark.parametrize("image_path", [None, "start.png"], ids=["t2v", "i2v"])
+    def test_a_too_large_upscaled_clip_is_planned_in_parts_that_are_all_judged_upscaled(self, monkeypatch, image_path):
+        limits = MemoryLimits(new=161, extend=121).install(monkeypatch)
+        judged = []
+        monkeypatch.setattr(auto_chain_module, "judge", lambda job, *rest, **kwargs: (judged.append(job), limits.judge(job, *rest, **kwargs))[1])
+        monkeypatch.setattr(video_memory_job_module, "judge", auto_chain_module.judge)
+        args = _args(upscale=True)
+        args.image_path = image_path
+
+        decision = _decide(args)
+
+        assert [part.frames for part in decision.parts] == [161, 80, 80, 80, 80]
+        assert decision.reason is None
+        assert {job.mode for job in judged} == {"t2v" if image_path is None else "i2v", "extend"}
+        assert all(job.upscale for job in judged)
 
     def test_a_too_large_extension_is_the_fewest_extends_that_fit(self, monkeypatch):
         MemoryLimits(new=1000, extend=41).install(monkeypatch)
@@ -85,7 +103,6 @@ class TestDecide:
     @pytest.mark.parametrize(
         ("case", "code"),
         [
-            pytest.param({"args": {"upscale": True}}, "upscale", id="upscale"),
             pytest.param({"args": {"end_image": True}}, "end_image", id="end_image"),
             pytest.param({"weights": None}, "no_estimate", id="no-weights"),
             pytest.param({"machine": None}, "no_estimate", id="no-machine"),
@@ -150,10 +167,38 @@ class TestUnsplittable:
         assert _unsplittable() is None
         assert _unsplittable(extending=True) is None
 
-    def test_an_upscale_or_a_last_frame_blocks_a_new_clip_only(self):
-        assert _unsplittable(upscale=True).code == UPSCALE
+    def test_a_last_frame_blocks_a_new_clip_only(self):
         assert _unsplittable(end_image=True).code == END_IMAGE
-        assert _unsplittable(extending=True, upscale=True, end_image=True) is None
+        assert _unsplittable(extending=True, end_image=True) is None
+
+    @pytest.mark.parametrize("family", ["ltx", "h3"])
+    @pytest.mark.parametrize("extending", [False, True])
+    def test_an_upscale_blocks_nothing_where_the_family_can_upscale_an_extension(self, monkeypatch, family, extending):
+        monkeypatch.setattr(backends_module.sys, "platform", "linux")
+
+        assert unsplittable(video_config(), family, extending=extending, upscale=True, end_image=False) is None
+
+    def test_an_upscale_h3_cannot_make_on_a_mac_is_refused(self, monkeypatch):
+        monkeypatch.setattr(backends_module.sys, "platform", "darwin")
+
+        reason = unsplittable(video_config(), "h3", extending=False, upscale=True, end_image=False)
+
+        assert reason is not None and reason.code == "refused" and reason.detail
+
+    def test_an_upscale_the_family_cannot_make_on_an_extension_is_refused_with_its_own_reason(self, monkeypatch):
+        asked = []
+
+        def refuse(*_args, upscale, **_kwargs):
+            asked.append(upscale)
+            return "H3 can't upscale a clip on this platform." if upscale else None
+
+        monkeypatch.setattr(auto_chain_module, "unsupported_video_request", refuse)
+
+        assert _unsplittable() is None
+        reason = _unsplittable(upscale=True)
+
+        assert (reason.code, reason.detail) == ("refused", "H3 can't upscale a clip on this platform.")
+        assert asked == [False, True]
 
     def test_a_prompts_file_blocks_a_new_clip_and_an_extension_before_any_other_reason(self, monkeypatch):
         assert _unsplittable(prompt_file=True).code == PROMPT_FILE

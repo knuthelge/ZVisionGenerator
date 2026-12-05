@@ -2040,20 +2040,26 @@ class TestVideoCliAutoChain:
         assert captured["args"].low_memory is True
         assert len(captured["args"].video_parts) == 5
 
-    @pytest.mark.parametrize("extra", [pytest.param(["--upscale", "2"], id="upscale"), pytest.param(["--image", "{a}", "--end-image", "{b}"], id="end-image")])
-    def test_a_clip_that_cannot_be_split_runs_as_one_clip(self, monkeypatch, tmp_path, capsys, extra):
+    def test_a_clip_with_a_last_frame_cannot_be_split_and_runs_as_one_clip(self, monkeypatch, tmp_path, capsys):
         (tmp_path / "a.png").write_bytes(b"x")
         (tmp_path / "b.png").write_bytes(b"x")
-        extra = [item.format(a=tmp_path / "a.png", b=tmp_path / "b.png") for item in extra]
+        extra = ["--image", str(tmp_path / "a.png"), "--end-image", str(tmp_path / "b.png")]
 
         captured = self._main(monkeypatch, tmp_path, [*self._CLIP, *extra, "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
 
         assert not hasattr(captured["args"], "video_parts")
         assert captured["backend"].load_model.call_args.kwargs["also_extend"] is False
         # The reason is worded with the command line's flag, not the Web UI's switch.
-        flag = "--upscale" if "--upscale" in extra else "--end-image"
         line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("Auto chain:"))
-        assert flag in line and "runs as one clip" in line
+        assert "--end-image" in line and "runs as one clip" in line
+
+    def test_an_upscaled_clip_is_made_in_parts_and_stays_upscaled(self, monkeypatch, tmp_path):
+        captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--upscale", "2", "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
+
+        assert [part.frames for part in captured["args"].video_parts] == [161, 80, 80, 80, 80]
+        assert captured["args"].upscale == 2
+        assert captured["backend"].load_model.call_args.kwargs["also_extend"] is True
+        assert captured["backend"].load_model.call_args.kwargs["upscale"] is True
 
     def test_a_clip_whose_shortest_part_does_not_fit_runs_as_one_clip(self, monkeypatch, tmp_path):
         captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], **self._too_large_beyond(clip=17, extend=17))
@@ -2120,11 +2126,11 @@ class TestVideoCliAutoChain:
         (warning,) = captured["memory_warnings"]
         assert "--auto-chain" not in warning
 
-    def test_a_new_clip_with_an_upscale_is_not_pointed_at_the_flag(self, monkeypatch, tmp_path):
+    def test_a_new_clip_with_an_upscale_is_pointed_at_the_flag(self, monkeypatch, tmp_path):
         captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--upscale", "2"], verdict=_TOO_LARGE, default_frames=481, chain_judge=_by_mode_judge(clip=161, extend=121))
 
         (warning,) = captured["memory_warnings"]
-        assert "--auto-chain" not in warning
+        assert "--auto-chain" in warning
 
     def test_a_tight_run_does_not_name_the_flag(self, monkeypatch, tmp_path):
         captured = self._main(monkeypatch, tmp_path, self._CLIP, verdict=_verdict("tight"), default_frames=481, chain_judge=_by_mode_judge(clip=161, extend=121))

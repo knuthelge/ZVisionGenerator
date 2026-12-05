@@ -66,7 +66,7 @@ The server only answers requests addressed to an IP address, `localhost`, the `-
 | `--upscale-guidance` | `--guidance` | Guidance of the upscale pass only; 0 or more |
 | `--upscale-sharpen` / `--no-upscale-sharpen` | per model: on, off for Krea 2 | Sharpen before the upscale pass |
 | `--upscale-save-pre` / `--no-upscale-save-pre` | off | Also save the image before upscaling, with a `_preupscale` suffix |
-| `--review` | off | Pause after each small render to approve (++y++) or discard (++n++) the upscale, or quit (++q++). Needs `--upscale` and a terminal. See [Controls during a run](../guides/batches.md#keys-during-a-run) |
+| `--review` | off | Pause after each small render to approve (++y++), retake (++r++) or discard (++n++) the upscale, or quit (++q++). Needs `--upscale` and a terminal. See [Controls during a run](../guides/batches.md#keys-during-a-run) |
 | `--sharpen [AMOUNT]` / `--no-sharpen` | on | Sharpen the result. An amount (0–1.5) overrides the config |
 | `--contrast [AMOUNT]` / `--no-contrast` | off | Adjust contrast (1.0 = no change); 0 or more |
 | `--saturation [AMOUNT]` / `--no-saturation` | off | Adjust saturation (1.0 = no change); 0 or more |
@@ -101,8 +101,8 @@ With `--upscale`, a preset size that doesn't divide evenly by the factor drifts 
 | `--steps` | `8` | Steps, from 1 to 8. MiniMax H3 takes `4` or `8`; another count moves to the nearest, a tie to 8 |
 | `--seed` | random | Seed, for repeatable clips. A seed you give is used for every run |
 | `--lora` | none | LoRAs with optional weights: `name:0.8,name2:0.5`. LTX on Windows and Linux needs diffusers-compatible LTX LoRAs; `h3` takes MiniMax H3 LoRAs. With `--extend`, defaults to the source's LoRAs that are still installed |
-| `--upscale` | off | `2` only: render at half size, upsample 2×, refine at full size. The first use on Windows and Linux downloads the upsampler (about 1 GB; 0.69 GB for `h3`). `h3` has no upscale on macOS |
-| `--review` | off | Pause after each small render to approve (++y++) or discard (++n++) the upscale, or quit (++q++). Needs `--upscale`, a terminal and a video backend that supports it |
+| `--upscale` | off | `2` only: render at half size, upsample 2×, refine at full size. Works with `--extend` (the source's width and height must be multiples of 64) and `--auto-chain` (every part is upscaled). The first use on Windows and Linux downloads the upsampler (about 1 GB; 0.69 GB for `h3`). `h3` has no upscale on macOS |
+| `--review` | off | Pause after each small render to approve (++y++), retake (++r++) or discard (++n++) the upscale, or quit (++q++). With `--auto-chain` every part pauses. Needs `--upscale`, a terminal and a video backend that supports it |
 | `--audio` / `--no-audio` | on | Keep or remove the sound |
 | `--audio-file PATH` | none | An audio file, or a video whose sound is used, for the clip to follow; its sound is exactly this track, silence after it ends, and `--no-audio` is overridden. LTX and MiniMax H3, with `--extend` too. See [Audio track](../guides/video.md#audio-track) |
 | `--audio-start SECONDS` | `0` | Where in the track the clip's sound starts. Needs `--audio-file`. With `--extend` and the same file the source followed, the default is where the source's sound ended |
@@ -120,7 +120,7 @@ With `--upscale`, a preset size that doesn't divide evenly by the factor drifts 
 | `--enhance-model` | `fast` | `fast`, `smart`, `REPO[@REVISION]` or a local folder |
 | `--no-enhance` | | Turn enhancement off, including prompt-file `enhance:` entries |
 
-With `--extend`, these are refused because the extension keeps the source's size and sets its own length: `--image`, `--end-image`, `--upscale`, `--ratio`, `--size`, `--width`, `--height` and `--frames`.
+With `--extend`, these are refused because the extension keeps the source's size and sets its own length: `--image`, `--end-image`, `--ratio`, `--size`, `--width`, `--height` and `--frames`.
 
 Without `--model`, `--extend` uses the model the source was made with. If that model isn't downloaded, a warning says so and the default video model (`ui.default_models.video`) runs instead. A LoRA of the source that is no longer installed is skipped with a warning. A source made before scenes were recorded has only a prompt: leaving `--prompt` out keeps it, and giving it again unchanged warns `Still the original prompt. Change it to what happens next.`
 

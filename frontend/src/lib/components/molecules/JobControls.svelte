@@ -1,7 +1,7 @@
 <script lang="ts" module>
   import type { JobControlAction } from '$lib/types';
 
-  export const CONTROL_KEYS: Record<JobControlAction, string> = { pause: 'P', resume: 'P', next: 'N', repeat: 'R', approve: 'Y', discard: 'N', quit: 'Esc' };
+  export const CONTROL_KEYS: Record<JobControlAction, string> = { pause: 'P', resume: 'P', next: 'N', repeat: 'R', approve: 'Y', retake: 'R', discard: 'N', quit: 'Esc' };
 </script>
 
 <script lang="ts">
@@ -29,7 +29,7 @@
 
   let { controls, itemLabel, names, pending = null, disabled = false, cancelArmed = false, touch = false, onsend }: Props = $props();
 
-  const ICONS: Record<JobControlAction, IconName> = { pause: 'pause', resume: 'play', next: 'skip', repeat: 'reuse', approve: 'check', discard: 'close', quit: 'close' };
+  const ICONS: Record<JobControlAction, IconName> = { pause: 'pause', resume: 'play', next: 'skip', repeat: 'reuse', approve: 'check', retake: 'reuse', discard: 'close', quit: 'close' };
   const jobScope = $derived(controls.job.filter((action) => action !== 'quit'));
   const hasQuit = $derived(controls.job.includes('quit'));
 

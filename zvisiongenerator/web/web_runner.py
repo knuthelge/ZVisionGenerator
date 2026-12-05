@@ -259,6 +259,8 @@ class _JobRecord:
     review_decided: bool = False
     # Temporary video of the small render under review; server-side only, never in events or snapshots.
     review_path: str | None = None
+    # Counts the video review pauses of the job, so each one has its own preview URL; carried in ``review.version``.
+    review_version: int = 0
     last_eta_secs: float | None = None
     preview_jpeg: bytes | None = None
     preview_version: int = 0
@@ -400,7 +402,7 @@ class WebRunner:
     ) -> str:
         """Queue the video job; the worker loads the model and runs the batch loop.
 
-        The job supports the same controls as an image job, and with a review also approve and discard.
+        The job supports the same controls as an image job, and with a review also approve, retake and discard.
         *supported_controls* defaults to the controls the job's ``args`` imply.
         """
         control_signal = SkipSignal()
@@ -784,7 +786,7 @@ class WebRunner:
                 raise UnsupportedJobControlError("This job has not started yet.")
             if record.review is not None and not record.review_decided:
                 if normalized not in (*REVIEW_DECISION_CONTROLS, "quit"):
-                    raise UnsupportedJobControlError("A render is waiting for review: approve or discard it, or quit.")
+                    raise UnsupportedJobControlError("A render is waiting for review: approve, retake or discard it, or quit.")
                 if record.control_signal is None or normalized not in record.supported_controls:
                     raise UnsupportedJobControlError(f"'{action}' is not available for this job.")
                 # The first decision latches, so any later one is a conflict. The review itself stays on the record
@@ -1466,6 +1468,9 @@ class WebRunner:
                 record.part_version += 1
                 record.part_paths[record.part_version] = part_path
                 event["part_version"] = record.part_version
+            if review_path is not None and event["type"] == "job_paused" and isinstance(event.get("review"), dict):
+                record.review_version += 1
+                event["review"] = {**event["review"], "version": record.review_version}
             record.review = self._review_after_event(record.review, event)
             if record.review is None:
                 record.review_path = None

@@ -98,7 +98,7 @@ def _build_parser(*, prog: str = "ziv-image") -> argparse.ArgumentParser:
         "--review",
         action="store_true",
         default=False,
-        help="Pause after each small render, before the upscale: press y to upscale it, n to discard it or q to quit. Needs --upscale and a terminal.",
+        help="Pause after each small render, before the upscale: press y to upscale it, r to make it again with a new seed, n to discard it or q to quit. Needs --upscale and a terminal.",
     )
     parser.add_argument("--sharpen", nargs="?", const=True, type=float, default=True, help="Apply CAS sharpening. Optional amount overrides config (default: enabled).")
     parser.add_argument("--no-sharpen", dest="sharpen", action="store_const", const=False, help="Disable CAS sharpening.")

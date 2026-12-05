@@ -113,7 +113,7 @@ Options that generate a new picture are refused with `--edit`: `--image`, `--ref
 ziv-image -m klein4b --size s --upscale 2 --review --prompt "A lighthouse in a storm, long exposure"
 ```
 
-The image is made at half the size, enlarged and refined, so you get the size you chose in less time. `--review` pauses after each small render: press ++y++ to upscale it, ++n++ to discard it or ++q++ to quit.
+The image is made at half the size, enlarged and refined, so you get the size you chose in less time. `--review` pauses after each small render: press ++y++ to upscale it, ++r++ to make it again with a new seed, ++n++ to discard it or ++q++ to quit.
 
 To tune the refining pass, and to keep the small image too:
 

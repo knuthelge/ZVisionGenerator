@@ -989,13 +989,14 @@ def test_a_clip_with_low_memory_already_on_that_is_too_large_is_made_in_parts(ne
     assert len(job["args"].video_parts) == 5
 
 
-def test_a_too_large_new_clip_with_an_upscale_is_one_clip(new_clip, monkeypatch):
+def test_a_too_large_new_clip_with_an_upscale_is_made_in_parts_and_stays_upscaled(new_clip, monkeypatch):
     _limit_memory(monkeypatch, new=161, extend=121)
 
     assert _post_new({"auto_chain": "true", "upscale": "2"}).status_code == 200
 
     (job,) = new_clip
-    assert not hasattr(job["args"], "video_parts")
+    assert len(job["args"].video_parts) == 5
+    assert job["args"].upscale == 2
 
 
 def test_a_too_large_new_clip_with_a_last_frame_is_one_clip(new_clip, monkeypatch, tmp_path):

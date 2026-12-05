@@ -31,7 +31,6 @@ __all__ = [
     "NO_PART_FITS",
     "PROMPT_FILE",
     "REFUSED",
-    "UPSCALE",
     "AutoChainDecision",
     "auto_chain",
     "decide_auto_chain",
@@ -41,7 +40,6 @@ __all__ = [
 
 # The reason codes of a job that runs as one clip although Auto chain is on (``AutoChainDecision.reason``, ``_Unsplittable.code`` and ``plan_chain``'s second value).
 NO_ESTIMATE = "no_estimate"
-UPSCALE = "upscale"
 END_IMAGE = "end_image"
 PROMPT_FILE = "prompt_file"
 REFUSED = "refused"
@@ -54,7 +52,7 @@ class _Unsplittable:
     """Why a job can never be made in parts.
 
     Attributes:
-        code: ``PROMPT_FILE``, ``UPSCALE`` or ``END_IMAGE`` (the job itself) or ``REFUSED`` (the family cannot extend a clip here).
+        code: ``PROMPT_FILE`` or ``END_IMAGE`` (the job itself) or ``REFUSED`` (the family cannot extend a clip here).
         detail: The family's own refusal, for ``REFUSED``.
     """
 
@@ -68,7 +66,7 @@ class AutoChainDecision:
 
     Attributes:
         parts: The parts to make the job in (a New clip's part 1 first), or ``None`` for one clip.
-        reason: Why the job runs as one clip although Auto chain is on (no estimate, it cannot be split, or no part fits), as a code (``NO_ESTIMATE``, ``UPSCALE``,
+        reason: Why the job runs as one clip although Auto chain is on (no estimate, it cannot be split, or no part fits), as a code (``NO_ESTIMATE``,
             ``END_IMAGE``, ``PROMPT_FILE``, ``REFUSED``, ``LOW_MEMORY`` or ``NO_PART_FITS``); ``None`` otherwise.
         detail: The family's own refusal, for ``REFUSED``; ``None`` otherwise.
     """
@@ -176,28 +174,26 @@ def _low_memory_helps(job: MemoryJob, family: VideoFamily, machine: MemoryBudget
 def unsplittable(config: dict[str, Any], model_family: str, *, extending: bool, upscale: bool, end_image: bool, prompt_file: bool = False) -> _Unsplittable | None:
     """Return why a job can never be made in parts, whatever the memory says, or ``None`` when nothing blocks it.
 
-    The one rule the Web UI's memory answer and Auto chain's decision share. A model that cannot extend here has no parts to offer. An
-    upscale and a last frame only block a New clip; an extension has already been refused either by its request. A prompts file blocks both, before any other reason: it
-    runs each prompt as one clip.
+    The one rule the Web UI's memory answer and Auto chain's decision share. A model that cannot extend here, or cannot upscale an extension
+    when the clip is upscaled, has no parts to offer. A last frame only blocks a New clip, because its request already refuses one for an extension. A prompts file blocks
+    both, before any other reason: it runs each prompt as one clip.
 
     Args:
         config: The loaded config.
         model_family: The detected video model family.
         extending: Whether the job extends a video (a New clip otherwise).
-        upscale: Whether the clip is upscaled.
+        upscale: Whether the clip is upscaled, as every part of it is.
         end_image: Whether the clip ends on a last frame.
         prompt_file: Whether the job's prompts come from a prompts file.
     """
     if prompt_file:
         return _Unsplittable(PROMPT_FILE)
     try:
-        refusal = unsupported_video_request(config, model_family, image=False, extend=True, review=False)
+        refusal = unsupported_video_request(config, model_family, image=False, extend=True, review=False, upscale=upscale)
     except ValueError:
         refusal = None
     if refusal is not None:
         return _Unsplittable(REFUSED, refusal)
     if extending:
         return None
-    if upscale:
-        return _Unsplittable(UPSCALE)
     return _Unsplittable(END_IMAGE) if end_image else None

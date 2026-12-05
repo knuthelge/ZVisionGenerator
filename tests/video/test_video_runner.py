@@ -19,11 +19,11 @@ from tests.video._helpers import make_ltx_info, make_video_request
 
 from zvisiongenerator.core.job_plan import EnhanceStatus, JobPlan
 from zvisiongenerator.core.types import StageOutcome
-from zvisiongenerator.core.video_types import AudioTrack, ExtendCut, ExtendSpec
+from zvisiongenerator.core.video_types import AudioTrack, ExtendCut, ExtendSpec, VideoWorkingArtifacts
 from zvisiongenerator.utils.interactive import SkipSignal
 from zvisiongenerator.utils.prompt_enhance import EnhanceSettings
 from zvisiongenerator.utils.prompt_idea import IDEA_FAILED_ITEM, IDEA_SKIPPED_ITEM
-from zvisiongenerator.utils.video_parts import ExtendPart
+from zvisiongenerator.utils.video_parts import ExtendPart, part_seed
 from zvisiongenerator import video_runner as _video_runner
 from zvisiongenerator.video_runner import _sent_scene, run_video_batch
 
@@ -761,6 +761,32 @@ class TestVideoControls:
 
         assert [e["review"] for e in events if e["type"] == "job_paused"] == [{"iteration": 1, "attempt": 1}, {"iteration": 1, "attempt": 2}]
 
+    def test_a_retake_makes_the_clip_again_with_a_new_seed_and_saves_one_video(self):
+        skip_signal = SkipSignal()
+        decisions = iter(["retake", "approve"])
+        seeds: list[int] = []
+
+        def _render(request, artifacts):
+            seeds.append(request.seed)
+            request.review(Path("small.mp4"))
+            return StageOutcome.success
+
+        def _on_event(event):
+            if event["type"] == "job_paused" and "review" in event:
+                skip_signal.set_review_decision(next(decisions))
+
+        workflow = MagicMock()
+        workflow.run.side_effect = _render
+
+        with patch("zvisiongenerator.job_controls.random.randint", return_value=55):
+            events = self._run(workflow, runs=1, skip_signal=skip_signal, on_event=_on_event, upscale=2, review=True, seed=7)
+
+        assert seeds == [7, 55]
+        assert [e["review"] for e in events if e["type"] == "job_paused"] == [{"iteration": 1, "attempt": 1}, {"iteration": 1, "attempt": 2}]
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success"]
+        assert len([e for e in events if e["type"] == "generation_started"]) == 2
+        assert {key: events[-1][key] for key in ("type", "completed_iterations", "total_iterations")} == {"type": "batch_completed", "completed_iterations": 1, "total_iterations": 1}
+
 
 class TestEndImageBatch:
     """An end image in the arguments reaches each run's request."""
@@ -995,6 +1021,14 @@ class TestVideoChains:
         assert [r.audio_track.start for r in (one, two, three)] == [10.0, pytest.approx(10.0 + 65 / 24), pytest.approx(10.0 + 129 / 24)]
         assert [r.filename for r in (one, two, three)] == ["part-1.mp4", "part-2.mp4", "part-3.mp4"]
         assert {r.output_dir for r in (one, two, three)} == {str(folder)}
+
+    @pytest.mark.parametrize("new", [True, False], ids=["new-chain", "extend-chain"])
+    def test_an_upscaled_chain_upscales_every_part(self, tmp_path, new):
+        runs, _, failure, _ = self._run(tmp_path, new=new, upscale=2, upscale_steps=6)
+
+        assert failure is None
+        assert len(runs) == 3
+        assert [(request.upscale, request.upscale_steps) for _, request in runs] == [(2, 6)] * 3
 
     def test_the_extend_workflow_of_the_later_parts_is_built_from_the_args_for_a_new_chain_only(self, tmp_path):
         self._run(tmp_path)
@@ -1479,6 +1513,79 @@ class TestVideoChainControls:
         assert f"Video saved: {tmp_path / 'chain.mp4'}" in capsys.readouterr().out
 
         self._run(tmp_path, script_new=lambda number, request, artifacts: StageOutcome.failed)
+        assert "Video saved:" not in capsys.readouterr().out
+
+    @staticmethod
+    def _review_part(number, request, artifacts):
+        request.review(Path(f"small-{number}.mp4"))
+
+    def _run_reviewed(self, tmp_path, decisions, **kwargs):
+        """Run an upscaled chain with Review on; the nth review pause is decided as ``decisions[n]`` says."""
+        skip_signal = SkipSignal()
+        pending = iter(decisions)
+
+        def _decide(event, _folder):
+            if event["type"] == "job_paused" and "review" in event:
+                skip_signal.set_review_decision(next(pending))
+
+        return self._run(tmp_path, upscale=2, review=True, skip_signal=skip_signal, on_event=_decide, script_new=self._review_part, script_extend=self._review_part, **kwargs)
+
+    def test_every_part_of_a_reviewed_chain_pauses_for_review(self, tmp_path):
+        runs, events, failure, _ = self._run_reviewed(tmp_path, ["approve"] * 3)
+
+        assert failure is None
+        assert all(request.review is not None for _, request in runs)
+        assert [e["review"] for e in events if e["type"] == "job_paused"] == [{"iteration": 1, "attempt": 1}] * 3
+
+    def test_a_discard_in_part_two_saves_part_one_as_the_video(self, tmp_path, capsys):
+        runs, events, failure, _ = self._run_reviewed(tmp_path, ["approve", "discard"])
+
+        assert failure is None
+        assert len(runs) == 2
+        (done,) = [e for e in events if e["type"] == "generation_finished"]
+        assert done["status"] == "skipped" and done["output_path"] == str(tmp_path / "chain.mp4")
+        assert (tmp_path / "chain.mp4").read_text() == "part 1"
+        assert f"Video saved: {tmp_path / 'chain.mp4'}" in capsys.readouterr().out
+
+    def test_a_retake_in_part_two_keeps_part_one_and_remakes_only_part_two_with_a_new_seed(self, tmp_path):
+        with patch("zvisiongenerator.job_controls.random.randint", return_value=55):
+            runs, events, failure, _ = self._run_reviewed(tmp_path, ["approve", "retake", "approve", "approve"])
+
+        assert failure is None
+        assert [label for label, _ in runs] == ["new", "extend", "extend", "extend"]
+        one, two, two_again, three = (request for _, request in runs)
+        assert (one.seed, two.seed) == (100, 4)
+        assert two_again.seed == 55 and two_again.filename == two.filename == "part-2.mp4"
+        assert two_again.extend.source.path == two.extend.source.path
+        assert three.extend.source.path.name == "part-2.mp4" and three.seed == 5
+        (done,) = [e for e in events if e["type"] == "generation_finished"]
+        assert done["status"] == "success"
+        assert len([e for e in events if e["type"] == "generation_started"]) == 1
+        assert (tmp_path / "chain.mp4").read_text() == "part 4"
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4"]
+
+    def test_a_retake_in_part_one_remakes_part_one_and_the_later_parts_follow_its_new_seed(self, tmp_path):
+        with patch("zvisiongenerator.job_controls.random.randint", return_value=55):
+            runs, events, failure, _ = self._run_reviewed(tmp_path, ["retake", "approve", "approve", "approve"])
+
+        assert failure is None
+        assert [label for label, _ in runs] == ["new", "new", "extend", "extend"]
+        first, again, two, three = (request for _, request in runs)
+        assert (first.seed, again.seed) == (100, 55)
+        assert [r.seed for r in (two, three)] == [part_seed(again.seed, 2, 4, 100), part_seed(again.seed, 3, 4, 100)]
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success"]
+        assert [e["review"]["attempt"] for e in events if e["type"] == "job_paused"] == [1, 2, 2, 2]
+        assert three.record(VideoWorkingArtifacts())["seed"] == again.seed  # the chain's file records the seed of the part 1 that was kept
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4"]
+
+    def test_a_discard_in_part_one_saves_nothing(self, tmp_path, capsys):
+        runs, events, failure, _ = self._run_reviewed(tmp_path, ["discard"])
+
+        assert failure is None
+        assert len(runs) == 1
+        (done,) = [e for e in events if e["type"] == "generation_finished"]
+        assert done["status"] == "skipped" and done.get("output_path") is None
+        assert not (tmp_path / "chain.mp4").exists()
         assert "Video saved:" not in capsys.readouterr().out
 
     def test_a_chain_folder_left_by_this_process_is_removed_when_the_next_chain_starts(self, tmp_path):

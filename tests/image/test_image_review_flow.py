@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from PIL import Image
@@ -95,3 +96,48 @@ def test_a_discard_writes_no_file_and_never_upscales(tmp_path):
 def test_review_without_a_signal_is_refused(tmp_path):
     with pytest.raises(ValueError, match="skip_signal"):
         _run(tmp_path / "out", review=True, skip=None)
+
+
+def _retake_then_approve(skip: SkipSignal, events: list[dict]):
+    answers = iter(["retake", "approve"])
+
+    def _on_event(event):
+        events.append(event)
+        if event["type"] == "job_paused" and "review" in event:
+            skip.set_review_decision(next(answers))
+
+    return _on_event
+
+
+def test_a_retake_renders_again_with_a_new_seed_even_when_the_seed_is_locked_and_saves_one_image(tmp_path):
+    skip = SkipSignal()
+    events: list[dict] = []
+    backend = _backend()
+    args = _make_args(upscale=2, upscale_denoise=0.3, upscale_steps=2, review=True, output=str(tmp_path / "out"), sharpen=False, width=64, height=64, seed=7)
+    with patch("zvisiongenerator.job_controls.random.randint", return_value=55):
+        run_batch(
+            backend,
+            MagicMock(spec=[]),
+            _PROMPTS,
+            _CONFIG,
+            args,
+            model_info=_MODEL_INFO,
+            plan=_make_plan(_PROMPTS, args, config=_CONFIG),
+            skip_signal=skip,
+            progress_callback=_retake_then_approve(skip, events),
+        )
+
+    started = [e for e in events if e["type"] == "generation_started"]
+    finished = [e for e in events if e["type"] == "generation_finished"]
+    paused = [e["review"] for e in events if e["type"] == "job_paused" and "review" in e]
+    seeds = [call.kwargs["seed"] for call in backend.text_to_image.call_args_list]
+    assert seeds == [7, 55]
+    assert len(started) == 2
+    assert [e["status"] for e in finished] == ["success"]
+    assert paused == [{"iteration": 1, "attempt": 1}, {"iteration": 1, "attempt": 2}]
+    assert backend.image_to_image.call_count == 1
+    assert len(_png_pixels(tmp_path / "out")) == 1
+    (saved,) = (tmp_path / "out").glob("*.png")
+    assert json.loads(Image.open(saved).info["zvisiongenerator.config"])["seed"] == 55  # the file records the seed it was made with
+    assert events[-1]["type"] == "batch_completed"
+    assert events[-1]["total_iterations"] == 1

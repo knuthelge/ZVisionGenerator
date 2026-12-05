@@ -37,7 +37,6 @@ from zvisiongenerator.utils.auto_chain import (
     NO_PART_FITS,
     PROMPT_FILE,
     REFUSED,
-    UPSCALE,
     AutoChainDecision,
     auto_chain,
     decide_auto_chain,
@@ -132,7 +131,7 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         help="When the video is too large for memory in one go, make it in parts, each continuing the last; the parts are private to the run, and when it ends "
         "the newest finished part is saved as the one video. "
         "The same plan as the Web UI's Auto chain: a new clip's first part is the longest that fits, the rest are the fewest Extends that fit (a clip whose shortest part does not fit is made in one go). "
-        "Parts are planned at your --low-memory setting; with it off, the run says when --low-memory would make it fit. Not with --end-image or --upscale (the video is then made in one go).",
+        "Parts are planned at your --low-memory setting; with it off, the run says when --low-memory would make it fit. Not with --end-image (the video is then made in one go). With --upscale every part is upscaled.",
     )
     parser.add_argument(
         "--next-part",
@@ -171,7 +170,7 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         "--review",
         action="store_true",
         default=False,
-        help="Pause after each half-size render, before the upscale: press y to upscale it, n to discard it or q to quit. Needs --upscale and a terminal.",
+        help="Pause after each half-size render, before the upscale: press y to upscale it, r to make it again with a new seed, n to discard it or q to quit. Needs --upscale and a terminal.",
     )
     parser.add_argument("--audio", action=argparse.BooleanOptionalAction, default=True, help="Include audio in output (default: enabled).")
     parser.add_argument(
@@ -408,7 +407,6 @@ def _one_clip_reason(decision: AutoChainDecision) -> str:
     """Return the sentence, in command-line terms (flags), that says why a job runs as one clip although ``--auto-chain`` is on."""
     reasons = {
         NO_ESTIMATE: "No memory estimate for this job, so this runs as one clip.",
-        UPSCALE: "--upscale can't be made in parts, so this runs as one clip.",
         END_IMAGE: "--end-image can't be made in parts, so this runs as one clip.",
         PROMPT_FILE: "A prompts file runs each prompt as one clip.",
         REFUSED: f"{decision.detail} This runs as one clip.",

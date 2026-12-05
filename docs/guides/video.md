@@ -131,6 +131,8 @@ Extend continues a clip from where it ends: it generates what happens next, with
 
 The extension takes the source's size and frame rate, and starts from its model and LoRAs when they're still installed. In the Web UI, Extend keeps its own prompt, model, settings, **Batch size** and **Seed** apart from **New**'s, and offers only the models that can extend: choosing a source never changes what **New** holds. **Reuse settings** on an extension brings back its source, scene, prompt and length, and **Auto chain** when it was made in parts. **On a phone,** the **Extend** kind's **Source** chip takes the place of **Images**.
 
+**Upscale** works in Extend as it does in **New**: the new part is made at half the clip's size, upscaled 2× and joined, so the clip keeps its size. Turn on **Review** to look at the half-size render first; it shows the whole window, which opens with about a second of the clip's end. The clip's width and height must be multiples of 64 (clips made with Upscale always are). A clip made with Upscale can be extended with Upscale on or off; with it off the extension is made at full size. MiniMax H3 upscales on Windows and Linux only. See [Video as it's made](../concepts/upscaling.md#video-upscale).
+
 ### Extend from a point { #from-a-point }
 
 Extend can also continue from a moment inside the clip instead of from its end. The frame you choose is the last one kept: what came after it is dropped from the new file, and the extension carries on from there.
@@ -160,7 +162,7 @@ If the source's model isn't downloaded, the default video model runs instead, an
 
     ### What can be extended { #what-can-be-extended }
 
-    Generate lists every reason a clip is refused. Before you pick a clip, know that it needs at least 25 frames (about one second), a width and height on the 32-pixel grid, and, with MiniMax H3, 24 fps. Clips made by the app pass.
+    Generate lists every reason a clip is refused. Before you pick a clip, know that it needs at least 25 frames (about one second), a width and height on the 32-pixel grid (64 with **Upscale**), and, with MiniMax H3, 24 fps. Clips made by the app pass.
 
 ??? note "Sound across the join"
 
@@ -180,7 +182,8 @@ A clip too large for your computer's memory can be made in parts: each part cont
 
 Auto chain acts only on a job the [memory tag](../concepts/memory.md#the-memory-tag) calls **Too large**, as you have set it. A job that is **Tight** or **Fits** is made as one clip.
 
-- **When a job can't be split,** the hint says why and the job is made as one clip: **Upscale** is on, a **Last frame** is set, the prompts come from a **Prompt file** (*A prompt file runs each prompt as one clip.*), or no part **Fits** comfortably on this computer (*No part fits comfortably on this computer, so this runs as one clip.*). Auto chain never changes **Low memory**: on LTX with it off, a job that has no part that fits but would with it on reads *Turn on Low memory to make it fit.* Turn it on yourself; see [Fit a clip in memory](#fit-a-clip-in-memory).
+- **When a job can't be split,** the hint says why and the job is made as one clip: a **Last frame** is set, the prompts come from a **Prompt file** (*A prompt file runs each prompt as one clip.*), or no part **Fits** comfortably on this computer (*No part fits comfortably on this computer, so this runs as one clip.*). Auto chain never changes **Low memory**: on LTX with it off, a job that has no part that fits but would with it on reads *Turn on Low memory to make it fit.* Turn it on yourself; see [Fit a clip in memory](#fit-a-clip-in-memory).
+- **With Upscale on,** the job is judged with the upscale counted in, and every part is made small and upscaled.
 - **A chain has no time estimate.**
 
 ### How the parts are made
@@ -234,7 +237,7 @@ What happens depends on which boxes hold text:
 - **A note above Generate** says when parts would get only the Scene, and when there is no Scene to keep people and places the same. It never stops **Generate**.
 - **From an Idea,** the enhancer writes a Scene of looks and one action for every part, so the boxes are hidden; see [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
 
-**One clip has no parts.** The boxes are hidden, and **Generate** sends the Scene and the Action alone, when Auto chain is off, when the job fits as one clip, when **Upscale** is on, when a **Last frame** is set, and with a **Prompt file**, which runs each prompt as one clip. On a job that is **Too large**, the Auto chain hint says *A prompt file runs each prompt as one clip.*
+**One clip has no parts.** The boxes are hidden, and **Generate** sends the Scene and the Action alone, when Auto chain is off, when the job fits as one clip, when a **Last frame** is set, and with a **Prompt file**, which runs each prompt as one clip. On a job that is **Too large**, the Auto chain hint says *A prompt file runs each prompt as one clip.*
 
 !!! tip "Speech across parts"
 
@@ -251,6 +254,7 @@ What happens depends on which boxes hold text:
 
 - **Nothing reaches the Gallery until the video ends.** The Workspace preview plays the newest finished part, muted, and a newer part waits behind a *Part 3 ready* chip while you watch one. When the video ends, the newest part is saved as one normal video.
 - **Cancel** and **Skip** keep the parts that finished: the newest one is saved as the video. A part that was stopped is not in the file.
+- **With Review on,** every part pauses before its upscale, and the line names the part, as in *Part 2 of 3*. **Approve** carries on, **Retake** makes that part again with a new seed, and **Discard** ends the video there and keeps the parts that finished, like **Skip**; a discard in part 1 leaves nothing to keep.
 - **A failure after part 1** says *Part 3 of 5 failed*, with the reason, and the saved video keeps the parts that finished. A failure in part 1 saves nothing.
 - **If the app is killed mid-run,** nothing is saved.
 - **Pause** waits until the running part ends.
@@ -258,7 +262,7 @@ What happens depends on which boxes hold text:
 
 ### What the file records
 
-The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. **Reuse settings** turns **Auto chain** on and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene and then **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings).
+The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. **Reuse settings** turns **Auto chain** on and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene and then **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings). A later part you retook used a seed of its own, so the recorded seed doesn't make the video again.
 
 ## Make an HDR copy { #hdr }
 

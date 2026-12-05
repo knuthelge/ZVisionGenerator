@@ -1461,7 +1461,7 @@ describe('jobStore review before upscaling', () => {
   });
 
   describe('for a video', () => {
-    const videoPause = { type: 'job_paused', mode: 'video', review: { iteration: 2 } };
+    const videoPause = { type: 'job_paused', mode: 'video', review: { iteration: 2, version: 1 } };
 
     beforeEach(() => {
       jobStore.clearJob();
@@ -1471,34 +1471,36 @@ describe('jobStore review before upscaling', () => {
     it('holds a review pause that carries no preview, and serves the render from the review route', () => {
       source().emit('job_paused', videoPause);
       expect(jobStore.current).toMatchObject({ status: 'paused', paused: true, review: { iteration: 2 }, previewUrl: null });
-      expect(reviewVideoUrl(jobStore.current!)).toBe('/jobs/job-video/review?v=2-1');
+      expect(reviewVideoUrl(jobStore.current!)).toBe('/jobs/job-video/review?v=1');
     });
 
     it('follows the next video of the batch to its own URL, and drops the URL once resumed', () => {
       source().emit('job_paused', videoPause);
       source().emit('job_resumed', { type: 'job_resumed' });
       expect(reviewVideoUrl(jobStore.current!)).toBeNull();
-      source().emit('job_paused', { ...videoPause, review: { iteration: 3 } });
-      expect(reviewVideoUrl(jobStore.current!)).toBe('/jobs/job-video/review?v=3-1');
+      source().emit('job_paused', { ...videoPause, review: { iteration: 3, version: 2 } });
+      expect(reviewVideoUrl(jobStore.current!)).toBe('/jobs/job-video/review?v=2');
     });
 
-    it('gives the repeat of a discarded video its own URL', () => {
-      source().emit('job_paused', { ...videoPause, review: { iteration: 2, attempt: 1 } });
+    it('gives each review pause of the same video its own URL, as the parts of a chain do', () => {
+      source().emit('job_paused', { ...videoPause, review: { iteration: 2, attempt: 1, version: 1 } });
+      const first = reviewVideoUrl(jobStore.current!);
       source().emit('job_resumed', { type: 'job_resumed' });
-      source().emit('job_paused', { ...videoPause, review: { iteration: 2, attempt: 2 } });
-      expect(jobStore.current?.review).toEqual({ iteration: 2, attempt: 2 });
-      expect(reviewVideoUrl(jobStore.current!)).toBe('/jobs/job-video/review?v=2-2');
+      source().emit('job_paused', { ...videoPause, review: { iteration: 2, attempt: 1, version: 2 } });
+      expect(jobStore.current?.review).toEqual({ iteration: 2, attempt: 1, version: 2 });
+      expect(reviewVideoUrl(jobStore.current!)).toBe('/jobs/job-video/review?v=2');
+      expect(reviewVideoUrl(jobStore.current!)).not.toBe(first);
     });
 
     it('restores a waiting review from a reconnect snapshot, including after the first decision and before job_resumed', async () => {
       jobStore.clearJob();
       await jobStore.reconnectActiveJob({ snapshot: {
         id: 'job-vsnap', job_id: 'job-vsnap', workflow: 'txt2vid', job_type: 'txt2vid', status: 'paused', prompt: 'P', model: 'ltx', runs: 3,
-        created_at: '', event_count: 7, paused: true, review: { iteration: 2 }, settings: { upscale: '2', audio: 'false' },
-        supported_controls: ['approve', 'discard', 'quit'], last_event: { type: 'job_paused', event_id: 7, review: { iteration: 2 } },
+        created_at: '', event_count: 7, paused: true, review: { iteration: 2, version: 3 }, settings: { upscale: '2', audio: 'false' },
+        supported_controls: ['approve', 'discard', 'quit'], last_event: { type: 'job_paused', event_id: 7, review: { iteration: 2, version: 3 } },
       } });
-      expect(jobStore.current).toMatchObject({ paused: true, review: { iteration: 2 }, previewUrl: null });
-      expect(reviewVideoUrl(jobStore.current!)).toBe('/jobs/job-vsnap/review?v=2-1');
+      expect(jobStore.current).toMatchObject({ paused: true, review: { iteration: 2, version: 3 }, previewUrl: null });
+      expect(reviewVideoUrl(jobStore.current!)).toBe('/jobs/job-vsnap/review?v=3');
       source().emit('job_resumed', { type: 'job_resumed', event_id: 8 });
       expect(jobStore.current?.review).toBeNull();
     });

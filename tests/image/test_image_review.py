@@ -99,6 +99,15 @@ class TestDecisions:
         assert outcome.decision == "discard"
         assert outcome.declined is True
 
+    def test_retake_returns_false_and_marks_the_outcome_declined(self):
+        skip = SkipSignal()
+        skip.set_review_decision("retake")
+        outcome = ReviewOutcome()
+
+        assert _build(skip, outcome, progress_callback=lambda _e: None)(Image.new("RGB", (8, 8))) is False
+        assert outcome.decision == "retake"
+        assert outcome.declined is True
+
     def test_quit_returns_false_and_leaves_the_quit_queued(self):
         skip = SkipSignal()
         skip.queue_action("quit")

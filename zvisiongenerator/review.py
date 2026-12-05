@@ -10,7 +10,7 @@ from zvisiongenerator.utils.interactive import SkipSignal
 
 __all__ = ["REVIEW_PROMPT", "ReviewOutcome", "await_review_decision", "review_enabled"]
 
-REVIEW_PROMPT = "Approve upscale? [y] yes  [n] discard  [q] quit"
+REVIEW_PROMPT = "Approve upscale? [y] yes  [n] discard  [r] retake  [q] quit"
 
 
 @dataclass
@@ -22,8 +22,8 @@ class ReviewOutcome:
 
     @property
     def declined(self) -> bool:
-        """Whether the review ended the attempt: the user discarded the render, skipped the image or quit."""
-        return self.decision in ("discard", "skip", "quit")
+        """Whether the review ended the attempt: the user discarded the render, retook it, skipped the image or quit."""
+        return self.decision in ("discard", "retake", "skip", "quit")
 
 
 def review_enabled(args: Any) -> bool:
@@ -55,7 +55,7 @@ def await_review_decision(
         **paused_extra: Further keys of ``job_paused``, such as the ``preview`` image.
 
     Returns:
-        ``"approve"``, ``"discard"``, ``"skip"`` (Next) or ``"quit"``.
+        ``"approve"``, ``"retake"``, ``"discard"``, ``"skip"`` (Next) or ``"quit"``.
     """
     skip.begin_review()
     emit_progress(
