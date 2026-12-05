@@ -86,6 +86,7 @@ A held key moves the handle without asking; the point is set when the key lifts.
 | ++m++ | [Edit an image](workspace.md#edit-an-image) |
 | ++a++ | [Adjust an image](gallery.md#adjust) |
 | ++b++ | [Cut out](../guides/images.md#remove-background) an image: remove its background |
+| ++v++ | [Vectorise](../guides/images.md#make-an-svg) an image: make an SVG |
 | ++x++ then ++2++ / ++4++ | Plain upscale 2× / 4× of an image (a creative upscale where the plain one isn't offered); ++x++ then ++2++ upscales a video where it offers one |
 | ++s++ | Star or unstar the file |
 | ++d++ | Download |
@@ -108,6 +109,15 @@ These work in the [Adjust](gallery.md#adjust) layer.
 | ++esc++ | Cancel (asks first if you changed anything) |
 | Arrow keys | Move the focused crop box |
 | ++shift++ with an arrow | Move it ten times as far |
+
+## Vectorise
+
+These work in the [Vectorise](../guides/images.md#make-an-svg) layer.
+
+| Key | Action |
+|---|---|
+| ++m++ (hold) | Show the original while the key is down |
+| ++esc++ | Close |
 
 ## Painter
 

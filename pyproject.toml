@@ -53,6 +53,7 @@ dependencies = [
     "torchvision>=0.29.0",
     "transformers>=5.19.0,<5.23",
     "uvicorn>=0.54.0",
+    "vtracer>=1.0.0,<1.1",
     "mlx>=0.32.4,<0.33; sys_platform == 'darwin'",
     "mlx-arsenal>=0.2.4,<0.3; sys_platform == 'darwin'",
     "mlx-lm>=0.32.0,<0.33; sys_platform == 'darwin'",

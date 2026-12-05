@@ -26,6 +26,8 @@ vi.mock('$lib/state/layoutMode.svelte', async (importOriginal) => {
 });
 const adjustApi = vi.hoisted(() => ({ saveAdjusted: vi.fn() }));
 vi.mock('$lib/api/adjust', () => adjustApi);
+const vectoriseApi = vi.hoisted(() => ({ vectoriseAsset: vi.fn() }));
+vi.mock('$lib/api/vectorise', () => vectoriseApi);
 const projectApi = vi.hoisted(() => ({ listProjects: vi.fn(), createProject: vi.fn() }));
 vi.mock('$lib/api/projects', () => projectApi);
 
@@ -1257,7 +1259,7 @@ describe('AssetViewer adjust', () => {
   describe('opened from a tile', () => {
     it('opens with the editor already on the shown picture, and Escape closes the editor before the viewer', async () => {
       const onclose = vi.fn();
-      await mountViewer({ adjustOnOpen: true, onclose });
+      await mountViewer({ openWith: 'adjust', onclose });
       expect(editor()).not.toBeNull();
       expect(editor()!.getAttribute('aria-label')).toBe('Adjust asset-a.png');
 
@@ -1271,9 +1273,9 @@ describe('AssetViewer adjust', () => {
     });
 
     it('does not open on a video, and does not fly the thumbnail under the editor', async () => {
-      await mountViewer({ adjustOnOpen: true, assets: [makeAsset({ media_type: 'video', file_path: '/out/a.mp4' })] });
+      await mountViewer({ openWith: 'adjust', assets: [makeAsset({ media_type: 'video', file_path: '/out/a.mp4' })] });
       expect(editor()).toBeNull();
-      await mountViewer({ adjustOnOpen: true });
+      await mountViewer({ openWith: 'adjust' });
       expect(document.querySelector('[data-testid="viewer-flight"]')).toBeNull();
     });
   });
@@ -1372,7 +1374,7 @@ describe('AssetViewer chrome', () => {
 
     expect(viewer().dataset.dock).toBe('toolbar');
     expect(document.querySelector('.viewer-dock')).toBeNull();
-    expect(actions('.vb-actions')).toEqual(['reuse', 'edit', 'adjust', 'use-as', 'download', 'move', 'copy-prompt', 'delete']);
+    expect(actions('.vb-actions')).toEqual(['reuse', 'edit', 'adjust', 'vectorise', 'use-as', 'download', 'move', 'copy-prompt', 'delete']);
     expect(document.querySelector('.viewer-bar [data-action="star"]')).not.toBeNull();
   });
 
@@ -1390,7 +1392,7 @@ describe('AssetViewer chrome', () => {
     mountViewer();
 
     expect(viewer().dataset.dock).toBe('dock');
-    expect(actions('.viewer-dock')).toEqual(['reuse', 'edit', 'adjust', 'use-as', 'download', 'move', 'copy-prompt', 'delete']);
+    expect(actions('.viewer-dock')).toEqual(['reuse', 'edit', 'adjust', 'vectorise', 'use-as', 'download', 'move', 'copy-prompt', 'delete']);
     expect(document.querySelector('.vb-actions')).toBeNull();
     expect(document.querySelector('[data-action="more"]')).toBeNull();
     expect(viewer().dataset.dock).not.toBe('phone');
@@ -1841,5 +1843,126 @@ describe('AssetViewer cut out', () => {
     document.querySelector<HTMLButtonElement>('button[data-action="more"]')!.click();
     await settle();
     expect(document.querySelector('[role="menu"] [data-action="cutout"]')).not.toBeNull();
+  });
+});
+
+describe('AssetViewer vectorise', () => {
+  const vectoriseButton = (): HTMLButtonElement | null => document.querySelector('[data-action="vectorise"]');
+  const layer = (): HTMLElement | null => document.querySelector('[role="dialog"][aria-label^="Vectorise "]');
+  const picture = makeAsset({ file_path: '/out/a.png' });
+  const clip = makeAsset({ id: 'out/clip.mp4', filename: 'clip.mp4', media_type: 'video', file_path: '/out/clip.mp4' });
+  const take = makeAsset({ id: 'out/take.wav', filename: 'take.wav', media_type: 'audio', file_path: '/out/take.wav' });
+
+  function press(key: string, init: KeyboardEventInit = {}): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+    document.dispatchEvent(event);
+    flushSync();
+    return event;
+  }
+
+  async function mountViewer(props: Record<string, unknown> = {}): Promise<void> {
+    const assets = (props.assets as GalleryAsset[] | undefined) ?? [picture, assetB];
+    mountComponent(AssetViewer, { assets, currentId: assets[0].id, open: true, onclose: vi.fn(), onnavigate: vi.fn(), ...props });
+    await settle();
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    touch.compact = false;
+    touch.coarse = false;
+    // A trace that never answers: the layer only has to open.
+    vectoriseApi.vectoriseAsset.mockReset();
+    vectoriseApi.vectoriseAsset.mockReturnValue(new Promise(() => undefined));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('opens the layer from the toolbar button, which carries its key in the tooltip', async () => {
+    await mountViewer();
+    expect(vectoriseButton()!.title).toBe('Vectorise: an SVG to download (V)');
+    vectoriseButton()!.click();
+    await settle();
+    expect(layer()).not.toBeNull();
+  });
+
+  it('opens the layer with V for an image, and not with Ctrl+V', async () => {
+    await mountViewer();
+    press('v', { ctrlKey: true });
+    await settle();
+    expect(layer()).toBeNull();
+    press('v');
+    await settle();
+    expect(layer()).not.toBeNull();
+  });
+
+  it.each([['video', clip], ['audio', take]])('does nothing on V for %s', async (_kind, media) => {
+    await mountViewer({ assets: [media, assetB] });
+    expect(vectoriseButton()).toBeNull();
+    press('v');
+    await settle();
+    expect(layer()).toBeNull();
+  });
+
+  it('turns the viewer keys off while the layer is open, and Escape closes the layer before the viewer', async () => {
+    const onclose = vi.fn();
+    const onnavigate = vi.fn();
+    await mountViewer({ onclose, onnavigate });
+    press('v');
+    await settle();
+    press('ArrowRight');
+    expect(onnavigate).not.toHaveBeenCalled();
+
+    press('Escape');
+    await settle();
+    expect(layer()).toBeNull();
+    expect(onclose).not.toHaveBeenCalled();
+
+    press('Escape');
+    expect(onclose).toHaveBeenCalledOnce();
+  });
+
+  it('puts focus back on Vectorise when the layer closes', async () => {
+    await mountViewer();
+    press('v');
+    await settle();
+    press('Escape');
+    await settle();
+    expect(document.activeElement).toBe(vectoriseButton());
+  });
+
+  it('opens on mount with openWith, without flying the thumbnail under the layer', async () => {
+    await mountViewer({ openWith: 'vectorise' });
+    expect(layer()).not.toBeNull();
+    expect(document.querySelector('[data-testid="viewer-flight"]')).toBeNull();
+  });
+
+  it('does not open on mount for a video', async () => {
+    await mountViewer({ openWith: 'vectorise', assets: [clip] });
+    expect(layer()).toBeNull();
+  });
+
+  it('closes the layer when the viewer moves to another asset', async () => {
+    const props = reactiveProps({ assets: [picture, assetB], currentId: picture.id, open: true, onclose: vi.fn(), onnavigate: vi.fn() });
+    mountComponent(AssetViewer, props);
+    await settle();
+    press('v');
+    await settle();
+    expect(layer()).not.toBeNull();
+    props.assets = [assetB];
+    await settle();
+    expect(layer()).toBeNull();
+  });
+
+  it('lists Vectorise in More on a phone, not in its four slots', async () => {
+    touch.coarse = true;
+    touch.compact = true;
+    await mountViewer({ onreuse: vi.fn(), onedit: vi.fn() });
+    expect(vectoriseButton()).toBeNull();
+    document.querySelector<HTMLButtonElement>('button[data-action="more"]')!.click();
+    await settle();
+    const items = Array.from(document.querySelectorAll('[role="menu"] [data-action]')).map((item) => item.getAttribute('data-action'));
+    expect(items).toContain('vectorise');
   });
 });

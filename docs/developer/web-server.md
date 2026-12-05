@@ -143,6 +143,15 @@ Adjust (`POST /api/adjust` in `web/server.py`; the work is in `web/adjust_api.py
 - **The image URLs carry `?v=<mtime_ns>`.** A replaced file keeps its id and path, and the browser would otherwise keep showing the old pixels.
 - **A picture's size is the file's, not the recorded one.** After a crop the PNG header differs from the settings it records, so `web/gallery.py` reports the header's size, hides the ratio when the two differ, and builds a Reuse URL from the recorded size, so a reuse of a cropped copy does not generate at the crop's size.
 
+## Vectorise
+
+Vectorise (`web/vectorise_api.py`, tracing in `processing/vectorise.py`) is a synchronous request like Adjust: it answers with the SVG and saves nothing. Four choices need a reason.
+
+- **Traces run in a spawned worker process.** VTracer holds the GIL for the whole trace, so a thread pool would freeze the event loop for a photo's ten seconds. `web/trace_worker.py` keeps one spawned worker process. Only one layer is open at a time, so a new request ends the running trace: the worker is terminated, the request it was tracing answers 409, and a fresh worker traces the newest request at once. A worker that stops on its own answers 500. `TestTraceWorker` in `tests/web/test_vectorise_api.py` runs a trace through a real process; `test_a_running_trace_is_ended_when_a_newer_request_arrives` holds newest-wins.
+- **Colour kinds get a 1-px transparent frame.** VTracer drops transparency only when its sampled rows are transparent enough, so a cut-out would be traced with a background. The frame makes them so, and the `viewBox` crops it off again. `test_a_hole_in_a_picture_is_not_painted` and `test_a_colour_kind_frames_a_transparent_picture_and_views_the_original_area` in `tests/image/test_vectorise.py` hold it.
+- **Alpha is thresholded at 128 before tracing.** A soft edge then traces at its half-opacity line, whatever its width. `test_a_soft_edge_traces_like_the_edge_thresholded_at_half` holds it.
+- **Line art is composited over white.** The `bw` clustering ignores alpha, so transparent pixels would read as black. `test_line_art_of_a_transparent_picture_is_traced_over_white` holds it.
+
 ## Videos made in parts
 
 The server makes the plan of a video made in parts, and the Web UI only shows it.

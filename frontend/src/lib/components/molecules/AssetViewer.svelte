@@ -21,9 +21,10 @@
 <script lang="ts">
   import { FileName, Icon, ShortcutList, Waveform } from '$lib/components/atoms';
   import AdjustEditor from '$lib/components/organisms/adjust/AdjustEditor.svelte';
+  import VectoriseEditor from '$lib/components/organisms/vectorise/VectoriseEditor.svelte';
   import { inMenu, isPlainKey, isTyping } from '$lib/keyboard';
   import { canAdjust } from '$lib/state/adjustState';
-  import { describeFallbackReason, offeredUpscaleFactors, plainUpscaleMethod, upscaleOption, type AssetActionHandlers, type UseAsState } from '$lib/state/assetActions';
+  import { describeFallbackReason, offeredUpscaleFactors, plainUpscaleMethod, upscaleOption, type AssetActionHandlers, type UseAsState, type ViewerLayer } from '$lib/state/assetActions';
   import { wordBlocks } from '$lib/state/audioAsset';
   import { audioPeaks } from '$lib/state/audioPeaks.svelte';
   import type { FramePoint } from '$lib/state/framePoint';
@@ -53,7 +54,7 @@
   import { hdrScreen } from '$lib/state/hdrScreen.svelte';
   import { FIT, actualPixelsScale, clampPan, fitOffset, settleZoom, stageReach, zoomAt, type Cover, type Zoom } from './viewerZoom';
 
-  interface Props extends Omit<AssetActionHandlers, 'onpreview' | 'onadjust'> {
+  interface Props extends Omit<AssetActionHandlers, 'onpreview' | 'onadjust' | 'onvectorise'> {
     assets: readonly GalleryAsset[];
     /** The id of the open asset: the viewer follows it, so assets landing before or after it never move the view. */
     currentId: string | null;
@@ -71,8 +72,8 @@
     onnearend?: () => void;
     onclose: () => void;
     onnavigate: (index: number) => void;
-    /** Opens with the Adjust editor already on the shown image (a tile's Adjust item); read when the viewer opens. */
-    adjustOnOpen?: boolean;
+    /** Opens with a layer already on the shown image (a tile's Adjust or Vectorise item); read when the viewer opens. */
+    openWith?: ViewerLayer | null;
     /** Called after the editor saved: the saved asset, whether it replaced the original, and the id of the asset that was adjusted. */
     onadjusted?: (saved: GalleryAsset, replaced: boolean, sourceId: string) => void;
     /** The tile that opened the viewer: the image grows out of it and shrinks back into it. */
@@ -91,7 +92,7 @@
     onnearend,
     onclose,
     onnavigate,
-    adjustOnOpen = false,
+    openWith = null,
     onadjusted,
     origin = null,
     onreuse,
@@ -161,7 +162,7 @@
     if (asset && isAudio) audioPeaks.ensure(asset);
   });
   // The file panel's own list of actions: the toolbar, the menus and the keys all read it. Extend means from the end here, as the E key does.
-  const panelHandlers = $derived({ onreuse, onreference, onextend, onedit, onadjust: () => void startAdjust(), oncutout, onupscale, onhdr, onuseaudio, ondelete, onstar });
+  const panelHandlers = $derived({ onreuse, onreference, onextend, onedit, onadjust: () => void startLayer('adjust'), oncutout, onvectorise: () => void startLayer('vectorise'), onupscale, onhdr, onuseaudio, ondelete, onstar });
   // An HDR copy on a screen that can't show HDR: one line under the picture says so.
   const hdrNote = $derived(asset !== null && isHdrCopy(asset) && !hdrScreen.high);
   const panel = $derived(asset ? assetPanel(asset, panelHandlers, { deleting, useAs, openMove: onmove ? () => openPopup('move', buttonFor('move') ?? buttonFor('more')) : undefined }) : null);
@@ -174,38 +175,38 @@
   /** The keys that follow X for the factors this asset offers: "2 or 4" for an image, "2" for a video. */
   const upscaleKeys = $derived(asset ? offeredUpscaleFactors(asset).join(' or ') : '');
 
-  // The Adjust editor is a layer of its own over the viewer. While it is open the viewer has no escape layer and no key
+  // The Adjust and Vectorise editors are layers of their own over the viewer. While one is open the viewer has no escape layer and no key
   // listeners, and its panel is inert, so no key, tap or gesture reaches the viewer's actions.
-  let adjusting = $state(false);
-  // The asset the editor was opened on: the editor closes when the viewer moves to another (it left the list).
-  let adjustedId: string | null = null;
-  // Set while the editor is open: when it closes, focus goes back to where Adjust is.
-  let returnFocus = false;
+  let layer = $state<ViewerLayer | null>(null);
+  // The asset the layer was opened on: the layer closes when the viewer moves to another (it left the list).
+  let layerAssetId: string | null = null;
+  // Set while a layer is open: when it closes, focus goes back to where that layer's action is.
+  let returnFocus: ViewerLayer | null = null;
 
-  /** Open the Adjust editor on the shown image; false for anything else. */
-  function startAdjust(): boolean {
+  /** Open a layer on the shown image; false for anything else. */
+  function startLayer(kind: ViewerLayer): boolean {
     if (!asset || !canAdjust(asset)) return false;
-    adjustedId = asset.id;
-    returnFocus = true;
+    layerAssetId = asset.id;
+    returnFocus = kind;
     helpOpen = false;
-    adjusting = true;
+    layer = kind;
     return true;
   }
 
-  // The editor starts open when the viewer opens on a tile's Adjust, and never outlives the viewer.
+  // The layer starts open when the viewer opens on a tile's Adjust or Vectorise, and never outlives the viewer.
   $effect(() => {
     if (!open) {
-      adjusting = false;
+      layer = null;
       return;
     }
     untrack(() => {
-      if (adjustOnOpen) startAdjust();
+      if (openWith) startLayer(openWith);
     });
   });
 
   $effect(() => {
     const id = asset?.id ?? null;
-    if (untrack(() => adjusting) && id !== adjustedId) adjusting = false;
+    if (untrack(() => layer) && id !== layerAssetId) layer = null;
   });
 
   // The toolbar and the dock list the same actions, from the panel; the pointer decides which of them is drawn.
@@ -333,7 +334,7 @@
     untrack(() => {
       const shown = asset;
       // A video has no still to fly (its thumbnail is the video itself), so it fades in and out instead.
-      const from = reduceMotion() || adjustOnOpen || shown?.media_type === 'video' || shown?.media_type === 'audio' ? null : originRect();
+      const from = reduceMotion() || openWith || shown?.media_type === 'video' || shown?.media_type === 'audio' ? null : originRect();
       const stage = from ? stageContentRect() : null;
       if (!shown || !from || !stage) { phase = 'open'; return; }
       phase = 'opening';
@@ -364,7 +365,7 @@
 
   /** Close the viewer: the image shrinks back into its own tile first, while that tile is on screen. */
   function close(): void {
-    if (phase === 'closing' || adjusting) return;
+    if (phase === 'closing' || layer) return;
     const to = reduceMotion() || phase === 'opening' || asset?.media_type === 'video' || asset?.media_type === 'audio' ? null : shownTileRect();
     const from = to && asset ? mediaRect() : null;
     if (!to || !from || !asset) { onclose(); return; }
@@ -775,6 +776,8 @@
         return runKey('adjust');
       case 'cutout':
         return runKey('cutout');
+      case 'vectorise':
+        return runKey('vectorise');
       case 'copy':
         return runKey('copy-prompt');
       case 'fullscreen':
@@ -820,9 +823,9 @@
   }
 
   $effect(() => {
-    if (!open || adjusting) return;
-    const back = returnFocus ? (buttonFor('adjust') ?? buttonFor('more')) : null;
-    returnFocus = false;
+    if (!open || layer) return;
+    const back = returnFocus ? (buttonFor(returnFocus) ?? buttonFor('more')) : null;
+    returnFocus = null;
     queueMicrotask(() => (back ?? closeButton)?.focus());
     // On the overlay stack like every layer: Escape peels the innermost first (the shortcut list, then the full-screen view or a tablet's hidden controls), then closes.
     // The state is read in the callback, not here, so the layer is pushed once and keeps its place under the shortcut list's.
@@ -924,8 +927,8 @@
     style:--pull={drag?.axis === 'y' ? pullBackdropOpacity(drag.offset) : undefined}
   >
     <!-- On a desktop or a tablet the viewer is a panel over the page; a click on the backdrop closes it. -->
-    <button type="button" class="viewer-backdrop" aria-label="Close viewer" tabindex="-1" inert={adjusting} onclick={close}></button>
-    <div class="viewer-panel" inert={adjusting}>
+    <button type="button" class="viewer-backdrop" aria-label="Close viewer" tabindex="-1" inert={layer !== null} onclick={close}></button>
+    <div class="viewer-panel" inert={layer !== null}>
     <div class="viewer-bar" data-bar={chrome} inert={fullView} bind:offsetHeight={barHeight}>
       <div class="vb">
         <div class="vb-head">
@@ -1220,7 +1223,7 @@
         id="asset-viewer-details"
         title=""
         labelledby="asset-viewer-details-name"
-        open={showDetails && !adjusting}
+        open={showDetails && layer === null}
         rise={detailsRise}
         onclose={() => setDetails(false)}
       >
@@ -1228,9 +1231,13 @@
         {@render detailsBody()}
       </Sheet>
     {/if}
-    {#if adjusting}
+    {#if layer === 'adjust'}
       {#key asset.id}
-        <AdjustEditor {asset} onclose={() => { adjusting = false; }} onsaved={(saved, replaced) => onadjusted?.(saved, replaced, adjustedId ?? asset.id)} />
+        <AdjustEditor {asset} onclose={() => { layer = null; }} onsaved={(saved, replaced) => onadjusted?.(saved, replaced, layerAssetId ?? asset.id)} />
+      {/key}
+    {:else if layer === 'vectorise'}
+      {#key asset.id}
+        <VectoriseEditor {asset} onclose={() => { layer = null; }} />
       {/key}
     {/if}
   </div>

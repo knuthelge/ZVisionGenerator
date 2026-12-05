@@ -22,6 +22,8 @@ const galleryApiMocks = vi.hoisted(() => ({
   submitHdr: vi.fn<(assetId: string, look: string) => Promise<JobContext>>(),
 }));
 
+const vectoriseApiMocks = vi.hoisted(() => ({ vectoriseAsset: vi.fn() }));
+vi.mock('$lib/api/vectorise', () => vectoriseApiMocks);
 const adjustApiMocks = vi.hoisted(() => ({ saveAdjusted: vi.fn<(body: unknown) => Promise<GalleryAsset>>() }));
 vi.mock('$lib/api/adjust', () => adjustApiMocks);
 
@@ -3737,5 +3739,82 @@ describe('GalleryPage search', () => {
       expect(galleryApiMocks.getGalleryIds).toHaveBeenCalledWith('all', null, false, 'lighthouse');
       expect(target.querySelector('.mode-count')?.textContent).toBe('2 selected');
     });
+  });
+});
+
+describe('GalleryPage vectorise', () => {
+  const picture = (name: string): GalleryAsset =>
+    makeAsset({ id: `out/${name}`, filename: name, url: `/media/out/${name}`, thumbnail_url: `/media/out/${name}`, file_path: `/outputs/${name}`, prompt: `prompt of ${name}` });
+  const [a, b, c] = ['a.png', 'b.png', 'c.png'].map((name) => picture(name));
+  const clip = makeAsset({ id: 'out/walk.mp4', filename: 'walk.mp4', media_type: 'video', file_path: '/outputs/walk.mp4' });
+  const reply = (assets: GalleryAsset[]): GalleryPageResponse => ({ assets, page: 1, total_pages: 1, total_count: assets.length });
+
+  const layer = (): HTMLElement | null => document.querySelector('[role="dialog"][aria-label^="Vectorise "]');
+  const shown = (): string | null | undefined => document.querySelector('#asset-viewer-title .file-name')?.getAttribute('title');
+  const press = (key: string): void => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    flushSync();
+  };
+
+  async function vectoriseFromTile(filename: string): Promise<void> {
+    target.querySelector<HTMLButtonElement>(`button[aria-label="More actions for ${filename}"]`)!.click();
+    flushSync();
+    document.querySelector<HTMLElement>('[role="menu"] [data-action="vectorise"]')!.click();
+    await settle();
+  }
+
+  async function mountWith(assets: GalleryAsset[]): Promise<void> {
+    galleryApiMocks.getGallery.mockResolvedValue(reply(assets));
+    mountPage();
+    await settle();
+  }
+
+  beforeEach(() => {
+    // A trace that never answers: the layer only has to open.
+    vectoriseApiMocks.vectoriseAsset.mockReset().mockReturnValue(new Promise(() => undefined));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('offers Vectorise in the menu of an image tile, and not of a video', async () => {
+    await mountWith([a, clip]);
+    target.querySelector<HTMLButtonElement>('button[aria-label="More actions for walk.mp4"]')!.click();
+    flushSync();
+    expect(document.querySelector('[role="menu"] [data-action="vectorise"]')).toBeNull();
+    press('Escape');
+    target.querySelector<HTMLButtonElement>('button[aria-label="More actions for a.png"]')!.click();
+    flushSync();
+    expect(document.querySelector('[role="menu"] [data-action="vectorise"]')).not.toBeNull();
+  });
+
+  it('opens the viewer on the tile\'s picture with the layer already open, and Escape closes the layer before the viewer', async () => {
+    await mountWith([a, b, c]);
+    await vectoriseFromTile('b.png');
+    expect(getViewer()).not.toBeNull();
+    expect(shown()).toBe('b.png');
+    expect(layer()!.getAttribute('aria-label')).toBe('Vectorise b.png');
+
+    press('Escape');
+    await settle();
+    expect(layer()).toBeNull();
+    expect(getViewer()).not.toBeNull();
+
+    press('Escape');
+    await settle();
+    expect(getViewer()).toBeNull();
+  });
+
+  it('opens a plain viewer for a tile opened after a Vectorise', async () => {
+    await mountWith([a, b, c]);
+    await vectoriseFromTile('b.png');
+    press('Escape');
+    press('Escape');
+    await settle();
+
+    await openViewer('c.png');
+    expect(layer()).toBeNull();
+    expect(shown()).toBe('c.png');
   });
 });

@@ -482,3 +482,31 @@ describe('assetPanel cut out', () => {
     expect(ids(assetPanel(picture({ transparent: false }), { oncutout: vi.fn() }).make)).toContain('cutout');
   });
 });
+
+describe('assetPanel vectorise', () => {
+  const picture = (overrides: Partial<GalleryAsset> = {}): GalleryAsset => ({ ...makeAsset(undefined), file_path: '/outputs/out/a.png', ...overrides });
+
+  it('offers Vectorise after Cut out for an image, and runs it on the asset', () => {
+    const onvectorise = vi.fn();
+    const asset = picture();
+    const panel = assetPanel(asset, { onedit: vi.fn(), onadjust: vi.fn(), oncutout: vi.fn(), onvectorise });
+    expect(ids(panel.make)).toEqual(['edit', 'adjust', 'cutout', 'vectorise']);
+    const item = panel.make[3];
+    expect(item).toMatchObject({ label: 'Vectorise', hint: 'An SVG to download', icon: 'vector' });
+    item.onselect?.();
+    expect(onvectorise).toHaveBeenCalledWith(asset);
+  });
+
+  it('is also offered for a cut-out, which Cut out is not', () => {
+    const handlers = { oncutout: vi.fn(), onvectorise: vi.fn() };
+    expect(ids(assetPanel(picture({ transparent: true }), handlers).make)).toEqual(['vectorise']);
+  });
+
+  it('offers none for a video, an audio take, an image without a file, or without a handler', () => {
+    const handlers = { onvectorise: vi.fn() };
+    expect(ids(assetPanel(picture({ media_type: 'video', file_path: '/outputs/a.mp4' }), handlers).make)).not.toContain('vectorise');
+    expect(ids(assetPanel(makeAudioAsset(), handlers).make)).not.toContain('vectorise');
+    expect(ids(assetPanel(picture({ file_path: undefined }), handlers).make)).not.toContain('vectorise');
+    expect(ids(assetPanel(picture(), { onedit: vi.fn() }).make)).not.toContain('vectorise');
+  });
+});

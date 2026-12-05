@@ -327,6 +327,10 @@ This model has no negative prompt, so yours was left out; the message may name w
 
 [Adjust](../guides/images.md#adjust) refused the picture, and said why after the colon. A pixel format it doesn't support (a 16-bit or floating-point image) and a file it can't read as an image are the usual reasons; the file may be damaged or not an image at all. Nothing was saved. Open the picture in another app and export it as a plain PNG or JPEG, then adjust that.
 
+### "… can't be vectorised: …"
+
+[Make an SVG](../guides/images.md#make-an-svg) refused the picture, and said why after the colon: a pixel format it doesn't support (a 16-bit or floating-point image) or a file it can't read as an image, which may be damaged or not an image at all. Nothing was saved. Open the picture in another app and export it as a plain 8-bit PNG or JPEG, then vectorise that.
+
 ### "… already has a transparent background"
 
 [Cut out](../guides/images.md#remove-background) was asked for a picture that already has transparent areas, such as a cut-out or an imported PNG with an alpha channel. Nothing was saved. The picture needs no cut-out; use it as it is.

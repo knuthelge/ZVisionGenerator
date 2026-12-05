@@ -37,10 +37,10 @@ export interface ActContext {
 }
 
 /** The key that runs each action in the viewer, for its tooltip. */
-const KEYS: Record<string, string> = { reuse: 'R', edit: 'M', adjust: 'A', cutout: 'B', extend: 'E', 'use-audio-track': 'E', download: 'D', 'copy-prompt': 'C', delete: 'Del' };
+const KEYS: Record<string, string> = { reuse: 'R', edit: 'M', adjust: 'A', cutout: 'B', vectorise: 'V', extend: 'E', 'use-audio-track': 'E', download: 'D', 'copy-prompt': 'C', delete: 'Del' };
 
 /** The actions whose label alone does not say what they do: their tooltip adds the hint (`Cut out: remove the background (B)`). */
-const EXPLAINED: ReadonlySet<string> = new Set(['cutout']);
+const EXPLAINED: ReadonlySet<string> = new Set(['cutout', 'vectorise']);
 
 /** The tooltip of an item: its reason while it is off, else its name and key. */
 function titleOf(item: PanelItem): string {

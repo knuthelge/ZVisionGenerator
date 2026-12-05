@@ -202,6 +202,8 @@ from zvisiongenerator.web.upload_folders import UPLOADS_FOLDER
 from zvisiongenerator.web.video_frame_api import frame_response
 from zvisiongenerator.web.request_guard import LocalRequestGuardMiddleware, is_cross_site_fetch
 from zvisiongenerator.web.adjust_api import adjust_json_request, save_adjusted
+from zvisiongenerator.web.trace_worker import TraceSuperseded, TraceWorker
+from zvisiongenerator.web.vectorise_api import vectorise_json_request
 from zvisiongenerator.web.upscale_api import plan_ltx_video_upscale, plan_seedvr2_upscale, plan_upscale, plan_video_upscale, upscale_json_request, upscale_size_label, video_upscale_size_label
 from zvisiongenerator.web.video_clip import clip_defaults, require_upscale_factor, resolve_video_clip, resolve_video_model
 from zvisiongenerator.web.prompt_builder import PromptFileChangedError, append_entry_payload, create_prompt_file, load_document_payload, preview_document_payload, save_document_payload
@@ -254,6 +256,7 @@ recent_prompts = RecentPrompts(app_db.app_db_path)
 _enhance_note_cache = NoteCache()
 web_runner = WebRunner(download_flights=download_flights, job_log=job_log, memory_probe=machine_probe(), note_memory=lambda repo, revision: _enhance_note_cache.view(repo, revision))
 download_lane = DownloadLane(flights=download_flights)
+trace_worker = TraceWorker()
 lora_sources = SOURCES
 lora_installer = LoraInstaller(download_lane, loras_dir=lambda: get_ziv_data_dir() / "loras", sources=lora_sources)
 hub_fetch = CachedFetch()
@@ -272,6 +275,7 @@ async def _lifespan(_: FastAPI):
     finally:
         download_lane.shutdown(join_timeout=_LANE_SHUTDOWN_SECS)
         web_runner.shutdown()
+        trace_worker.shutdown()
 
 
 # Blocking handler work (folder listings, conversion, imports) is offloaded with run_in_threadpool (AnyIO's worker
@@ -1474,6 +1478,45 @@ def _adjust_from_body(body: Any) -> dict[str, Any]:
     if asset is None:
         raise HTTPException(status_code=500, detail=f"Could not save {path.name}: the saved file is not listed.")
     return {"asset": gallery_asset_to_json(asset, load_web_config())}
+
+
+@app.post("/api/vectorise")
+async def api_vectorise(request: Request) -> Response:
+    """Trace a gallery image to SVG and answer with the SVG text; nothing is saved."""
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Request body must be JSON.") from exc
+    return await run_in_threadpool(_vectorise_from_body, body)
+
+
+def _vectorise_from_body(body: Any) -> Response:
+    """Validate a Vectorise body and trace the picture in the worker process; blocking, so it runs in the thread pool."""
+    try:
+        vectorise = vectorise_json_request(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    path = resolve_output_asset_path(_media_output_root(), vectorise.asset_id)
+    if path is None:
+        raise HTTPException(status_code=422, detail="The file must be inside the output folder.")
+    unknown = HTTPException(status_code=404, detail=f"Unknown image: {vectorise.asset_id}")
+    if path.suffix.lower() not in IMAGE_EXTENSIONS or not path.is_file():
+        raise unknown
+    try:
+        traced = trace_worker.run(path, vectorise.settings)
+    except TraceSuperseded as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise unknown from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=f"Could not make an SVG of {path.name}: {exc}") from exc
+    return Response(
+        traced.svg,
+        media_type="image/svg+xml",
+        headers={"X-Content-Type-Options": "nosniff", "X-Shape-Count": str(traced.shapes), "Cache-Control": "no-store"},
+    )
 
 
 @app.post("/api/upscale/plan")

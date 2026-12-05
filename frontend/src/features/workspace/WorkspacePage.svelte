@@ -27,7 +27,7 @@
   import { completionToast } from '$lib/state/completionToast';
   import { moveAndReconcile } from '$lib/state/moveAndReconcile';
   import { starAndReconcile } from '$lib/state/starAndReconcile';
-  import { audioTrackParams, canEdit, canExtend, editParams, extendParams, frameParams, referenceParams, reuseParams, frameSetNotice, useAsState, voiceParams, type AudioUseTarget, type DeleteOptions, type FrameTarget, type ReferenceTarget } from '$lib/state/assetActions';
+  import { audioTrackParams, canEdit, canExtend, editParams, extendParams, frameParams, referenceParams, reuseParams, frameSetNotice, useAsState, voiceParams, type AudioUseTarget, type DeleteOptions, type FrameTarget, type ReferenceTarget, type ViewerLayer } from '$lib/state/assetActions';
   import { arrivalFor, flashArrival } from '$lib/arrivalFlash';
   import type { FramePoint } from '$lib/state/framePoint';
   import { runFrameGrab } from '$lib/state/frameGrab.svelte';
@@ -176,8 +176,8 @@
   let lightboxMode = $state<'history' | 'completed-output' | 'job-log'>('history');
   // The files of a Job log entry the viewer is open on; it follows what the server did to them.
   let jobLogAssets = $state<GalleryAsset[]>([]);
-  // A tile's Adjust opens the viewer with the editor already on its picture.
-  let adjustOnOpen = $state(false);
+  // A tile's Adjust or Vectorise opens the viewer with that layer already on its picture.
+  let openWith = $state<ViewerLayer | null>(null);
   let completedOutputTrigger = $state<HTMLElement | null>(null);
   let completedOutputJobId = $state<string | null>(null);
   let reaction = $state<MascotReaction | null>(null);
@@ -831,28 +831,38 @@
     addToast('Generation stopped', 'info');
   }
 
-  function openHistoryViewer(asset: GalleryAsset, trigger: HTMLElement | null, adjust = false): void {
+  function openHistoryViewer(asset: GalleryAsset, trigger: HTMLElement | null, layer: ViewerLayer | null = null): void {
     const index = galleryStore.assets.findIndex((item) => item.id === asset.id);
     if (index < 0) return;
     lightboxMode = 'history';
     viewerAssetId = asset.id;
     completedOutputTrigger = trigger;
-    adjustOnOpen = adjust;
+    openWith = layer;
     lightboxOpen = true;
   }
 
-  function openOutputViewer(asset: GalleryAsset, trigger: HTMLElement | null, adjust = false): void {
-    openCompletedOutputViewer(jobOutputs.findIndex((output) => output.id === asset.id), trigger, adjust);
+  function openOutputViewer(asset: GalleryAsset, trigger: HTMLElement | null, layer: ViewerLayer | null = null): void {
+    openCompletedOutputViewer(jobOutputs.findIndex((output) => output.id === asset.id), trigger, layer);
   }
 
   /** Adjust from a Gallery tile (the stage's latest output or the strip): the viewer opens on that picture with the editor open. */
   function adjustHistoryAsset(asset: GalleryAsset, trigger?: HTMLElement | null): void {
-    openHistoryViewer(asset, trigger ?? null, true);
+    openHistoryViewer(asset, trigger ?? null, 'adjust');
+  }
+
+  /** Vectorise from a Gallery tile (the stage's latest output or the strip): the viewer opens on that picture with the layer open. */
+  function vectoriseHistoryAsset(asset: GalleryAsset, trigger?: HTMLElement | null): void {
+    openHistoryViewer(asset, trigger ?? null, 'vectorise');
   }
 
   /** Adjust from a tile of the running job's outputs: the viewer opens on "This run" with the editor open. */
   function adjustOutputAsset(asset: GalleryAsset, trigger?: HTMLElement | null): void {
-    openOutputViewer(asset, trigger ?? null, true);
+    openOutputViewer(asset, trigger ?? null, 'adjust');
+  }
+
+  /** Vectorise from a tile of the running job's outputs: the viewer opens on "This run" with the layer open. */
+  function vectoriseOutputAsset(asset: GalleryAsset, trigger?: HTMLElement | null): void {
+    openOutputViewer(asset, trigger ?? null, 'vectorise');
   }
 
   /**
@@ -955,7 +965,7 @@
       viewerAssetId = request.startId;
       completedOutputTrigger = null;
       completedOutputJobId = null;
-      adjustOnOpen = false;
+      openWith = null;
       lightboxOpen = true;
     } catch (e) {
       addToast(errorText(e, 'Could not open the job\'s files'), 'error');
@@ -1262,12 +1272,12 @@
     return saved;
   }
 
-  function openCompletedOutputViewer(index: number, trigger: HTMLElement | null, adjust = false): void {
+  function openCompletedOutputViewer(index: number, trigger: HTMLElement | null, layer: ViewerLayer | null = null): void {
     if (!jobOutputs[index]) return;
     lightboxMode = 'completed-output';
     viewerAssetId = jobOutputs[index].id;
     completedOutputTrigger = trigger;
-    adjustOnOpen = adjust;
+    openWith = layer;
     completedOutputJobId = jobStore.current?.job_id ?? null;
     lightboxOpen = true;
   }
@@ -1275,7 +1285,7 @@
   function closeLightbox(): void {
     if (!lightboxOpen) return;
     lightboxOpen = false;
-    adjustOnOpen = false;
+    openWith = null;
     const trigger = completedOutputTrigger?.isConnected ? completedOutputTrigger : null;
     lightboxMode = 'history';
     viewerAssetId = null;
@@ -2161,6 +2171,7 @@
                   onuseframe={useFrame}
                   onedit={editAsset}
                   onadjust={adjustOutputAsset}
+                  onvectorise={vectoriseOutputAsset}
                   onupscale={upscaleAsset}
                   oncutout={cutoutAsset}
                   onhdr={hdrAsset}
@@ -2220,6 +2231,7 @@
                       onuseframe={useFrame}
                       onedit={editAsset}
                       onadjust={adjustOutputAsset}
+                      onvectorise={vectoriseOutputAsset}
                       onupscale={upscaleAsset}
                       oncutout={cutoutAsset}
                       onhdr={hdrAsset}
@@ -2293,6 +2305,7 @@
               onuseframe={useFrame}
               onedit={editAsset}
               onadjust={adjustHistoryAsset}
+              onvectorise={vectoriseHistoryAsset}
               onupscale={upscaleAsset}
               oncutout={cutoutAsset}
               onhdr={hdrAsset}
@@ -2354,6 +2367,7 @@
           onextend={extendAsset}
           onedit={editAsset}
           onadjust={adjustHistoryAsset}
+          onvectorise={vectoriseHistoryAsset}
           onupscale={upscaleAsset}
           oncutout={cutoutAsset}
           onhdr={hdrAsset}
@@ -2581,7 +2595,7 @@
 <!-- One viewer for history and completed outputs -->
 <AssetViewer
   assets={lightboxAssets}
-  {adjustOnOpen}
+  {openWith}
   onadjusted={adjustedInViewer}
   origin={completedOutputTrigger}
   currentId={viewerAssetId}

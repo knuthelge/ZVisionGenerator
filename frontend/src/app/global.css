@@ -856,7 +856,7 @@
     color: var(--color-text-secondary);
   }
   @media (hover: hover) { button.ui-chip:hover:not(:disabled) { color: var(--color-text-primary); } }
-  .ui-chip[aria-pressed='true'] { background: color-mix(in srgb, var(--color-primary-main) 16%, transparent); color: var(--color-primary-main); }
+  .ui-chip[aria-pressed='true'], .ui-chip[aria-checked='true'] { background: color-mix(in srgb, var(--color-primary-main) 16%, transparent); color: var(--color-primary-main); }
   /* A chip that downloads: a teal icon, and a 2px line along its foot. */
   .ui-chip-dl { position: relative; overflow: hidden; }
   .ui-chip-dl::after { content: ''; position: absolute; bottom: 0; left: 0; width: var(--p, 0%); height: 2px; background: var(--color-primary-main); }

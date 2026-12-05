@@ -1,4 +1,4 @@
-"""Image processing utilities — contrast, saturation, sharpening, the Adjust editor's light maths and framing, and the helpers of the background cut-out."""
+"""Image processing utilities — contrast, saturation, sharpening, the Adjust editor's light maths and framing, the helpers of the background cut-out and the trace of a picture to SVG."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from zvisiongenerator.processing.matte import (
 from zvisiongenerator.processing.reframe import CropBox, Reframe, framed_size, reframe
 from zvisiongenerator.processing.saturation import adjust_saturation
 from zvisiongenerator.processing.sharpen import contrast_adaptive_sharpening
+from zvisiongenerator.processing.vectorise import VectoriseResult, VectoriseSettings, vectorise
 
 __all__ = [
     "MASK_SIZE",
@@ -28,6 +29,8 @@ __all__ = [
     "CropBox",
     "LightSettings",
     "Reframe",
+    "VectoriseResult",
+    "VectoriseSettings",
     "adjust_contrast",
     "adjust_light",
     "adjust_saturation",
@@ -39,5 +42,6 @@ __all__ = [
     "reframe",
     "to_rgba",
     "trimap",
+    "vectorise",
     "working_size",
 ]

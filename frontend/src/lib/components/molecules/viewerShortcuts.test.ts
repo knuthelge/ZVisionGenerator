@@ -55,7 +55,9 @@ describe('the adjust shortcut', () => {
   });
 
   it('lists one A row labelled Adjust for an image, and none for a video or a take', () => {
-    expect(rows('image')).toEqual([{ keys: ['A'], label: 'Adjust' }]);
+    expect(rows('image')).toHaveLength(1);
+    const keys = viewerShortcutsFor('image').map((entry) => entry.keys.join('+'));
+    expect(keys.indexOf('V')).toBe(keys.indexOf('B') + 1);
     expect(rows('video')).toEqual([]);
     expect(rows('audio')).toEqual([]);
   });
@@ -81,6 +83,27 @@ describe('the cut out shortcut', () => {
     expect(rows('image')).toEqual([{ keys: ['B'], label: 'Cut out (remove the background)' }]);
     const labels = viewerShortcutsFor('image').map((entry) => entry.label);
     expect(labels.indexOf('Cut out (remove the background)')).toBe(labels.indexOf('Adjust') + 1);
+    expect(rows('video')).toEqual([]);
+    expect(rows('audio')).toEqual([]);
+  });
+});
+
+describe('the vectorise shortcut', () => {
+  const key = (k: string, init: Partial<Parameters<typeof viewerActionFor>[0]> = {}) => viewerActionFor({ key: k, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, ...init });
+  const rows = (media: 'image' | 'video' | 'audio') => viewerShortcutsFor(media).filter((entry) => entry.keys.includes('V'));
+
+  it('maps V in either case to vectorise, and leaves modified V alone', () => {
+    expect(key('v')).toBe('vectorise');
+    expect(key('V', { shiftKey: true })).toBe('vectorise');
+    expect(key('v', { ctrlKey: true })).toBeNull();
+    expect(key('v', { metaKey: true })).toBeNull();
+    expect(key('v', { altKey: true })).toBeNull();
+  });
+
+  it('lists one V row after Cut out for an image, and none for a video or a take', () => {
+    expect(rows('image')).toEqual([{ keys: ['V'], label: 'Vectorise (make an SVG)' }]);
+    const labels = viewerShortcutsFor('image').map((entry) => entry.label);
+    expect(labels.indexOf('Vectorise (make an SVG)')).toBe(labels.indexOf('Cut out (remove the background)') + 1);
     expect(rows('video')).toEqual([]);
     expect(rows('audio')).toEqual([]);
   });

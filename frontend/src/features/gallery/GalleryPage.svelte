@@ -16,7 +16,7 @@
   import { belongsToView } from '$lib/state/viewMoves';
   import { jobStore } from '$lib/state/job.svelte';
   import { draft } from '$lib/state/draft.svelte';
-  import { audioTrackParams, editParams, extendParams, frameParams, referenceParams, reuseParams, frameSetNotice, useAsState, voiceParams, type AudioUseTarget, type DeleteOptions, type FrameTarget, type ReferenceTarget } from '$lib/state/assetActions';
+  import { audioTrackParams, editParams, extendParams, frameParams, referenceParams, reuseParams, frameSetNotice, useAsState, voiceParams, type AudioUseTarget, type DeleteOptions, type FrameTarget, type ReferenceTarget, type ViewerLayer } from '$lib/state/assetActions';
   import type { FramePoint } from '$lib/state/framePoint';
   import { runFrameGrab } from '$lib/state/frameGrab.svelte';
   import { heldUploads } from '$lib/state/heldUploads.svelte';
@@ -78,8 +78,8 @@
   let selectedAsset = $state<GalleryAsset | null>(null);
   let lightboxOpen = $state(false);
   let viewerTrigger = $state<HTMLElement | null>(null);
-  // A tile's Adjust opens the viewer with the editor already on its picture.
-  let adjustOnOpen = $state(false);
+  // A tile's Adjust or Vectorise opens the viewer with that layer already on its picture.
+  let openWith = $state<ViewerLayer | null>(null);
   // A copy the viewer shows although the loaded list may not hold it (an oldest-first page that stops short of its source, a
   // starred list): it sits beside its source until the viewer closes.
   let pinnedCopy = $state.raw<PinnedCopy | null>(null);
@@ -207,7 +207,7 @@
   function clearActiveAsset(): void {
     selectedAsset = null;
     lightboxOpen = false;
-    adjustOnOpen = false;
+    openWith = null;
     pinnedCopy = null;
   }
 
@@ -703,9 +703,9 @@
     selectedAsset = asset;
   }
 
-  function openViewer(asset: GalleryAsset, trigger: HTMLElement | null, adjust = false): void {
+  function openViewer(asset: GalleryAsset, trigger: HTMLElement | null, layer: ViewerLayer | null = null): void {
     viewerTrigger = trigger;
-    adjustOnOpen = adjust;
+    openWith = layer;
     selectAsset(asset);
     lightboxOpen = true;
   }
@@ -728,7 +728,12 @@
 
   /** A tile's Adjust: the viewer opens on that picture with the editor already open. */
   function adjustAsset(asset: GalleryAsset, trigger?: HTMLElement | null): void {
-    openViewer(asset, trigger ?? null, true);
+    openViewer(asset, trigger ?? null, 'adjust');
+  }
+
+  /** A tile's Vectorise: the viewer opens on that picture with the layer already open. */
+  function vectoriseAsset(asset: GalleryAsset, trigger?: HTMLElement | null): void {
+    openViewer(asset, trigger ?? null, 'vectorise');
   }
 
   /**
@@ -1062,6 +1067,7 @@
               onextend={extendAsset}
               onedit={editAsset}
               onadjust={adjustAsset}
+              onvectorise={vectoriseAsset}
               onupscale={upscaleAsset}
               oncutout={cutoutAsset}
               onhdr={hdrAsset}
@@ -1134,7 +1140,7 @@
 <AssetViewer
   assets={viewerAssets}
   origin={viewerTrigger}
-  {adjustOnOpen}
+  {openWith}
   onadjusted={adjustedInViewer}
   currentId={selectedAsset?.id ?? null}
   open={lightboxOpen && selectedAsset !== null}

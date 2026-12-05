@@ -165,6 +165,22 @@ It cuts out the main subject, so a scene without one (a landscape, a pattern) ha
 
 Open an image in the viewer and choose **Cut out** (key `B`), or use the **⋯** menu of its file. The job saves `<name>_cutout.png` next to the original, transparent, and leaves the original as it was. For an image made here, Upscale and Edit keep the transparency, and **Reuse settings** turns **Transparent** on. It uses the [same cut-out models and limits](#transparent-background), downloaded on first use after you confirm. An image that already has transparent areas is refused.
 
+## Make an SVG { #make-an-svg }
+
+Vectorise turns an image into an SVG: shapes instead of pixels, so it scales to any size. Use it for logos, icons, stickers, cutting machines and print. It runs on the computer without a model and starts no job.
+
+1. **Open it** with ++v++ in the viewer, or **Vectorise** in a file's **⋯** menu (in **More** on a phone). It is offered for images only.
+2. **Pick a kind.** **Illustration** suits flat art and is the start. **Logo** gives fewer, smoother shapes. **Line art** traces dark lines in one colour. **Poster** gives a posterised look.
+3. **Adjust the sliders.** **Colours** sets how many colours are kept (**Off** for Line art). **Detail** keeps smaller patches. **Smoothness** rounds the outlines. For fine lines, raise Detail and lower Smoothness. Double-click a slider to put it back to the kind's value; picking a kind resets all three.
+4. **Compare.** Hold **Compare**, ++m++ or the picture to see the original.
+5. **Download SVG** saves `<name>.svg` to your computer. Nothing is added to the Gallery or the output folder.
+
+The size line shows the number of shapes and the file size. Over 1 MB it suggests **Logo** or more **Smoothness**.
+
+Flat art, logos, stickers and line art trace well. A photo or a gradient gives a large file, banded or posterised; text becomes outlines. Flat art takes well under a second and a photo about ten.
+
+A transparent image traces without a background, but a plain background is traced as a shape, so run [**Cut out**](#remove-background) first. Soft edges are traced at their half-opacity line. The picture is traced at up to 1 megapixel, and the SVG scales from there.
+
 ## Use Ideogram 4's controls
 
 Ideogram 4 Instant adds two things to the Workspace; see [Ideogram 4 Instant](../reference/models.md#ideogram-4-instant) for the model itself.

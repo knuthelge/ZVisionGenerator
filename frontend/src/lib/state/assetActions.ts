@@ -32,6 +32,9 @@ export type UseAsState = Partial<Record<ReferenceTarget | AudioUseTarget, { disa
   voiceModel?: string;
 };
 
+/** The editors the viewer opens as a layer over an image. */
+export type ViewerLayer = 'adjust' | 'vectorise';
+
 /** Callbacks for the actions every asset surface offers; an absent callback hides its action. */
 export interface AssetActionHandlers {
   onpreview?: (asset: GalleryAsset, trigger: HTMLElement) => void;
@@ -47,6 +50,8 @@ export interface AssetActionHandlers {
   onadjust?: (asset: GalleryAsset, trigger?: HTMLElement | null) => void;
   /** An image is saved again with its background removed (a transparent PNG), as a job. */
   oncutout?: (asset: GalleryAsset) => void;
+  /** An image opens in the viewer's Vectorise layer (an SVG to download); a tile passes the element the viewer grows out of. */
+  onvectorise?: (asset: GalleryAsset, trigger?: HTMLElement | null) => void;
   /** An audio take becomes the Video tab's audio track or the Speech tab's voice. */
   onuseaudio?: (asset: GalleryAsset, target: AudioUseTarget) => void;
   onupscale?: (asset: GalleryAsset, factor: UpscaleFactor, method: UpscaleMethod) => void;

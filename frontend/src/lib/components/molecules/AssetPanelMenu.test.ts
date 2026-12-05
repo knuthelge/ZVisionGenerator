@@ -253,7 +253,7 @@ describe('AssetPanelMenu', () => {
   });
 
   describe('the Make block', () => {
-    const handlersWithOwn = () => ({ ...handlers(), onadjust: vi.fn(), oncutout: vi.fn(), onextend: vi.fn() });
+    const handlersWithOwn = () => ({ ...handlers(), onadjust: vi.fn(), oncutout: vi.fn(), onvectorise: vi.fn(), onextend: vi.fn() });
     const video: GalleryAsset = { ...image, id: 'out/sea.mp4', filename: 'sea.mp4', media_type: 'video', file_path: '/outputs/out/sea.mp4', upscale: null, extend: { available: true, reason: null } };
 
     function mountFor(asset: GalleryAsset, on: Record<string, unknown>) {
@@ -267,19 +267,19 @@ describe('AssetPanelMenu', () => {
       return byRow;
     };
 
-    it('gives Reuse its own row, then one row of cells for the three own actions of an image', () => {
+    it('gives Reuse its own row, then one row of cells for the four own actions of an image', () => {
       mountFor(image, handlersWithOwn());
 
       expect(rows().get('make-0')).toEqual(['reuse']);
-      expect(rows().get('make-own')).toEqual(['edit', 'adjust', 'cutout']);
-      expect(order().filter((action) => ['reuse', 'edit', 'adjust', 'cutout'].includes(action!))).toEqual(['reuse', 'edit', 'adjust', 'cutout']);
+      expect(rows().get('make-own')).toEqual(['edit', 'adjust', 'cutout', 'vectorise']);
+      expect(order().filter((action) => ['reuse', 'edit', 'adjust', 'cutout', 'vectorise'].includes(action!))).toEqual(['reuse', 'edit', 'adjust', 'cutout', 'vectorise']);
     });
 
-    it('has two cells for a cut-out image, which is offered no Cut out', () => {
+    it('has three cells for a cut-out image, which is offered no Cut out but can still be vectorised', () => {
       mountFor({ ...image, transparent: true }, handlersWithOwn());
 
       expect(rows().get('make-0')).toEqual(['reuse']);
-      expect(rows().get('make-own')).toEqual(['edit', 'adjust']);
+      expect(rows().get('make-own')).toEqual(['edit', 'adjust', 'vectorise']);
     });
 
     it('pairs the one own action of a video with Reuse, with no row of cells', () => {
@@ -316,7 +316,11 @@ describe('AssetPanelMenu', () => {
       keydown('ArrowRight');
       expect(document.activeElement).toBe(item('adjust'));
       keydown('ArrowRight');
+      expect(document.activeElement).toBe(item('cutout'));
       keydown('ArrowRight');
+      keydown('ArrowRight');
+      expect(document.activeElement).toBe(item('vectorise'));
+      keydown('ArrowLeft');
       expect(document.activeElement).toBe(item('cutout'));
       keydown('ArrowLeft');
       expect(document.activeElement).toBe(item('adjust'));

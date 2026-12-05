@@ -64,6 +64,7 @@ const REUSE_UNAVAILABLE = 'Reusable settings unavailable';
 const EDIT_HINT = 'Paint over part of it';
 const ADJUST_HINT = 'Crop, light and colour';
 const CUTOUT_HINT = 'Remove the background';
+const VECTORISE_HINT = 'An SVG to download';
 const NO_PROMPT = 'No prompt recorded';
 
 /**
@@ -74,7 +75,7 @@ const NO_PROMPT = 'No prompt recorded';
  * its hint; the reason is also its tooltip, which a touch shows as a toast. Move is offered when `openMove` is given.
  */
 export function assetPanel(asset: GalleryAsset, handlers: AssetActionHandlers, options: PanelOptions = {}): AssetPanel {
-  const { onreuse, onreference, onextend, onedit, onadjust, oncutout, onuseframe, onupscale, onhdr, onuseaudio, ondelete, onstar } = handlers;
+  const { onreuse, onreference, onextend, onedit, onadjust, oncutout, onvectorise, onuseframe, onupscale, onhdr, onuseaudio, ondelete, onstar } = handlers;
   const { deleting = false, useAs = {}, openMove, point = null, onview } = options;
 
   const make: PanelItem[] = [];
@@ -92,6 +93,8 @@ export function assetPanel(asset: GalleryAsset, handlers: AssetActionHandlers, o
   if (onadjust && canAdjust(asset)) make.push({ kind: 'item', id: 'adjust', label: 'Adjust', icon: 'sliders', hint: ADJUST_HINT, onselect: () => onadjust(asset) });
   // An image without a transparent background can have it removed: a cut-out copy is saved beside it.
   if (oncutout && canCutOut(asset)) make.push({ kind: 'item', id: 'cutout', label: 'Cut out', icon: 'scissors', hint: CUTOUT_HINT, onselect: () => oncutout(asset) });
+  // An image can be traced to an SVG, shown in the viewer and downloaded; nothing is saved.
+  if (onvectorise && canAdjust(asset)) make.push({ kind: 'item', id: 'vectorise', label: 'Vectorise', icon: 'vector', hint: VECTORISE_HINT, onselect: () => onvectorise(asset) });
   if (onuseaudio && asset.media_type === 'audio') {
     const track = audioTrackItem(asset, onuseaudio, useAs);
     if (track) make.push(track);

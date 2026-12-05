@@ -1,6 +1,6 @@
 # Vectorise an image to SVG
 
-**Status:** Proposed (2026-12-05)
+**Status:** Done (2026-12-05)
 
 ## Idea
 
@@ -70,7 +70,7 @@ Things the tests settled:
 
 - **SVGs in the gallery** (saved beside the source, with thumbnails, the viewer and **Made from**). That needs a new kind of asset, safe serving and every image action shut off for it. Add it only if people ask.
 - **Removing the background in Vectorise.** **Cut out** already does that.
-- **The CLI.** No CLI command works on an existing file yet; this can come with [Copy a CLI command from any asset](asset-cli-command.md) or a wider command for existing files.
+- **The CLI.** No CLI command works on an existing file yet; this can come with [Copy a CLI command from any asset](../asset-cli-command.md) or a wider command for existing files.
 - **Learned vectorisers:**
   - OmniSVG needs 17–26 GB.
   - StarVector loses to VTracer outside simple icons.

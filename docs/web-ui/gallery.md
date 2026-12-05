@@ -18,7 +18,7 @@ Each tile's **⋯** opens the [file panel](#the-file-panel), with the same actio
 
 A file's **⋯**, a right-click or a press and hold opens one panel with all its actions, the same on Gallery tiles, in the Workspace preview and strip, and in the viewer.
 
-- **Reuse settings** comes first, then the file's own action: **Edit**, **Adjust** and **Cut out** for an image, **Extend** for a video, **Audio track** for an audio take. **Adjust** opens the viewer straight into its editor.
+- **Reuse settings** comes first, then the file's own action: **Edit**, **Adjust**, **Cut out** and **Vectorise** for an image, **Extend** for a video, **Audio track** for an audio take. **Adjust** and **Vectorise** open the viewer straight into their layers.
 - **Use as**, **Upscale** and **HDR** list their choices, each saying what it makes. A video's **Use as** holds **Audio track**, which makes its sound the audio track of a new clip. An upscale that may run out of memory reads **· high memory**, and one whose upscaler isn't downloaded yet names the download. A speech take's **Use as** holds **Voice** and **Saved voice**.
 - **Download**, **Move**, **Copy prompt** and **Delete** end the panel. **Delete** asks first.
 - **View** is in the panel's head where a click on the picture doesn't open the viewer: in Select mode, in the Workspace preview and in the strip.
@@ -68,6 +68,8 @@ On a touch screen the same actions are in a dock under the picture; see [Viewer 
 **Adjust** (++a++) crops, rotates, flips and corrects an image without a model; see [Adjust](#adjust). It is also in an image's file panel; on a phone it is in **More**.
 
 **Cut out** (++b++) starts a job that saves a copy with the background removed; see [Remove the background of an image you have](../guides/images.md#remove-background). On a phone it is in **More**.
+
+**Vectorise** (++v++) makes an SVG of an image; see [Make an SVG](../guides/images.md#make-an-svg). It is also in an image's file panel; on a phone it is in **More**.
 
 ### Adjust { #adjust }
 

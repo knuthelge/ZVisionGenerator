@@ -203,7 +203,7 @@
   .fp-grid.sideways { grid-template-columns: repeat(8, minmax(0, 1fr)); grid-auto-flow: row dense; }
   .fp-section { display: contents; }
   /* The Make row of cells: as many equal cells as fit, so five or more wrap. */
-  .fp-cells { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--sp-6); }
+  .fp-cells { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: var(--sp-6); }
   .fp-cells :global(.fp-cell) { min-height: 56px; background: var(--color-bg-surface-hover); }
   /* Greyed, as a greyed choice is: no fill, a hairline, and the reason in the tooltip. */
   .fp-cells :global(.fp-cell[aria-disabled='true']) { background: transparent; box-shadow: inset 0 0 0 1px var(--color-border-subtle); }

@@ -833,4 +833,35 @@ describe('AssetTile star', () => {
       expect(menuActions()).not.toContain('adjust');
     });
   });
+
+  describe('Vectorise', () => {
+    function openMenu(asset: GalleryAsset): void {
+      (target.querySelector(`button[aria-label="More actions for ${asset.filename}"]`) as HTMLButtonElement).click();
+      flushSync();
+    }
+
+    it('lists Vectorise for an image and calls onvectorise with the asset and the tile\'s menu button', () => {
+      const onvectorise = vi.fn();
+      const asset = makeAsset();
+      mountTile({ asset, onvectorise });
+      openMenu(asset);
+      expect(menuActions()).toContain('vectorise');
+
+      (document.querySelector('[role="menu"] [data-action="vectorise"]') as HTMLElement).click();
+      expect(onvectorise).toHaveBeenCalledWith(asset, target.querySelector(`button[aria-label="More actions for ${asset.filename}"]`));
+    });
+
+    it('lists no Vectorise for a video, or without a handler', () => {
+      const video = makeAsset({ id: 'out/a.mp4', filename: 'a.mp4', media_type: 'video', file_path: '/outputs/out/a.mp4' });
+      mountTile({ asset: video, onvectorise: vi.fn() });
+      openMenu(video);
+      expect(menuActions()).not.toContain('vectorise');
+      page.unmount();
+
+      const image = makeAsset();
+      mountTile({ asset: image });
+      openMenu(image);
+      expect(menuActions()).not.toContain('vectorise');
+    });
+  });
 });
