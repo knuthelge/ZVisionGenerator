@@ -59,6 +59,13 @@ class TestTailCommand:
         assert command[command.index("-f") + 1] == "rawvideo"
         assert command[-1] == "-"
 
+    def test_converts_to_rgb_without_rounding_the_colours_down(self):
+        # accurate_rnd without full_chroma_int darkens more than the default conversion does, so both are needed.
+        command = _build_tail_command("clip.mp4", 3.5)
+        name, _, options = command[command.index("-vf") + 1].partition("=")
+        assert name == "scale"
+        assert {"accurate_rnd", "full_chroma_int"} <= set(options.removeprefix("flags=").split("+"))
+
     def test_seeks_before_the_input(self):
         command = _build_tail_command("clip.mp4", 3.5)
         assert command.index("-ss") < command.index("-i")
