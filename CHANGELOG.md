@@ -56,6 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Dragging a snippet onto a prompt.** Type `$` in the prompt to add one.
 
 ### Fixed
+- **Extend darkens less.** Each Extend and Auto chain part read the end of the clip slightly too dark, which added up over several parts.
 - **Pruned MiniMax H3 checkpoints stored in bf16 convert.** They were refused with "pruned AdaLN curve is not a projection of stock's time embedding", because the check counted the rounding of bf16 as a mismatch.
 - **A tap brings back the viewer's controls on a tablet with the details open.** They could stay hidden until the details were closed.
 - **The Web UI added to a phone's Home Screen picks up an update.** It could keep loading the old version of the app for hours after an update, even when closed and opened again.

@@ -21,6 +21,10 @@ if TYPE_CHECKING:
 # Seconds before the first wanted frame where the read starts, so the decoder is warmed up from a keyframe.
 TAIL_MARGIN_SECONDS = 2.0
 
+# ffmpeg's default YUV to RGB conversion rounds down, which darkens the carried frames a little more with every Extend.
+# Both rounding flags are needed: accurate_rnd alone darkens more than the default.
+_EXACT_RGB = "scale=flags=bicubic+accurate_rnd+full_chroma_int"
+
 
 def _tail_start_seconds(frame_count: int, fps: float, video_start: float = 0.0, frames: int = CARRY_FRAMES) -> float:
     """Return where to start reading so the last *frames* frames are in the stream; 0.0 means from the beginning.
@@ -44,7 +48,7 @@ def _build_tail_command(path: str | Path, start: float) -> list[str]:
         start: Seconds to seek to before decoding; 0.0 reads from the beginning.
     """
     seek = ["-ss", f"{start:.6f}"] if start > 0 else []
-    return ["ffmpeg", "-v", "error", *seek, "-i", str(path), "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    return ["ffmpeg", "-v", "error", *seek, "-i", str(path), "-map", "0:v:0", "-vf", _EXACT_RGB, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
 
 
 def _read_tail_frames(
