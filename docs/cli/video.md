@@ -74,7 +74,7 @@ ziv-video --extend clip.mp4 --extend-seconds 20 --auto-chain --prompt "She walks
 `--auto-chain` is the command-line [Auto chain](../guides/video.md#auto-chain), with the same plan; the guide says when a video is made in parts and how.
 
 - Before the model loads, a **Too large** job, or one longer than `--longest-part`, prints the plan, for example `Auto chain: 5 parts, each continuing the last.`, or the reason it is made as one clip.
-- **A prompts file is never made in parts.** With `-p` (or no prompt source at all, which reads the default file), a **Too large** job prints `Auto chain: A prompts file runs each prompt as one clip.` and each prompt is made as one clip.
+- **A prompts file is made in parts too.** With `-p` (or no prompt source at all, which reads the default file), the job is planned once and every prompt is made in the same parts. Part 1 gets the prompt; each later part gets the entry's `scene:` (or the `--scene`) alone, or continues from the last frames when there is none. Add `--enhance`, or an `enhance:` in an entry, to have the enhancer write each prompt's parts; see [Write the parts with --enhance](#parts-enhance).
 - A video you stop with `q` or `n`, or that fails after its first part, is still saved.
 
 ### Give a part its own action (--next-part) { #next-part }
@@ -85,7 +85,7 @@ ziv-video -m ltx-4 --frames 481 --auto-chain --scene "A cabin kitchen, warm ligh
 
 `--scene` says how things look and is sent with every part. `--prompt` is the action of part 1 and each `--next-part` is the action of the next part in order, so part *k* is sent the scene and the (*k* − 1)-th `--next-part`. `""` keeps a place: that part is sent the scene only, or with no `--scene` continues from the last frames of the part before it. A text past the last part joins the last part. Choices such as `{a|b}` are picked for each part. The texts are used only when the video is made in parts; a one-clip job ignores them and prints nothing.
 
-- **Not with `--idea` or a prompts file.** `--next-part` is refused with `--idea` (the enhancer writes each part's action from the idea) and with a prompts file (`--next-part can't be used with a prompts file; a prompts file runs each prompt as one clip.`). A run with only `--scene` or `--extend`, and no `--prompt`, may still use it.
+- **Not with `--idea` or a prompts file.** `--next-part` is refused with `--idea` (the enhancer writes each part's action from the idea) and with a prompts file (`--next-part can't be used with a prompts file; --enhance writes the later parts of each prompt.`). A run with only `--scene` or `--extend`, and no `--prompt`, may still use it.
 - **A prompt alone is part 1 only.** With `--prompt` and no `--next-part` or `--enhance`, a job made in parts prints once `Parts 2-5 have no action: --prompt goes to part 1 only and they get the scene only. Use --enhance to spread it over all parts, or add --next-part for each.` The range ends at the video's last part; a two-part video prints the form for one part, `Part 2 has no action: …`. With no `--scene`, the line says they continue from the last frames instead. A video with no `--prompt` at all gets no such line: its parts are sent the scene alone, or continue from the last frames with no scene.
 
 ### Write the parts with --enhance { #parts-enhance }

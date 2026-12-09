@@ -2397,7 +2397,7 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
         args.fps = model_info.default_fps
     _normalize_video_steps(args, app_config, model_info)
     if _checkbox(form, "auto_chain"):
-        auto_chain(args, app_config, model_info.family, model_name, resolved_model, memory_budget(), prompt_file=prompt_source == "file")
+        auto_chain(args, app_config, model_info.family, model_name, resolved_model, memory_budget())
 
     request = VideoGenerationRequest(
         backend=None,
@@ -2689,7 +2689,7 @@ def _is_idea_submit(form: Any) -> bool:
     return optional_text(form, "prompt_source") == IDEA_SOURCE
 
 
-_PROMPT_FILE_NEXT_PART_MESSAGE = "Later parts need a typed prompt; a prompt file runs each prompt as one clip."
+_PROMPT_FILE_NEXT_PART_MESSAGE = "Later parts can't be typed with a prompt file; Enhance writes the later parts of each prompt."
 
 
 def _refuse_idea_conflicts(form: Any, *, workflow: str) -> None:

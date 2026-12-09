@@ -184,9 +184,9 @@ A clip too large for your computer's memory can be made in parts: each part cont
 
 Auto chain acts on a job the [memory tag](../concepts/memory.md#the-memory-tag) calls **Too large**, as you have set it, and on a job longer than **Longest part**. On Windows and Linux, Auto chain also leaves 0.5 GB of the graphics card free for other programs, so a clip the tag calls **Tight** can still be made in parts. Any other job is made as one clip.
 
-**Longest part (s)** sits under **Auto chain** while it is on, and empty (*Auto*) means no cap. It caps how long each part is, rounded up to whole Extend steps, so a longer video is made in parts even when it would fit in one go. Memory can still make parts shorter. A job with a **Last frame**, or from a **Prompt file**, runs as one clip.
+**Longest part (s)** sits under **Auto chain** while it is on, and empty (*Auto*) means no cap. It caps how long each part is, rounded up to whole Extend steps, so a longer video is made in parts even when it would fit in one go. Memory can still make parts shorter. A job with a **Last frame** runs as one clip. A **Prompt file** is planned once, and every prompt in it is made in the same parts: part 1 gets the prompt, and each later part gets the entry's scene alone (or continues from the last frames with none) unless **Enhance each image when generating** writes the parts.
 
-- **When a job can't be split,** the hint says why and the job is made as one clip: a **Last frame** is set, the prompts come from a **Prompt file** (*A prompt file runs each prompt as one clip.*), or even the shortest part is **Too large** for this computer (*Even the shortest part is too large for this computer, so this runs as one clip.*). Auto chain never changes **Low memory**: on LTX with it off, a job whose shortest part is **Too large** but would not be with it on reads *Turn on Low memory to make it fit.* Turn it on yourself; see [Fit a clip in memory](#fit-a-clip-in-memory).
+- **When a job can't be split,** the hint says why and the job is made as one clip: a **Last frame** is set, or even the shortest part is **Too large** for this computer (*Even the shortest part is too large for this computer, so this runs as one clip.*). Auto chain never changes **Low memory**: on LTX with it off, a job whose shortest part is **Too large** but would not be with it on reads *Turn on Low memory to make it fit.* Turn it on yourself; see [Fit a clip in memory](#fit-a-clip-in-memory).
 - **With Upscale on,** the job is judged with the upscale counted in, and every part is made small and upscaled.
 - **A chain has no time estimate.**
 
@@ -241,7 +241,7 @@ What happens depends on which boxes hold text:
 - **A note above Generate** says when parts would get only the Scene, and when there is no Scene to keep people and places the same. It never stops **Generate**.
 - **From an Idea,** the enhancer writes a Scene of looks and one action for every part, so the boxes are hidden; see [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea).
 
-**One clip has no parts.** The boxes are hidden, and **Generate** sends the Scene and the Action alone, when Auto chain is off, when the job fits as one clip and is no longer than **Longest part**, when a **Last frame** is set, and with a **Prompt file**, which runs each prompt as one clip. On a job that is **Too large**, the Auto chain hint says *A prompt file runs each prompt as one clip.*
+**One clip has no parts.** The boxes are hidden, and **Generate** sends the Scene and the Action alone, when Auto chain is off, when the job fits as one clip and is no longer than **Longest part**, and when a **Last frame** is set.
 
 !!! tip "Speech across parts"
 

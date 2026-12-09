@@ -912,7 +912,7 @@ def test_next_parts_on_a_clip_made_in_one_go_are_accepted_and_unused(new_clip, m
     assert not getattr(job["args"], "video_parts", None)
 
 
-def test_a_prompt_file_job_that_is_too_large_runs_as_one_clip(new_clip, monkeypatch, tmp_path):
+def test_a_prompt_file_job_that_is_too_large_is_made_in_parts_without_the_enhancer(new_clip, monkeypatch, tmp_path):
     _limit_memory(monkeypatch, new=161, extend=121)
     path = tmp_path / "prompts.yaml"
     path.write_text("shots:\n  - prompt: first\n  - prompt: second\n", encoding="utf-8")
@@ -921,8 +921,10 @@ def test_a_prompt_file_job_that_is_too_large_runs_as_one_clip(new_clip, monkeypa
 
     assert response.status_code == 200
     (job,) = new_clip
-    assert not getattr(job["args"], "video_parts", None)
-    assert "parts" not in job["context"]["meta"]
+    assert len(job["args"].video_parts) > 1
+    assert job["args"].next_parts == ()
+    assert job["args"].enhance is None
+    assert "parts" in job["context"]["meta"]
 
 
 def test_later_parts_with_a_prompt_file_are_refused(new_clip, monkeypatch, tmp_path):
@@ -933,7 +935,7 @@ def test_later_parts_with_a_prompt_file_are_refused(new_clip, monkeypatch, tmp_p
     response = _post_new({"auto_chain": "true", "prompt_source": "file", "prompts_file": str(path), "prompt_option_id": ["shots:0"], "next_part": ["", "She waves."]})
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "Later parts need a typed prompt; a prompt file runs each prompt as one clip."
+    assert response.json()["detail"] == "Later parts can't be typed with a prompt file; Enhance writes the later parts of each prompt."
     assert new_clip == []
     # Empty boxes are not later parts.
     assert _post_new({"auto_chain": "true", "prompt_source": "file", "prompts_file": str(path), "prompt_option_id": ["shots:0"], "next_part": ["", " "]}).status_code == 200

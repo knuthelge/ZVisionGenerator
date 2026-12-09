@@ -409,7 +409,7 @@ export interface JobMemory {
   /** MiniMax H3 only: the estimated generation time, in seconds. */
   expected_seconds: number | null;
   /** Clip and extension, a row that is Too large or longer than the Longest part but has no `chain`: why it can't be made in parts. */
-  parts_reason?: 'end_image' | 'prompt_file' | 'low_memory' | 'too_large' | null;
+  parts_reason?: 'end_image' | 'low_memory' | 'too_large' | null;
   /** Present when the job was judged on something other than what was asked (a LoRA that is not available). */
   notes?: string[];
 }

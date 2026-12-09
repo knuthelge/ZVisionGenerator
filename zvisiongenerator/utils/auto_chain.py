@@ -29,7 +29,6 @@ __all__ = [
     "LOW_MEMORY",
     "NO_ESTIMATE",
     "NO_PART_FITS",
-    "PROMPT_FILE",
     "REFUSED",
     "AutoChainDecision",
     "auto_chain",
@@ -42,7 +41,6 @@ __all__ = [
 # The reason codes of a job that runs as one clip although Auto chain is on (``AutoChainDecision.reason``, ``_Unsplittable.code`` and ``plan_chain``'s second value).
 NO_ESTIMATE = "no_estimate"
 END_IMAGE = "end_image"
-PROMPT_FILE = "prompt_file"
 REFUSED = "refused"
 LOW_MEMORY = "low_memory"
 NO_PART_FITS = "too_large"
@@ -53,7 +51,7 @@ class _Unsplittable:
     """Why a job can never be made in parts.
 
     Attributes:
-        code: ``PROMPT_FILE`` or ``END_IMAGE`` (the job itself) or ``REFUSED`` (the family cannot extend a clip here).
+        code: ``END_IMAGE`` (the job itself) or ``REFUSED`` (the family cannot extend a clip here).
         detail: The family's own refusal, for ``REFUSED``.
     """
 
@@ -68,7 +66,7 @@ class AutoChainDecision:
     Attributes:
         parts: The parts to make the job in (a New clip's part 1 first), or ``None`` for one clip.
         reason: Why the job runs as one clip although Auto chain is on (no estimate, it cannot be split, or even its shortest part is Too large), as a code (``NO_ESTIMATE``,
-            ``END_IMAGE``, ``PROMPT_FILE``, ``REFUSED``, ``LOW_MEMORY`` or ``NO_PART_FITS``); ``None`` otherwise.
+            ``END_IMAGE``, ``REFUSED``, ``LOW_MEMORY`` or ``NO_PART_FITS``); ``None`` otherwise.
         detail: The family's own refusal, for ``REFUSED``; ``None`` otherwise.
     """
 
@@ -77,9 +75,7 @@ class AutoChainDecision:
     detail: str | None = None
 
 
-def auto_chain(
-    args: argparse.Namespace, config: dict[str, Any], model_family: str, model_name: str, resolved_model: str, machine: MemoryBudget | None, *, prompt_file: bool = False
-) -> AutoChainDecision:
+def auto_chain(args: argparse.Namespace, config: dict[str, Any], model_family: str, model_name: str, resolved_model: str, machine: MemoryBudget | None) -> AutoChainDecision:
     """Decide what Auto chain does to the job *args* describe, apply it to *args* and return the decision.
 
     A job made in parts gets ``video_parts`` and ``num_frames`` set to the window of part 1: its frames for a New clip (the whole length before), its carried and new frames for
@@ -92,18 +88,15 @@ def auto_chain(
         model_name: The model as picked.
         resolved_model: What the name resolves to: a model folder or ``owner/repo[@revision]``.
         machine: The memory this machine offers; ``None`` when it has none.
-        prompt_file: Whether the job's prompts come from a prompts file, which runs each prompt as one clip.
     """
-    decision = decide_auto_chain(args, config, model_family, video_weights(model_family, model_name, resolved_model), machine, prompt_file=prompt_file)
+    decision = decide_auto_chain(args, config, model_family, video_weights(model_family, model_name, resolved_model), machine)
     if decision.parts is not None:
         args.video_parts = decision.parts
         args.num_frames = decision.parts[0].window
     return decision
 
 
-def decide_auto_chain(
-    args: argparse.Namespace, config: dict[str, Any], model_family: str, weights: MemoryWeights | None, machine: MemoryBudget | None, *, prompt_file: bool = False
-) -> AutoChainDecision:
+def decide_auto_chain(args: argparse.Namespace, config: dict[str, Any], model_family: str, weights: MemoryWeights | None, machine: MemoryBudget | None) -> AutoChainDecision:
     """Return what Auto chain does to the job *args* describe: the plan of the Web UI's tag, or nothing. It changes nothing.
 
     Only a job that is Too large once the room for other programs is left free (:func:`needs_parts`), or longer than the Longest part (``args.longest_part``, seconds), changes: a clip that grades Tight but would
@@ -117,7 +110,6 @@ def decide_auto_chain(
         model_family: The detected video model family.
         weights: What the model's files hold; ``None`` when they cannot be sized.
         machine: The memory this machine offers; ``None`` when it has none.
-        prompt_file: Whether the job's prompts come from a prompts file; a Too large one is then one clip, with the reason ``PROMPT_FILE``.
     """
     family = video_family(config, model_family)
     if family is None or weights is None or machine is None or not machine.gpu_bytes:
@@ -131,7 +123,7 @@ def decide_auto_chain(
         return AutoChainDecision(reason=NO_ESTIMATE)
     if not splits:
         return AutoChainDecision()
-    blocked = unsplittable(config, model_family, extending=new_frames is not None, upscale=job.upscale, end_image=args.end_image_path is not None, prompt_file=prompt_file)
+    blocked = unsplittable(config, model_family, extending=new_frames is not None, upscale=job.upscale, end_image=args.end_image_path is not None)
     if blocked is not None:
         return AutoChainDecision(reason=blocked.code, detail=blocked.detail)
     plan, why = plan_chain(job, family, machine, weights, new_frames=new_frames, longest=longest)
@@ -202,12 +194,11 @@ def _low_memory_helps(job: MemoryJob, family: VideoFamily, machine: MemoryBudget
     return verdict.status != TOO_LARGE or _plan(on, family, machine, weights, new_frames, longest) is not None
 
 
-def unsplittable(config: dict[str, Any], model_family: str, *, extending: bool, upscale: bool, end_image: bool, prompt_file: bool = False) -> _Unsplittable | None:
+def unsplittable(config: dict[str, Any], model_family: str, *, extending: bool, upscale: bool, end_image: bool) -> _Unsplittable | None:
     """Return why a job can never be made in parts, whatever the memory says, or ``None`` when nothing blocks it.
 
     The one rule the Web UI's memory answer and Auto chain's decision share. A model that cannot extend here, or cannot upscale an extension
-    when the clip is upscaled, has no parts to offer. A last frame only blocks a New clip, because its request already refuses one for an extension. A prompts file blocks
-    both, before any other reason: it runs each prompt as one clip.
+    when the clip is upscaled, has no parts to offer. A last frame only blocks a New clip, because its request already refuses one for an extension.
 
     Args:
         config: The loaded config.
@@ -215,10 +206,7 @@ def unsplittable(config: dict[str, Any], model_family: str, *, extending: bool, 
         extending: Whether the job extends a video (a New clip otherwise).
         upscale: Whether the clip is upscaled, as every part of it is.
         end_image: Whether the clip ends on a last frame.
-        prompt_file: Whether the job's prompts come from a prompts file.
     """
-    if prompt_file:
-        return _Unsplittable(PROMPT_FILE)
     try:
         refusal = unsupported_video_request(config, model_family, image=False, extend=True, upscale=upscale)
     except ValueError:

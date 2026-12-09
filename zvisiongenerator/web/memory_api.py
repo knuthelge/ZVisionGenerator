@@ -21,7 +21,7 @@ The answer is ``None`` when the machine has no memory budget or the weights cann
 - ``rows[].chain`` and ``parts_reason``: only on the answer of a clip or an extension whose model can extend here. Each row that grades ``too_large``, or
   is longer than the request's ``longest_part``, gains ``chain``, the same job made in parts at that row's level: ``{"parts", "part_frames", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}``. ``parts`` is the
   fewest that are not Too large, ``part_frames`` part 1's frames, and the verdict is one part's (the larger of a New chain's first clip and the largest Extend window; it Fits or is Tight) in the row's own words,
-  with ``details`` naming that part. A row that cannot be split has ``"chain": null``, and the answer's ``parts_reason`` says why (``"prompt_file"``, ``"end_image"``,
+  with ``details`` naming that part. A row that cannot be split has ``"chain": null``, and the answer's ``parts_reason`` says why (``"end_image"``,
   ``"low_memory"``: the Low memory off row of an LTX clip that would be made with Low memory on, or ``"too_large"``: even the shortest part is Too large). A chain has no time estimate; ``expected_seconds`` is the job as set. The answer never depends on whether the Web UI's Auto chain is on.
 - ``notes``: present only when the job was judged on something other than what was asked: short sentences naming each LoRA that is not
   available (counted as 0 bytes). Only LoRAs produce notes; an Extend length that is not a multiple of the model's step is judged at the
@@ -53,7 +53,7 @@ from zvisiongenerator.utils.model_metadata import alias_map, model_download_size
 from zvisiongenerator.utils.paths import resolve_model_path
 from zvisiongenerator.utils.video_extend import extend_step, resolve_extend_frames, window_frames
 from zvisiongenerator.utils.video_parts import longest_part_frames
-from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, needs_parts, plan_chain, unsplittable
+from zvisiongenerator.utils.auto_chain import END_IMAGE, needs_parts, plan_chain, unsplittable
 from zvisiongenerator.utils.video_memory_job import ChainPlan, clip_memory_job, video_weights
 from zvisiongenerator.utils.weight_totals import resolve_image_weights
 from zvisiongenerator.web.config import WebUiConfig
@@ -100,7 +100,7 @@ class _ChainSpec:
     Attributes:
         family: The model's family on this platform.
         new_frames: The frames an extension adds; ``None`` for a New clip, whose ``job.frames`` are the whole length.
-        blocked: Why the job can never be split (``"prompt_file"`` or ``"end_image"``, the codes of :func:`~zvisiongenerator.utils.auto_chain.unsplittable`), or ``None``.
+        blocked: Why the job can never be split (``"end_image"``, the code of :func:`~zvisiongenerator.utils.auto_chain.unsplittable`), or ``None``.
         longest_part: The Longest part in seconds, or ``None`` for no cap.
     """
 
@@ -276,8 +276,8 @@ def memory_response(
       ``extend`` (``side=amount``); the size judged is what the model draws, and the picture is its one reference. A plain image may send
       ``upscale`` (2 or 4) and ``image`` (a start image is set): it is judged at its final size, starting from a picture.
     - **Video:** ``low_memory`` (default on); a clip sends ``ratio``, ``size``, ``width``, ``height``, ``frames``, ``upscale``, ``steps``, ``image``
-      (an image to video clip), ``end_image`` (a last frame is set, which keeps a Too large clip from being split), ``prompt_file`` (the prompts come from a prompts file, which runs each prompt as one clip and keeps a Too large job from being split), ``review``, ``references`` (how many) and ``lora``. An extension sends ``source`` (the clip's path),
-      ``extend_frames`` (the default length when absent), ``steps``, ``references``, ``prompt_file`` and ``lora``; the window the model generates is judged.
+      (an image to video clip), ``end_image`` (a last frame is set, which keeps a Too large clip from being split), ``review``, ``references`` (how many) and ``lora``. An extension sends ``source`` (the clip's path),
+      ``extend_frames`` (the default length when absent), ``steps``, ``references`` and ``lora``; the window the model generates is judged.
       Either may send ``longest_part`` (seconds, greater than 0, the Longest part of Auto chain): a job longer than that gets a ``chain`` even when it fits.
 
     Args:
@@ -361,25 +361,21 @@ def _video_response(
         job, seconds = _clip_job(payload, web_config, model_info, steps=steps, references=references, low_memory=low_memory, lora_bytes=lora_size.total)
         new_frames = None
         end_image = json_field(payload, "end_image", bool, "a boolean") is True
-    prompt_file = json_field(payload, "prompt_file", bool, "a boolean") is True
     longest_part = json_field(payload, "longest_part", (int, float), "a number of seconds greater than 0")
     if longest_part is not None and not 0 < longest_part < math.inf:
         raise ValueError("longest_part must be a number of seconds greater than 0.")
-    chain = _chain_spec(web_config, family, new_frames=new_frames, upscale=job.upscale, end_image=end_image, prompt_file=prompt_file, longest_part=longest_part)
+    chain = _chain_spec(web_config, family, new_frames=new_frames, upscale=job.upscale, end_image=end_image, longest_part=longest_part)
     return video_memory(name, resolved_path, job, frame=kind, seconds=seconds, budget=budget, downloaded=downloaded, loras=loras, notes=notes, chain=chain, find_local_dir=find_local_dir)
 
 
-def _chain_spec(web_config: WebUiConfig, family: str, *, new_frames: int | None, upscale: bool, end_image: bool, prompt_file: bool, longest_part: float | None) -> _ChainSpec | None:
-    """Return what planning a chain needs, or ``None`` when this machine cannot extend a clip of *family* (its rows then have no chain).
-
-    A job from a prompts file is blocked (``"prompt_file"``) only where its model could otherwise extend, so a model that cannot never reports it.
-    """
+def _chain_spec(web_config: WebUiConfig, family: str, *, new_frames: int | None, upscale: bool, end_image: bool, longest_part: float | None) -> _ChainSpec | None:
+    """Return what planning a chain needs, or ``None`` when this machine cannot extend a clip of *family* (its rows then have no chain)."""
     app_config = web_config.app_config
     described = video_family(app_config, family)
     reason = unsplittable(app_config, family, extending=new_frames is not None, upscale=upscale, end_image=end_image)
     if described is None or (reason is not None and reason.code != END_IMAGE):
         return None
-    blocked = PROMPT_FILE if prompt_file else None if reason is None else reason.code
+    blocked = None if reason is None else reason.code
     return _ChainSpec(family=described, new_frames=new_frames, blocked=blocked, longest_part=longest_part)
 
 

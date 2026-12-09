@@ -1207,6 +1207,44 @@ class TestVideoChains:
         assert [payload["next_parts"] for payload in later.records] == [list(beats[0])] * 2 + [list(beats[1])] * 2
         assert all("next_parts_input" not in payload for payload in later.records)
 
+    def _run_file_chain(self, tmp_path, *, enhanced):
+        prompts = {"shots": [("A busker plays.", None), ("A dog runs.", None)]}
+        args = _make_video_args(video_parts=self.PARTS, num_frames=65, output=str(tmp_path), steps=8, seed=100)
+        config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
+        plan = _make_plan(prompts, args, config=config, scene_by_set={"shots": ["A square.", "A park."]})
+        if enhanced:
+            beats = {0: ("busker 2", "busker 3"), 1: ("dog 2", "dog 3")}
+            plan = JobPlan(
+                iterations=tuple(
+                    replace(it, enhance=EnhanceSettings(), enhance_status=EnhanceStatus.ENHANCED, enhanced_prompt=f"action {it.prompt_index}", enhanced_next_parts=beats[it.prompt_index])
+                    for it in plan.iterations
+                )
+            )
+        runs: list = []
+        with (
+            patch("zvisiongenerator.video_runner.build_video_workflow", return_value=_ChainWorkflow("extend", runs, tmp_path)),
+            patch("zvisiongenerator.video_runner.load_extend_source", side_effect=self._source_at(tmp_path / "clip.mp4")),
+        ):
+            run_video_batch(_make_mock_video_backend(), MagicMock(), make_ltx_info(), _ChainWorkflow("new", runs, tmp_path), prompts, config, args, plan=plan)
+        requests = [request for _, request in runs]
+        return requests[:3], requests[3:]
+
+    def test_a_prompts_file_chain_sends_each_entry_its_own_scene_and_written_parts(self, tmp_path):
+        first, second = self._run_file_chain(tmp_path, enhanced=True)
+
+        assert [request.resolved_scene for request in first] == ["A square."] * 3
+        assert [request.resolved_scene for request in second] == ["A park."] * 3
+        assert [request.resolved_prompt for request in first[1:]] == ["busker 2", "busker 3"]
+        assert [request.resolved_prompt for request in second[1:]] == ["dog 2", "dog 3"]
+
+    def test_a_prompts_file_chain_without_the_enhancer_sends_later_parts_the_entry_scene_alone(self, tmp_path):
+        first, second = self._run_file_chain(tmp_path, enhanced=False)
+
+        assert [request.resolved_prompt for request in first] == ["A busker plays.", "", ""]
+        assert [request.resolved_prompt for request in second] == ["A dog runs.", "", ""]
+        assert [request.resolved_scene for request in first[1:]] == ["A square."] * 2
+        assert [request.resolved_scene for request in second[1:]] == ["A park."] * 2
+
     def test_texts_written_at_job_time_are_sent_in_place_of_typed_ones_and_the_typed_are_recorded_as_input(self, tmp_path):
         prompts = {"default": [("A busker plays.", None)]}
         args = _make_video_args(video_parts=self.PARTS, num_frames=65, output=str(tmp_path), steps=8, seed=100, next_parts=("mine", ""))

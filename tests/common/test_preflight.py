@@ -1152,6 +1152,25 @@ class TestEnhanceChainPreflight:
         assert iteration.enhance_status is EnhanceStatus.FAILED
         assert iteration.enhanced_prompt is None and iteration.enhanced_next_parts == ()
 
+    def test_each_entry_of_a_prompts_file_is_written_over_all_its_parts_with_its_own_scene(self):
+        calls: list[dict] = []
+        args = _args(runs=1, fps=24, video_parts=self._PARTS, next_parts=())
+        prompts = {"v": [("one", None), ("two", None)]}
+        with patch("zvisiongenerator.preflight.enhance_parts", side_effect=self._stub(calls)):
+            plan, *_ = _run(prompts, mode="video", args=args, scene="Job scene.", scene_by_set={"v": ["Snowy field.", None]})
+        assert [(c["scene"], c["actions"]) for c in calls] == [("Snowy field.", ("one", "", "")), ("Job scene.", ("two", "", ""))]
+        assert [it.enhanced_prompt for it in plan.iterations] == ["action 1.1", "action 2.1"]
+        assert [len(it.enhanced_next_parts) for it in plan.iterations] == [2, 2]
+
+    def test_a_chained_prompts_file_without_enhance_runs_no_writer(self):
+        args = _args(runs=1, fps=24, video_parts=self._PARTS, next_parts=(), enhance=None)
+        with patch("zvisiongenerator.preflight.enhance_parts") as write:
+            plan, *_ = _run({"v": [("one", None), ("two", None)]}, mode="video", args=args, scene_by_set={"v": ["Snowy field.", None]})
+        write.assert_not_called()
+        assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.OFF, EnhanceStatus.OFF]
+        assert [it.scene for it in plan.iterations] == ["Snowy field.", None]
+        assert all(it.enhanced_next_parts == () for it in plan.iterations)
+
     def test_a_one_clip_job_and_a_chain_of_one_part_use_the_pair_rewriter(self):
         for parts in (None, self._PARTS[:1]):
             enhancer = _FakeEnhancer([], texts=[_PAIR_TEXT])

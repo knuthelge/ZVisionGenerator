@@ -1362,11 +1362,11 @@
     }
     const steps = stepOptionsFor(context, state.model) !== null;
     if (state.workflow === 'extend') {
-      memoryCheck.watch(extensionMemoryRequest(state, { lowMemory: caps.showLowMemory, steps, references, promptFile: caps.promptFileMode, upscale: caps.showVideoUpscale, review: caps.showVideoReview, autoChain: caps.showAutoChain }));
+      memoryCheck.watch(extensionMemoryRequest(state, { lowMemory: caps.showLowMemory, steps, references, upscale: caps.showVideoUpscale, review: caps.showVideoReview, autoChain: caps.showAutoChain }));
       return;
     }
     const { frameRule } = videoTimingFor(context, state.model);
-    memoryCheck.watch(clipMemoryRequest(state, { frameRule, lowMemory: caps.showLowMemory, upscale: caps.showVideoUpscale, steps, review: caps.showVideoReview, references, endImage: (images?.sent.end ?? null) !== null, promptFile: caps.promptFileMode, autoChain: caps.showAutoChain }));
+    memoryCheck.watch(clipMemoryRequest(state, { frameRule, lowMemory: caps.showLowMemory, upscale: caps.showVideoUpscale, steps, review: caps.showVideoReview, references, endImage: (images?.sent.end ?? null) !== null, autoChain: caps.showAutoChain }));
   });
 
   // A LoRA added, removed or listed after a download changes what the server says about the job (a missing file is not counted in

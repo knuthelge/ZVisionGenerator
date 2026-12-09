@@ -81,7 +81,6 @@ describe('chainPlan', () => {
 
   it.each([
     ['end_image', 'A clip with a last frame can’t be made in parts, so this runs as one clip.'],
-    ['prompt_file', 'A prompt file runs each prompt as one clip.'],
     ['low_memory', 'Turn on Low memory to make it fit.'],
     ['too_large', 'Even the shortest part is too large for this computer, so this runs as one clip.'],
   ] as const)('says why a Too large job that cannot be split runs as one clip (%s)', (reason, sentence) => {

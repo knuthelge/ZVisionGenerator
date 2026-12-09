@@ -1878,15 +1878,16 @@ class TestVideoCliAutoChain:
 
         assert "--next-part" in capsys.readouterr().err
 
-    def test_a_too_large_prompts_file_job_runs_as_one_clip_and_says_why(self, monkeypatch, tmp_path, capsys):
+    def test_a_too_large_prompts_file_job_is_made_in_parts(self, monkeypatch, tmp_path, capsys):
         prompts = tmp_path / "mine.yaml"
         prompts.write_text("s:\n  - prompt: one\n  - prompt: two\n")
 
         captured = self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "-p", str(prompts), "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
 
-        assert not hasattr(captured["args"], "video_parts")
-        assert captured["args"].num_frames == 481
-        assert "Auto chain: A prompts file runs each prompt as one clip." in capsys.readouterr().out
+        assert len(captured["args"].video_parts) > 1
+        assert captured["args"].num_frames == captured["args"].video_parts[0].window
+        assert captured["args"].next_parts == ()
+        assert "Auto chain:" in capsys.readouterr().out
 
     def test_a_prompts_file_job_that_is_not_too_large_says_nothing_about_parts(self, monkeypatch, tmp_path, capsys):
         prompts = tmp_path / "mine.yaml"
@@ -1896,14 +1897,14 @@ class TestVideoCliAutoChain:
 
         assert "Auto chain:" not in capsys.readouterr().out
 
-    def test_the_too_large_hint_does_not_offer_auto_chain_for_a_prompts_file(self, monkeypatch, tmp_path):
+    def test_the_too_large_hint_offers_auto_chain_for_a_prompts_file(self, monkeypatch, tmp_path):
         prompts = tmp_path / "mine.yaml"
         prompts.write_text("s:\n  - prompt: one\n")
 
         captured = self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "-p", str(prompts)], verdict=_TOO_LARGE, default_frames=481, chain_judge=_by_mode_judge(clip=161, extend=121))
 
         (warning,) = captured["memory_warnings"]
-        assert "--auto-chain" not in warning
+        assert "--auto-chain" in warning
 
     def test_without_the_flag_a_too_large_job_runs_as_it_is(self, monkeypatch, tmp_path):
         captured = self._main(monkeypatch, tmp_path, self._CLIP, **self._too_large_beyond(clip=161, extend=121))

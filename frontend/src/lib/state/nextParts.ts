@@ -145,7 +145,7 @@ export const BLANK_ENHANCED_PART = 'Not rewritten. Generate sends yours.';
  * lines come first, then the missing Scene. Later boxes that are partly filled need no line (the empty ones already read "What happens next").
  *
  * @param parts The part count.
- * @param enhanceAuto Whether Enhance each clip is on: the job writes the parts, so the lines about parts that get only the Scene do not apply.
+ * @param enhanceAuto Whether Enhance each image when generating is on: the job writes the parts, so the lines about parts that get only the Scene do not apply.
  */
 export function partsNote(sent: SentTexts, parts: number, enhanceAuto = false): string | null {
   const later = sent.nextParts.some((box) => !blank(box));

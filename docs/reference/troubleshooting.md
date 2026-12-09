@@ -375,11 +375,7 @@ Windows and Linux. On an NVIDIA RTX 20-series or newer card, MiniMax H3 normally
 
 ### "--next-part can't be used with a prompts file; …" { #next-part-prompts-file }
 
-`ziv-video` stopped before anything loaded: `--next-part` was given and the prompts come from a prompts file (`-p`, or no `--prompt`, `--scene`, `--extend` or `--idea`, which reads the default file). A prompts file runs each prompt as one clip, so there are no parts to give text to. Leave `--next-part` out, or give the prompt with `--prompt` and `--scene`. See [Give a part its own action](../cli/video.md#next-part).
-
-### "A prompts file runs each prompt as one clip." { #auto-chain-prompts-file }
-
-The line `Auto chain: A prompts file runs each prompt as one clip.` means `--auto-chain` found a **Too large** job whose prompts come from a prompts file, so it makes each prompt as one clip and the job may not fit in memory. To make a long video in parts, give the prompt with `--prompt` (and `--scene`), or shorten the clips. See [Make a long video in parts](../cli/video.md#parts) and [Memory for this …](#memory-for-this).
+`ziv-video` stopped before anything loaded: `--next-part` was given and the prompts come from a prompts file (`-p`, or no `--prompt`, `--scene`, `--extend` or `--idea`, which reads the default file). A prompts file's entries have no boxes for later parts. Leave `--next-part` out and add `--enhance` to have the enhancer write each prompt's parts, or give the prompt with `--prompt` and `--scene`. See [Give a part its own action](../cli/video.md#next-part).
 
 ### "The enhancer could not write a text for each part. Try again." { #parts-not-written }
 
