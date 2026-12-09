@@ -1466,7 +1466,7 @@ class TestJobReviewRoute:
 
         monkeypatch.setattr(web_server.web_runner, "get_job_review_path", _get_job_review_path)
 
-    def test_serves_the_recorded_file_as_uncached_mp4(self, monkeypatch, tmp_path):
+    def test_serves_the_recorded_file_as_mp4_a_phone_can_seek_in(self, monkeypatch, tmp_path):
         render = tmp_path / "small.mp4"
         render.write_bytes(b"0123456789")
         self._patch_review_paths(monkeypatch, {"job-1": str(render)})
@@ -1474,14 +1474,21 @@ class TestJobReviewRoute:
         with TestClient(web_server.app) as client:
             ok = client.get("/jobs/job-1/review?v=1")
             ranged = client.get("/jobs/job-1/review?v=1", headers={"Range": "bytes=2-5"})
+            probe = client.get("/jobs/job-1/review?v=1", headers={"Range": "bytes=0-1"})
+            tail = client.get("/jobs/job-1/review?v=1", headers={"Range": "bytes=-3"})
 
         assert ok.status_code == 200
         assert ok.headers["content-type"] == "video/mp4"
-        assert ok.headers["cache-control"] == "no-store"
+        assert ok.headers["accept-ranges"] == "bytes"
         assert ok.content == b"0123456789"
         assert ranged.status_code == 206
         assert ranged.content == b"2345"
-        assert ranged.headers["cache-control"] == "no-store"
+        # Safari probes with bytes=0-1 and reads the moov box at the end of the file with a suffix range.
+        assert (probe.status_code, probe.headers["content-range"], probe.content) == (206, "bytes 0-1/10", b"01")
+        assert (tail.status_code, tail.headers["content-range"], tail.content) == (206, "bytes 7-9/10", b"789")
+        # WebKit cannot seek in media it may not keep, so the file is not marked no-store.
+        for response in (ok, ranged, probe, tail):
+            assert "no-store" not in response.headers["cache-control"]
 
     def test_never_takes_the_path_from_the_request(self, monkeypatch, tmp_path):
         render = tmp_path / "small.mp4"
@@ -1535,10 +1542,14 @@ class TestJobPartRoute:
             response = client.get("/jobs/job-1/part", params={"v": "2", "path": str(secret), "part_path": str(secret)})
             newer = client.get("/jobs/job-1/part", params={"v": "3"})
 
+            ranged = client.get("/jobs/job-1/part", params={"v": "2"}, headers={"Range": "bytes=0-1"})
+
         assert response.status_code == 200
         assert response.headers["content-type"] == "video/mp4"
         assert response.content == b"part 2"
         assert newer.content == b"part 3"
+        assert (ranged.status_code, ranged.content) == (206, b"pa")
+        assert "no-store" not in response.headers["cache-control"]
 
     @pytest.mark.parametrize("case", ["no_part", "missing_file", "unknown_job"])
     def test_is_404_when_there_is_nothing_to_serve(self, monkeypatch, tmp_path, case):

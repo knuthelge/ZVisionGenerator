@@ -166,9 +166,14 @@
     return () => document.removeEventListener('keydown', handleKeydown);
   });
 
-  // The clip opens one second before the new footage, so the join can be watched.
+  // The clip opens one second before the new footage, so the join can be watched. iOS Safari can ignore a position set
+  // before the clip has data, so it is set again when the clip can play and when it starts, until a seek has happened.
+  let openedAtJoin = false;
+
   function openAtJoin(event: Event & { currentTarget: HTMLVideoElement }): void {
-    event.currentTarget.currentTime = Math.max(0, (job.review?.start ?? 0) - 1);
+    const target = Math.max(0, (job.review?.start ?? 0) - 1);
+    if (openedAtJoin || target === 0) return;
+    event.currentTarget.currentTime = target;
   }
 </script>
 
@@ -192,8 +197,11 @@
           playsinline
           controls
           muted={!sound}
+          onloadstart={() => { openedAtJoin = false; }}
           onloadedmetadata={openAtJoin}
-          onplay={(event) => claimPlayback(event.currentTarget)}
+          oncanplay={openAtJoin}
+          onseeked={() => { openedAtJoin = true; }}
+          onplay={(event) => { openAtJoin(event); claimPlayback(event.currentTarget); }}
           onerror={(event) => { failedUrl = event.currentTarget.getAttribute('src'); }}
         ></video>
       {:else}
