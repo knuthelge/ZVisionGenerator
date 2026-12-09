@@ -12,7 +12,7 @@ from tests._factories import make_extend_source, video_config
 from tests._memory_limits import MemoryLimits
 from zvisiongenerator.utils import auto_chain as auto_chain_module
 from zvisiongenerator.utils import video_memory_job as video_memory_job_module
-from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, AutoChainDecision, auto_chain, decide_auto_chain, needs_parts, plan_chain, unsplittable
+from zvisiongenerator.utils.auto_chain import END_IMAGE, AutoChainDecision, auto_chain, decide_auto_chain, needs_parts, plan_chain, unsplittable
 from zvisiongenerator.utils.config import video_family
 from zvisiongenerator.utils.memory_grade import FITS, TIGHT, TOO_LARGE
 from zvisiongenerator.utils.memory_verdict import MemoryWeights, judge
@@ -37,8 +37,8 @@ def _args(
     )  # fmt: skip
 
 
-def _decide(args, *, machine=MACHINE, weights=WEIGHTS, prompt_file=False, family="ltx"):
-    return decide_auto_chain(args, CONFIG, family, weights, machine, prompt_file=prompt_file)
+def _decide(args, *, machine=MACHINE, weights=WEIGHTS, family="ltx"):
+    return decide_auto_chain(args, CONFIG, family, weights, machine)
 
 
 class TestRealPlannerOnACudaCard:
@@ -225,19 +225,6 @@ class TestDecide:
         assert decision.parts is None
         assert decision.reason == code
 
-    @pytest.mark.parametrize("extend", [False, True])
-    def test_a_too_large_prompts_file_job_is_one_clip_with_the_prompt_file_reason(self, monkeypatch, extend):
-        MemoryLimits(new=161, extend=41).install(monkeypatch)
-
-        decision = _decide(_args(73 if extend else 481, extend=extend), prompt_file=True)
-
-        assert decision == AutoChainDecision(reason="prompt_file")
-
-    def test_a_prompts_file_job_that_is_not_too_large_has_no_reason(self, monkeypatch):
-        MemoryLimits(new=481, extend=121).install(monkeypatch)
-
-        assert _decide(_args(), prompt_file=True) == AutoChainDecision()
-
     def test_a_family_the_config_says_cannot_extend_is_one_clip_with_a_reason(self, monkeypatch):
         MemoryLimits(new=161, extend=121).install(monkeypatch)
         monkeypatch.setattr(auto_chain_module, "unsupported_video_request", lambda *_args, extend, **_kwargs: "LTX can't extend a clip." if extend else None)
@@ -313,17 +300,13 @@ class TestLongestPart:
 
         assert _decide(_args(longest_part=60)) == _decide(_args())
 
-    @pytest.mark.parametrize(
-        ("case", "reason"),
-        [pytest.param({"args": {"end_image": True}}, END_IMAGE, id="end-image"), pytest.param({"prompt_file": True}, PROMPT_FILE, id="prompt-file")],
-    )
-    def test_a_job_over_the_cap_that_cannot_be_split_is_one_clip_with_the_reason(self, monkeypatch, case, reason):
+    def test_a_job_over_the_cap_that_cannot_be_split_is_one_clip_with_the_reason(self, monkeypatch):
         MemoryLimits(new=1000, extend=1000).install(monkeypatch)
-        args = _args(481, longest_part=10, **case.get("args", {}))
+        args = _args(481, longest_part=10, end_image=True)
 
-        decision = _decide(args, prompt_file=case.get("prompt_file", False))
+        decision = _decide(args)
 
-        assert decision == AutoChainDecision(reason=reason)
+        assert decision == AutoChainDecision(reason=END_IMAGE)
 
     def test_a_job_with_no_estimate_ignores_the_cap(self, monkeypatch):
         MemoryLimits(new=1000, extend=1000).install(monkeypatch)
@@ -342,8 +325,8 @@ class TestLongestPart:
         assert decision.parts == args.video_parts
 
 
-def _unsplittable(*, extending=False, upscale=False, end_image=False, prompt_file=False):
-    return unsplittable(CONFIG, "ltx", extending=extending, upscale=upscale, end_image=end_image, prompt_file=prompt_file)
+def _unsplittable(*, extending=False, upscale=False, end_image=False):
+    return unsplittable(CONFIG, "ltx", extending=extending, upscale=upscale, end_image=end_image)
 
 
 class TestUnsplittable:
@@ -384,13 +367,6 @@ class TestUnsplittable:
         assert (reason.code, reason.detail) == ("refused", "H3 can't upscale a clip on this platform.")
         assert asked == [False, True]
 
-    def test_a_prompts_file_blocks_a_new_clip_and_an_extension_before_any_other_reason(self, monkeypatch):
-        assert _unsplittable(prompt_file=True).code == PROMPT_FILE
-        assert _unsplittable(extending=True, prompt_file=True).code == PROMPT_FILE
-        assert _unsplittable(upscale=True, end_image=True, prompt_file=True).code == PROMPT_FILE
-        monkeypatch.setattr(auto_chain_module, "unsupported_video_request", lambda *_args, **_kwargs: "LTX can't extend a clip.")
-        assert _unsplittable(prompt_file=True).code == PROMPT_FILE
-
     def test_a_family_that_cannot_extend_carries_its_own_refusal(self, monkeypatch):
         monkeypatch.setattr(auto_chain_module, "unsupported_video_request", lambda *_args, **_kwargs: "LTX can't extend a clip.")
 
@@ -415,16 +391,6 @@ class TestAutoChain:
         decision = self._run(args)
 
         assert decision.reason == "end_image"
-        assert args.num_frames == 481
-        assert not hasattr(args, "video_parts")
-
-    def test_a_prompts_file_job_stays_one_clip_and_leaves_the_args_alone(self, monkeypatch):
-        MemoryLimits(new=161, extend=121).install(monkeypatch)
-        args = _args()
-
-        decision = auto_chain(args, CONFIG, "ltx", "ltx-8", "ltx-8", MACHINE, prompt_file=True)
-
-        assert decision.reason == "prompt_file"
         assert args.num_frames == 481
         assert not hasattr(args, "video_parts")
 

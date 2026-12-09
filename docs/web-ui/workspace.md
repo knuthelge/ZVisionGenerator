@@ -60,7 +60,7 @@ For video, *Compose* has a **Scene** box above the **Action** box. A **Negative 
 - **✕** after the tab scratches the Enhanced text, so **Generate** sends your text again, and **‹** brings it back.
 - `‹ 2 of 3 ›` steps through the last five versions. **Generate** sends the version shown, and typing edits that version. Versions are kept in the browser, not on the server.
 
-With the JSON box on, or with **Enhance each image when generating** on, the header is a single **Prompt** heading with no tabs: **Generate** sends the text in the box (or, for each image, your prompt rewritten as the job runs), and nothing is out of date.
+With the JSON box on, or with **Enhance each image when generating** (**clip** on the Video tab) on, the header is a single **Prompt** heading with no tabs: **Generate** sends the text in the box (or, for each image, your prompt rewritten as the job runs), and nothing is out of date.
 
 **The tools row** under the box holds **Enhance**, **JSON caption** (Ideogram 4), **Clear**, **Triggers**, **Recent prompts** and **Save**.
 

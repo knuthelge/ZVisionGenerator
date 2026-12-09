@@ -135,7 +135,7 @@ On Ideogram 4, an idea is written as a plain text prompt, never a JSON caption: 
 
 A rewrite can be made by hand, for one prompt, or as part of a job, for every prompt in it. A job rewrites each prompt after its random choices are picked, and works with inline prompts and prompt files. The [Workspace](../web-ui/workspace.md) describes the Enhance controls; the steps for a batch are in [Run batches from prompt files](../guides/batches.md#enhance-a-whole-batch).
 
-- **In the Web UI,** the **Enhance each image when generating** setting rewrites each prompt as its image starts. The job card shows *Enhancing prompt N of M*, and a prompt that couldn't be enhanced is generated from the original.
+- **In the Web UI,** the **Enhance each image when generating** setting (**Enhance each clip when generating** on the Video tab) rewrites each prompt as its image or clip starts. The job card shows *Enhancing prompt N of M*, and a prompt that couldn't be enhanced is generated from the original.
 - **On the command line,** `--enhance` rewrites every prompt of the run.
 - **Before the model loads.** All rewrites happen first; see [Memory](memory.md#the-prompt-enhancer).
 - **Repeat and automatic retries** keep the image's random choices and its enhanced prompt, and change only the seed.
@@ -158,5 +158,5 @@ The command line prints the rewrite while prompts are enhanced and again before 
 
 ## Where you set it
 
-- **Web UI:** the ✨ **Enhance** button in the prompt box and **Enhance each image when generating** (see [Workspace](../web-ui/workspace.md)); **Prompt enhancer model** on the [Config page](../web-ui/config.md).
+- **Web UI:** the ✨ **Enhance** button in the prompt box and **Enhance each image when generating** (**clip** on the Video tab; see [Workspace](../web-ui/workspace.md)); **Prompt enhancer model** on the [Config page](../web-ui/config.md).
 - **Command line:** `--enhance [SPEC]`, `--enhance-note`, `--enhance-model` and `--enhance-format`, as in `ziv-image -m klein9b --prompt "a fox in snow" --enhance style=photo,mood=serene` (see [the spec](../cli/reference.md#the-spec)). For an idea, `--idea TEXT` with the same options.

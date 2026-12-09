@@ -962,18 +962,18 @@ describe('Auto chain: the list of parts', () => {
     expect(group()).toBeNull();
   });
 
-  it('asks the memory check about a prompt file, and shows the reason it gives', async () => {
-    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer({ parts_reason: 'prompt_file' }, 'too_large', null));
+  it('plans a prompt file job in parts like any other job', async () => {
+    memoryApiMocks.checkMemory.mockResolvedValue(h3Answer());
     await mountKind('new');
     await setSwitch(true);
-    expect(requests().some((request) => request?.prompt_file === true)).toBe(false);
 
     draft.update('promptSource', 'file');
     await settle();
     await waitDebounce();
 
-    expect(requests().some((request) => request?.prompt_file === true)).toBe(true);
-    expect(hint()?.textContent).toBe('A prompt file runs each prompt as one clip.');
+    expect(requests().every((request) => !request || !('prompt_file' in request))).toBe(true);
+    expect(target.querySelector('[data-testid="chain-value"]')?.textContent).toBe('5 parts');
+    expect(hint()).toBeNull();
   });
 
   it('writes what is typed into the part, padded, and never into Part 1', async () => {

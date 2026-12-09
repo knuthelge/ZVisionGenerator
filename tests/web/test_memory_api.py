@@ -1013,38 +1013,6 @@ def test_a_clip_with_a_last_frame_cannot_be_split(chain_model, monkeypatch):
     assert _video({"model": "ltx-8", "image": True, "end_image": False})["rows"][0]["chain"]["parts"] == 5
 
 
-def test_a_clip_from_a_prompt_file_cannot_be_split(chain_model, monkeypatch):
-    MemoryLimits(new=161, extend=97).install(monkeypatch)
-
-    answer = _video({"model": "ltx-8", "prompt_file": True})
-
-    assert [row["chain"] for row in answer["rows"]] == [None, None]
-    assert answer["parts_reason"] == "prompt_file"
-    assert _video({"model": "ltx-8", "prompt_file": False})["rows"][0]["chain"]["parts"] == 5
-
-
-def test_a_prompt_file_comes_before_the_other_reasons_and_applies_to_an_extension(chain_model, monkeypatch):
-    MemoryLimits(new=161, extend=97).install(monkeypatch)
-
-    assert _video({"model": "ltx-8", "end_image": True, "image": True, "prompt_file": True})["parts_reason"] == "prompt_file"
-    answer = _video({**_extension(chain_model, monkeypatch), "prompt_file": True})
-    assert [row["chain"] for row in answer["rows"]] == [None, None]
-    assert answer["parts_reason"] == "prompt_file"
-
-
-def test_a_prompt_file_adds_nothing_to_a_job_that_fits(chain_model, monkeypatch):
-    MemoryLimits(new=1000, extend=1000).install(monkeypatch)
-
-    answer = _video({"model": "ltx-8", "prompt_file": True})
-
-    assert all("chain" not in row for row in answer["rows"]) and "parts_reason" not in answer
-
-
-def test_a_bad_prompt_file_is_a_value_error(chain_model, monkeypatch):
-    with pytest.raises(ValueError, match="prompt_file"):
-        _video({"model": "ltx-8", "prompt_file": "yes"})
-
-
 @pytest.mark.parametrize("limits", [{"new": 10, "extend": 97}, {"new": 161, "extend": 20}])
 def test_a_clip_with_no_part_that_fits_has_no_chain_and_says_too_large(chain_model, monkeypatch, limits):
     MemoryLimits(**limits).install(monkeypatch)
@@ -1129,14 +1097,13 @@ def test_an_h3_extension_that_fits_but_adds_more_than_the_cap_is_planned_in_part
     assert "chain" not in _video(payload)["rows"][0]
 
 
-@pytest.mark.parametrize(("extra", "reason"), [({"image": True, "end_image": True}, "end_image"), ({"prompt_file": True}, "prompt_file")])
-def test_a_clip_over_the_cap_that_cannot_be_split_has_a_null_chain_and_says_why(chain_model, monkeypatch, extra, reason):
+def test_a_clip_over_the_cap_that_cannot_be_split_has_a_null_chain_and_says_why(chain_model, monkeypatch):
     MemoryLimits(new=1000, extend=1000).install(monkeypatch)
 
-    answer = _video({"model": "ltx-8", "longest_part": 10, **extra})
+    answer = _video({"model": "ltx-8", "longest_part": 10, "image": True, "end_image": True})
 
     assert [row["chain"] for row in answer["rows"]] == [None, None]
-    assert answer["parts_reason"] == reason
+    assert answer["parts_reason"] == "end_image"
 
 
 def test_a_model_that_cannot_extend_here_ignores_the_cap(chain_model, monkeypatch):

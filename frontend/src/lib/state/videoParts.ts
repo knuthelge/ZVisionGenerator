@@ -26,7 +26,6 @@ export interface ChainPlan {
 
 const REASONS: Record<NonNullable<JobMemory['parts_reason']>, string> = {
   end_image: 'A clip with a last frame can’t be made in parts, so this runs as one clip.',
-  prompt_file: 'A prompt file runs each prompt as one clip.',
   low_memory: 'Turn on Low memory to make it fit.',
   too_large: 'Even the shortest part is too large for this computer, so this runs as one clip.',
 };

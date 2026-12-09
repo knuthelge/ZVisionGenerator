@@ -108,6 +108,8 @@
   const mode = $derived(workflowMode(draft.state.workflow));
   /** What the server is asked to write: this enhancer serves the Image and Video tabs; audio text has its own request. */
   const requestMode = $derived<'image' | 'video'>(mode === 'video' ? 'video' : 'image');
+  /** What one generation makes, for the each-item toggle and the button: a clip on the Video tab, an image otherwise. */
+  const unit = $derived(requestMode === 'video' ? 'clip' : 'image');
   const settings = $derived(effectiveEnhanceSettings(draft.state, contract));
   // A blank Scene means both parts, whatever is remembered; the file variant has no single scene to wait for.
   const idea = $derived(variant === 'idea');
@@ -340,7 +342,7 @@
   aria-label={idea ? 'Idea options' : stale ? 'Enhance (out of date)' : undefined}
   onclick={() => { panelOpen = !panelOpen; }}
 >
-  {#if stale && !idea}<Icon name="alert" size={13} class="ui-icon-warn" />{:else}<Icon name="sparkle" size={13} />{/if}{idea ? 'Options' : `Enhance${draft.state.enhanceAuto ? ' · each image' : ''}`}<Icon name="chevdown" size={12} />
+  {#if stale && !idea}<Icon name="alert" size={13} class="ui-icon-warn" />{:else}<Icon name="sparkle" size={13} />{/if}{idea ? 'Options' : `Enhance${draft.state.enhanceAuto ? ` · each ${unit}` : ''}`}<Icon name="chevdown" size={12} />
 </button>
 
 {#snippet body(titled: boolean)}
@@ -368,7 +370,7 @@
         id={`ws-enhance-auto-${variant}`}
         checked={draft.state.enhanceAuto}
         disabled={busy || !available}
-        label="Enhance each image when generating"
+        label={`Enhance each ${unit} when generating`}
         onchange={(e) => draft.update('enhanceAuto', (e.currentTarget as HTMLInputElement).checked)}
       />
     </div>

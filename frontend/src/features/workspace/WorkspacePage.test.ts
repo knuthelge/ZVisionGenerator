@@ -1673,6 +1673,15 @@ describe('WorkspacePage', () => {
       expect(target.querySelector('[data-mark]')).toBeNull();
     });
 
+    it('names a clip, not an image, on the Enhance button of a video with Enhance each on', async () => {
+      draft.update('workflow', 'txt2vid');
+      draft.patch({ prompt: 'a fox runs', enhanceAuto: true });
+      await mountWorkspace(withVideoEnhancer(makeContext()));
+
+      expect(target.querySelector('#ws-enhance-toggle')?.textContent).toContain('Enhance · each clip');
+      expect(target.querySelector('#ws-enhance-toggle')?.textContent).not.toContain('image');
+    });
+
     it('has an icon-only Save button that keeps its name', async () => {
       draft.update('prompt', 'a fox');
       await mountWorkspace(withEnhancer(makeContext()));

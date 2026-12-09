@@ -35,7 +35,6 @@ from zvisiongenerator.utils.auto_chain import (
     LOW_MEMORY,
     NO_ESTIMATE,
     NO_PART_FITS,
-    PROMPT_FILE,
     REFUSED,
     AutoChainDecision,
     auto_chain,
@@ -349,11 +348,11 @@ def _memory_heading(args: argparse.Namespace, *, extending: bool) -> str:
     )
 
 
-def _warn_if_memory_tight(args: argparse.Namespace, *, extending: bool, config: dict[str, Any], prompt_file: bool = False) -> None:
+def _warn_if_memory_tight(args: argparse.Namespace, *, extending: bool, config: dict[str, Any]) -> None:
     """Print an H3 run's estimated time, and warn once when the clip, or the window of an extension, is Tight or Too large for this machine; the run continues either way.
 
     An LTX clip's warning also says how the clip fits with Low memory the other way round. A Too large run names ``--auto-chain``
-    when the flag is not already on and Auto chain would make it in parts (never for a *prompt_file* job); the same plan the Web UI offers. A run already in parts judges
+    when the flag is not already on and Auto chain would make it in parts; the same plan the Web UI offers. A run already in parts judges
     its first part and has no estimated time.
     """
     machine = accelerator_memory_budget_or_none()
@@ -372,40 +371,46 @@ def _warn_if_memory_tight(args: argparse.Namespace, *, extending: bool, config: 
         _print_estimated_time(args, verdict)
     other_choices = _other_low_memory(job, weights, machine)
     text = memory_warning(_memory_heading(args, extending=extending), verdict, machine, other_choices=other_choices)
-    if (
-        text
-        and verdict.status == TOO_LARGE
-        and not in_parts
-        and not args.auto_chain
-        and decide_auto_chain(args, config, args.model_family, weights, machine, prompt_file=prompt_file).parts is not None
-    ):
+    if text and verdict.status == TOO_LARGE and not in_parts and not args.auto_chain and decide_auto_chain(args, config, args.model_family, weights, machine).parts is not None:
         text = f"{text} Try --auto-chain to make it in parts."
     if text:
         warnings.warn(text, stacklevel=2)
 
 
-def _auto_chain(args: argparse.Namespace, config: dict[str, Any], *, prompt_file: bool) -> None:
+def _auto_chain(args: argparse.Namespace, config: dict[str, Any]) -> None:
     """Apply Auto chain to the job as set, as the Web UI does, and print what it did.
 
     Only a job that grades Too large once room for other programs is left free, or runs longer than the Longest part, changes; every other job is made as one clip, as without the flag. Such a job is made in the
     parts of the Web UI's plan, which sets ``args.video_parts``, at the Low memory level the run has. A job that cannot be judged or split prints why and runs as one clip. See
-    :func:`~zvisiongenerator.utils.auto_chain.auto_chain`. A *prompt_file* job (its prompts come from a prompts file) is never made in parts.
+    :func:`~zvisiongenerator.utils.auto_chain.auto_chain`.
     """
-    decision = auto_chain(args, config, args.model_family, args.model_name, args.model, accelerator_memory_budget_or_none(), prompt_file=prompt_file)
+    decision = auto_chain(args, config, args.model_family, args.model_name, args.model, accelerator_memory_budget_or_none())
     if decision.parts is not None:
         print(f"Auto chain: {len(decision.parts)} parts, each continuing the last.")
     elif decision.reason is not None:
         print(f"Auto chain: {_one_clip_reason(decision)}")
 
 
-def _lone_action_note(args: argparse.Namespace) -> str | None:
+def _lone_action_note(args: argparse.Namespace, *, prompts_file: bool = False) -> str | None:
     """Return the line that says a chained job's later parts have no action of their own, or ``None`` when they do.
 
-    That is the Lone Action reading without ``--enhance``: a typed ``--prompt``, every ``--next-part`` blank, and a job made in two or more parts.
-    The later parts get the scene when there is one, else they continue from the last frames of the part before.
+    That is the Lone Action reading without ``--enhance``: a typed ``--prompt`` (or the prompts file, whose every entry reads the same way), every
+    ``--next-part`` blank, and a job made in two or more parts. The later parts get the scene when there is one, else they continue from the last
+    frames of the part before.
+
+    Args:
+        args: The parsed command line, with ``video_parts`` set when the job is made in parts.
+        prompts_file: Whether the prompts come from the prompts file; the note is then about each entry and says nothing of one scene.
     """
     parts = getattr(args, "video_parts", None) or ()
-    if len(parts) < 2 or args.idea or args.enhance is not None or args.next_parts or not (args.prompt or "").strip():
+    if len(parts) < 2 or args.idea or args.enhance is not None or args.next_parts:
+        return None
+    if prompts_file:
+        return (
+            f"Parts 2-{len(parts)} have no action: each prompt in the prompts file goes to part 1 only, and the later parts get the scene only or continue "
+            "from the last frames. Use --enhance to spread each prompt over all parts."
+        )
+    if not (args.prompt or "").strip():
         return None
     has_scene = bool((args.scene or "").strip())
     if len(parts) == 2:
@@ -420,7 +425,6 @@ def _one_clip_reason(decision: AutoChainDecision) -> str:
     reasons = {
         NO_ESTIMATE: "No memory estimate for this job, so this runs as one clip.",
         END_IMAGE: "--end-image can't be made in parts, so this runs as one clip.",
-        PROMPT_FILE: "A prompts file runs each prompt as one clip.",
         REFUSED: f"{decision.detail} This runs as one clip.",
         LOW_MEMORY: "use --low-memory to make it fit; this runs as one clip.",
         NO_PART_FITS: "Even the shortest part is too large for this computer, so this runs as one clip.",
@@ -561,7 +565,7 @@ def main(*, prog: str = "ziv-video") -> None:
         parser.error("--prompt must not be empty")
     prompt_file = args.prompt is None and not args.idea and not inline_run
     if prompt_file and args.next_parts:
-        parser.error("--next-part can't be used with a prompts file; a prompts file runs each prompt as one clip.")
+        parser.error("--next-part can't be used with a prompts file; --enhance writes the later parts of each prompt.")
     if prompt_file:
         prompts_path = Path(args.prompts_file)
         if not prompts_path.is_file():
@@ -710,11 +714,11 @@ def main(*, prog: str = "ziv-video") -> None:
         parser.error(str(e))
 
     if args.auto_chain:
-        _auto_chain(args, config, prompt_file=prompt_file)
+        _auto_chain(args, config)
     args.next_parts = clean_part_lines(args.next_parts or ())
-    if (note := _lone_action_note(args)) is not None:
+    if (note := _lone_action_note(args, prompts_file=prompt_file)) is not None:
         print(note)
-    _warn_if_memory_tight(args, extending=source is not None, config=config, prompt_file=prompt_file)
+    _warn_if_memory_tight(args, extending=source is not None, config=config)
 
     # Determine mode hint
     mode = "extend" if source is not None else "i2v" if args.image_path else "t2v"

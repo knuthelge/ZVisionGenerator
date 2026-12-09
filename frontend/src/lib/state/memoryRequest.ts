@@ -43,8 +43,6 @@ export interface MemoryRequest {
   upscale?: number | null;
   /** Clip: the clip also ends on a last-frame image, which a clip made in parts cannot have (the answer then says so). */
   end_image?: boolean;
-  /** Clip and extension: the prompts come from a prompts file, which runs each prompt as one clip and keeps a Too large job from being made in parts (the answer then says so). */
-  prompt_file?: boolean;
   /** Clip: an Image to Video clip, whose keyframe costs memory and time. Image: a start image is set (Image to Image). */
   image?: boolean;
   /** Clip and extension: the steps the job would run, for a model that offers the control. */
@@ -75,8 +73,6 @@ export interface ClipMemoryControls {
   autoChain?: boolean;
   /** A last-frame image would be sent with the clip. */
   endImage?: boolean;
-  /** The prompts come from a prompts file. */
-  promptFile?: boolean;
 }
 
 /** The `upscale` factor (null when off or not shown) and, with Upscale on and Review shown and set, `review`, as both a clip and an extension send them. */
@@ -122,7 +118,6 @@ export function clipMemoryRequest(state: DraftState, controls: ClipMemoryControl
     ...(lora ? { lora } : {}),
     ...(controls.references ? { references: controls.references } : {}),
     ...(controls.endImage ? { end_image: true } : {}),
-    ...(controls.promptFile ? { prompt_file: true } : {}),
   };
 }
 
@@ -132,7 +127,7 @@ export function clipMemoryRequest(state: DraftState, controls: ClipMemoryControl
  * The server judges the window the model generates, which it works out from the source clip and the length asked for (the default
  * length when none is set yet).
  */
-export function extensionMemoryRequest(state: DraftState, controls: Pick<ClipMemoryControls, 'lowMemory' | 'steps' | 'references' | 'promptFile' | 'upscale' | 'review' | 'autoChain'>): MemoryRequest | null {
+export function extensionMemoryRequest(state: DraftState, controls: Pick<ClipMemoryControls, 'lowMemory' | 'steps' | 'references' | 'upscale' | 'review' | 'autoChain'>): MemoryRequest | null {
   if (state.workflow !== 'extend' || !state.model || !state.extendSourcePath) return null;
   const lora = state.loraString.trim();
   return {
@@ -147,7 +142,6 @@ export function extensionMemoryRequest(state: DraftState, controls: Pick<ClipMem
     ...(controls.steps && state.steps > 0 ? { steps: state.steps } : {}),
     ...(lora ? { lora } : {}),
     ...(controls.references ? { references: controls.references } : {}),
-    ...(controls.promptFile ? { prompt_file: true } : {}),
   };
 }
 
