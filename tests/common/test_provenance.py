@@ -620,7 +620,23 @@ class TestMp4CommandIsUnchanged:
     def test_the_mux_options_are_the_same(self):
         payload = {"prompt": "a"}
 
-        assert mp4_config_args(payload) == ["-movflags", "use_metadata_tags", "-metadata", 'zvisiongenerator.config={"prompt": "a"}']
+        assert mp4_config_args(payload) == ["-movflags", "+use_metadata_tags+faststart", "-metadata", 'zvisiongenerator.config={"prompt": "a"}']
+
+    def test_embedding_asks_ffmpeg_to_put_the_index_first(self, tmp_path):
+        video_path = _write_stub(tmp_path / "out.mp4")
+        commands: list[list[str]] = []
+
+        def run(cmd, **kwargs):
+            commands.append(cmd)
+            Path(cmd[-1]).write_bytes(_MP4_STUB)
+            return MagicMock(returncode=0)
+
+        with patch("zvisiongenerator.utils.provenance.subprocess.run", side_effect=run):
+            embed_mp4_config(video_path, {"schema": VIDEO_CONFIG_SCHEMA})
+
+        (command,) = commands
+        flags = command[command.index("-movflags") + 1]
+        assert {"faststart", "use_metadata_tags"} <= set(flags.split("+"))
 
 
 class TestReadMp4Config:

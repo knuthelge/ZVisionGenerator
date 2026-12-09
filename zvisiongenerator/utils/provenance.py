@@ -26,8 +26,9 @@ AUDIO_CONFIG_SCHEMA = IMAGE_CONFIG_SCHEMA
 _PNG_CONFIG_KEY = "zvisiongenerator.config"
 # The container tag every video and audio file carries its config under.
 _CONFIG_KEY = "zvisiongenerator.config"
-# ffmpeg's output option that lets MP4 keep a custom tag.
-_MP4_TAG_OPTIONS = ("-movflags", "use_metadata_tags")
+# ffmpeg's output options for the MP4 a user keeps: it keeps a custom tag, and the index (``moov``) goes in front of the
+# media data so a player shows the length and seeks before the whole file has loaded.
+_MP4_TAG_OPTIONS = ("-movflags", "+use_metadata_tags+faststart")
 # EXIF ImageDescription tag, where saved images also carry the rendered prompt.
 EXIF_IMAGE_DESCRIPTION = 0x010E
 # The recorded ``generation.upscale.method`` values: refine with the image model, or upscale with SeedVR2.
@@ -424,7 +425,10 @@ def config_args(payload: dict[str, Any]) -> list[str]:
 
 
 def mp4_config_args(payload: dict[str, Any]) -> list[str]:
-    """Return the ffmpeg output options that store a config payload as JSON in MP4 metadata under zvisiongenerator.config."""
+    """Return the ffmpeg output options that store a config payload as JSON in MP4 metadata under zvisiongenerator.config.
+
+    They also put the MP4's index in front of its media data, so an MP4 written with them is ready to seek while it loads.
+    """
     return [*_MP4_TAG_OPTIONS, *config_args(payload)]
 
 
@@ -433,6 +437,7 @@ def embed_mp4_config(video_path: str | Path, payload: dict[str, Any], *, extend_
 
     Uses ffmpeg to copy streams and attach the metadata key, replacing the original file. ffmpeg drops the data box of
     a clip, so *extend_data*, when given, is appended to the staging file as its last box before it replaces the original.
+    The rewrite also moves the index to the front of the file.
 
     Raises:
         subprocess.CalledProcessError: If ffmpeg exits with a non-zero status.
