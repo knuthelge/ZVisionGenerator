@@ -1486,6 +1486,9 @@ class WebRunner:
             elif event["type"] == "prompt_enhanced" and "enhanced_prompt" in event:
                 # Kept with the prompt progress so later events and reconnecting clients still see it.
                 record.prompt_progress = {**record.prompt_progress, "enhanced_prompt": event["enhanced_prompt"]}
+            elif event["type"] in ("workflow_started", "generation_finished") and "prompt" in event:
+                # A part of a video made in parts shows its own text, and the finished video part 1's, on later events and for reconnecting clients too.
+                record.prompt_progress = {**record.prompt_progress, "prompt": event["prompt"]}
             enriched_event = {
                 **record.prompt_progress,
                 "event_id": record.next_event_id,

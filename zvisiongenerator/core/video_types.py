@@ -239,6 +239,19 @@ class VideoGenerationRequest:
     next_parts_input: tuple[str, ...] = ()
 
     @property
+    def sent_scene(self) -> str:
+        """Return the scene this request sends: the enhanced scene when it is not blank, else the resolved one (``""`` without a scene)."""
+        if self.enhanced_scene and self.enhanced_scene.strip():
+            return self.enhanced_scene
+        return self.resolved_scene or ""
+
+    @property
+    def shown_prompt(self) -> str:
+        """Return the text to show for this request: its action as sent (enhanced, else resolved, else as written), or the sent scene when that is blank."""
+        action = next((text for text in (self.enhanced_prompt, self.resolved_prompt, self.prompt) if text is not None), "")
+        return action if action.strip() else self.sent_scene
+
+    @property
     def audio_track_end(self) -> float | None:
         """Where in the track the clip's sound ends, or ``None`` without a track or a frame rate.
 

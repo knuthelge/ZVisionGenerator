@@ -54,6 +54,16 @@ def _extend_req(source: ExtendSource | None = None, frames: int = 48, **override
     return make_video_request(**defaults)
 
 
+_LONG_SCENE = "A woman walks down a rain-soaked street at night, neon signs reflecting in the puddles around her feet. "
+_SENT = f"{_LONG_SCENE}She turns to the camera."
+
+
+def _printed_prompt(capsys) -> str:
+    """Return the text after ``Prompt:`` on the line a stage printed."""
+    (line,) = [line for line in capsys.readouterr().out.splitlines() if "Prompt:" in line]
+    return line.split("Prompt:", 1)[1].strip()
+
+
 # ---------------------------------------------------------------------------
 # resolve_prompt_stage
 # ---------------------------------------------------------------------------
@@ -313,6 +323,18 @@ class TestTextToVideoStage:
         call_kwargs = backend.text_to_video.call_args
         assert call_kwargs.kwargs.get("prompt") == "resolved version" or call_kwargs[1].get("prompt") == "resolved version"
 
+    def test_the_console_shows_the_action_under_a_long_scene_and_the_backend_gets_both(self, capsys):
+        backend = MagicMock()
+        backend.text_to_video.return_value = Path("/tmp/x.mp4")
+        req = make_video_request(backend=backend, prompt="She turns to the camera.", resolved_scene=_LONG_SCENE, resolved_prompt="She turns to the camera.")
+        arts = VideoWorkingArtifacts(resolved_prompt=_SENT)
+        arts.filename = "f.mp4"
+
+        text_to_video_stage(req, arts)
+
+        assert _printed_prompt(capsys) == "She turns to the camera."
+        assert backend.text_to_video.call_args.kwargs["prompt"] == _SENT
+
     @pytest.mark.parametrize("track", [AudioTrack("/audio/voice.wav", 1.6)])
     def test_passes_the_audio_track_of_the_request(self, track):
         backend = MagicMock()
@@ -388,6 +410,18 @@ class TestImageToVideoStage:
         assert outcome is StageOutcome.success
         assert arts.video_path == Path("/tmp/i2v.mp4")
         backend.image_to_video.assert_called_once()
+
+    def test_the_console_shows_the_action_under_a_long_scene_and_the_backend_gets_both(self, capsys):
+        backend = MagicMock()
+        backend.image_to_video.return_value = Path("/tmp/i2v.mp4")
+        req = make_video_request(backend=backend, image_path="/tmp/first.png", prompt="She turns to the camera.", resolved_scene=_LONG_SCENE, resolved_prompt="She turns to the camera.")
+        arts = VideoWorkingArtifacts(resolved_prompt=_SENT)
+        arts.filename = "i2v.mp4"
+
+        image_to_video_stage(req, arts)
+
+        assert _printed_prompt(capsys) == "She turns to the camera."
+        assert backend.image_to_video.call_args.kwargs["prompt"] == _SENT
 
     def test_the_end_image_reaches_the_backend_only_when_set(self):
         backend = MagicMock()
@@ -590,6 +624,15 @@ class TestExtendVideoStage:
         req, arts, _segment = self._run(tmp_path, audio_track=track)
         assert extend_video_stage(req, arts) is StageOutcome.success
         assert req.backend.extend_video.call_args.kwargs["audio_track"] is track
+
+    def test_the_console_shows_the_action_under_a_long_scene_and_the_backend_gets_both(self, tmp_path, capsys):
+        req, arts, _ = self._run(tmp_path, resolved_scene=_LONG_SCENE, resolved_prompt="She turns to the camera.")
+        arts.resolved_prompt = _SENT
+
+        extend_video_stage(req, arts)
+
+        assert _printed_prompt(capsys) == "She turns to the camera."
+        assert req.backend.extend_video.call_args.kwargs["prompt"] == _SENT
 
     def test_generation_time_covers_the_backend_call(self, tmp_path):
         req, arts, _ = self._run(tmp_path)

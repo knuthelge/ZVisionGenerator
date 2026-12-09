@@ -379,7 +379,9 @@ def run_video_batch(
                         extend=extend,
                         next_parts=next_parts,
                         next_parts_input=next_parts_input,
-                        on_prompt_enhanced=_make_prompt_enhanced_callback(
+                        on_prompt_enhanced=None
+                        if chained  # its events carry the text of their own part instead
+                        else _make_prompt_enhanced_callback(
                             progress_callback,
                             mode="video",
                             run_index=run_idx,
@@ -400,7 +402,8 @@ def run_video_batch(
                         "set_name": set_name,
                         "prompt_index": prompt_idx,
                         "total_prompts": len(prompts),
-                        "prompt": prompt,
+                        # A chained job's events carry the prompt of their own part instead (see ``_run_parts``).
+                        **({} if chained else {"prompt": prompt}),
                         "seed": seed,
                     }
                     next_stopped = False
@@ -473,7 +476,7 @@ def run_video_batch(
                             print(f"  Audio track: {os.path.basename(request.audio_track.path)} {_track_range(request, final_request)}")
                         _emit_generation_finished(
                             progress_callback,
-                            event_context=event_context,
+                            event_context={**event_context, "prompt": request.shown_prompt} if chained else event_context,
                             status="success",
                             filename=artifacts.filename,
                             generation_time=artifacts.generation_time,
@@ -610,7 +613,8 @@ def _run_parts(
         extend_workflow: Runs the Extend parts after part 1.
         progress_callback: Receives the events of every part and ``part_finished``.
         skip: The job's control signal.
-        event_context: The iteration's event context; each part adds ``part`` and ``n_parts``.
+        event_context: The iteration's event context, without a prompt; each part adds ``part``, ``n_parts`` and its own ``prompt``
+            (``shown_prompt`` of its request, so the choices made for it are shown, not its template).
         step_context: The iteration's step-event context (the keys of ``make_step_progress_callback``).
         seeds: The ``(seed_min, seed_max)`` the part seeds wrap in.
         completed_iterations: Finished iterations, for the pause events.
@@ -633,7 +637,9 @@ def _run_parts(
         first_request = replace(request, output_dir=str(folder), filename=f"part-1{suffix}")
         print(_part_line(1, count, parts[0], request.seed, extends=extends))
         with _part_errors(1, count):
-            outcome = _run_workflow_with_progress(workflow, first_request, artifacts, progress_callback=progress_callback, event_context={**event_context, "part": 1, "n_parts": count})
+            outcome = _run_workflow_with_progress(
+                workflow, first_request, artifacts, progress_callback=progress_callback, event_context={**event_context, "prompt": first_request.shown_prompt, "part": 1, "n_parts": count}
+            )
         if outcome is not StageOutcome.success:
             _label_failure(artifacts, 1, count, outcome)
             return outcome, request
@@ -675,7 +681,7 @@ def _run_parts(
                         last = replace(last, record=record)
                         print(_part_line(index, count, part, last.seed, extends=True))
                         outcome = _run_workflow_with_progress(
-                            extend_workflow, last, part_artifacts, progress_callback=progress_callback, event_context={**event_context, "part": index, "n_parts": count}
+                            extend_workflow, last, part_artifacts, progress_callback=progress_callback, event_context={**event_context, "prompt": last.shown_prompt, "part": index, "n_parts": count}
                         )
                 except _VideoRetaken:
                     # Only this part is made again, with a new seed; the finished parts stay.
@@ -758,7 +764,7 @@ def _part_request(
 ) -> VideoGenerationRequest:
     """Return the request of an Extend part after part 1: it continues *source* and writes *name* in *folder*.
 
-    The part sends the one scene part 1 used (see ``_sent_scene``) and *action*, its own text with ``{a|b}`` choices made; an empty
+    The part sends the one scene part 1 used (``VideoGenerationRequest.sent_scene``) and *action*, its own text with ``{a|b}`` choices made; an empty
     *action* sends the scene alone. The references and LoRAs stay; the start and last images belong to part 1, and the audio track
     starts where the *done* frames so far end. Nothing is enhanced again, so part 1's enhanced texts are not applied to it.
     """
@@ -773,20 +779,12 @@ def _part_request(
         audio_track=AudioTrack(track.path, round(track.start + done / source.fps, 6)) if track is not None else None,
         resolved_prompt=action,
         enhanced_prompt=None,
-        resolved_scene=_sent_scene(request),
+        resolved_scene=request.sent_scene,
         enhanced_scene=None,
-        on_prompt_enhanced=None,
         output_dir=str(folder),
         filename=name,
         step_callback=step_callback,
     )
-
-
-def _sent_scene(request: VideoGenerationRequest) -> str:
-    """Return the scene part 1 of *request* sends: the enhanced scene when it is not blank, else the resolved one (``""`` without a scene)."""
-    if request.enhanced_scene and request.enhanced_scene.strip():
-        return request.enhanced_scene
-    return request.resolved_scene or ""
 
 
 def _chain_record(

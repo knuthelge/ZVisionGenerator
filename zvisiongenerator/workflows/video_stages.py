@@ -67,6 +67,12 @@ def _timed_review(review: Callable[[Path], None], artifacts: VideoWorkingArtifac
     return _timed
 
 
+def _print_prompt(request: VideoGenerationRequest) -> None:
+    """Print the text *request* shows (its action, else its scene) on one line, cut at 100 characters."""
+    one_line = " ".join(request.shown_prompt.split())
+    print(f"  Prompt: {one_line[:100]}{'...' if len(one_line) > 100 else ''}")
+
+
 def resolve_prompt_stage(request: VideoGenerationRequest, artifacts: VideoWorkingArtifacts) -> StageOutcome:
     """Resolve the video's scene and prompt to the text sent to the model; planned ``request.resolved_*`` values win.
 
@@ -131,9 +137,7 @@ def generate_filename_stage(request: VideoGenerationRequest, artifacts: VideoWor
 
 def text_to_video_stage(request: VideoGenerationRequest, artifacts: VideoWorkingArtifacts) -> StageOutcome:
     """Call backend.text_to_video(), store path in artifacts."""
-    prompt = artifacts.resolved_prompt or request.prompt
-    prompt_one_line = " ".join(prompt.split())
-    print(f"  Prompt: {prompt_one_line[:100]}{'...' if len(prompt_one_line) > 100 else ''}")
+    _print_prompt(request)
     output_path = str(Path(request.output_dir) / artifacts.filename)
     kwargs = {**_upscale_kwargs(request, artifacts), **_reference_kwargs(request)}
     t0 = time.monotonic()
@@ -163,9 +167,7 @@ def image_to_video_stage(request: VideoGenerationRequest, artifacts: VideoWorkin
     if request.image_path is None:
         msg = "image_to_video_stage requires image_path to be set"
         raise ValueError(msg)
-    prompt = artifacts.resolved_prompt or request.prompt
-    prompt_one_line = " ".join(prompt.split())
-    print(f"  Prompt: {prompt_one_line[:100]}{'...' if len(prompt_one_line) > 100 else ''}")
+    _print_prompt(request)
     output_path = str(Path(request.output_dir) / artifacts.filename)
     kwargs = {**_upscale_kwargs(request, artifacts), **_reference_kwargs(request)}
     if request.end_image_path is not None:
@@ -211,8 +213,7 @@ def extend_video_stage(request: VideoGenerationRequest, artifacts: VideoWorkingA
     if not callable(extender):
         raise RuntimeError("This video backend cannot extend videos.")
     prompt = artifacts.resolved_prompt if artifacts.resolved_prompt is not None else request.prompt
-    prompt_one_line = " ".join(prompt.split())
-    print(f"  Prompt: {prompt_one_line[:100]}{'...' if len(prompt_one_line) > 100 else ''}")
+    _print_prompt(request)
     Path(request.output_dir).mkdir(parents=True, exist_ok=True)
     segment_dir = tempfile.mkdtemp(prefix="ziv-extend-")
     t0 = time.monotonic()

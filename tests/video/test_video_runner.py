@@ -25,7 +25,7 @@ from zvisiongenerator.utils.prompt_enhance import EnhanceSettings
 from zvisiongenerator.utils.prompt_idea import IDEA_FAILED_ITEM, IDEA_SKIPPED_ITEM
 from zvisiongenerator.utils.video_parts import ExtendPart, part_seed
 from zvisiongenerator import video_runner as _video_runner
-from zvisiongenerator.video_runner import _sent_scene, run_video_batch
+from zvisiongenerator.video_runner import run_video_batch
 
 
 @pytest.mark.parametrize(
@@ -33,7 +33,7 @@ from zvisiongenerator.video_runner import _sent_scene, run_video_batch
     [("A harbour.", "A written harbour.", "A written harbour."), ("A harbour.", None, "A harbour."), ("A harbour.", "  ", "A harbour."), (None, None, "")],
 )
 def test_the_scene_a_later_part_sends_is_the_enhanced_one_else_the_resolved_one(resolved, enhanced, expected):
-    assert _sent_scene(make_video_request(resolved_scene=resolved, enhanced_scene=enhanced)) == expected
+    assert make_video_request(resolved_scene=resolved, enhanced_scene=enhanced).sent_scene == expected
 
 
 class TestRunVideoBatch:
@@ -961,7 +961,7 @@ class TestVideoChains:
 
         return _load
 
-    def _run(self, tmp_path, *, parts=None, new=True, script_new=None, script_extend=None, runs=1, skip_signal=None, on_event=None, prompts=None, scene=None, **arg_overrides):
+    def _run(self, tmp_path, *, parts=None, new=True, script_new=None, script_extend=None, runs=1, skip_signal=None, on_event=None, prompts=None, scene=None, plan_transform=None, **arg_overrides):
         parts = parts or self.PARTS
         main_runs: list = []
         first = _ChainWorkflow("new" if new else "extend", main_runs, tmp_path, script=script_new)
@@ -982,6 +982,9 @@ class TestVideoChains:
         args = _make_video_args(**base)
         prompts = prompts or {"default": [('She says "hello" loudly. She walks away.', None)]}
         config: dict = {"generation": {"seed_min": 4, "seed_max": 100}}
+        plan = _make_plan(prompts, args, config=config, scene=scene)
+        if plan_transform is not None:
+            plan = plan_transform(plan)
         with (
             patch("zvisiongenerator.video_runner.build_video_workflow", return_value=later) as self.built,
             patch("zvisiongenerator.video_runner.load_extend_source", side_effect=self._source_at(tmp_path / "clip.mp4")),
@@ -996,7 +999,7 @@ class TestVideoChains:
                 config,
                 args,
                 progress_callback=_record,
-                plan=_make_plan(prompts, args, config=config, scene=scene),
+                plan=plan,
                 skip_signal=skip_signal,
             )
         return main_runs, events, failure, (first, later)
@@ -1138,7 +1141,7 @@ class TestVideoChains:
             )
 
         one, two, three = (request for _, request in runs)
-        assert (one.enhanced_scene, one.enhanced_prompt) == ("A written scene.", 'He says "hi". The camera follows.') and one.on_prompt_enhanced is not None
+        assert (one.enhanced_scene, one.enhanced_prompt) == ("A written scene.", 'He says "hi". The camera follows.') and one.on_prompt_enhanced is None
         for later in (two, three):
             assert (later.enhanced_scene, later.enhanced_prompt, later.on_prompt_enhanced) == (None, None, None)
             assert (later.resolved_scene, later.resolved_prompt) == ("A written scene.", "")
@@ -1308,6 +1311,80 @@ class TestVideoChains:
             "generation_finished",
             "batch_completed",
         ]
+
+    @staticmethod
+    def _enhanced(plan):
+        """Return *plan* with each iteration enhanced: a written scene and action, and written texts for parts 2 and 3 (the last one blank)."""
+        return JobPlan(
+            iterations=tuple(
+                replace(
+                    it,
+                    enhance=EnhanceSettings(),
+                    enhance_status=EnhanceStatus.ENHANCED,
+                    enhanced_scene="A written scene.",
+                    enhanced_prompt="A written action.",
+                    enhanced_next_parts=("written 2", ""),
+                )
+                for it in plan.iterations
+            )
+        )
+
+    @staticmethod
+    def _shown(events):
+        return [e["prompt"] for e in events if e["type"] == "workflow_started"]
+
+    def test_each_part_starts_with_its_own_prompt_typed_enhanced_or_the_scene_when_blank(self, tmp_path):
+        _, typed, *_ = self._run(tmp_path, scene="A street at night.", next_parts=("one", ""))
+        _, enhanced, *_ = self._run(tmp_path, scene="A street.", next_parts=("typed 2", "typed 3"), plan_transform=self._enhanced)
+
+        assert self._shown(typed) == ['She says "hello" loudly. She walks away.', "one", "A street at night."]
+        assert self._shown(enhanced) == ["A written action.", "written 2", "A written scene."]
+
+    def test_the_prompt_of_a_part_is_the_text_with_its_choices_made(self, tmp_path):
+        with patch("zvisiongenerator.video_runner.expand_random_choices", side_effect=lambda text: text.replace("{a|b}", "a")):
+            runs, events, *_ = self._run(tmp_path, next_parts=("go {a|b}", "stay {a|b}"))
+
+        assert self._shown(events)[1:] == [request.resolved_prompt for _, request in runs[1:]] == ["go a", "stay a"]
+
+    def test_a_chain_emits_no_prompt_enhanced_and_a_clip_of_one_part_still_does(self, tmp_path):
+        def _enhance(number, request, artifacts):
+            if request.on_prompt_enhanced is not None:
+                request.on_prompt_enhanced("A written action.")
+
+        _, chain, *_ = self._run(tmp_path, script_new=_enhance, script_extend=_enhance, plan_transform=self._enhanced)
+        clip: list = []
+        args = _make_video_args(output=str(tmp_path), steps=8)
+        prompts = {"default": [("a sunset", None)]}
+        run_video_batch(
+            _make_mock_video_backend(),
+            MagicMock(),
+            make_ltx_info(),
+            _ChainWorkflow("new", [], tmp_path, script=_enhance),
+            prompts,
+            {},
+            args,
+            progress_callback=clip.append,
+            plan=self._enhanced(_make_plan(prompts, args)),
+        )
+
+        assert not [e for e in chain if e["type"] == "prompt_enhanced"]
+        (enhanced,) = [e for e in clip if e["type"] == "prompt_enhanced"]
+        assert enhanced["enhanced_prompt"] == "A written action."
+        assert self._shown(clip) == ["a sunset"]
+
+    def test_a_saved_chain_finishes_with_the_text_of_part_one(self, tmp_path):
+        _, events, *_ = self._run(tmp_path, next_parts=("one", "two"), plan_transform=self._enhanced)
+
+        (done,) = [e for e in events if e["type"] == "generation_finished"]
+        assert done["status"] == "success" and done["prompt"] == "A written action."
+
+    def test_a_chain_that_failed_in_a_later_part_finishes_without_a_prompt_of_its_own(self, tmp_path):
+        def _fail(number, request, artifacts):
+            return StageOutcome.failed if number == 3 else None
+
+        _, events, *_ = self._run(tmp_path, next_parts=("one", "two"), script_extend=_fail)
+        (done,) = [e for e in events if e["type"] == "generation_finished"]
+        assert done["status"] == "failed" and "prompt" not in done
 
     def test_a_single_clip_has_no_part_events(self, tmp_path):
         workflow = _ChainWorkflow("new", [], tmp_path)

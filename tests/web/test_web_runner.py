@@ -2659,6 +2659,27 @@ class TestJobLifecycle:
         finally:
             runner.shutdown()
 
+    def test_a_part_of_a_video_made_in_parts_shows_its_own_prompt_until_the_next_prompt_starts(self):
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = runner._submit_job(job_type="video", target_factory=lambda cb: None)
+            history = runner._get_job(job_id).history
+            runner._publish_event(job_id, {"type": "prompt_started", "prompt": "the job", "run_index": 0})
+            runner._publish_event(job_id, {"type": "workflow_started", "part": 1, "n_parts": 2, "prompt": "part one"})
+            runner._publish_event(job_id, {"type": "workflow_started", "part": 2, "n_parts": 2, "prompt": "part two"})
+            runner._publish_event(job_id, {"type": "step_progress", "part": 2, "n_parts": 2, "current_step": 1, "total_steps": 2})
+            assert history[-1]["prompt"] == "part two"
+            runner._publish_event(job_id, {"type": "job_resumed", "part": 2})
+            assert history[-1]["prompt"] == "part two"
+            runner._publish_event(job_id, {"type": "generation_finished", "status": "success", "prompt": "part one"})
+            runner._publish_event(job_id, {"type": "control_queued", "action": "resume"})
+            assert history[-1]["prompt"] == "part one"
+            runner._publish_event(job_id, {"type": "prompt_started", "prompt": "the next job", "run_index": 1})
+            runner._publish_event(job_id, {"type": "step_progress", "current_step": 1, "total_steps": 2})
+            assert history[-1]["prompt"] == "the next job"
+        finally:
+            runner.shutdown()
+
 
 class TestMemoryReadout:
     """Exclusive jobs carry live memory readings; readings are a side channel of the event stream."""
