@@ -1,6 +1,6 @@
 # Backlog from the v1 review
 
-**Status:** Backlog (2026-12-05: one item added)
+**Status:** Backlog (2026-12-07: findings from the Mac test added)
 
 Findings from the pre-v1 codebase review that were verified but deliberately left out of v1. Each is small enough to pick up on its own; none has a proposal of its own. Items are grouped by area, and each says what a user sees, where it sits, and what the fix would be. Decisions taken at the review are noted. Every item was re-checked against the code on 2026-11-12; line numbers are from that check.
 
@@ -101,6 +101,17 @@ Checks left open when `launcher-v0.1.0` shipped; see [A desktop launcher](archiv
 - **`ziv-image -m`'s help undersells aliases, and the epilogs suggest folder paths.** It reads "Path to the base model (Hugging Face format)", and `-m models/my-model` (`image_cli.py`) and `-m models/ltx-mlx` (`video_cli.py`) look relative to the current folder rather than names in the data folder. Model the image help on the video help.
 - **The Web UI branches on model families in several places**, against the aim that capabilities come from the metadata: `web/model_status.py`, `web/lora_fit.py`, `web/workspace_api.py`, `web/upscale_api.py`, `ModelsPage.svelte`, `lib/state/memoryFit.ts` and `features/workspace/discover/discoverView.ts`, among others. The developer docs name them as known exceptions.
 - **The Models page hard-codes the converter's model types** (`ModelsPage.svelte`, including the LTX and H3 type lists), which must match `MODEL_TYPES` in `converters/convert_checkpoint.py` by hand; no test compares them. They agree today.
+
+## Found during the Mac test (2026-12-07)
+
+- **MiniMax H3 ignores the start image when the job also has references.** With `--image` (or a **First frame**) and `--reference`, the clip doesn't start on the image: it opens on a scene of its own, often the reference picture's, and late frames can show a strip of another scene at one edge. Image only and references only both work. A reference job runs the Ref2VA model, and `utils/h3_ref2va.py` (`ref2va_sequence`) splices the start image in as FL2VA-style keyframe rows; the Ref2VA weights ignore those rows even with no references. MiniMax's Ref2VA is references-only, diffusers drops keyframes when references are given, and ComfyUI's reference node has no first-frame input. Found on macOS with the earlier Ref2V v1.1 LoRA at shift 6 as well as the current FL2V v1.2 at shift 12; not checked on Windows/Linux, which shares the layout. The docs promise the combination (`docs/cli/reference.md` `--reference`, the references section of `docs/guides/video.md`, which recommends a Klein still as the first frame plus the portrait as a reference). Fix options: refuse or warn on a start or end image with references for H3 and correct the docs, or run the normal model when there is a start image. Decision: parked until a Windows/Linux run confirms it.
+- **`q` doesn't stop "Looking at the images..." on the command line.** `preflight.py` (`_with_image_notes`) calls `describe_sources` without the `cancelled` check that the Web UI passes (`web/server.py`), so a quit waits until every image is described. Pass the run's pending-quit check through.
+- **A HEIC start image tracebacks in `ziv image`.** `--image photo.heic` fails with a raw `PIL.UnidentifiedImageError`; `image_cli.py` checks only that the file exists, while `--reference` refuses formats other than PNG, JPEG and WebP with a clear message. Give `--image` the same check (and check `ziv video --image` and `--end-image` too).
+- **Idea mode with Auto chain shows only part 1's written action.** `workflows/enhance_stage.py` prints `Written prompt:` once, with the scene and part 1's action; the later parts' actions are written and used (they are in the clip's recorded `next_parts`) but never shown on the command line. Print each part's action.
+- **A cut-out's Job log thumbnail has no checkerboard.** A small subject on a transparent PNG looks like a speck on the dark tile (`features/jobLog/JobLogRow.svelte`); Gallery tiles and the viewer show the checkerboard. Reuse it.
+- **On first run the welcome dialog can open over the viewer.** Before the Workspace has been visited, opening a file from the Job log or pressing B in the Gallery shows `FirstRunDialog.svelte` on top of the viewer. Show it only on the Workspace, or not while the viewer is open.
+- **The page behind the viewer may still be reachable by screen readers** (not confirmed with one). The viewer is `aria-modal`, but the gallery tiles underneath are still in the accessibility tree and found by role queries. Check, then make the page behind it `inert` while the viewer is open.
+- **An HDR copy's Details show its source's part settings.** The copy carries the source's recorded settings (`web/hdr_api.py`, `plan_video_hdr`), so a copy of an Auto chain clip lists Part 1, Parts and Longest part, although the copy is one clip. Decide whether Details should hide the generation-only fields on a copy.
 
 ## Accepted as is
 
