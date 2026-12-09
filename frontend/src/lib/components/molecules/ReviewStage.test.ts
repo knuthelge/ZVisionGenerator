@@ -261,6 +261,41 @@ describe('ReviewStage', () => {
       expect(video()!.currentTime).toBe(0);
     });
 
+    it('opens at the join again when the browser ignored the first position, until a seek has happened', () => {
+      render(reviewing());
+      const player = video()!;
+      // iOS Safari drops a position set before the clip has data: the first assignment does nothing.
+      let position = 0;
+      let ignore = true;
+      Object.defineProperty(player, 'currentTime', {
+        configurable: true,
+        get: () => position,
+        set: (value: number) => {
+          if (ignore) {
+            ignore = false;
+            return;
+          }
+          position = value;
+        }
+      });
+      player.dispatchEvent(new Event('loadedmetadata'));
+      expect(position).toBe(0);
+      player.dispatchEvent(new Event('canplay'));
+      expect(position).toBe(2.5);
+
+      // After a seek, the viewer's own position is left alone.
+      player.dispatchEvent(new Event('seeked'));
+      position = 1;
+      player.dispatchEvent(new Event('canplay'));
+      player.dispatchEvent(new Event('play'));
+      expect(position).toBe(1);
+
+      // A new load of the clip opens at the join again.
+      player.dispatchEvent(new Event('loadstart'));
+      player.dispatchEvent(new Event('loadedmetadata'));
+      expect(position).toBe(2.5);
+    });
+
     it('stops a part playing in the preview when the clip plays', () => {
       const other = document.createElement('video');
       const pause = vi.spyOn(other, 'pause').mockImplementation(() => {});

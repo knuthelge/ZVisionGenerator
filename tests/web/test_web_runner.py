@@ -2472,7 +2472,7 @@ def test_a_video_review_over_http_serves_the_small_render_until_the_job_resumes(
         with TestClient(web_server.app) as client:
             assert reached[0].wait(timeout=1.0)
             first = client.get(f"/jobs/{job_id}/review?v=1")
-            assert (first.status_code, first.content, first.headers["cache-control"]) == (200, b"first-render", "no-store")
+            assert (first.status_code, first.content, first.headers["cache-control"]) == (200, b"first-render", "private, no-cache")
             # A reconnecting browser sees the review in the snapshot, without any filesystem path.
             snapshot = client.get(f"/jobs/{job_id}")
             assert snapshot.json()["review"] == {"iteration": 1, "attempt": 1, "version": 1}

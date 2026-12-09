@@ -1778,6 +1778,20 @@ async def get_job_preview(job_id: str) -> Response:
     return Response(content=preview, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+def _job_video_response(path: str | None, *, missing: str) -> FileResponse:
+    """Serve the temporary mp4 at *path* the way the gallery serves its files, or answer 404 with *missing* when it is gone.
+
+    The file stays cacheable by the player, which phones need to seek in it; the URL's ``v`` makes each render its own resource.
+    """
+    try:
+        file_stat = os.stat(path) if path is not None else None
+    except FileNotFoundError, NotADirectoryError:  # the job resumed or ended and removed its temporary files
+        file_stat = None
+    if path is None or file_stat is None or not stat.S_ISREG(file_stat.st_mode):
+        raise HTTPException(status_code=404, detail=missing)
+    return browse_media.serve_media(browse_media.MediaFile(path=Path(path), kind="video", stat=file_stat))
+
+
 @app.get("/jobs/{job_id}/review")
 async def get_job_review(job_id: str) -> Response:
     """Serve the clip or part of a video that waits for review as an mp4; ``v`` only busts the browser cache."""
@@ -1785,13 +1799,7 @@ async def get_job_review(job_id: str) -> Response:
         path = web_runner.get_job_review_path(job_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}") from exc
-    try:
-        file_stat = os.stat(path) if path is not None else None
-    except FileNotFoundError, NotADirectoryError:  # the job resumed and removed its temporary files
-        file_stat = None
-    if file_stat is None or not stat.S_ISREG(file_stat.st_mode):
-        raise HTTPException(status_code=404, detail="No render is waiting for review.")
-    return FileResponse(path, stat_result=file_stat, media_type="video/mp4", headers={"Cache-Control": "no-store"})
+    return _job_video_response(path, missing="No render is waiting for review.")
 
 
 @app.get("/jobs/{job_id}/part")
@@ -1801,13 +1809,7 @@ async def get_job_part(job_id: str, v: int) -> Response:
         path = web_runner.get_job_part_path(job_id, v)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}") from exc
-    try:
-        file_stat = os.stat(path) if path is not None else None
-    except FileNotFoundError, NotADirectoryError:  # the job ended and removed its parts
-        file_stat = None
-    if file_stat is None or not stat.S_ISREG(file_stat.st_mode):
-        raise HTTPException(status_code=404, detail="No part is available.")
-    return FileResponse(path, stat_result=file_stat, media_type="video/mp4", headers={"Cache-Control": "no-store"})
+    return _job_video_response(path, missing="No part is available.")
 
 
 @app.get("/jobs/{job_id}/events")
