@@ -44,7 +44,6 @@ from zvisiongenerator.utils.config import video_family
 from zvisiongenerator.utils.edit_request import parse_extend
 from zvisiongenerator.utils.image_memory_job import file_megapixels, sized_edit_job, sized_image_job, starts_from_picture
 from zvisiongenerator.utils.lora import parse_lora_arg
-from zvisiongenerator.utils.memory_grade import TOO_LARGE
 from zvisiongenerator.utils.memory_rows import NONE_KEY, ONLY_KEY, judge_rows, level_key, low_memory_key, low_memory_rows, quantize_choices, quantize_rows
 from zvisiongenerator.utils.memory_verdict import MemoryJob, MemoryVerdict, MemoryWeights
 from zvisiongenerator.utils.memory_wording import control_title, judged_details, judged_title, level_label, memory_sentence, status_word, table_heading
@@ -54,7 +53,7 @@ from zvisiongenerator.utils.model_metadata import alias_map, model_download_size
 from zvisiongenerator.utils.paths import resolve_model_path
 from zvisiongenerator.utils.video_extend import extend_step, resolve_extend_frames, window_frames
 from zvisiongenerator.utils.video_parts import longest_part_frames
-from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, plan_chain, unsplittable
+from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, needs_parts, plan_chain, unsplittable
 from zvisiongenerator.utils.video_memory_job import ChainPlan, clip_memory_job, video_weights
 from zvisiongenerator.utils.weight_totals import resolve_image_weights
 from zvisiongenerator.web.config import WebUiConfig
@@ -540,13 +539,13 @@ def _answer(
 
 
 def _add_chains(answer: dict[str, Any], jobs: Mapping[str, MemoryJob], spec: _ChainSpec, budget: MemoryBudget, weights: MemoryWeights, judged: dict[str, Any], *, fps: float) -> None:
-    """Add ``chain`` to each row of *answer* that is Too large or longer than the Longest part (in place), and ``parts_reason`` when one cannot be split; any other row is left as it is."""
+    """Add ``chain`` to each row of *answer* that Auto chain would make in parts (``needs_parts``: Too large with room left for other programs, or longer than the Longest part) (in place), and ``parts_reason`` when one cannot be split; any other row is left as it is."""
     reason = None
     longest = None if spec.longest_part is None else longest_part_frames(spec.longest_part, fps, spec.family, extending=spec.new_frames is not None)
     for row in answer["rows"]:
         job = jobs[row["key"]]
         length = job.frames if spec.new_frames is None else spec.new_frames
-        if row["status"] != TOO_LARGE and (longest is None or length <= longest):
+        if not needs_parts(job, budget, weights, length=length, longest=longest):
             continue
         plan, why = (None, spec.blocked) if spec.blocked else plan_chain(job, spec.family, budget, weights, new_frames=spec.new_frames, longest=longest)
         reason = reason or why

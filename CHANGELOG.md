@@ -59,6 +59,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Dragging a snippet onto a prompt.** Type `$` in the prompt to add one.
 
 ### Fixed
+- **Auto chain leaves room for other programs on the graphics card.** On Windows and Linux the parts of a long video no longer run out of memory when the desktop, a browser or the Web UI holds some of it.
 - **MiniMax H3 parts and Extends with no text finish on Windows and Linux.** Auto chain parts with no action and no scene, and an Extend with Scene and Prompt empty (such as of a clip from another program), failed; they now continue from the last frames.
 - **Videos show their length and can be skipped through on an iPhone or iPad before they play.** A saved video's index sat at the end of the file, so Safari had to load the whole clip first.
 - **Extend darkens less.** Each Extend and Auto chain part read the end of the clip slightly too dark, which added up over several parts. A video you upscale from a file and an HDR copy came out slightly darker for the same reason.

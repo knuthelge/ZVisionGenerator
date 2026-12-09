@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 
 import pytest
 
@@ -11,9 +12,12 @@ from tests._factories import make_extend_source, video_config
 from tests._memory_limits import MemoryLimits
 from zvisiongenerator.utils import auto_chain as auto_chain_module
 from zvisiongenerator.utils import video_memory_job as video_memory_job_module
-from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, AutoChainDecision, auto_chain, decide_auto_chain, unsplittable
-from zvisiongenerator.utils.memory_verdict import MemoryWeights
+from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, AutoChainDecision, auto_chain, decide_auto_chain, needs_parts, plan_chain, unsplittable
+from zvisiongenerator.utils.config import video_family
+from zvisiongenerator.utils.memory_grade import FITS, TIGHT, TOO_LARGE
+from zvisiongenerator.utils.memory_verdict import MemoryWeights, judge
 from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
+from zvisiongenerator.utils.video_memory_job import args_memory_job, leave_room, plan_new_chain
 from zvisiongenerator.utils.video_parts import is_new_chain
 
 CONFIG = video_config()
@@ -35,6 +39,83 @@ def _args(
 
 def _decide(args, *, machine=MACHINE, weights=WEIGHTS, prompt_file=False, family="ltx"):
     return decide_auto_chain(args, CONFIG, family, weights, machine, prompt_file=prompt_file)
+
+
+class TestRealPlannerOnACudaCard:
+    """The real estimators, graded against the 10 GB card's budget: Auto chain leaves 0.5 GiB of it free for other programs, and nothing else does."""
+
+    CARD_TOTAL = 10_737_418_240
+    DRIVER_RESERVE = 386_531_328
+    ROOM = 512 * 1024**2
+
+    def _machine(self) -> MemoryBudget:
+        return MemoryBudget(self.CARD_TOTAL - self.DRIVER_RESERVE, 30 * GIB, gpu_total_bytes=self.CARD_TOTAL)
+
+    def _h3_args(self, frames: int) -> argparse.Namespace:
+        args = _args(frames, upscale=True)
+        args.width, args.height = 1920, 1088
+        return args
+
+    def test_an_upscaled_h3_clip_at_1920x1088_is_planned_in_328_frame_windows(self):
+        decision = _decide(self._h3_args(685), machine=self._machine(), weights=MemoryWeights(), family="h3")
+
+        assert [part.frames for part in decision.parts] == [328, 306, 51]  # 345-frame windows without the room, which ran out of memory
+
+    def test_the_room_is_taken_from_the_card_only_where_parts_are_sized(self):
+        machine = self._machine()
+
+        assert leave_room(machine).gpu_bytes == machine.gpu_bytes - self.ROOM
+        assert leave_room(machine).system_bytes == machine.system_bytes
+
+    def test_a_clip_that_is_tight_but_would_be_too_large_with_the_room_is_split_when_auto_chain_is_on(self):
+        args = self._h3_args(345)
+        job = args_memory_job(args, "h3")
+
+        assert judge(job, self._machine(), MemoryWeights()).status == TIGHT  # the label of the clip itself, as without Auto chain
+        assert judge(job, leave_room(self._machine()), MemoryWeights()).status == TOO_LARGE
+        decision = _decide(args, machine=self._machine(), weights=MemoryWeights(), family="h3")
+        assert decision.parts is not None and max(part.window for part in decision.parts) < 345
+
+    def test_a_clip_that_is_tight_with_the_room_left_free_is_one_clip(self):
+        decision = _decide(self._h3_args(328), machine=self._machine(), weights=MemoryWeights(), family="h3")
+
+        assert decision == AutoChainDecision()
+
+    def test_the_parts_of_a_chain_are_graded_against_the_whole_budget(self):
+        machine = self._machine()
+        job = args_memory_job(self._h3_args(685), "h3")
+        family = video_family(CONFIG, "h3")
+
+        plan = plan_new_chain(job, family, machine, MemoryWeights())
+
+        assert plan.verdict in {judge(replace(job, frames=plan.frames, mode=mode), machine, MemoryWeights()) for mode in ("t2v", "extend")}
+        assert plan.verdict.status in {FITS, TIGHT}
+
+    def test_the_same_clip_without_auto_chain_keeps_its_own_label_on_the_whole_budget(self):
+        machine = self._machine()
+
+        for frames, status in ((328, TIGHT), (345, TIGHT), (362, TOO_LARGE)):
+            assert judge(args_memory_job(self._h3_args(frames), "h3"), machine, MemoryWeights()).status == status
+
+    def test_a_mac_plans_exactly_as_before(self):
+        mac = MemoryBudget(24 * GIB, unified_bytes=32 * GIB)
+
+        assert leave_room(mac) is mac
+        for frames in (124, 243, 481):
+            args = self._h3_args(frames)
+            args.width, args.height = 1280, 704
+            job = args_memory_job(args, "h3")
+            assert needs_parts(job, mac, MemoryWeights(), length=frames, longest=None) == (judge(job, mac, MemoryWeights()).status == TOO_LARGE)
+
+    def test_the_decision_and_the_plan_of_the_memory_answer_are_the_same_parts(self):
+        args = self._h3_args(685)
+        job = args_memory_job(args, "h3")
+        family = video_family(CONFIG, "h3")
+
+        plan, why = plan_chain(job, family, self._machine(), MemoryWeights(), new_frames=None)
+
+        assert why is None
+        assert plan.parts == _decide(args, machine=self._machine(), weights=MemoryWeights(), family="h3").parts
 
 
 class TestDecide:

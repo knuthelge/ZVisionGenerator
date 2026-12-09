@@ -1,7 +1,8 @@
 """Build the video :class:`~zvisiongenerator.utils.memory_verdict.MemoryJob` of a clip or an extension window, for the command line and the Web UI alike.
 
 It also plans a job that is Too large in one go as a chain of parts: ``_fit_check`` turns a job into the "does *n* frames fit?" question that
-:mod:`~zvisiongenerator.utils.video_parts` asks, and :func:`plan_new_chain` and :func:`plan_extend_chain` judge the parts they find.
+:mod:`~zvisiongenerator.utils.video_parts` asks, and :func:`plan_new_chain` and :func:`plan_extend_chain` judge the parts they find. Only this planning leaves
+:data:`OTHER_PROGRAMS_BYTES` of a discrete card free (:func:`leave_room`); a verdict shown for a clip or a part is always graded against the whole budget.
 """
 
 from __future__ import annotations
@@ -25,7 +26,10 @@ if TYPE_CHECKING:
     from zvisiongenerator.core.video_family import VideoFamily
     from zvisiongenerator.utils.model_memory import MemoryBudget
 
-__all__ = ["ChainPlan", "args_memory_job", "clip_memory_job", "plan_extend_chain", "plan_new_chain", "video_weights"]
+__all__ = ["OTHER_PROGRAMS_BYTES", "ChainPlan", "args_memory_job", "clip_memory_job", "leave_room", "plan_extend_chain", "plan_new_chain", "video_weights"]
+
+# Memory on a discrete card that other programs hold (the desktop, a browser, an idle Web UI); measured about 0.5 GiB. Auto chain sizes parts around it.
+OTHER_PROGRAMS_BYTES = 512 * 1024**2
 
 _DEFAULT_FORWARDS = 8
 
@@ -119,7 +123,7 @@ class ChainPlan:
 
     Attributes:
         parts: The parts in order (a New chain's part 1 first); at least two, as only a Too large job or one longer than Longest part is planned.
-        verdict: The verdict of one part: the larger of part 1 (New only) and the largest Extend window. No part is Too large (Fits or Tight).
+        verdict: The verdict of one part, graded against the whole budget: the larger of part 1 (New only) and the largest Extend window. No part is Too large (Fits or Tight).
         frames: The frames the model generates for that part, which *verdict* judged.
     """
 
@@ -128,18 +132,30 @@ class ChainPlan:
     frames: int
 
 
+def leave_room(machine: MemoryBudget) -> MemoryBudget:
+    """Return *machine* with :data:`OTHER_PROGRAMS_BYTES` of its GPU memory set aside, the budget Auto chain sizes parts against; a Mac's unified memory is returned as it is.
+
+    Args:
+        machine: The memory this machine offers.
+    """
+    if machine.unified_bytes is not None:
+        return machine
+    return replace(machine, gpu_bytes=max(0, machine.gpu_bytes - OTHER_PROGRAMS_BYTES))
+
+
 def _fit_check(job: MemoryJob, machine: MemoryBudget, weights: MemoryWeights) -> Callable[[int], bool]:
-    """Return the question "does *job* with this many frames fit?": ``True`` for a verdict that is not Too large (Fits or Tight), the rule a single clip follows. A frame count the engine cannot judge does not fit.
+    """Return the question "does *job* with this many frames fit?": ``True`` for a verdict that is not Too large (Fits or Tight) with :func:`leave_room` applied. A frame count the engine cannot judge does not fit.
 
     Args:
         job: The job in the mode and at the level it is judged at; its ``frames`` are replaced by the count asked about.
         machine: The memory this machine offers.
         weights: What the model's files hold.
     """
+    room = leave_room(machine)
 
     def fits(frames: int) -> bool:
         try:
-            return judge(replace(job, frames=frames), machine, weights).status != TOO_LARGE
+            return judge(replace(job, frames=frames), room, weights).status != TOO_LARGE
         except ValueError:
             return False
 
