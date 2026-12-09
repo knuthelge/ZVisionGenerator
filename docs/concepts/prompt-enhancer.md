@@ -16,16 +16,16 @@ A red fox curled in fresh powder snow at the edge of a birch forest, soft overca
 
 ## Fast and Smart { #fast-and-smart }
 
-There are two built-in enhancer models. **Fast** is the default. **Smart** is larger and follows your options and wording more closely: it keeps counts, adds fewer things you didn't ask for, and writes better JSON captions. It needs more memory and a larger download.
+There are two built-in enhancer models. **Fast** is the default. **Smart** is larger and follows your options and wording more closely: it keeps counts, adds fewer things you didn't ask for, and writes better JSON captions. It needs more memory and a larger download: about 24 GB on Windows and Linux (it needs about 9 GB of graphics memory) and 16 GB on macOS (it needs about 20 GB).
 
 | Platform | | Model |
 |---|---|---|
 | macOS | Fast | `TheCluster/Qwen3.5-4B-Heretic-MLX-mxfp4` |
-| macOS | Smart | `TheCluster/Qwen3.5-27B-Heretic-MLX-4bit` |
+| macOS | Smart | `mlx-community/gemma-4-26B-A4B-it-heretic-4bit` |
 | Windows, Linux | Fast | `coder3101/Qwen3.5-4B-heretic` |
-| Windows, Linux | Smart | `coder3101/Qwen3.5-9B-heretic` |
+| Windows, Linux | Smart | `coder3101/gemma-4-12B-it-qat-q4_0-unquantized-heretic` |
 
-Both are uncensored variants of Qwen3.5, because small instruction-tuned models often refuse or tone down ordinary creative prompts, such as a battle scene, a horror shot or a villain's portrait.
+Fast is an uncensored variant of Qwen3.5 and Smart one of Google's Gemma 4, because small instruction-tuned models often refuse or tone down ordinary creative prompts, such as a battle scene, a horror shot or a villain's portrait.
 
 - **When Smart doesn't fit,** the Web UI says why and Fast runs; the command line warns and uses Fast.
 - **The download** happens the first time a model is needed (the Web UI asks first, with its size), or ahead of time from the [Models page](../web-ui/models.md).

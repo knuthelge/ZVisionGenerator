@@ -108,15 +108,31 @@ def _generation_config(**diff):
 
 
 class TestGraphDecodeGate:
-    def test_pinned_models_use_the_graph(self):
-        assert prompt_enhancer._uses_graph_decode("qwen3_5_text", False, _generation_config()) is True
+    @pytest.mark.parametrize("model_type", ["qwen3_5_text", "gemma4_unified_text"])
+    def test_pinned_models_use_the_graph(self, model_type):
+        assert prompt_enhancer._uses_graph_decode(model_type, False, _generation_config()) is True
 
-    def test_repo_sampling_settings_keep_generate(self):
-        assert prompt_enhancer._uses_graph_decode("qwen3_5_text", False, _generation_config(top_k=20)) is False
+    def test_top_k_top_p_and_suppressed_tokens_of_the_repo_are_applied_by_the_graph(self):
+        config = _generation_config(top_k=64, top_p=0.95, suppress_tokens=[7, 8], temperature=1.0, do_sample=True)
+        assert prompt_enhancer._uses_graph_decode("gemma4_unified_text", False, config) is True
+
+    def test_other_repo_sampling_settings_keep_generate(self):
+        assert prompt_enhancer._uses_graph_decode("qwen3_5_text", False, _generation_config(repetition_penalty=1.1)) is False
+        assert prompt_enhancer._uses_graph_decode("gemma4_unified_text", False, _generation_config(min_p=0.05)) is False
 
     def test_other_model_types_and_quantized_repos_keep_generate(self):
         assert prompt_enhancer._uses_graph_decode("qwen3_5", False, _generation_config()) is False
+        assert prompt_enhancer._uses_graph_decode("gemma4_unified", False, _generation_config()) is False
         assert prompt_enhancer._uses_graph_decode("qwen3_5_text", True, _generation_config()) is False
+
+
+class TestGraphSampling:
+    def test_the_repo_settings_become_the_arguments_of_the_graph_decode(self):
+        config = _generation_config(top_k=64, top_p=0.95, suppress_tokens=[7, 8], temperature=1.0)
+        assert prompt_enhancer._graph_sampling(config) == {"top_k": 64, "top_p": 0.95, "suppress": [7, 8]}
+
+    def test_a_repo_without_them_leaves_the_decode_defaults(self):
+        assert prompt_enhancer._graph_sampling(_generation_config()) == {}
 
 
 def _graph_tokens(tokens, pulled):
@@ -135,6 +151,22 @@ def _use_graph(enhancer, monkeypatch, tokens, pulled):
 
 
 class TestGraphStreaming:
+    def test_the_generation_config_sampling_is_passed_to_the_decode(self, enhancer_and_model, monkeypatch):
+        enhancer, model = enhancer_and_model
+        model.generation_config = _generation_config(top_k=64, top_p=0.95, suppress_tokens=[7])
+        received = {}
+
+        def fake(*args, **kwargs):
+            received.update(kwargs)
+            yield 1
+
+        enhancer._graph_decode = True
+        enhancer._tokenizer.decode.side_effect = lambda ids: "a"
+        monkeypatch.setattr("zvisiongenerator.backends.cuda.enhancer_decode.graph_tokens", fake)
+        list(enhancer.generate([{"role": "user", "content": "x"}], seed=1, max_tokens=10, temperature=0.7))
+        assert (received["top_k"], received["top_p"], received["suppress"]) == (64, 0.95, [7])
+        assert (received["temperature"], received["penalty"]) == (0.7, prompt_enhancer._PRESENCE_PENALTY)
+
     def test_eos_ends_the_stream_without_being_passed_on(self, enhancer_and_model, monkeypatch):
         enhancer, model = enhancer_and_model
         pulled: list[int] = []
@@ -258,6 +290,24 @@ class TestLoad:
         assert prompt_enhancer._load_processor("owner/repo", None) is None
 
 
+class TestStopTokens:
+    def _stops(self, vision_parts, *, generation_eos, end_id, eos, unk=99):
+        vision_parts.tokenizer.convert_tokens_to_ids.return_value = end_id
+        vision_parts.tokenizer.unk_token_id = unk
+        vision_parts.tokenizer.eos_token_id = eos
+        vision_parts.model.generation_config.eos_token_id = generation_eos
+        return sorted(prompt_enhancer.TransformersPromptEnhancer("owner/repo", None)._eos_ids)
+
+    def test_the_turn_end_of_a_model_generation_config_stops_it(self, vision_parts):
+        assert self._stops(vision_parts, generation_eos=[1, 106, 50], end_id=3, eos=1, unk=3) == [1, 50, 106]
+
+    def test_a_single_generation_eos_id_counts(self, vision_parts):
+        assert self._stops(vision_parts, generation_eos=248044, end_id=7, eos=7) == [7, 248044]
+
+    def test_a_missing_generation_eos_changes_nothing(self, vision_parts):
+        assert self._stops(vision_parts, generation_eos=None, end_id=7, eos=3) == [3, 7]
+
+
 class TestLoadProcessor:
     def test_a_repo_without_vision_config_has_no_processor(self, fake_transformers):
         assert prompt_enhancer._load_processor("owner/repo", None) is None
@@ -289,6 +339,11 @@ class TestDescribe:
         args, kwargs = enhancer._processor.apply_chat_template.call_args
         assert args == ([{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": "Describe it."}]}],)
         assert kwargs == {"tokenize": True, "return_dict": True, "return_tensors": "pt", "add_generation_prompt": True, "enable_thinking": False}
+
+    def test_the_floating_point_inputs_are_cast_to_bf16_for_a_model_whose_weights_are_quantized(self, vision_parts):
+        enhancer, _ = self._enhancer(vision_parts)
+        enhancer.describe(object(), "x", max_tokens=160)
+        enhancer._processor.apply_chat_template.return_value.to.assert_called_once_with(vision_parts.model.device, torch.bfloat16)
 
     def test_decoding_is_greedy_with_the_end_tokens_and_runs_on_the_multimodal_model(self, vision_parts):
         enhancer, inputs = self._enhancer(vision_parts)

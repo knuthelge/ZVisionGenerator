@@ -20,14 +20,26 @@ _PRESENCE_PENALTY = 1.5
 _NEUTRAL_GENERATION_KEYS = frozenset({"eos_token_id", "bos_token_id", "pad_token_id", "use_cache", "temperature", "do_sample", "transformers_version", "_from_model_config"})
 
 
+# The models whose CUDA-graph decode is measured: Qwen3.5 and Gemma 4 (12B), by text-model type.
+_GRAPH_MODEL_TYPES = frozenset({"qwen3_5_text", "gemma4_unified_text"})
+# Sampling fields of a generation config that the graph decode applies as generate does.
+_GRAPH_SAMPLING_KEYS = frozenset({"top_k", "top_p", "suppress_tokens"})
+
+
 def _uses_graph_decode(model_type: str | None, repo_quantized: bool, generation_config: Any) -> bool:
     """Return whether the CUDA-graph decode loop applies to this model.
 
     The loop uses the same sampling as *generate*, though seeded texts differ. It applies only to the measured setup: a
-    Qwen3.5 text model whose repo carries no quantization of its own and whose generation config sets no sampling fields.
-    Other families can break under capture.
+    Qwen3.5 or Gemma 4 text model whose repo carries no quantization of its own and whose generation config sets no
+    sampling fields beyond top-k, top-p and suppressed tokens. Other families can break under capture.
     """
-    return model_type == "qwen3_5_text" and not repo_quantized and set(generation_config.to_diff_dict()) <= _NEUTRAL_GENERATION_KEYS
+    return model_type in _GRAPH_MODEL_TYPES and not repo_quantized and set(generation_config.to_diff_dict()) <= _NEUTRAL_GENERATION_KEYS | _GRAPH_SAMPLING_KEYS
+
+
+def _graph_sampling(generation_config: Any) -> dict[str, Any]:
+    """Return the top-k, top-p and suppressed ids of *generation_config* as keyword arguments of ``graph_tokens``, transformers' defaults where it sets none."""
+    diff = generation_config.to_diff_dict()
+    return {name: diff[key] for name, key in (("top_k", "top_k"), ("top_p", "top_p"), ("suppress", "suppress_tokens")) if key in diff}
 
 
 def _load_processor(repo: str, revision: str | None) -> Any | None:
@@ -54,21 +66,30 @@ def _load_processor(repo: str, revision: str | None) -> Any | None:
         return None
 
 
-def _text_view(model: Any) -> Any:
-    """Return the model text generation runs on: a causal-LM view that shares the weights of a Qwen3.5 multimodal *model*.
+# Multimodal model types whose text runs on a causal-LM view, with the module and class of that view.
+_TEXT_VIEWS = {
+    "qwen3_5": ("qwen3_5", "Qwen3_5ForCausalLM"),
+    "gemma4_unified": ("gemma4_unified", "Gemma4UnifiedForCausalLM"),
+}
 
-    CUDA-graph capture fails on the multimodal model (its 3-D position ids are computed on the host), so Qwen3.5 text
-    runs on a ``Qwen3_5ForCausalLM`` built on the meta device whose ``model`` and ``lm_head`` are the multimodal model's
-    own modules; it holds no weights of its own. Any other model is returned as it is.
+
+def _text_view(model: Any) -> Any:
+    """Return the model text generation runs on: a causal-LM view that shares the weights of a Qwen3.5 or Gemma 4 multimodal *model*.
+
+    CUDA-graph capture fails on the multimodal model (Qwen3.5 computes its 3-D position ids on the host), so text runs on
+    a causal LM built on the meta device whose ``model`` and ``lm_head`` are the multimodal model's own modules; it holds
+    no weights of its own. Any other model is returned as it is.
     """
+    import importlib
+
     import torch
 
-    if model.config.model_type != "qwen3_5":
+    if model.config.model_type not in _TEXT_VIEWS:
         return model
-    from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5ForCausalLM
-
+    package, name = _TEXT_VIEWS[model.config.model_type]
+    causal_lm = getattr(importlib.import_module(f"transformers.models.{package}.modeling_{package}"), name)
     with torch.device("meta"):
-        view = Qwen3_5ForCausalLM(model.config.get_text_config())
+        view = causal_lm(model.config.get_text_config())
     view.model = model.model.language_model
     view.lm_head = model.lm_head
     view.generation_config = model.generation_config
@@ -161,7 +182,10 @@ class TransformersPromptEnhancer:
         end_id = self._tokenizer.convert_tokens_to_ids(_END_TOKEN)
         if end_id == self._tokenizer.unk_token_id:
             end_id = None
-        self._eos_ids = [token for token in {end_id, self._tokenizer.eos_token_id} if isinstance(token, int) and token >= 0]
+        # The model's own end tokens too: Gemma ends a turn with a token its tokenizer does not call eos.
+        generation_eos = self._model.generation_config.eos_token_id
+        generation_eos = generation_eos if isinstance(generation_eos, list) else [generation_eos]
+        self._eos_ids = [token for token in {end_id, self._tokenizer.eos_token_id, *generation_eos} if isinstance(token, int) and token >= 0]
 
     def generate(
         self,
@@ -195,7 +219,7 @@ class TransformersPromptEnhancer:
         streamer = _make_text_streamer(self._tokenizer)
 
         try:
-            for token in graph_tokens(self._text_model, input_ids, max_tokens=max_tokens, temperature=temperature, penalty=_PRESENCE_PENALTY):
+            for token in graph_tokens(self._text_model, input_ids, max_tokens=max_tokens, temperature=temperature, penalty=_PRESENCE_PENALTY, **_graph_sampling(self._model.generation_config)):
                 if token in self._eos_ids:
                     break
                 streamer.put(torch.tensor([token]))
@@ -269,7 +293,9 @@ class TransformersPromptEnhancer:
         if self._processor is None:
             raise RuntimeError("This prompt enhancer model cannot read images.")
         messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": instruction}]}]
-        inputs = self._processor.apply_chat_template(messages, tokenize=True, return_dict=True, return_tensors="pt", add_generation_prompt=True, enable_thinking=False).to(self._model.device)
+        inputs = self._processor.apply_chat_template(messages, tokenize=True, return_dict=True, return_tensors="pt", add_generation_prompt=True, enable_thinking=False).to(
+            self._model.device, torch.bfloat16
+        )
         try:
             with torch.inference_mode():
                 output = self._model.generate(

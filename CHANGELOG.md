@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **The enhancer writes spoken and sung words.** In a video with sound, when your text says someone speaks or sings, it writes the words in quotes. See [Sound](https://knuthelge.github.io/ZVisionGenerator/concepts/prompt-enhancer/#sound).
 
 ### Changed
+- **Smart enhancer now uses Gemma 4.** **Smart** writes with Google's Gemma 4 instead of Qwen3.5 and needs a new download the first time you choose it: about 24 GB on Windows and Linux and 16 GB on macOS. It needs about 9 GB of graphics memory on Windows and Linux and about 20 GB on a Mac; where it doesn't fit, Fast runs and a warning says why. **Fast** is unchanged. See [Fast and Smart](https://knuthelge.github.io/ZVisionGenerator/concepts/prompt-enhancer/#fast-and-smart).
 - **Faster MiniMax H3 video on Windows and Linux.** On NVIDIA RTX 20-series and newer cards, clips at 1280×704 and larger take about a quarter less time. See [MiniMax H3](https://knuthelge.github.io/ZVisionGenerator/reference/models/#minimax-h3).
 - **The Job log loads older jobs as you scroll.**
 - **Skip on the phone's job bar.** The button beside **⋯** skips to the next item; **Pause** moved into **⋯**. See [Workspace on a phone](https://knuthelge.github.io/ZVisionGenerator/web-ui/devices/#workspace-on-a-phone).

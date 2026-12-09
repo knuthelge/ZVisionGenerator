@@ -176,7 +176,7 @@ class TestPackagedRecords:
             ("seedvr2-7b", ["seedvr2-apache"]),
             ("seedvr2-3b", ["seedvr2-apache"]),
             ("enhancer-fast", ["qwen-apache"]),
-            ("enhancer-smart", ["qwen-apache"]),
+            ("enhancer-smart", ["gemma4-apache"]),
             ("enhancer-custom", []),
         ],
     )

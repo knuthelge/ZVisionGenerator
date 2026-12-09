@@ -111,6 +111,12 @@ licences:
     supplier: "Qwen"
     summary: "Free to use, also commercially"
     url: "https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/LICENSE"
+  gemma4-apache:
+    name: "Apache License 2.0"
+    supplier: "Google"
+    summary: "Free to use, also commercially"
+    url_label: "Model page"
+    url: "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-unquantized"
   qwen3-tts-apache:
     name: "Apache License 2.0"
     supplier: "Qwen"
@@ -558,12 +564,12 @@ models:
   enhancer-smart:
     kind: enhancer
     name: "Smart enhancer model"
-    download_size: { darwin: 16 GB, win32: 19 GB, linux: 19 GB }
+    download_size: { darwin: 16 GB, win32: 24 GB, linux: 24 GB }
     memory_gb: { darwin: 20, win32: 9, linux: 9 }
-    licences: [qwen-apache]
+    licences: [gemma4-apache]
     downloads:
-      darwin: [{ ref: "TheCluster/Qwen3.5-27B-Heretic-MLX-4bit@31502f7f1babc6b6b7c201cdd79a8dbd30bb93a8", files_from: loader }]
-      win32: &smart_cuda [{ ref: "coder3101/Qwen3.5-9B-heretic@554c40af4aef30991d9de3f2e692457f49c28691", files_from: loader }]
+      darwin: [{ ref: "mlx-community/gemma-4-26B-A4B-it-heretic-4bit@1f1ae59040a78b1d717618f44c82757255925d26", files_from: loader }]
+      win32: &smart_cuda [{ ref: "coder3101/gemma-4-12B-it-qat-q4_0-unquantized-heretic@87e953323d9ae3940299c5a1303e1716de0ddc88", files_from: loader }]
       linux: *smart_cuda
 
   # --- SeedVR2 upscale tiers (quality order; the order of the entries is the order of the tiers) ---
