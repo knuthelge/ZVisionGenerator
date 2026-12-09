@@ -925,6 +925,33 @@ def test_the_memory_answer_and_the_auto_chain_decision_plan_a_job_alike(chain_mo
         assert decision.reason == answer["parts_reason"]
 
 
+@pytest.mark.parametrize(("frames", "status", "parts"), [(328, "tight", None), (345, "tight", 2), (685, "too_large", 3)])
+def test_the_chain_of_a_row_is_the_plan_auto_chain_makes_with_room_left_for_other_programs(frames, status, parts):
+    """A real H3 job on a 10 GB card: the row's own status is graded on the whole budget, yet a Tight row that Auto chain would not run as one clip is chained."""
+    from tests._factories import video_config
+    from zvisiongenerator.utils.memory_verdict import judge
+    from zvisiongenerator.utils.video_memory_job import args_memory_job
+
+    card = MemoryBudget(10_737_418_240 - 386_531_328, 30 * GIB, gpu_total_bytes=10_737_418_240)
+    config = video_config()
+    args = SimpleNamespace(
+        width=1920, height=1088, num_frames=frames, low_memory=False, steps=8, upscale=2, extend_source=None, end_image_path=None, image_path=None, reference_paths=None, lora_paths=None
+    )
+    job = args_memory_job(args, "h3")
+    answer = {"control": None, "rows": [{"key": "only", "status": judge(job, card, MemoryWeights()).status}]}
+    spec = memory_api._ChainSpec(memory_api.video_family(config, "h3"), None, None)
+
+    memory_api._add_chains(answer, {"only": job}, spec, card, MemoryWeights(), memory_api._judged("video", width=1920, height=1088, seconds=frames / 24), fps=24)
+
+    row = answer["rows"][0]
+    decision = auto_chain.decide_auto_chain(args, config, "h3", MemoryWeights(), card)
+    assert row["status"] == status
+    assert (None if "chain" not in row else row["chain"]["parts"]) == parts == (None if decision.parts is None else len(decision.parts))
+    if decision.parts is not None:
+        assert row["chain"]["part_frames"] == decision.parts[0].frames and row["chain"]["part_seconds"] == [round(part.frames / 24, 2) for part in decision.parts]
+        assert row["chain"]["status"] in {"fits", "tight"}
+
+
 def test_an_ltx_off_row_keeps_its_chain_while_the_on_row_is_too_large_too(chain_model, monkeypatch):
     MemoryLimits(new={True: 161, False: 81}, extend=97).install(monkeypatch)
 

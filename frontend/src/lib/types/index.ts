@@ -365,11 +365,11 @@ export interface MemoryRow {
   sentence: string;
   /** What was judged at this level, small and muted (`1152×1728 · q4 · 3 references`); empty when there is nothing to name. */
   details: string;
-  /** Clip and extension, a row that is Too large or longer than the Longest part: the same job made in the fewest parts that are not Too large at this level (Auto chain), or null when it can't be split. Absent when the row was not planned. */
+  /** Clip and extension, a row Auto chain would split (Too large once room for other programs is left free, so it can be shown Tight, or longer than the Longest part): the same job made in the fewest parts that are not Too large at this level (Auto chain), or null when it can't be split. Absent when the row was not planned. */
   chain?: MemoryChain | null;
 }
 
-/** A Too large row made in parts: the count, and the verdict of one part (the largest part window), in the row's own words. */
+/** A row made in parts (see `MemoryRow.chain`): the count, and the verdict of one part (the largest part window), in the row's own words. */
 export interface MemoryChain {
   parts: number;
   /** Part 1's frames (New: the longest first clip that is not Too large; Extend: part 1's new frames). */
@@ -408,7 +408,7 @@ export interface JobMemory {
   download_size_label: string | null;
   /** MiniMax H3 only: the estimated generation time, in seconds. */
   expected_seconds: number | null;
-  /** Clip and extension, a row that is Too large or longer than the Longest part but has no `chain`: why it can't be made in parts. */
+  /** Clip and extension, a row Auto chain would split but that has no `chain`: why it can't be made in parts. */
   parts_reason?: 'end_image' | 'prompt_file' | 'low_memory' | 'too_large' | null;
   /** Present when the job was judged on something other than what was asked (a LoRA that is not available). */
   notes?: string[];

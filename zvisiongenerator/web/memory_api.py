@@ -18,8 +18,8 @@ The answer is ``None`` when the machine has no memory budget or the weights cann
   Every word comes from :mod:`zvisiongenerator.utils.memory_wording`.
 - ``download_size_label``: the download a model that is not on disk needs, as the model metadata words it (such as ``"35 GB"``), else ``None``.
 - ``expected_seconds``: MiniMax H3's estimated generation time, else ``None``.
-- ``rows[].chain`` and ``parts_reason``: only on the answer of a clip or an extension whose model can extend here. Each row that grades ``too_large``, or
-  is longer than the request's ``longest_part``, gains ``chain``, the same job made in parts at that row's level: ``{"parts", "part_frames", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}``. ``parts`` is the
+- ``rows[].chain`` and ``parts_reason``: only on the answer of a clip or an extension whose model can extend here. Each row that Auto chain would split
+  (``needs_parts``: it grades ``too_large`` once room for other programs is left free, so a row shown ``tight`` can gain a chain too, or it is longer than the request's ``longest_part``) gains ``chain``, the same job made in parts at that row's level: ``{"parts", "part_frames", "status", "word", "sentence", "gpu_gb", "ram_gb", "details"}``. ``parts`` is the
   fewest that are not Too large, ``part_frames`` part 1's frames, and the verdict is one part's (the larger of a New chain's first clip and the largest Extend window; it Fits or is Tight) in the row's own words,
   with ``details`` naming that part. A row that cannot be split has ``"chain": null``, and the answer's ``parts_reason`` says why (``"prompt_file"``, ``"end_image"``,
   ``"low_memory"``: the Low memory off row of an LTX clip that would be made with Low memory on, or ``"too_large"``: even the shortest part is Too large). A chain has no time estimate; ``expected_seconds`` is the job as set. The answer never depends on whether the Web UI's Auto chain is on.
@@ -44,7 +44,6 @@ from zvisiongenerator.utils.config import video_family
 from zvisiongenerator.utils.edit_request import parse_extend
 from zvisiongenerator.utils.image_memory_job import file_megapixels, sized_edit_job, sized_image_job, starts_from_picture
 from zvisiongenerator.utils.lora import parse_lora_arg
-from zvisiongenerator.utils.memory_grade import TOO_LARGE
 from zvisiongenerator.utils.memory_rows import NONE_KEY, ONLY_KEY, judge_rows, level_key, low_memory_key, low_memory_rows, quantize_choices, quantize_rows
 from zvisiongenerator.utils.memory_verdict import MemoryJob, MemoryVerdict, MemoryWeights
 from zvisiongenerator.utils.memory_wording import control_title, judged_details, judged_title, level_label, memory_sentence, status_word, table_heading
@@ -54,7 +53,7 @@ from zvisiongenerator.utils.model_metadata import alias_map, model_download_size
 from zvisiongenerator.utils.paths import resolve_model_path
 from zvisiongenerator.utils.video_extend import extend_step, resolve_extend_frames, window_frames
 from zvisiongenerator.utils.video_parts import longest_part_frames
-from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, plan_chain, unsplittable
+from zvisiongenerator.utils.auto_chain import END_IMAGE, PROMPT_FILE, needs_parts, plan_chain, unsplittable
 from zvisiongenerator.utils.video_memory_job import ChainPlan, clip_memory_job, video_weights
 from zvisiongenerator.utils.weight_totals import resolve_image_weights
 from zvisiongenerator.web.config import WebUiConfig
@@ -96,7 +95,7 @@ type FindLocalDir = Callable[[str], Path | None]
 
 @dataclass(frozen=True)
 class _ChainSpec:
-    """What a clip or extension answer needs to plan each Too large row in parts.
+    """What a clip or extension answer needs to plan each row Auto chain would split in parts.
 
     Attributes:
         family: The model's family on this platform.
@@ -222,7 +221,7 @@ def video_memory(
         downloaded: Whether the model is on disk; ``None`` when unknown.
         loras: How many LoRAs the job applies.
         notes: What the job was judged on instead of what was asked, as the answer's ``notes``.
-        chain: Plans each Too large row in parts (its ``chain``), or ``None`` for an answer without chains.
+        chain: Plans each row Auto chain would split in parts (its ``chain``), or ``None`` for an answer without chains.
         find_local_dir: Locates a downloaded model directory.
     """
     if not _has_budget(budget):
@@ -540,13 +539,13 @@ def _answer(
 
 
 def _add_chains(answer: dict[str, Any], jobs: Mapping[str, MemoryJob], spec: _ChainSpec, budget: MemoryBudget, weights: MemoryWeights, judged: dict[str, Any], *, fps: float) -> None:
-    """Add ``chain`` to each row of *answer* that is Too large or longer than the Longest part (in place), and ``parts_reason`` when one cannot be split; any other row is left as it is."""
+    """Add ``chain`` to each row of *answer* that Auto chain would make in parts (``needs_parts``: Too large with room left for other programs, or longer than the Longest part) (in place), and ``parts_reason`` when one cannot be split; any other row is left as it is."""
     reason = None
     longest = None if spec.longest_part is None else longest_part_frames(spec.longest_part, fps, spec.family, extending=spec.new_frames is not None)
     for row in answer["rows"]:
         job = jobs[row["key"]]
         length = job.frames if spec.new_frames is None else spec.new_frames
-        if row["status"] != TOO_LARGE and (longest is None or length <= longest):
+        if not needs_parts(job, budget, weights, length=length, longest=longest):
             continue
         plan, why = (None, spec.blocked) if spec.blocked else plan_chain(job, spec.family, budget, weights, new_frames=spec.new_frames, longest=longest)
         reason = reason or why

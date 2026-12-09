@@ -387,8 +387,8 @@ def _warn_if_memory_tight(args: argparse.Namespace, *, extending: bool, config: 
 def _auto_chain(args: argparse.Namespace, config: dict[str, Any], *, prompt_file: bool) -> None:
     """Apply Auto chain to the job as set, as the Web UI does, and print what it did.
 
-    Only a job that grades Too large, or runs longer than the Longest part, changes; every other job is made as one clip, as without the flag. Such a job is made in the parts of the Web UI's plan, which sets
-    ``args.video_parts``, at the Low memory level the run has. A job that cannot be judged or split prints why and runs as one clip. See
+    Only a job that grades Too large once room for other programs is left free, or runs longer than the Longest part, changes; every other job is made as one clip, as without the flag. Such a job is made in the
+    parts of the Web UI's plan, which sets ``args.video_parts``, at the Low memory level the run has. A job that cannot be judged or split prints why and runs as one clip. See
     :func:`~zvisiongenerator.utils.auto_chain.auto_chain`. A *prompt_file* job (its prompts come from a prompts file) is never made in parts.
     """
     decision = auto_chain(args, config, args.model_family, args.model_name, args.model, accelerator_memory_budget_or_none(), prompt_file=prompt_file)

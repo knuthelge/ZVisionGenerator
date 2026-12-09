@@ -2,8 +2,8 @@ import type { DraftState, JobMemory, MemoryRow } from '$lib/types';
 import { currentRow, lowMemoryLevelKey } from './memoryEstimate';
 
 /**
- * What Auto chain will do with the job as set, from the memory answer. Each Too large row of a clip or an extension carries
- * the same job made in parts (`row.chain`), so the plan follows the level the form holds without asking again. Pure.
+ * What Auto chain will do with the job as set, from the memory answer. Each row of a clip or an extension that Auto chain would split (Too large once room for other programs is left free, or longer than
+ * the Longest part) carries the same job made in parts (`row.chain`), so the plan follows the level the form holds without asking again. Pure.
  */
 export interface ChainPlan {
   /** The Auto chain switch is on, in a kind whose model can extend. */
