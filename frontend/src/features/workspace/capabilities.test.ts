@@ -6,7 +6,7 @@ import type { AudioModelOption, DraftState, VideoModelDefaults, WorkspaceContext
 import { promptSourceOptions, PROMPT_SOURCE_LABELS, workspaceCapabilities } from './capabilities';
 import { stepsSpec, SPEC } from './settingsSpec';
 
-const VIDEO_CONTROLS = ['workflow', 'model', 'runs', 'frame_count', 'steps', 'seed', 'audio', 'low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'];
+const VIDEO_CONTROLS = ['workflow', 'model', 'runs', 'frame_count', 'steps', 'seed', 'audio', 'low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_review'];
 
 function videoDefaults(overrides: Partial<VideoModelDefaults> = {}): VideoModelDefaults {
   return {
@@ -30,22 +30,22 @@ describe('workspaceCapabilities for a video model', () => {
   const context = contextOf({
     ltx: videoDefaults({ hidden_controls: [] }),
     h3: videoDefaults({ hidden_controls: ['low_memory'] }),
-    'h3-mac': videoDefaults({ hidden_controls: ['low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'] }),
+    'h3-mac': videoDefaults({ hidden_controls: ['low_memory', 'video_upscale_enabled', 'video_upscale_factor'] }),
   });
 
   it('shows every control of a model that hides none', () => {
     const caps = workspaceCapabilities(context, stateFor('ltx'));
-    expect([caps.showAudio, caps.showLowMemory, caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoUpscaleReview]).toEqual([true, true, true, true, true]);
+    expect([caps.showAudio, caps.showLowMemory, caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoReview]).toEqual([true, true, true, true, true]);
   });
 
   it('hides only low memory for a model without that mode', () => {
     const caps = workspaceCapabilities(context, stateFor('h3'));
-    expect([caps.showAudio, caps.showLowMemory, caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoUpscaleReview]).toEqual([true, false, true, true, true]);
+    expect([caps.showAudio, caps.showLowMemory, caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoReview]).toEqual([true, false, true, true, true]);
   });
 
-  it('hides the upscale controls too when the platform has no upscale', () => {
+  it('hides the upscale controls too when the platform has no upscale, and keeps Review', () => {
     const caps = workspaceCapabilities(context, stateFor('h3-mac'));
-    expect([caps.showAudio, caps.showLowMemory, caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoUpscaleReview]).toEqual([true, false, false, false, false]);
+    expect([caps.showAudio, caps.showLowMemory, caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoReview]).toEqual([true, false, false, false, true]);
     expect(caps.showSteps).toBe(true);
   });
 
@@ -56,7 +56,7 @@ describe('workspaceCapabilities for a video model', () => {
 });
 
 describe('workspaceCapabilities for an extension', () => {
-  const EXTEND_CONTROLS = ['workflow', 'model', 'source_video', 'extend_length', 'runs', 'steps', 'seed', 'audio', 'low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'];
+  const EXTEND_CONTROLS = ['workflow', 'model', 'source_video', 'extend_length', 'runs', 'steps', 'seed', 'audio', 'low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_review'];
   const withExtend = (models: Record<string, VideoModelDefaults>): WorkspaceContext => {
     const context = contextOf(models);
     context.workflow_contract.definitions.extend = { mode: 'video', model_kind: 'video', visible_controls: EXTEND_CONTROLS, requires_reference_image: false, requires_source_video: true, clear_fields: [] };
@@ -64,18 +64,18 @@ describe('workspaceCapabilities for an extension', () => {
   };
   const context = withExtend({
     ltx: videoDefaults({ hidden_controls: [] }),
-    'h3-mac': videoDefaults({ hidden_controls: ['low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'] }),
+    'h3-mac': videoDefaults({ hidden_controls: ['low_memory', 'video_upscale_enabled', 'video_upscale_factor'] }),
   });
   const extendState = (model: string): DraftState => ({ workflow: 'extend', model, referenceImagePaths: [] }) as unknown as DraftState;
 
   it('shows Upscale, its factor and Review', () => {
     const caps = workspaceCapabilities(context, extendState('ltx'));
-    expect([caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoUpscaleReview]).toEqual([true, true, true]);
+    expect([caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoReview]).toEqual([true, true, true]);
   });
 
-  it('hides them where the platform has no upscale', () => {
+  it('hides the upscale where the platform has none, and keeps Review', () => {
     const caps = workspaceCapabilities(context, extendState('h3-mac'));
-    expect([caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoUpscaleReview]).toEqual([false, false, false]);
+    expect([caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoReview]).toEqual([false, false, true]);
   });
 });
 
@@ -308,15 +308,15 @@ describe('workspaceCapabilities for the audio track', () => {
   it('keeps the Upscale controls with a track on a model that can upscale one', () => {
     const caps = workspaceCapabilities(context, stateOf('ltx', { audioTrackPath: '/a/song.mp3' }));
 
-    expect([caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoUpscaleReview]).toEqual([true, true, true]);
+    expect([caps.showVideoUpscale, caps.showVideoUpscaleFactor, caps.showVideoReview]).toEqual([true, true, true]);
   });
 
-  it('hides the Upscale controls while a track is in effect on a model that cannot upscale one, and shows them without', () => {
+  it('hides the Upscale controls while a track is in effect on a model that cannot upscale one, and shows them without; Review stays either way', () => {
     const withTrack = workspaceCapabilities(context, stateOf('h3', { audioTrackPath: '/a/song.mp3' }));
     const without = workspaceCapabilities(context, stateOf('h3'));
 
-    expect([withTrack.showVideoUpscale, withTrack.showVideoUpscaleFactor, withTrack.showVideoUpscaleReview, withTrack.showLowMemory]).toEqual([false, false, false, true]);
-    expect([without.showVideoUpscale, without.showVideoUpscaleFactor, without.showVideoUpscaleReview]).toEqual([true, true, true]);
+    expect([withTrack.showVideoUpscale, withTrack.showVideoUpscaleFactor, withTrack.showVideoReview, withTrack.showLowMemory]).toEqual([false, false, true, true]);
+    expect([without.showVideoUpscale, without.showVideoUpscaleFactor, without.showVideoReview]).toEqual([true, true, true]);
   });
 });
 

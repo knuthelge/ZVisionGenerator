@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,15 +11,17 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
-from tests._factories import _make_mock_video_backend, _make_plan, _make_video_args
+from tests._factories import _make_mock_video_backend, _make_plan, _make_video_args, make_extend_source, mp4_box, stub_mp4
 from tests.video._helpers import make_ltx_info, make_video_request, patch_video_cli_for_preflight
 
-from zvisiongenerator.backends import supports_video_upscale_review
 from zvisiongenerator.backends.cuda.video.backend import DiffusersVideoBackend
 from zvisiongenerator.backends.mac.video import LtxVideoBackend, _LtxModel
 from zvisiongenerator.core.types import StageOutcome
-from zvisiongenerator.core.video_types import VideoGenerationRequest, VideoWorkingArtifacts
+from zvisiongenerator import video_runner
+from zvisiongenerator.core.video_types import ExtendCut, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
+from zvisiongenerator.utils.extend_data import append_extend_data, read_extend_data
 from zvisiongenerator.utils.interactive import SkipSignal
+from zvisiongenerator.video_review import VideoCancelled, VideoDiscarded, VideoRetaken, VideoSkipped, discard_label, make_video_review, review_start
 from zvisiongenerator.video_runner import run_video_batch
 from zvisiongenerator.workflows import video_stages
 from zvisiongenerator.workflows.video_stages import image_to_video_stage, text_to_video_stage
@@ -276,14 +279,6 @@ class TestDiffusersReviewNeedsAnUpscale:
         model.image_to_video.assert_not_called()
 
 
-class TestSupportsVideoUpscaleReview:
-    @pytest.mark.parametrize(("platform", "expected"), [("darwin", True), ("win32", True), ("linux", True), ("freebsd", False)])
-    def test_every_registered_video_backend_supports_review(self, monkeypatch, platform, expected):
-        monkeypatch.setattr(sys, "platform", platform)
-
-        assert supports_video_upscale_review() is expected
-
-
 # ---------------------------------------------------------------------------
 # Stages: review is forwarded only with upscale, and its wait is not generation time
 # ---------------------------------------------------------------------------
@@ -441,16 +436,73 @@ def _decided(*decisions: str) -> SkipSignal:
     return skip
 
 
+def _tiny_mp4(label: str) -> bytes:
+    """Return the bytes of a minimal MP4 (a ``ftyp`` and a ``free`` box holding *label*), enough for the extend-data box to be appended and read."""
+    return stub_mp4(mp4_box(b"free", label.encode()))
+
+
+class _ClipWorkflow:
+    """A fake workflow that writes a tiny real MP4 under the request's name (``clip.mp4`` without one) and records every request.
+
+    Each take is labelled ``take <n>``; with *data* it also carries the extend-data box ``data <n>``. *after_write* may end the run as it likes.
+    """
+
+    def __init__(self, folder: Path, *, data: bool = False, seconds: float = 5.0, clock: _Clock | None = None, after_write=None):
+        self.folder = folder
+        self.data = data
+        self.seconds = seconds
+        self.clock = clock
+        self.after_write = after_write
+        self.requests: list[VideoGenerationRequest] = []
+
+    def run(self, request, artifacts):
+        self.requests.append(request)
+        take = len(self.requests)
+        name = request.filename or "clip.mp4"
+        path = Path(request.output_dir if request.output_dir else self.folder) / name
+        path.write_bytes(_tiny_mp4(f"take {take}"))
+        if self.data:
+            append_extend_data(path, f"data {take}".encode())
+        if self.clock is not None:
+            self.clock.advance(self.seconds)
+        artifacts.filename = name
+        artifacts.video_path = path
+        artifacts.generation_time = self.seconds
+        if self.after_write is not None:
+            return self.after_write(request, artifacts)
+        return StageOutcome.success
+
+
+def _answering(*answers: tuple[str, str | None]) -> tuple[SkipSignal, object]:
+    """Return a signal and an event handler that decide the nth review as ``answers[n]`` says: the decision and the prompt of a retake."""
+    skip = SkipSignal()
+    pending = iter(answers)
+
+    def _on_event(event):
+        if event["type"] == "job_paused" and "review" in event:
+            decision, prompt = next(pending)
+            skip.set_review_decision(decision, prompt=prompt)
+
+    return skip, _on_event
+
+
+def _hidden_folders(folder: Path) -> list[Path]:
+    return sorted(path for path in folder.iterdir() if path.name.startswith(".ziv-tmp-"))
+
+
+def _visible_files(folder: Path) -> list[Path]:
+    return sorted(path for path in folder.iterdir() if not path.name.startswith(".ziv-tmp-"))
+
+
 class TestRunVideoBatchReview:
-    def test_review_callable_is_built_only_with_upscale_and_review(self):
-        for upscale, review, expect in ((2, True, True), (2, False, False), (None, True, False)):
-            workflow = MagicMock()
-            workflow.run.return_value = StageOutcome.success
-            args = _make_video_args(upscale=upscale, upscale_steps=6 if upscale else None, review=review)
+    def test_review_callable_is_built_only_with_review(self, tmp_path):
+        for upscale, review, expect in ((2, True, True), (2, False, False), (None, True, True), (None, False, False)):
+            workflow = _ClipWorkflow(tmp_path)
+            args = _make_video_args(upscale=upscale, upscale_steps=6 if upscale else None, review=review, output=str(tmp_path))
 
-            _run_batch(SkipSignal(), args=args, workflow=workflow)
+            _run_batch(_decided("approve"), args=args, workflow=workflow)
 
-            assert (workflow.run.call_args.args[0].review is not None) is expect
+            assert (workflow.requests[0].review is not None) is expect
 
     def test_review_without_a_signal_is_refused(self):
         with pytest.raises(ValueError, match="skip_signal"):
@@ -465,7 +517,7 @@ class TestRunVideoBatchReview:
         types = [e["type"] for e in events]
         assert types.index("job_paused") < types.index("job_resumed") < types.index("generation_finished")
         paused = next(e for e in events if e["type"] == "job_paused")
-        assert paused["review"] == {"iteration": 1, "attempt": 1}
+        assert paused["review"] == {"iteration": 1, "attempt": 1, "prompt": "prompt 0", "start": 0.0, "discard_label": "Discard video"}
         assert paused["mode"] == "video"
         assert "preview" not in paused
         assert paused["review_path"] == str(Path("/tmp/ziv-review-x/small-render.mp4"))
@@ -492,7 +544,7 @@ class TestRunVideoBatchReview:
 
         _run_batch(_decided("retake", "approve"), callback=events.append, backend=backend, workflow=workflow)
 
-        assert [e["review"] for e in events if e["type"] == "job_paused"] == [{"iteration": 1, "attempt": 1}, {"iteration": 1, "attempt": 2}]
+        assert [(e["review"]["iteration"], e["review"]["attempt"]) for e in events if e["type"] == "job_paused"] == [(1, 1), (1, 2)]
         assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success"]
         assert backend.text_to_video.call_count == 2
         assert events[-1]["type"] == "batch_completed"
@@ -641,6 +693,443 @@ class TestRunVideoBatchReview:
 
 
 # ---------------------------------------------------------------------------
+# The review callable: wording, decisions and the terminal's new prompt
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("part", "extends", "label"),
+    [
+        (1, False, "Discard video"),
+        (1, True, "Discard extension"),
+        (2, False, "Keep only part 1"),
+        (2, True, "Keep only part 1"),
+        (3, False, "Keep only parts 1–2"),
+        (12, True, "Keep only parts 1–11"),
+    ],
+)
+def test_the_third_action_names_what_is_kept(part, extends, label):
+    assert discard_label(part, extends) == label
+
+
+class TestReviewStart:
+    def test_a_new_clip_starts_at_zero(self):
+        assert review_start(None, num_frames=97, upscale=False) == 0.0
+        assert review_start(None, num_frames=97, upscale=True) == 0.0
+
+    def test_without_an_upscale_the_new_footage_follows_the_source(self):
+        extend = ExtendSpec(make_extend_source(frame_count=48, fps=24.0), 24)
+
+        assert review_start(extend, num_frames=49, upscale=False) == 2.0
+
+    def test_with_an_upscale_it_follows_the_frames_the_window_carries(self):
+        extend = ExtendSpec(make_extend_source(frame_count=480, fps=24.0), 24)
+
+        assert review_start(extend, num_frames=49, upscale=True) == pytest.approx(25 / 24, abs=1e-3)
+
+
+def _review(skip, *, callback=None, upscale=False, prompt="walks away", start=2.5, label="Discard video"):
+    return make_video_review(
+        skip,
+        progress_callback=callback,
+        ran_iterations=2,
+        attempt=3,
+        completed_iterations=1,
+        total_iterations=4,
+        prompt=prompt,
+        start=start,
+        discard_label=label,
+        upscale=upscale,
+    )
+
+
+def _signal(decision: str, *, prompt: str | None = None) -> MagicMock:
+    skip = MagicMock()
+    skip.wait_for_review.return_value = decision
+    skip.take_retake_prompt.return_value = prompt
+    return skip
+
+
+_STOPS = {"discard": VideoDiscarded, "skip": VideoSkipped, "quit": VideoCancelled}
+
+
+class TestMakeVideoReview:
+    def test_the_pause_carries_the_prompt_the_start_and_the_label_of_the_third_action(self):
+        events: list[dict] = []
+
+        _review(_signal("approve"), callback=events.append, label="Keep only part 1")(Path("/tmp/part-2.mp4"))
+
+        paused = next(event for event in events if event["type"] == "job_paused")
+        assert paused["review"] == {"iteration": 2, "attempt": 3, "prompt": "walks away", "start": 2.5, "discard_label": "Keep only part 1"}
+        assert paused["review_path"] == str(Path("/tmp/part-2.mp4"))
+
+    @pytest.mark.parametrize("decision", ["quit", "discard", "skip"])
+    def test_every_decision_but_approve_and_retake_raises_its_control_exception(self, decision):
+        with pytest.raises(_STOPS[decision]):
+            _review(_signal(decision), callback=lambda event: None)(Path("clip.mp4"))
+
+    def test_approve_returns(self):
+        assert _review(_signal("approve"), callback=lambda event: None)(Path("clip.mp4")) is None
+
+    @pytest.mark.parametrize("decision", ["approve", "discard", "skip", "quit"])
+    def test_the_edit_of_a_web_job_is_read_only_for_a_retake(self, decision):
+        skip = _signal(decision, prompt="late edit")
+        stops = pytest.raises(_STOPS[decision]) if decision in _STOPS else contextlib.nullcontext()
+
+        with stops:
+            _review(skip, callback=lambda event: None)(Path("clip.mp4"))
+
+        skip.take_retake_prompt.assert_not_called()
+
+    def test_a_retake_of_a_web_job_hands_on_its_edit_stripped_and_never_asks_in_a_terminal(self):
+        skip = _signal("retake", prompt="  a new prompt  ")
+
+        with pytest.raises(VideoRetaken) as caught:
+            _review(skip, callback=lambda event: None)(Path("clip.mp4"))
+
+        assert caught.value.prompt == "a new prompt"
+        skip.read_line.assert_not_called()
+        assert "asks_prompt" not in skip.begin_review.call_args.kwargs
+
+    def test_a_plain_retake_of_a_web_job_keeps_the_text(self):
+        with pytest.raises(VideoRetaken) as caught:
+            _review(_signal("retake"), callback=lambda event: None)(Path("clip.mp4"))
+
+        assert caught.value.prompt is None
+
+    def test_the_key_messages_name_the_third_action_and_the_upscale_only_when_there_is_one(self):
+        skip = _signal("approve")
+        _review(skip, callback=lambda event: None, label="Keep only parts 1–2")(Path("clip.mp4"))
+        assert skip.begin_review.call_args.kwargs["approved"] == "✔  [y] approved."
+        assert "keep only parts 1–2" in skip.begin_review.call_args.kwargs["declined"]
+
+        skip = _signal("approve")
+        _review(skip, callback=lambda event: None, upscale=True)(Path("clip.mp4"))
+        assert "upscaling" in skip.begin_review.call_args.kwargs["approved"]
+
+    # -- the terminal ----------------------------------------------------------
+
+    def test_a_terminal_review_prints_the_clip_and_the_choices_with_the_label_in_lower_case(self, capsys):
+        _review(_signal("approve"), label="Keep only parts 1–2")(Path("/tmp/clip.mp4"))
+
+        out = capsys.readouterr().out
+        assert f"Clip: {Path('/tmp/clip.mp4')}" in out
+        assert "Approve? [y] yes  [r] retake  [n] keep only parts 1–2  [q] quit" in out
+        assert "Small render" not in out
+
+    def test_before_an_upscale_the_terminal_calls_it_the_small_render(self, capsys):
+        _review(_signal("approve"), upscale=True)(Path("/tmp/small.mp4"))
+
+        assert f"Small render: {Path('/tmp/small.mp4')}" in capsys.readouterr().out
+
+    def test_a_terminal_review_asks_the_key_listener_to_hand_the_terminal_over(self):
+        skip = _signal("approve")
+
+        _review(skip)(Path("clip.mp4"))
+
+        assert skip.begin_review.call_args.kwargs["asks_prompt"] is True
+
+    @pytest.mark.parametrize(("answer", "expected"), [("a new prompt", "a new prompt"), ("  spaced  ", "spaced"), ("", None), ("   ", None)])
+    def test_a_terminal_retake_shows_the_prompt_and_reads_the_new_one_with_read_line(self, capsys, answer, expected):
+        skip = _signal("retake")
+        skip.read_line.return_value = answer
+
+        with pytest.raises(VideoRetaken) as caught:
+            _review(skip, prompt="She walks away.")(Path("clip.mp4"))
+
+        assert caught.value.prompt == expected
+        skip.read_line.assert_called_once_with("New prompt (Enter keeps it): ")
+        assert "Prompt: She walks away." in capsys.readouterr().out
+        skip.take_retake_prompt.assert_not_called()
+
+    @pytest.mark.parametrize("decision", ["approve", "discard", "skip", "quit"])
+    def test_a_terminal_review_asks_nothing_unless_it_is_retaken(self, decision):
+        skip = _signal(decision)
+        stops = pytest.raises(_STOPS[decision]) if decision in _STOPS else contextlib.nullcontext()
+
+        with stops:
+            _review(skip)(Path("clip.mp4"))
+
+        skip.read_line.assert_not_called()
+
+    def test_a_terminal_retake_reaches_read_line_even_when_showing_the_prompt_fails(self, monkeypatch):
+        # The r key has stopped the key listener and only read_line starts it again, so it must run whatever happens before it.
+        skip = _signal("retake")
+        skip.read_line.return_value = ""
+        real_print = print
+
+        def _print(*args, **kwargs):
+            if str(args[0]).startswith("Prompt:"):
+                raise UnicodeEncodeError("ascii", "é", 0, 1, "not encodable")
+            real_print(*args, **kwargs)
+
+        monkeypatch.setattr("builtins.print", _print)
+
+        with pytest.raises(UnicodeEncodeError):
+            _review(skip)(Path("clip.mp4"))
+
+        skip.read_line.assert_called_once()
+
+    def test_a_terminal_retake_reaches_read_line_of_the_real_signal(self, monkeypatch):
+        skip = SkipSignal()
+        asked: list[str] = []
+        monkeypatch.setattr(skip, "read_line", lambda text: (asked.append(text), "")[1])
+        monkeypatch.setattr(skip, "wait_for_review", lambda: "retake")
+
+        with pytest.raises(VideoRetaken):
+            _review(skip)(Path("clip.mp4"))
+
+        assert asked == ["New prompt (Enter keeps it): "]
+
+
+# ---------------------------------------------------------------------------
+# A review without an upscale: the runner calls it on the finished clip
+# ---------------------------------------------------------------------------
+
+
+class TestReviewWithoutUpscale:
+    @staticmethod
+    def _args(folder: Path, **overrides):
+        return _make_video_args(review=True, output=str(folder), **overrides)
+
+    def test_nothing_is_visible_before_approve_and_the_clip_is_saved_as_a_copy_after_it(self, tmp_path):
+        events: list[dict] = []
+        before: dict = {}
+        skip, decide = _answering(("approve", None))
+
+        def _on_event(event):
+            if event["type"] == "job_paused":
+                clip = Path(event["review_path"])
+                before.update(visible=_visible_files(tmp_path), inside_hidden=clip.parent in _hidden_folders(tmp_path), exists=clip.exists())
+            events.append(event)
+            decide(event)
+
+        _run_batch(skip, args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path), callback=_on_event)
+
+        assert before == {"visible": [], "inside_hidden": True, "exists": True}
+        (video,) = _visible_files(tmp_path)
+        assert video.read_bytes() == _tiny_mp4("take 1") and video.suffix == ".mp4" and video.name != "clip.mp4"
+        assert _hidden_folders(tmp_path) == []
+        types = [e["type"] for e in events]
+        assert types.count("job_paused") == 1 and types.index("job_paused") < types.index("job_resumed") < types.index("generation_finished")
+        finished = next(e for e in events if e["type"] == "generation_finished")
+        assert (finished["status"], finished["output_path"], finished["filename"]) == ("success", str(video), video.name)
+        assert events[-1]["type"] == "batch_completed"
+
+    def test_the_clip_is_made_in_a_hidden_folder_and_the_review_is_the_requests_own(self, tmp_path):
+        skip, decide = _answering(("approve", None))
+        workflow = _ClipWorkflow(tmp_path)
+
+        _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=decide)
+
+        (request,) = workflow.requests
+        assert request.review is not None and request.upscale is None
+        assert Path(request.output_dir).parent == tmp_path and Path(request.output_dir).name.startswith(".ziv-tmp-chain-") and request.filename == "clip.mp4"
+
+    @pytest.mark.parametrize("decision", ["discard", "skip", "quit"])
+    def test_anything_but_approve_leaves_no_file_and_no_path(self, tmp_path, decision, capsys):
+        events: list[dict] = []
+        skip = _decided(decision)
+        if decision != "discard":
+            skip.queue_action(decision)
+
+        _run_batch(skip, args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path), callback=events.append)
+
+        assert list(tmp_path.iterdir()) == []
+        finished = [e for e in events if e["type"] == "generation_finished"]
+        if decision == "quit":
+            assert finished == [] and events[-1]["type"] == "batch_cancelled"
+        else:
+            assert [(e["status"], e.get("output_path")) for e in finished] == [("skipped", None)]
+        assert ".ziv-tmp-" not in capsys.readouterr().out
+
+    def test_a_plain_retake_makes_the_clip_again_with_a_new_seed_and_the_same_text(self, tmp_path):
+        events: list[dict] = []
+        skip, decide = _answering(("retake", None), ("approve", None))
+        workflow = _ClipWorkflow(tmp_path)
+
+        with patch("zvisiongenerator.job_controls.random.randint", return_value=55):
+            _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=lambda e: (events.append(e), decide(e)))
+
+        first, second = workflow.requests
+        assert second.seed == 55 and first.seed != 55
+        assert first.prompt == second.prompt == "prompt 0" and first.resolved_prompt == second.resolved_prompt
+        assert first.output_dir != second.output_dir
+        (video,) = _visible_files(tmp_path)
+        assert video.read_bytes() == _tiny_mp4("take 2")
+        assert _hidden_folders(tmp_path) == []
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success"]
+        assert [e["review"]["prompt"] for e in events if e["type"] == "job_paused"] == ["prompt 0", "prompt 0"]
+
+    def test_an_edited_retake_sends_the_new_text_as_the_prompt_alone(self, tmp_path):
+        skip, decide = _answering(("retake", "She waves."), ("approve", None))
+        events: list[dict] = []
+        workflow = _ClipWorkflow(tmp_path)
+
+        _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=lambda e: (events.append(e), decide(e)))
+
+        first, second = workflow.requests
+        assert (second.prompt, second.resolved_prompt, second.enhanced_prompt, second.prompt_input) == ("She waves.", "She waves.", None, None)
+        assert second.enhanced_scene is None and second.scene == first.scene
+        assert [e["review"]["prompt"] for e in events if e["type"] == "job_paused"] == ["prompt 0", "She waves."]
+
+    def test_an_edited_retake_tells_clients_to_drop_the_rewrite_of_the_first_take(self, tmp_path):
+        skip, decide = _answering(("retake", "She waves."), ("approve", None))
+        events: list[dict] = []
+
+        _run_batch(skip, args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path), callback=lambda e: (events.append(e), decide(e)))
+
+        first, second = [e for e in events if e["type"] == "generation_started"]
+        assert "enhanced_prompt" not in first and first["prompt"] == "prompt 0"
+        assert (second["prompt"], second["enhanced_prompt"]) == ("She waves.", "")
+
+    def test_the_choices_of_an_edit_are_drawn_once_and_a_plain_retake_after_it_keeps_them(self, tmp_path):
+        skip, decide = _answering(("retake", "She {waves|nods}."), ("retake", None), ("approve", None))
+        workflow = _ClipWorkflow(tmp_path)
+
+        with patch.object(video_runner, "expand_random_choices", side_effect=["She waves.", "She nods."]) as draw:
+            _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=decide)
+
+        _, second, third = workflow.requests
+        assert second.resolved_prompt == third.resolved_prompt == "She waves."
+        assert second.prompt == third.prompt == "She {waves|nods}."
+        assert draw.call_count == 1
+
+    def test_a_repeat_after_an_edited_retake_goes_back_to_the_submitted_prompt(self, tmp_path):
+        skip = SkipSignal()
+        answers = iter([("retake", "She waves."), ("approve", None), ("approve", None)])
+
+        def _on_event(event):
+            if event["type"] == "job_paused" and "review" in event:
+                decision, prompt = next(answers)
+                if event["review"]["attempt"] == 2:
+                    skip.queue_action("repeat")
+                skip.set_review_decision(decision, prompt=prompt)
+
+        workflow = _ClipWorkflow(tmp_path)
+
+        _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=_on_event)
+
+        assert [request.prompt for request in workflow.requests] == ["prompt 0", "She waves.", "prompt 0"]
+        assert len(_visible_files(tmp_path)) == 2
+
+    def test_the_data_box_of_the_approved_take_is_the_one_the_saved_file_carries(self, tmp_path):
+        skip, decide = _answering(("retake", None), ("approve", None))
+
+        _run_batch(skip, args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path, data=True), callback=decide)
+
+        (video,) = _visible_files(tmp_path)
+        assert read_extend_data(video) == b"data 2"
+
+    def test_a_save_folder_that_does_not_exist_yet_is_made(self, tmp_path):
+        folder = tmp_path / "new" / "videos"
+        skip, decide = _answering(("approve", None))
+
+        _run_batch(skip, args=self._args(folder), workflow=_ClipWorkflow(folder), callback=decide)
+
+        assert len(_visible_files(folder)) == 1 and _hidden_folders(folder) == []
+
+    @pytest.mark.filterwarnings("ignore::UserWarning")
+    @pytest.mark.parametrize("how", ["stage", "raise"])
+    def test_a_stage_that_fails_after_the_write_names_no_hidden_path(self, tmp_path, capsys, how):
+        events: list[dict] = []
+
+        def _fail(request, artifacts):
+            if how == "raise":
+                raise RuntimeError("encode failed")
+            artifacts.failure_message = "encode failed"
+            return StageOutcome.failed
+
+        _run_batch(_decided("approve"), args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path, after_write=_fail), callback=events.append)
+
+        (finished,) = [e for e in events if e["type"] == "generation_finished"]
+        assert finished["status"] == "failed" and finished.get("output_path") is None
+        assert "job_paused" not in [e["type"] for e in events]
+        assert list(tmp_path.iterdir()) == []
+        assert ".ziv-tmp-" not in capsys.readouterr().out
+
+    def test_the_waits_are_not_generation_time_and_leave_the_eta_alone(self, monkeypatch, tmp_path):
+        clock = _Clock()
+        monkeypatch.setattr(video_stages.time, "monotonic", clock)
+        events: list[dict] = []
+        skip = SkipSignal()
+        answers = iter(["discard", "approve"])
+
+        def _wait() -> str:
+            clock.advance(100.0)
+            return next(answers)
+
+        skip.wait_for_review = _wait  # type: ignore[method-assign]
+
+        _run_batch(skip, prompts=2, args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path, clock=clock), callback=events.append)
+
+        finished = [e for e in events if e["type"] == "generation_finished"]
+        assert [e["status"] for e in finished] == ["skipped", "success"]
+        assert finished[0]["generation_time"] == pytest.approx(5.0)
+        assert finished[1]["generation_time"] == pytest.approx(5.0)
+        assert [e for e in events if e["type"] == "generation_started"][1]["avg_secs"] == pytest.approx(5.0)
+
+    def test_a_job_without_review_runs_as_it_did(self, tmp_path):
+        workflow = _ClipWorkflow(tmp_path)
+        events: list[dict] = []
+
+        _run_batch(SkipSignal(), args=_make_video_args(output=str(tmp_path)), workflow=workflow, callback=events.append)
+
+        (request,) = workflow.requests
+        assert request.review is None and request.filename is None and request.output_dir == str(tmp_path)
+        assert [p.name for p in tmp_path.iterdir()] == ["clip.mp4"]
+        assert "job_paused" not in [e["type"] for e in events]
+
+    def test_with_an_upscale_the_runner_leaves_the_review_to_the_backend(self, tmp_path):
+        workflow = _ClipWorkflow(tmp_path)
+
+        _run_batch(SkipSignal(), args=self._args(tmp_path, upscale=2, upscale_steps=6), workflow=workflow)
+
+        (request,) = workflow.requests
+        assert request.review is not None and request.filename is None and request.output_dir == str(tmp_path)
+        assert _hidden_folders(tmp_path) == []
+
+    @pytest.mark.parametrize(
+        ("extra", "frames", "start", "label"),
+        [
+            ({}, None, 0.0, "Discard video"),
+            ({"extend_frames": 24}, 48, 2.0, "Discard extension"),
+            ({"extend_frames": 24, "extend_cut": ExtendCut(keep_frames=48, seconds=1.96, original=Path("/videos/original.mp4"))}, 48, 2.0, "Discard extension"),
+            ({"extend_frames": 24, "upscale": 2, "upscale_steps": 6, "num_frames": 49}, 48, 25 / 24, "Discard extension"),
+        ],
+        ids=["new", "extend", "extend-from-a-point", "extend-upscaled"],
+    )
+    def test_the_pause_names_where_the_new_footage_starts_and_what_the_third_action_does(self, tmp_path, extra, frames, start, label):
+        events: list[dict] = []
+        if frames is not None:
+            extra = {**extra, "extend_source": make_extend_source(frame_count=frames, fps=24.0)}
+        skip, decide = _answering(("approve", None))
+
+        def _review_like_a_backend(request, artifacts):
+            request.review(Path("/tmp/small.mp4"))
+            return StageOutcome.success
+
+        workflow = _ClipWorkflow(tmp_path, after_write=_review_like_a_backend if extra.get("upscale") else None)
+
+        _run_batch(skip, args=self._args(tmp_path, **extra), workflow=workflow, callback=lambda e: (events.append(e), decide(e)))
+
+        paused = next(e for e in events if e["type"] == "job_paused")["review"]
+        assert (paused["start"], paused["discard_label"]) == (pytest.approx(start, abs=1e-3), label)
+
+    def test_a_terminal_review_prints_the_clip_and_the_choices(self, tmp_path, capsys):
+        _run_batch(_decided("approve"), args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path))
+
+        out = capsys.readouterr().out
+        assert "Clip: " in out and "Approve? [y] yes  [r] retake  [n] discard video  [q] quit" in out
+        assert "upscal" not in out.lower()
+
+    def test_the_discard_wording_assumes_no_upscale(self, tmp_path, capsys):
+        _run_batch(_decided("discard"), args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path))
+
+        assert "Video discarded." in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
 # ziv-video --review
 # ---------------------------------------------------------------------------
 
@@ -674,15 +1163,11 @@ class TestVideoCliReview:
         assert parser.parse_args(["-m", "model", "--upscale", "2", "--review"]).review is True
         assert parser.parse_args(["-m", "model"]).review is False
 
-    @pytest.mark.parametrize(
-        ("argv", "tty", "supported"),
-        [(["--review"], True, True), (["--review", "--upscale", "2"], False, True), (["--review", "--upscale", "2"], True, False)],
-    )
-    def test_review_errors_before_any_heavy_work(self, monkeypatch, argv, tty, supported):
+    @pytest.mark.parametrize("argv", [["--review"], ["--review", "--upscale", "2"]])
+    def test_review_without_a_terminal_errors_before_any_heavy_work(self, monkeypatch, argv):
         import zvisiongenerator.video_cli as video_cli
 
-        _tty(monkeypatch, tty)
-        monkeypatch.setattr(video_cli, "supports_video_upscale_review", lambda: supported)
+        _tty(monkeypatch, False)
         monkeypatch.setattr(video_cli, "ensure_ffmpeg", MagicMock(side_effect=AssertionError("ffmpeg checked")))
 
         with patch("sys.argv", ["ziv-video", "-m", "ltx-4", "--prompt", "a dog", *argv]):
@@ -693,7 +1178,6 @@ class TestVideoCliReview:
         video_cli, captured, _workflows = patch_video_cli_for_preflight(monkeypatch, order)
         _FakeSkipSignal.instances.clear()
         monkeypatch.setattr(video_cli, "SkipSignal", _FakeSkipSignal)
-        monkeypatch.setattr(video_cli, "supports_video_upscale_review", lambda: True)
         monkeypatch.setattr(video_cli, "ensure_ffmpeg", lambda: order.append("ensure_ffmpeg"))
         real_preflight = video_cli.run_preflight
 
@@ -718,6 +1202,17 @@ class TestVideoCliReview:
     @staticmethod
     def _argv(tmp_path, *extra):
         return ["ziv-video", "-m", "ltx-4", "--prompt", "a dog", "--upscale", "2", "-o", str(tmp_path), *extra]
+
+    def test_review_without_upscale_is_accepted(self, monkeypatch, tmp_path):
+        order: list[str] = []
+        _tty(monkeypatch)
+        video_cli, captured = self._patched_main(monkeypatch, order)
+
+        with patch("sys.argv", ["ziv-video", "-m", "ltx-4", "--prompt", "a dog", "-o", str(tmp_path), "--review"]):
+            video_cli.main()
+
+        assert "run_video_batch" in order
+        assert captured["skip_signal"] is _FakeSkipSignal.instances[0]
 
     @pytest.mark.parametrize("extra", [[], ["--review"]])
     def test_the_listener_starts_after_ffmpeg_and_stops_after_the_batch(self, monkeypatch, tmp_path, extra):

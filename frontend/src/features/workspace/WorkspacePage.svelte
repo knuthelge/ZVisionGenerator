@@ -49,7 +49,7 @@
   } from '$lib/state/mascot';
   import { ActionMenu, AssetTile, AssetViewer, JobBar, JobPreview, LicenceMark, MemoryTag, ModelStatusBadges, ReviewStage, SaveVoiceDialog, Segmented, Select, requestConfirm, type ActionMenuEntry } from '$lib/components/molecules';
   import { compactUi } from '$lib/state/compactUi.svelte';
-  import { failureToastText, isReviewing, isVoiceDesignJob } from '$lib/state/jobView';
+  import { failureToastText, isReviewing, isVideo, isVoiceDesignJob } from '$lib/state/jobView';
   import { first, jobSettingsPrefill } from '$lib/state/jobSettings';
   import { cliCommand, cliOutputDir, formSettings, type CliCaveat, type CliCommand } from '$lib/state/cliCommand';
   import { appliedPreset, presetDiffersFrom, presetSettingsFromDraft } from '$lib/state/presets';
@@ -1362,11 +1362,11 @@
     }
     const steps = stepOptionsFor(context, state.model) !== null;
     if (state.workflow === 'extend') {
-      memoryCheck.watch(extensionMemoryRequest(state, { lowMemory: caps.showLowMemory, steps, references, promptFile: caps.promptFileMode, upscale: caps.showVideoUpscale, review: caps.showVideoUpscaleReview, autoChain: caps.showAutoChain }));
+      memoryCheck.watch(extensionMemoryRequest(state, { lowMemory: caps.showLowMemory, steps, references, promptFile: caps.promptFileMode, upscale: caps.showVideoUpscale, review: caps.showVideoReview, autoChain: caps.showAutoChain }));
       return;
     }
     const { frameRule } = videoTimingFor(context, state.model);
-    memoryCheck.watch(clipMemoryRequest(state, { frameRule, lowMemory: caps.showLowMemory, upscale: caps.showVideoUpscale, steps, review: caps.showVideoUpscaleReview, references, endImage: (images?.sent.end ?? null) !== null, promptFile: caps.promptFileMode, autoChain: caps.showAutoChain }));
+    memoryCheck.watch(clipMemoryRequest(state, { frameRule, lowMemory: caps.showLowMemory, upscale: caps.showVideoUpscale, steps, review: caps.showVideoReview, references, endImage: (images?.sent.end ?? null) !== null, promptFile: caps.promptFileMode, autoChain: caps.showAutoChain }));
   });
 
   // A LoRA added, removed or listed after a download changes what the server says about the job (a missing file is not counted in
@@ -1750,8 +1750,8 @@
   }
 
   /** Send a job control; the job's events show what it did. */
-  function sendControl(action: JobControlAction): (jobId: string) => Promise<unknown> {
-    return (jobId) => sendJobControl(jobId, action);
+  function sendControl(action: JobControlAction): (jobId: string, body?: Record<string, unknown>) => Promise<unknown> {
+    return (jobId, body) => sendJobControl(jobId, action, body);
   }
 
   async function handleSubmit(e: Event): Promise<void> {
@@ -2339,7 +2339,7 @@
         {#if reviewing && jobStore.current}
           {@const job = jobStore.current}
           <!-- Scoped to the preview area: settings, history, navigation and menus stay usable. The job card stays under the backdrop. -->
-          <div class="review-overlay absolute inset-0 z-20 flex items-center justify-center bg-scrim p-3 sm:p-6" data-testid="review-overlay">
+          <div class="review-overlay absolute inset-0 z-20 flex items-center justify-center bg-scrim p-3 sm:p-6" data-testid="review-overlay" data-video={isVideo(job) || undefined}>
             <div class="ui-overlay relative flex h-full w-full max-w-4xl min-h-0 min-w-0 flex-col">
               <ReviewStage {job} onapprove={sendControl('approve')} onretake={sendControl('retake')} ondiscard={sendControl('discard')} />
               {#if mascotAt === 'review'}
@@ -2714,6 +2714,8 @@
   .job-view-preview { position: relative; display: flex; flex: 1; min-width: 0; align-items: center; justify-content: center; container-type: size; }
   /* Blob waits at the foot of the review overlay, beside the decision. */
   .review-overlay :global(.review-mascot) { position: absolute; left: 12px; bottom: 12px; pointer-events: none; }
+  /* Sideways, a video's review takes the height it can: the clip left, its buttons right. */
+  @media (max-height: 499px) { .review-overlay[data-video] { padding: 8px; } }
   /* A drag moves what the stage shows with the finger, and lets it settle back or away when it lifts. */
   .stage-body > :global(:not(.stage-drag-count, .pull-hint)) { transition: translate 260ms cubic-bezier(0.32, 0.72, 0, 1); }
   .stage-body.moved > :global(:not(.stage-drag-count, .pull-hint)) { translate: var(--stage-dx, 0px) var(--stage-dy, 0px); }

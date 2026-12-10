@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('./client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 import { api } from './client';
-import { planForm, planGenerate, submitGenerate } from './workspace';
+import { planForm, planGenerate, sendJobControl, submitGenerate } from './workspace';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -69,5 +69,14 @@ describe('generate requests', () => {
     expect(sent).toBe(form);
     expect((sent.get('image_file') as File).size).toBe('png bytes'.length);
     expect((sent.get('audio_track_file') as File).size).toBe('audio bytes'.length);
+  });
+});
+
+describe('sendJobControl', () => {
+  it('posts a control with no body unless one is given', async () => {
+    await sendJobControl('job 1', 'retake');
+    expect(api.post).toHaveBeenLastCalledWith('/jobs/job%201/controls/retake', undefined);
+    await sendJobControl('job-1', 'retake', { prompt: 'She turns.' });
+    expect(api.post).toHaveBeenLastCalledWith('/jobs/job-1/controls/retake', { prompt: 'She turns.' });
   });
 });

@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from zvisiongenerator.backends import video_family_on_platform
+from zvisiongenerator.utils.config import video_family
 from zvisiongenerator.utils.memory_grade import TOO_LARGE
 from zvisiongenerator.utils.memory_verdict import MemoryJob, MemoryWeights, judge
 from zvisiongenerator.utils.video_memory_job import ChainPlan, args_memory_job, plan_extend_chain, plan_new_chain, video_weights
@@ -117,7 +117,7 @@ def decide_auto_chain(
         machine: The memory this machine offers; ``None`` when it has none.
         prompt_file: Whether the job's prompts come from a prompts file; a Too large one is then one clip, with the reason ``PROMPT_FILE``.
     """
-    family = video_family_on_platform(config, model_family)
+    family = video_family(config, model_family)
     if family is None or weights is None or machine is None or not machine.gpu_bytes:
         return AutoChainDecision(reason=NO_ESTIMATE)
     job = args_memory_job(args, model_family)
@@ -201,7 +201,7 @@ def unsplittable(config: dict[str, Any], model_family: str, *, extending: bool, 
     if prompt_file:
         return _Unsplittable(PROMPT_FILE)
     try:
-        refusal = unsupported_video_request(config, model_family, image=False, extend=True, review=False, upscale=upscale)
+        refusal = unsupported_video_request(config, model_family, image=False, extend=True, upscale=upscale)
     except ValueError:
         refusal = None
     if refusal is not None:

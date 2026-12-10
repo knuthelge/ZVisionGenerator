@@ -14,9 +14,9 @@ from zvisiongenerator.utils.video_parts import ExtendPart, clean_part_lines, few
 from zvisiongenerator.utils.video_parts import _first_clip_frames as first_clip_frames
 
 LTX = video_family(load_config(), "ltx")
-H3_CUDA = video_family(load_config(), "h3")
-H3_MAC = dataclasses.replace(H3_CUDA, carry_frames=1)
-FAMILIES = {"ltx": LTX, "h3_cuda": H3_CUDA, "h3_mac": H3_MAC}
+H3 = video_family(load_config(), "h3")
+H3_ONE_FRAME = dataclasses.replace(H3, carry_frames=1)
+FAMILIES = {"ltx": LTX, "h3": H3, "h3_one_frame": H3_ONE_FRAME}
 
 
 def _frames(parts):
@@ -33,14 +33,14 @@ def _fits_up_to(limit):
 
 
 class TestFirstClipFrames:
-    @pytest.mark.parametrize(("family", "limit", "expected"), [("ltx", 161, 161), ("ltx", 170, 169), ("h3_cuda", 158, 158), ("h3_cuda", 170, 158), ("h3_mac", 158, 158)])
+    @pytest.mark.parametrize(("family", "limit", "expected"), [("ltx", 161, 161), ("ltx", 170, 169), ("h3", 158, 158), ("h3", 170, 158), ("h3_one_frame", 158, 158)])
     def test_the_longest_length_on_the_rule_that_fits(self, family, limit, expected):
         assert first_clip_frames(481, FAMILIES[family], _fits_up_to(limit)) == expected
 
     @pytest.mark.parametrize("family", list(FAMILIES))
     def test_the_search_agrees_with_a_linear_scan(self, family):
         rule = FAMILIES[family].frame_rule
-        shortest = {"ltx": 25, "h3_cuda": 39, "h3_mac": 39}[family]
+        shortest = {"ltx": 25, "h3": 39, "h3_one_frame": 39}[family]
         lengths = [n for n in range(shortest, 482) if n >= rule.alignment + rule.offset and (n - rule.offset) % rule.alignment == 0]
 
         for limit in range(0, 520, 7):
@@ -49,17 +49,17 @@ class TestFirstClipFrames:
 
     def test_everything_fitting_gives_the_asked_length(self):
         assert first_clip_frames(481, LTX, lambda frames: True) == 481
-        assert first_clip_frames(481, H3_CUDA, lambda frames: True) == 481
+        assert first_clip_frames(481, H3, lambda frames: True) == 481
 
     @pytest.mark.parametrize("family", list(FAMILIES))
     def test_nothing_fitting_gives_none(self, family):
         assert first_clip_frames(481, FAMILIES[family], lambda frames: False) is None
 
-    @pytest.mark.parametrize(("family", "limit"), [("ltx", 24), ("h3_cuda", 38), ("h3_mac", 38)])
+    @pytest.mark.parametrize(("family", "limit"), [("ltx", 24), ("h3", 38), ("h3_one_frame", 38)])
     def test_a_clip_too_short_to_extend_is_never_chosen(self, family, limit):
         assert first_clip_frames(481, FAMILIES[family], lambda frames: frames <= limit) is None
 
-    @pytest.mark.parametrize(("family", "shortest"), [("ltx", 25), ("h3_cuda", 39), ("h3_mac", 39)])
+    @pytest.mark.parametrize(("family", "shortest"), [("ltx", 25), ("h3", 39), ("h3_one_frame", 39)])
     def test_the_shortest_extendable_clip_is_the_floor(self, family, shortest):
         seen: list[int] = []
 
@@ -91,8 +91,8 @@ class TestFewestParts:
         ("family", "new_frames", "window_limit", "frames", "windows"),
         [
             ("ltx", 480, 97, [72] * 6 + [48], [97] * 6 + [73]),
-            ("h3_cuda", 476, 124, [102] * 4 + [68], [124] * 4 + [90]),
-            ("h3_mac", 476, 124, [119] * 4, [124] * 4),
+            ("h3", 476, 124, [102] * 4 + [68], [124] * 4 + [90]),
+            ("h3_one_frame", 476, 124, [119] * 4, [124] * 4),
         ],
     )
     def test_the_worked_examples(self, family, new_frames, window_limit, frames, windows):
@@ -172,8 +172,8 @@ class TestPlanNew:
         ("family", "first_limit", "extend_limit", "frames"),
         [
             ("ltx", 161, 97, [161, 72, 72, 72, 72, 32]),
-            ("h3_cuda", 158, 124, [158, 102, 102, 102, 17]),
-            ("h3_mac", 158, 124, [158, 119, 119, 85]),
+            ("h3", 158, 124, [158, 102, 102, 102, 17]),
+            ("h3_one_frame", 158, 124, [158, 119, 119, 85]),
         ],
     )
     def test_the_worked_examples(self, family, first_limit, extend_limit, frames):
@@ -244,10 +244,10 @@ class TestLongestPartFrames:
     @pytest.mark.parametrize(
         ("family", "seconds", "extending", "expected"),
         [
-            ("h3_cuda", 15, True, 374),
-            ("h3_cuda", 15, False, 379),
-            ("h3_cuda", 10, True, 255),
-            ("h3_cuda", 10, False, 260),
+            ("h3", 15, True, 374),
+            ("h3", 15, False, 379),
+            ("h3", 10, True, 255),
+            ("h3", 10, False, 260),
             ("ltx", 10, True, 240),
             ("ltx", 10, False, 241),
         ],
@@ -257,15 +257,15 @@ class TestLongestPartFrames:
 
     @pytest.mark.parametrize(
         ("family", "extending", "expected"),
-        [("h3_cuda", True, 34), ("h3_cuda", False, 39), ("ltx", True, 24), ("ltx", False, 25)],
+        [("h3", True, 34), ("h3", False, 39), ("ltx", True, 24), ("ltx", False, 25)],
     )
     @pytest.mark.parametrize("seconds", [0.1, 0.5, 1])
     def test_a_cap_under_the_shortest_part_is_planned_at_the_shortest_part(self, family, extending, expected, seconds):
         assert longest_part_frames(seconds, 24, FAMILIES[family], extending=extending) == expected
 
-    @pytest.mark.parametrize(("family", "shown"), [("h3_cuda", 15.58), ("h3_cuda", 10.63), ("ltx", 10.0)])
+    @pytest.mark.parametrize(("family", "shown"), [("h3", 15.58), ("h3", 10.63), ("ltx", 10.0)])
     def test_the_shown_cap_gives_back_the_same_cap(self, family, shown):
-        typed = {"h3_cuda": {15.58: 15, 10.63: 10}, "ltx": {10.0: 10}}[family][shown]
+        typed = {"h3": {15.58: 15, 10.63: 10}, "ltx": {10.0: 10}}[family][shown]
 
         assert longest_part_frames(shown, 24, FAMILIES[family], extending=True) == longest_part_frames(typed, 24, FAMILIES[family], extending=True)
 
@@ -277,12 +277,12 @@ class TestLongestPart:
     @pytest.mark.parametrize(
         ("family", "total", "seconds", "frames"),
         [
-            ("h3_cuda", 736, 15, [379, 357]),
-            ("h3_cuda", 1093, 15, [379, 374, 340]),
-            ("h3_cuda", 481, 10, [260, 221]),
+            ("h3", 736, 15, [379, 357]),
+            ("h3", 1093, 15, [379, 374, 340]),
+            ("h3", 481, 10, [260, 221]),
             ("ltx", 481, 10, [241, 240]),
             ("ltx", 721, 10, [241, 240, 240]),
-            ("h3_cuda", 736, 14.88, [362, 357, 17]),
+            ("h3", 736, 14.88, [362, 357, 17]),
         ],
     )
     def test_a_job_that_fits_is_made_in_parts_no_longer_than_the_cap(self, family, total, seconds, frames):
@@ -293,7 +293,7 @@ class TestLongestPart:
         assert _frames(parts) == frames
         assert sum(frames) == total
 
-    @pytest.mark.parametrize("family", ["h3_cuda", "ltx"])
+    @pytest.mark.parametrize("family", ["h3", "ltx"])
     def test_no_extend_is_longer_than_the_cap_and_part_one_is_within_its_limit(self, family):
         fam = FAMILIES[family]
         for seconds in (0.5, 3, 10, 15, 22.2):
@@ -309,14 +309,14 @@ class TestLongestPart:
                 assert sum(_frames(parts)) == total
 
     def test_an_extend_of_476_frames_at_10_seconds_is_255_and_221(self):
-        longest = longest_part_frames(10, 24, H3_CUDA, extending=True)
+        longest = longest_part_frames(10, 24, H3, extending=True)
 
-        assert _frames(fewest_parts(476, H3_CUDA, lambda n: True, longest=longest)) == [255, 221]
+        assert _frames(fewest_parts(476, H3, lambda n: True, longest=longest)) == [255, 221]
 
     def test_memory_can_make_a_part_shorter_than_the_cap_but_not_longer(self):
-        longest = longest_part_frames(15, 24, H3_CUDA, extending=True)
-        loose = fewest_parts(1088 - 17, H3_CUDA, lambda n: True, longest=longest)
-        tight = fewest_parts(1088 - 17, H3_CUDA, _fits_up_to(124), longest=longest)
+        longest = longest_part_frames(15, 24, H3, extending=True)
+        loose = fewest_parts(1088 - 17, H3, lambda n: True, longest=longest)
+        tight = fewest_parts(1088 - 17, H3, _fits_up_to(124), longest=longest)
 
         assert max(_frames(loose)) == longest
         assert max(_frames(tight)) == 102

@@ -24,7 +24,7 @@ pytest.importorskip("diffusers")
 from safetensors import safe_open  # noqa: E402
 from safetensors.torch import load_file, save_file  # noqa: E402
 
-from tests._factories import make_extend_source  # noqa: E402
+from tests._factories import make_extend_source, stub_mp4  # noqa: E402
 from tests._images import is_bluish, is_reddish, write_cutout, write_sideways_photo  # noqa: E402
 from tests._paths import REPO_ROOT  # noqa: E402
 
@@ -300,7 +300,7 @@ def _image(path: Path, size: tuple[int, int], color: tuple[int, int, int] = (200
     return str(path)
 
 
-_STUB_MP4 = b"\x00\x00\x00\x08ftyp"
+_STUB_MP4 = stub_mp4()
 
 
 def _stored(path: Path, *, width: int, height: int, frame_count: int) -> H3Tail | None:

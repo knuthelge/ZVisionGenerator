@@ -343,12 +343,11 @@ describe('cliCommand', () => {
     expect(cliCommand({ mode: 'image', model: 'zit', prompt: 'a lake', review: 'true' }).command).not.toContain('--review');
   });
 
-  it('adds --review to a video command with an upscale that pauses for review', () => {
+  it('adds --review to a video command that pauses for review, with or without an upscale', () => {
     const base = { mode: 'video', model: 'ltx', prompt: 'waves', video_upscale_factor: '2', upscale: '2' };
     expect(cliCommand({ ...base, review: 'true' }).command).toBe('ziv video --model ltx --prompt waves --upscale 2 --review');
     expect(cliCommand(base).command).not.toContain('--review');
-    // A stray review field without an upscale must not make the CLI refuse the command.
-    expect(cliCommand({ mode: 'video', model: 'ltx', prompt: 'waves', review: 'true' }).command).not.toContain('--review');
+    expect(cliCommand({ mode: 'video', model: 'ltx', prompt: 'waves', review: 'true' }).command).toBe('ziv video --model ltx --prompt waves --review');
   });
 
   describe('extend', () => {
@@ -364,12 +363,12 @@ describe('cliCommand', () => {
       expect(command).toBe("ziv video --extend '/clips/walk one.mp4' --extend-frames 48 --model ltx --prompt 'She turns and waves.' --scene 'A rainy street.' --steps 8 --no-audio");
     });
 
-    it('adds --upscale, and --review when the upscale pauses for it, to an extension', () => {
+    it('adds --upscale, and --review when it pauses for review, to an extension', () => {
       const upscaled = { ...extend, prompt: 'She waves.', video_upscale_factor: '2', upscale: '2' };
 
       expect(cliCommand(upscaled).command).toBe("ziv video --extend '/clips/walk one.mp4' --extend-frames 48 --model ltx --prompt 'She waves.' --steps 8 --upscale 2");
       expect(cliCommand({ ...upscaled, review: 'true' }).command).toBe("ziv video --extend '/clips/walk one.mp4' --extend-frames 48 --model ltx --prompt 'She waves.' --steps 8 --upscale 2 --review");
-      expect(cliCommand({ ...extend, prompt: 'She waves.', review: 'true' }).command).not.toContain('--review');
+      expect(cliCommand({ ...extend, prompt: 'She waves.', review: 'true' }).command).toBe("ziv video --extend '/clips/walk one.mp4' --extend-frames 48 --model ltx --prompt 'She waves.' --steps 8 --review");
     });
 
     it('continues from a point when one is set, and from the end when none is', () => {

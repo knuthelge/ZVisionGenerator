@@ -12,7 +12,7 @@ __all__ = ["unsupported_video_request"]
 
 
 def unsupported_video_request(
-    config: dict[str, Any], family: str, *, image: bool, extend: bool, review: bool, end_image: bool = False, upscale: bool = False, audio_track: bool = False, references: int = 0
+    config: dict[str, Any], family: str, *, image: bool, extend: bool, end_image: bool = False, upscale: bool = False, audio_track: bool = False, references: int = 0
 ) -> str | None:
     """Return the reason the family cannot run the requested workflow here, or ``None`` when it can.
 
@@ -23,7 +23,6 @@ def unsupported_video_request(
         family: The detected video model family.
         image: Whether the request animates a reference image.
         extend: Whether the request extends a clip.
-        review: Whether the request pauses after the half-size render of an upscale.
         end_image: Whether the request ends the clip on a last-frame image.
         upscale: Whether the request upscales the clip.
         audio_track: Whether the request carries an audio track for the clip to follow.
@@ -52,8 +51,6 @@ def unsupported_video_request(
         return f"{label} can't upscale a clip on this platform."
     if upscale and audio_track and not capabilities.audio_track_upscale:
         return f"{label} can't upscale a clip made from your track. Turn Upscale off."
-    if review and not capabilities.upscale_review:
-        return f"{label} can't pause for review before upscaling on this platform."
     return _references_refusal(family, references, described.max_reference_images)
 
 

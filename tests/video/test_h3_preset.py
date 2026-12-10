@@ -96,7 +96,7 @@ class TestShippedPreset:
         assert (family.label, family.default_steps, family.max_steps, family.step_options, family.default_frames, family.extend_frame_step) == ("MiniMax H3", 8, 8, (4, 8), 124, 17)
         assert (family.frame_rule.alignment, family.frame_rule.offset, family.frame_rule.round) == (17, 5, "up")
         assert family.capabilities.end_frame is True
-        assert family.platform_capabilities == {"darwin": {"upscale": False, "upscale_review": False}}
+        assert family.platform_capabilities == {"darwin": {"upscale": False}}
 
     @pytest.mark.parametrize("platform", ["linux", "win32"])
     def test_the_cuda_platforms_offer_every_capability(self, config, monkeypatch, platform):
@@ -106,7 +106,7 @@ class TestShippedPreset:
         capabilities = backends.video_capabilities(config, "h3")
 
         assert capabilities is not None
-        assert (capabilities.i2v, capabilities.end_frame, capabilities.extend, capabilities.upscale, capabilities.upscale_review, capabilities.lora, capabilities.audio) == (True,) * 7
+        assert (capabilities.i2v, capabilities.end_frame, capabilities.extend, capabilities.upscale, capabilities.lora, capabilities.audio) == (True,) * 6
         assert capabilities.low_memory is False
 
     def test_macos_offers_everything_but_upscale(self, config, monkeypatch):
@@ -117,7 +117,7 @@ class TestShippedPreset:
 
         assert capabilities is not None
         assert (capabilities.i2v, capabilities.end_frame, capabilities.extend, capabilities.lora, capabilities.audio) == (True,) * 5
-        assert (capabilities.upscale, capabilities.upscale_review, capabilities.low_memory) == (False, False, False)
+        assert (capabilities.upscale, capabilities.low_memory) == (False, False)
 
     def test_the_alias_and_label(self, config):
         preset = parse_h3_preset(config, "linux")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -16,14 +17,14 @@ def test_listen_unix_eof_breaks_loop():
     signal = SkipSignal()
     signal._running = True
 
-    # Mock stdin.read to return "" (EOF) immediately
+    # Mock the byte read to return b"" (EOF) immediately
     mock_stdin = MagicMock()
     mock_stdin.fileno.return_value = 0
-    mock_stdin.read.return_value = ""
 
     with (
         patch.object(sys, "stdin", mock_stdin),
-        patch("select.select", return_value=([mock_stdin], [], [])),
+        patch("os.read", return_value=b""),
+        patch("select.select", return_value=([0], [], [])),
         patch("termios.tcgetattr", return_value=[]),
         patch("termios.tcsetattr"),
         patch("tty.setcbreak"),
@@ -489,3 +490,505 @@ class TestSkipSignalReviewEdges:
         paused.join(timeout=1.0)
         assert not paused.is_alive()
         assert signal._review_decision is None
+
+
+class TestSkipSignalRetakePrompt:
+    """A retake can carry an edited prompt, kept with the decision under the same latch."""
+
+    def test_a_retake_prompt_is_taken_once_with_the_decision(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("retake", prompt="She turns.")
+
+        assert signal.wait_for_review() == "retake"
+        assert signal.take_retake_prompt() == "She turns."
+        assert signal.take_retake_prompt() is None
+
+    def test_a_plain_retake_keeps_the_text(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("retake")
+
+        assert signal.wait_for_review() == "retake"
+        assert signal.take_retake_prompt() is None
+
+    def test_the_first_decision_wins_and_a_later_retake_prompt_is_not_kept(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("approve")
+        signal.set_review_decision("retake", prompt="Too late.")
+
+        assert signal.wait_for_review() == "approve"
+        assert signal.take_retake_prompt() is None
+
+    def test_a_retake_prompt_after_the_review_closed_is_not_kept(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("discard")
+        signal.wait_for_review()
+        signal.set_review_decision("retake", prompt="Too late.")
+
+        assert signal.take_retake_prompt() is None
+
+    def test_begin_review_clears_a_prompt_nobody_took(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("retake", prompt="Left over.")
+        signal.wait_for_review()
+        signal.begin_review()
+
+        assert signal.take_retake_prompt() is None
+
+    def test_quit_during_the_wait_returns_quit_and_no_prompt(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.queue_action("quit")
+
+        assert signal.wait_for_review() == "quit"
+        assert signal.take_retake_prompt() is None
+
+
+class TestSkipSignalReviewMessages:
+    """``begin_review`` sets the messages the y and n keys print; the defaults are the image review's."""
+
+    @staticmethod
+    def _signal():
+        from zvisiongenerator.utils.interactive import SkipSignal
+        from zvisiongenerator.utils.live_line import LiveLine
+
+        return SkipSignal(live_line=MagicMock(spec=LiveLine))
+
+    @pytest.mark.parametrize(("key", "expected"), [("y", "✔  [y] approved — upscaling."), ("n", "✖  [n] discarded.")])
+    def test_the_defaults_are_the_image_messages(self, key, expected):
+        signal = self._signal()
+        signal.begin_review()
+        signal._reviewing = True
+        signal._on_key(key)
+
+        signal._live_line.message.assert_called_once_with(expected)
+
+    @pytest.mark.parametrize(("key", "expected"), [("y", "approved clip"), ("n", "dropped clip")])
+    def test_the_keys_print_the_messages_given(self, key, expected):
+        signal = self._signal()
+        signal.begin_review(approved="approved clip", declined="dropped clip")
+        signal._reviewing = True
+        signal._on_key(key)
+
+        signal._live_line.message.assert_called_once_with(expected)
+
+    def test_the_next_review_without_messages_is_back_to_the_defaults(self):
+        signal = self._signal()
+        signal.begin_review(approved="approved clip", declined="dropped clip")
+        signal.begin_review()
+        signal._reviewing = True
+        signal._on_key("n")
+
+        signal._live_line.message.assert_called_once_with("✖  [n] discarded.")
+
+    def test_the_retake_message_does_not_change(self):
+        signal = self._signal()
+        signal.begin_review(approved="a", declined="d")
+        signal._reviewing = True
+        signal._on_key("r")
+
+        signal._live_line.message.assert_called_once_with("🔁  [r] retake — rendering again with a new seed.")
+
+
+class TestSkipSignalReadLine:
+    """``read_line`` asks in the terminal with the key listener stopped, and starts it again afterwards."""
+
+    @staticmethod
+    def _listening_signal():
+        from zvisiongenerator.utils.interactive import SkipSignal
+        from zvisiongenerator.utils.live_line import LiveLine
+
+        signal = SkipSignal(live_line=MagicMock(spec=LiveLine))
+        signal._running = True
+        signal._stop_listener = MagicMock()
+        signal._start_listener = MagicMock()
+        return signal
+
+    def test_it_asks_with_the_listener_stopped_and_starts_it_again_keeping_the_queued_action(self):
+        signal = self._listening_signal()
+        signal.queue_action("pause")
+        order: list[str] = []
+        signal._stop_listener.side_effect = lambda: order.append("stop")
+        signal._start_listener.side_effect = lambda: order.append("start")
+
+        def _ask(text):
+            order.append(f"ask:{text}")
+            return "new text"
+
+        with patch("builtins.input", _ask):
+            assert signal.read_line("Prompt: ") == "new text"
+
+        assert order == ["stop", "ask:Prompt: ", "start"]
+        assert signal.pending() == "pause"
+
+    @pytest.mark.parametrize("typed", [EOFError(), ""], ids=["ctrl-d", "enter"])
+    def test_ctrl_d_and_enter_alone_both_return_blank_and_start_the_listener_again(self, typed):
+        signal = self._listening_signal()
+
+        def _ask(_text):
+            if isinstance(typed, Exception):
+                raise typed
+            return typed
+
+        with patch("builtins.input", _ask), patch("builtins.print"):
+            assert signal.read_line("Prompt: ") == ""
+
+        signal._start_listener.assert_called_once_with()
+
+    @pytest.mark.parametrize("error", [KeyboardInterrupt(), OSError("gone")], ids=["ctrl-c", "error"])
+    def test_after_an_error_or_ctrl_c_the_listener_stays_stopped(self, error):
+        signal = self._listening_signal()
+
+        def _ask(_text):
+            raise error
+
+        with patch("builtins.input", _ask), pytest.raises(type(error)):
+            signal.read_line("Prompt: ")
+
+        signal._stop_listener.assert_called_once_with()
+        signal._start_listener.assert_not_called()
+
+    def test_a_listener_that_was_not_running_is_not_started(self):
+        signal = self._listening_signal()
+        signal._running = False
+
+        with patch("builtins.input", return_value="text"):
+            assert signal.read_line("Prompt: ") == "text"
+
+        signal._start_listener.assert_not_called()
+
+    def test_stopping_the_listener_joins_it_and_restores_the_terminal(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal._running = True
+        thread = MagicMock()
+        signal._thread = thread
+        signal._restore_terminal = MagicMock()
+
+        signal._stop_listener()
+
+        assert signal._running is False
+        thread.join.assert_called_once()
+        signal._restore_terminal.assert_called_once_with()
+        assert signal._thread is None
+
+    @pytest.mark.parametrize("platform", ["linux", "win32"])
+    def test_starting_the_listener_again_keeps_a_queued_action_on_both_listeners(self, platform):
+        import threading
+
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.queue_action("skip")
+        started = threading.Event()
+        with patch.object(sys, "platform", platform), patch.object(SkipSignal, "_listen_unix", lambda self: started.set()), patch.object(SkipSignal, "_listen_windows", lambda self: started.set()):
+            signal._start_listener()
+            assert started.wait(timeout=1.0)
+            signal._thread.join(timeout=1.0)
+
+        assert signal.pending() == "skip"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a pseudo-terminal")
+class TestSkipSignalReadLineOnAPseudoTerminal:
+    """The real listener and the real terminal modes, on a pseudo-terminal, as the command-line review uses them."""
+
+    @pytest.fixture
+    def terminal(self, monkeypatch):
+        import os
+        import pty
+        import termios
+
+        master, slave = pty.openpty()
+        reader = os.fdopen(os.dup(slave), "r")
+        writer = os.fdopen(os.dup(slave), "w", buffering=1)
+        monkeypatch.setattr(sys, "stdin", reader)
+        monkeypatch.setattr(sys, "stdout", writer)
+        yield SimpleNamespace(master=master, slave=slave, original=termios.tcgetattr(slave))
+        reader.close()
+        writer.close()
+        os.close(master)
+        os.close(slave)
+
+    @staticmethod
+    def _stop(signal) -> None:
+        """Stop the signal and wait for its listener, so it is gone before the pseudo-terminal closes."""
+        thread = signal._thread
+        signal.stop()
+        if thread is not None:
+            thread.join(timeout=3.0)
+
+    @staticmethod
+    def _decide(signal, terminal, key: bytes) -> str:
+        import os
+        import threading
+        import time
+
+        result: list[str] = []
+        signal.begin_review()
+        thread = threading.Thread(target=lambda: result.append(signal.wait_for_review()), daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 2.0
+        while not signal._reviewing and time.monotonic() < deadline:
+            time.sleep(0.005)
+        time.sleep(0.3)  # the listener has to be in cbreak mode before the key arrives
+        os.write(terminal.master, key)
+        thread.join(timeout=3.0)
+        assert not thread.is_alive()
+        return result[0]
+
+    @staticmethod
+    def _ask(signal, terminal, keys: bytes) -> str:
+        import os
+        import threading
+        import time
+
+        result: list[str] = []
+        thread = threading.Thread(target=lambda: result.append(signal.read_line("New prompt: ")), daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 3.0
+        while signal._thread is not None and time.monotonic() < deadline:
+            time.sleep(0.005)
+        os.write(terminal.master, keys)
+        thread.join(timeout=3.0)
+        assert not thread.is_alive()
+        return result[0]
+
+    def test_a_key_press_still_works_after_the_question(self, terminal):
+        keys, expected = b"a new prompt\n", "a new prompt"
+        import termios
+
+        from zvisiongenerator.utils.interactive import SkipSignal
+        from zvisiongenerator.utils.live_line import LiveLine
+
+        signal = SkipSignal(live_line=LiveLine(stream=io.StringIO()))
+        signal.start()
+        try:
+            assert self._decide(signal, terminal, b"r") == "retake"
+            signal.queue_action("pause")
+            assert self._ask(signal, terminal, keys) == expected
+            assert signal.pending() == "pause"
+            assert self._decide(signal, terminal, b"y") == "approve"
+        finally:
+            self._stop(signal)
+
+        assert termios.tcgetattr(terminal.slave) == terminal.original
+
+    def test_ctrl_c_during_the_question_leaves_the_terminal_in_its_normal_mode(self, terminal):
+        import termios
+
+        from zvisiongenerator.utils.interactive import SkipSignal
+        from zvisiongenerator.utils.live_line import LiveLine
+
+        signal = SkipSignal(live_line=LiveLine(stream=io.StringIO()))
+        signal.start()
+        try:
+            with patch("builtins.input", side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
+                signal.read_line("New prompt: ")
+            assert termios.tcgetattr(terminal.slave) == terminal.original
+        finally:
+            self._stop(signal)
+
+        assert termios.tcgetattr(terminal.slave) == terminal.original
+
+
+class TestSkipSignalRetakeHandover:
+    """A retake in a review that asks for a prompt hands the terminal over inside the listener thread."""
+
+    @staticmethod
+    def _signal(*, asks_prompt: bool):
+        from zvisiongenerator.utils.interactive import SkipSignal
+        from zvisiongenerator.utils.live_line import LiveLine
+
+        signal = SkipSignal(live_line=MagicMock(spec=LiveLine))
+        signal.begin_review(asks_prompt=asks_prompt)
+        signal._reviewing = True
+        return signal
+
+    def test_r_hands_the_terminal_over_when_the_review_asks_for_a_prompt(self):
+        signal = self._signal(asks_prompt=True)
+
+        assert signal._on_key("r") is True
+        assert signal._review_decision == "retake"
+
+    @pytest.mark.parametrize("key", ["y", "n", "q", "x"])
+    def test_other_keys_keep_the_listener_reading(self, key):
+        assert self._signal(asks_prompt=True)._on_key(key) is False
+
+    def test_r_keeps_the_listener_reading_when_the_review_asks_for_no_prompt(self):
+        signal = self._signal(asks_prompt=False)
+
+        assert signal._on_key("r") is False
+        assert signal._review_decision == "retake"
+
+    def test_r_after_the_decision_is_made_hands_nothing_over(self):
+        signal = self._signal(asks_prompt=True)
+        signal.set_review_decision("approve")
+
+        assert signal._on_key("r") is False
+
+    def test_the_next_review_without_the_flag_is_back_to_keeping_the_listener_reading(self):
+        signal = self._signal(asks_prompt=True)
+        signal.begin_review()
+        signal._reviewing = True
+
+        assert signal._on_key("r") is False
+
+    def test_the_unix_listener_reads_nothing_after_the_handing_key(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review(asks_prompt=True)
+        signal._reviewing = True
+        signal._running = True
+        mock_stdin = MagicMock()
+        mock_stdin.fileno.return_value = 0
+
+        with (
+            patch.object(sys, "stdin", mock_stdin),
+            patch("os.read", side_effect=[b"r", b"q"]) as read,
+            patch("select.select", return_value=([0], [], [])),
+            patch("termios.tcgetattr", return_value=[]),
+            patch("termios.tcsetattr"),
+            patch("tty.setcbreak"),
+        ):
+            signal._listen_unix()
+
+        assert read.call_count == 1
+        assert signal.pending() is None
+
+    def test_the_windows_listener_reads_nothing_after_the_handing_key(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review(asks_prompt=True)
+        signal._reviewing = True
+        signal._running = True
+        keys = [b"r", b"q"]
+        fake_msvcrt = SimpleNamespace(kbhit=lambda: bool(keys), getch=lambda: keys.pop(0))
+
+        with patch.dict(sys.modules, {"msvcrt": fake_msvcrt}):
+            signal._listen_windows()
+
+        assert keys == [b"q"]
+        assert signal.pending() is None
+
+
+# What a real pseudo-terminal child does: listen, wait for a review that asks for a prompt, read the answer, wait for a second review.
+_RETAKE_CHILD = """
+import json, os, sys, termios
+
+sys.path.insert(0, sys.argv[1])
+from zvisiongenerator.utils.interactive import SkipSignal
+
+out = open(sys.argv[2], "w")
+
+
+def log(**kw):
+    out.write(json.dumps(kw) + "\\n")
+    out.flush()
+
+
+signal = SkipSignal()
+signal.start()
+signal.queue_action("pause")
+signal.begin_review(approved="ok", declined="dropped", asks_prompt=True)
+open(sys.argv[3], "w").close()
+decision = signal.wait_for_review()
+log(decision=decision)
+answer = signal.read_line("New prompt: ")
+log(answer=answer, pending=signal.pending())
+signal.begin_review()
+open(sys.argv[4], "w").close()
+log(decision2=signal.wait_for_review(), pending=signal.pending())
+signal.stop()
+log(normal=termios.tcgetattr(0)[3] & termios.ECHO != 0)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a pseudo-terminal")
+class TestSkipSignalRetakeOnARealTerminal:
+    """The retake question in a child process on a pseudo-terminal, with text typed at once, soon and late after the ``r``."""
+
+    @staticmethod
+    def _run(tmp_path, steps: list[tuple[float, bytes]]) -> list[dict]:
+        """Run the child, send *steps* (a pause, then bytes) once its review is announced; return what it logged."""
+        import contextlib
+        import json
+        import os
+        import pty
+        import time
+
+        from tests._paths import REPO_ROOT
+
+        script = tmp_path / "child.py"
+        script.write_text(_RETAKE_CHILD, encoding="utf-8")
+        log = tmp_path / "log.jsonl"
+        ready, ready2 = tmp_path / "ready", tmp_path / "ready2"
+        pid, master = pty.fork()
+        if pid == 0:
+            os.execv(sys.executable, [sys.executable, str(script), str(REPO_ROOT), str(log), str(ready), str(ready2)])
+        try:
+
+            def _wait(path, timeout=20.0) -> bool:
+                deadline = time.monotonic() + timeout
+                while not path.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                return path.exists()
+
+            assert _wait(ready)
+            time.sleep(0.5)  # the listener is in cbreak mode
+            for pause, keys in steps:
+                time.sleep(pause)
+                os.write(master, keys)
+            assert _wait(ready2), "the child never reached its second review"
+            time.sleep(0.3)
+            os.write(master, b"y")
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline and (not log.exists() or "normal" not in log.read_text()):
+                time.sleep(0.02)
+            return [json.loads(line) for line in log.read_text().splitlines()]
+        finally:
+            os.close(master)
+            with contextlib.suppress(ChildProcessError, ProcessLookupError):
+                os.kill(pid, 9)
+                os.waitpid(pid, 0)
+
+    @pytest.mark.parametrize("delay", [0.0, 0.15], ids=["0ms", "150ms"])
+    def test_text_typed_after_r_is_the_answer_and_never_a_key(self, tmp_path, delay):
+        records = self._run(tmp_path, [(0.0, b"r"), (delay, b"quit it\n")])
+
+        assert records[0] == {"decision": "retake"}
+        assert records[1] == {"answer": "quit it", "pending": "pause"}
+        assert records[2] == {"decision2": "approve", "pending": "pause"}
+        assert records[3] == {"normal": True}
+
+    def test_text_typed_in_one_burst_with_the_r_is_the_answer_too(self, tmp_path):
+        records = self._run(tmp_path, [(0.0, b"rquit it\n")])
+
+        assert records[1] == {"answer": "quit it", "pending": "pause"}
+        assert records[2] == {"decision2": "approve", "pending": "pause"}
+
+    def test_arrow_keys_edit_the_answer_instead_of_entering_it(self, tmp_path):
+        pytest.importorskip("readline")
+        records = self._run(tmp_path, [(0.0, b"r"), (0.6, b"abc\x1b[D\x1b[DX\x1b[C\x1b[A\n")])
+
+        assert records[1] == {"answer": "aXbc", "pending": "pause"}
+        assert records[2] == {"decision2": "approve", "pending": "pause"}

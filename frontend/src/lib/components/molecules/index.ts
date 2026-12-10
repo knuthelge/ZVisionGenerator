@@ -32,6 +32,7 @@ export { default as JobInputs } from './JobInputs.svelte';
 export { default as RingHero } from './RingHero.svelte';
 export { default as JobBar } from './JobBar.svelte';
 export { default as ReviewStage } from './ReviewStage.svelte';
+export { default as RetakeDialog } from './RetakeDialog.svelte';
 export { default as ModelStatusBadges } from './ModelStatusBadges.svelte';
 export { default as MemoryTag } from './MemoryTag.svelte';
 export { default as LicenceMark } from './LicenceMark.svelte';

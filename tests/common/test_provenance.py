@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from tests._factories import make_extend_source
+from tests._factories import make_extend_source, mp4_box, stub_mp4
 
 from zvisiongenerator.core.image_types import ImageGenerationRequest, ImageWorkingArtifacts
 from zvisiongenerator.core.video_types import AudioTrack, ExtendCut, ExtendSource, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
@@ -41,8 +41,7 @@ from zvisiongenerator.utils.provenance import (
 )
 
 
-# A stand-in MP4: an ``ftyp`` box and an empty ``free`` box.
-_MP4_STUB = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00" + b"\x00\x00\x00\x08free"
+_MP4_STUB = stub_mp4(mp4_box(b"free"))
 
 
 def _write_stub(path: Path) -> Path:
@@ -1244,6 +1243,30 @@ class TestChainConfigPayload:
 
         assert (settings.parts, settings.frame_count, settings.extend_frames, settings.audio_track_end) == (2, 157, 96, 6.0)
         assert settings.workflow == "extend" and settings.generation["time"] == 45.0
+
+
+class TestRetakenChainTexts:
+    def test_the_texts_of_a_part_retaken_with_an_edit_replace_part_ones_lists(self):
+        first = build_video_config_payload(_make_video_request(next_parts=("one", "two"), next_parts_input=("a", "b")), VideoWorkingArtifacts())
+
+        payload = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3, next_parts=("edited", "two"), next_parts_input=("edited", "b"))
+
+        assert (payload["next_parts"], payload["next_parts_input"]) == (["edited", "two"], ["edited", "b"])
+        assert (first["next_parts"], first["next_parts_input"]) == (["one", "two"], ["a", "b"])
+
+    def test_none_keeps_the_texts_part_one_recorded(self):
+        first = build_video_config_payload(_make_video_request(next_parts=("one", "two"), next_parts_input=("a", "b")), VideoWorkingArtifacts())
+
+        payload = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3, next_parts=None, next_parts_input=None)
+
+        assert (payload["next_parts"], payload["next_parts_input"]) == (["one", "two"], ["a", "b"])
+
+    def test_the_inputs_stay_out_when_only_the_texts_are_given(self):
+        first = build_video_config_payload(_make_video_request(next_parts=("one", "two")), VideoWorkingArtifacts())
+
+        payload = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3, next_parts=("edited", "two"))
+
+        assert payload["next_parts"] == ["edited", "two"] and "next_parts_input" not in payload
 
 
 class TestRecordedLongestPart:

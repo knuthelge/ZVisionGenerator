@@ -37,7 +37,7 @@ const IMAGE_DRAFT_KEYS: Record<string, DraftKey[]> = {
 const VIDEO_DRAFT_KEYS: Record<string, DraftKey[]> = {
   ...COMMON_DRAFT_KEYS,
   frames: ['frameCount'], audio: ['audio'], low_memory: ['lowMemory'], auto_chain: ['autoChain'], longest_part: ['longestPart'],
-  video_upscale_factor: ['videoUpscaleEnabled', 'videoUpscaleFactor'], review: ['videoUpscaleReview'],
+  video_upscale_factor: ['videoUpscaleEnabled', 'videoUpscaleFactor'], review: ['videoReview'],
 };
 const DRAFT_KEYS: Record<PresetMode, Record<string, DraftKey[]>> = { image: IMAGE_DRAFT_KEYS, video: VIDEO_DRAFT_KEYS, audio: {} };
 
@@ -78,7 +78,7 @@ export function presetSettingsFromDraft(state: DraftState, ctx: WorkspaceContext
       auto_chain: state.autoChain,
       longest_part: state.longestPart,
       video_upscale_factor: state.videoUpscaleEnabled ? state.videoUpscaleFactor : null,
-      review: _whenOn(state.videoUpscaleEnabled, state.videoUpscaleReview),
+      review: state.videoReview,
     });
   } else {
     Object.assign(raw, {
@@ -211,7 +211,7 @@ export function presetPrefill(preset: SettingsPreset, state: DraftState, ctx: Wo
     // No cap is a choice (Auto), so a null is written, unlike a missing toggle.
     patch.longestPart = s.longest_part as number | null;
     patch.videoUpscaleEnabled = isSet('video_upscale_factor');
-    patch.videoUpscaleReview = isSet('video_upscale_factor') && s.review === true;
+    patch.videoReview = s.review === true;
   }
   return { model, params, patch };
 }

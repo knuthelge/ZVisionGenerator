@@ -227,7 +227,7 @@ export function jobSettingsPrefill(settings: JobSettings, rememberedParts?: Enha
     patch.videoUpscaleEnabled = settings.video_upscale_factor !== undefined;
     const factor = numberOrNull(first(settings, 'video_upscale_factor'));
     if (factor !== null) patch.videoUpscaleFactor = factor;
-    patch.videoUpscaleReview = patch.videoUpscaleEnabled && checked(settings, 'review');
+    patch.videoReview = checked(settings, 'review');
   } else {
     patch.upscaleReview = patch.upscaleEnabled === true && checked(settings, 'review');
   }

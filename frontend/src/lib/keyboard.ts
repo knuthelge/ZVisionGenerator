@@ -137,8 +137,9 @@ export const APP_SHORTCUTS: readonly ShortcutGroup[] = [
       { keys: ['P'], label: 'Pause or resume the running job' },
       { keys: ['N'], label: 'Skip to the next image or video' },
       { keys: ['R'], label: 'Repeat the current image or video' },
-      { keys: ['Y'], label: 'Approve the small render for upscaling (during a review)' },
-      { keys: ['N'], label: 'Discard the small render (during a review)' },
+      { keys: ['Y'], label: 'Approve (during a review)' },
+      { keys: ['R'], label: 'Retake (during a review)' },
+      { keys: ['N'], label: 'Discard (during a review)' },
     ],
   },
   {

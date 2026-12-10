@@ -739,11 +739,15 @@ A creative upscale needs an image model to redraw detail. Choose a default image
 
 ### A job control is refused { #a-job-control-is-refused }
 
-Pause, skip or stop can't be used in this state. Approve, retake or discard a render that waits for review, or resume or quit a paused job, then send the control again. See [Review before upscaling](../concepts/upscaling.md#review-before-upscaling) and [The queue](../web-ui/workspace.md#the-queue).
+Pause, skip or stop can't be used in this state. Approve, retake or discard a render that waits for review, or resume or quit a paused job, then send the control again. See [Review before upscaling](../concepts/upscaling.md#review-before-upscaling), [Review a clip](../guides/video.md#review-a-clip) and [The queue](../web-ui/workspace.md#the-queue).
 
 #### "A render is waiting for review: …"
 
 Approve, retake or discard the render, or quit, then send the control again.
+
+#### "The retake prompt cannot be blank."
+
+Write what should happen in the clip, or close the editor and press **Retake** without editing.
 
 #### "Resume or quit the paused job before sending another control"
 

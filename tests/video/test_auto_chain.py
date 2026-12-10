@@ -68,6 +68,29 @@ class TestDecide:
         assert {job.mode for job in judged} == {"t2v" if image_path is None else "i2v", "extend"}
         assert all(job.upscale for job in judged)
 
+    @pytest.mark.parametrize(("upscale", "reviewed"), [(True, True), (False, False)], ids=["with-upscale", "without-upscale"])
+    def test_a_review_is_judged_only_with_an_upscale(self, monkeypatch, upscale, reviewed):
+        limits = MemoryLimits(new=161, extend=121).install(monkeypatch)
+        judged = []
+        monkeypatch.setattr(auto_chain_module, "judge", lambda job, *rest, **kwargs: (judged.append(job), limits.judge(job, *rest, **kwargs))[1])
+        monkeypatch.setattr(video_memory_job_module, "judge", auto_chain_module.judge)
+        args = _args(upscale=upscale)
+        args.review = True
+
+        decision = _decide(args)
+
+        assert [part.frames for part in decision.parts] == [177, 104, 104, 96]
+        assert judged and {job.review for job in judged} == {reviewed}
+
+    @pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+    def test_an_h3_extension_is_planned_on_the_same_22_frame_carry_on_every_platform(self, monkeypatch, platform):
+        monkeypatch.setattr(backends_module.sys, "platform", platform)
+        MemoryLimits(new=1000, extend=1000).install(monkeypatch)
+
+        decision = _decide(_args(22 + 476, extend=True, new_frames=476, longest_part=10), family="h3")
+
+        assert [part.frames for part in decision.parts] == [255, 221]
+
     def test_a_too_large_extension_is_the_fewest_extends_that_fit(self, monkeypatch):
         MemoryLimits(new=1000, extend=41).install(monkeypatch)
 

@@ -523,7 +523,7 @@ def test_a_mac_ltx_clip_is_judged_on_unified_memory(video_model, monkeypatch):
 
 def test_an_extension_judges_the_window_the_model_generates(video_model, jobs, monkeypatch):
     monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=1280, height=704, fps=24.0))
-    monkeypatch.setattr(memory_api, "video_family_on_platform", lambda config, family: None)
+    monkeypatch.setattr(memory_api, "video_family", lambda config, family: None)
 
     _video({"kind": "extension", "source": "/clips/a.mp4", "extend_frames": 48, "model": "ltx-8"})
 
@@ -535,7 +535,7 @@ def test_an_extension_judges_the_window_the_model_generates(video_model, jobs, m
 def test_an_h3_extension_is_judged_in_extend_mode(video_model, jobs, monkeypatch):
     video_model.family = "h3"
     monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=768, height=448, fps=24.0))
-    monkeypatch.setattr(memory_api, "video_family_on_platform", lambda config, family: None)
+    monkeypatch.setattr(memory_api, "video_family", lambda config, family: None)
 
     answer = _video({"kind": "extension", "source": "/clips/a.mp4"})
 
@@ -543,7 +543,7 @@ def test_an_h3_extension_is_judged_in_extend_mode(video_model, jobs, monkeypatch
     assert answer["expected_seconds"] is not None
 
 
-def test_a_mac_h3_extension_is_judged_on_the_window_the_mac_renders(video_model, jobs, monkeypatch):
+def test_a_mac_h3_extension_is_judged_on_the_same_22_frame_carry_as_elsewhere(video_model, jobs, monkeypatch):
     import zvisiongenerator.backends as backends_module
     from zvisiongenerator.utils.config import load_config
 
@@ -555,12 +555,12 @@ def test_a_mac_h3_extension_is_judged_on_the_window_the_mac_renders(video_model,
 
     memory_response({"media": "video", "kind": "extension", "source": "/clips/a.mp4", "extend_frames": 51, "model": "h3"}, config, budget=_MAC, find_local_dir=lambda reference: None)
 
-    assert jobs[0].frames == 56
+    assert jobs[0].frames == 22 + 51
 
 
 def test_an_extension_length_off_the_models_step_is_judged_at_the_nearest_length(video_model, jobs, monkeypatch):
     monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=1280, height=704, fps=24.0))
-    monkeypatch.setattr(memory_api, "video_family_on_platform", lambda config, family: None)
+    monkeypatch.setattr(memory_api, "video_family", lambda config, family: None)
 
     _video({"kind": "extension", "source": "/clips/a.mp4", "extend_frames": 50, "model": "ltx-8"})
 
@@ -570,7 +570,7 @@ def test_an_extension_length_off_the_models_step_is_judged_at_the_nearest_length
 @pytest.mark.parametrize(("extra", "expected"), [({"upscale": 2, "review": True}, (True, True)), ({"upscale": 2}, (True, False)), ({"review": True}, (False, False)), ({}, (False, False))])
 def test_an_extension_is_judged_with_its_upscale_and_review(video_model, jobs, monkeypatch, extra, expected):
     monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=1280, height=704, fps=24.0))
-    monkeypatch.setattr(memory_api, "video_family_on_platform", lambda config, family: None)
+    monkeypatch.setattr(memory_api, "video_family", lambda config, family: None)
 
     _video({"kind": "extension", "source": "/clips/a.mp4", "extend_frames": 48, "model": "ltx-8", **extra})
 
@@ -581,7 +581,7 @@ def test_an_extension_is_judged_with_its_upscale_and_review(video_model, jobs, m
 def test_an_h3_extension_with_an_upscale_is_judged_as_upscaled(video_model, jobs, monkeypatch):
     video_model.family = "h3"
     monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=768, height=448, fps=24.0))
-    monkeypatch.setattr(memory_api, "video_family_on_platform", lambda config, family: None)
+    monkeypatch.setattr(memory_api, "video_family", lambda config, family: None)
 
     _video({"kind": "extension", "source": "/clips/a.mp4", "upscale": 2, "review": True})
 
@@ -590,7 +590,7 @@ def test_an_h3_extension_with_an_upscale_is_judged_as_upscaled(video_model, jobs
 
 def test_an_extension_with_a_bad_upscale_factor_is_a_value_error(video_model, monkeypatch):
     monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=1280, height=704, fps=24.0))
-    monkeypatch.setattr(memory_api, "video_family_on_platform", lambda config, family: None)
+    monkeypatch.setattr(memory_api, "video_family", lambda config, family: None)
 
     with pytest.raises(ValueError):
         _video({"kind": "extension", "source": "/clips/a.mp4", "model": "ltx-8", "upscale": 3})
@@ -934,9 +934,6 @@ def test_an_ltx_off_row_keeps_its_chain_while_the_on_row_is_too_large_too(chain_
 
 
 def test_an_h3_clip_has_a_chain_on_its_one_row_and_keeps_todays_expected_time(chain_model, monkeypatch):
-    import zvisiongenerator.backends as backends_module
-
-    monkeypatch.setattr(backends_module.sys, "platform", "linux")  # macOS carries one frame into an H3 extend, so it needs fewer parts
     chain_model.family = "h3"
     chain_model.clip = VideoClip(steps=8, width=768, height=448, num_frames=481)
     MemoryLimits(new=158, extend=124).install(monkeypatch)
@@ -950,9 +947,6 @@ def test_an_h3_clip_has_a_chain_on_its_one_row_and_keeps_todays_expected_time(ch
 
 @pytest.mark.parametrize(("family", "extend_frames", "limit", "parts", "part_frames", "status"), [("ltx", 480, 97, 6, 80, "tight"), ("h3", 476, 124, 5, 102, "fits")])
 def test_a_too_large_extension_row_carries_the_fewest_extends_that_are_not_too_large(chain_model, monkeypatch, family, extend_frames, limit, parts, part_frames, status):
-    import zvisiongenerator.backends as backends_module
-
-    monkeypatch.setattr(backends_module.sys, "platform", "linux")  # macOS carries one frame into an H3 extend, so it needs fewer parts
     MemoryLimits(new=0, extend=limit).install(monkeypatch)
     payload = _extension(chain_model, monkeypatch, family=family, extend_frames=extend_frames)
 

@@ -1,4 +1,4 @@
-"""Shared mechanics of a review before upscaling: announce the pause and wait for the decision."""
+"""Shared mechanics of the review of an image or a video: announce the pause and wait for the decision."""
 
 from __future__ import annotations
 
@@ -39,6 +39,9 @@ def await_review_decision(
     completed_iterations: int,
     total_iterations: int,
     review: dict[str, Any],
+    approved: str | None = None,
+    declined: str | None = None,
+    asks_prompt: bool = False,
     **paused_extra: Any,
 ) -> str:
     """Emit ``job_paused``, wait for the review decision, emit ``job_resumed`` and return the decision.
@@ -52,12 +55,18 @@ def await_review_decision(
         completed_iterations: Finished iterations when the review starts.
         total_iterations: Iterations in the batch.
         review: The ``review`` payload of ``job_paused``.
+        approved: The message the ``y`` key shows; the review's own default when ``None``.
+        declined: The message the ``n`` key shows; the review's own default when ``None``.
+        asks_prompt: Whether the caller asks for a new prompt with ``SkipSignal.read_line`` after a retake (a video in a terminal).
         **paused_extra: Further keys of ``job_paused``, such as the ``preview`` image.
 
     Returns:
         ``"approve"``, ``"retake"``, ``"discard"``, ``"skip"`` (Next) or ``"quit"``.
     """
-    skip.begin_review()
+    options: dict[str, Any] = {key: message for key, message in (("approved", approved), ("declined", declined)) if message is not None}
+    if asks_prompt:
+        options["asks_prompt"] = True
+    skip.begin_review(**options)
     emit_progress(
         progress_callback,
         "job_paused",

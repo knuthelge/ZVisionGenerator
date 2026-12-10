@@ -10,7 +10,8 @@ Checklist for a Mac and for Windows. Run it from the repository folder after `uv
 A name in capitals, such as "TEXT.mp4", is the path printed after `Video saved:` by the command that made that clip (only the path, not the time after it). A step that
 does not give its Good result is a fail: stop and keep the output of that command.
 
-1. `uv run pytest tests -k "h3 or extend_data or review"`. Good: all pass.
+1. The tests of the extend data, the colour match and the review. On a Mac add `tests/backends/mac` at the end. Good: all pass.
+       uv run pytest tests/common/test_extend_data.py tests/common/test_h3_tail.py tests/image/test_color_match.py tests/video/test_video_review.py
 2. Make a short clip with movement, check it, extend it by 17 frames, check that. Good: both checks say PASS (stop here if not).
        uv run ziv-video -m h3 --size s --frames 39 --steps 4 --prompt "A dog runs across a field, the camera follows it." -o "ziv-check"
        uv run python scripts/h3_extend_check.py data "TEXT.mp4"

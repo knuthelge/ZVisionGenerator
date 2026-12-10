@@ -168,6 +168,7 @@ On macOS, `ltx-4` and `ltx-8` download only the files the app loads, at fixed re
 - **Sizes:** the same presets as LTX, in multiples of 32 (64 with upscaling). `xl` is above the size the model was trained on.
 - **Extend** works from 24 fps clips whose size is a multiple of 32 (64 with upscaling). See [Extending a video](../guides/video.md#extend-a-clip).
 - **References:** up to 2 reference images; see [Keep a person or place in a clip](../guides/video.md#references). The first use downloads about 17 GB more, under the same licence: the reference model and its own turbo LoRA. Deleting H3 removes the copy below. A [converted](../guides/models.md#minimax-h3-video-fine-tunes) model runs itself with references and needs none of this.
+- **File size:** a clip stores the data its next Extend continues from, about 0.5 MB at `s` and 1.2 MB at `l`, and a quarter more when it is upscaled. See [Extend a clip](../guides/video.md#extend-a-clip).
 - **LoRAs** must be MiniMax H3 LoRAs. See [LoRAs](../concepts/loras.md).
 - **Some H3 checkpoints don't follow the start image.** A few community checkpoints ignore the start image in image to video, first and last frame and Extend. If a converted model does, use stock `h3` for those modes.
 
@@ -177,9 +178,9 @@ On macOS, `ltx-4` and `ltx-8` download only the files the app loads, at fixed re
 
     - **Download and first use:** about 107 GB. The first run converts the text encoder once into a 4-bit copy of about 15 GB (`h3@mlx-te4`).
     - **Memory and time:** a 5 s clip at `s` is estimated at about 13 GiB and 23 minutes with 8 steps, 14 minutes with 4. At `l` it is about 17 GiB and 77 minutes. With references, a start image or Extend it needs about 15 GiB, and a LoRA adds about 1.5 GiB. A Mac with 32 GB is the target.
-    - **Extend** continues from the source's last frame alone, so the seam is weaker than on Windows and Linux.
+    - **Extend** carries the source's last 22 frames and their sound, as on Windows and Linux, so it takes longer than an image-to-video clip of the same length.
     - **References:** the first job with references builds a copy of the transformer, about 37 GB, as `h3@ref2va-q8`. A converted model runs itself and builds no copy.
-    - **No upscale or review.** Image to video, first and last frame and Extend show a step counter and stop at a step boundary; text to video shows its phases but no step counter, and **Skip** and **Quit** take effect when the clip finishes ([While a job runs](../web-ui/workspace.md#while-a-job-runs)).
+    - **No upscale.** Image to video, first and last frame and Extend show a step counter and stop at a step boundary; text to video shows its phases but no step counter, and **Skip** and **Quit** take effect when the clip finishes ([While a job runs](../web-ui/workspace.md#while-a-job-runs)).
     - **A local folder** given to `-m` can carry its own INT8 transformer in the MLX port's layout. A folder with a bf16 transformer is refused; [convert](../guides/models.md#minimax-h3-video-fine-tunes) a fine-tune instead.
 
 === "Windows"

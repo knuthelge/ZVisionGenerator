@@ -201,7 +201,7 @@ WORKFLOW_DEFINITIONS: dict[str, dict[str, Any]] = {
             "low_memory",
             "video_upscale_enabled",
             "video_upscale_factor",
-            "video_upscale_review",
+            "video_review",
         ],
         "requires_reference_image": False,
         "requires_source_video": False,
@@ -260,7 +260,7 @@ WORKFLOW_DEFINITIONS: dict[str, dict[str, Any]] = {
             "low_memory",
             "video_upscale_enabled",
             "video_upscale_factor",
-            "video_upscale_review",
+            "video_review",
         ],
         "requires_reference_image": True,
         "requires_source_video": False,
@@ -314,7 +314,7 @@ WORKFLOW_DEFINITIONS: dict[str, dict[str, Any]] = {
             "low_memory",
             "video_upscale_enabled",
             "video_upscale_factor",
-            "video_upscale_review",
+            "video_review",
         ],
         "requires_reference_image": False,
         "requires_source_video": True,
@@ -367,8 +367,7 @@ WORKFLOW_DEFINITIONS.update(AUDIO_WORKFLOW_DEFINITIONS)
 # The workflow controls a video family loses when it lacks a capability, by capability name.
 _CONTROLS_WITHOUT_CAPABILITY = {
     "lora": ("loras",),
-    "upscale": ("video_upscale_enabled", "video_upscale_factor", "video_upscale_review"),
-    "upscale_review": ("video_upscale_review",),
+    "upscale": ("video_upscale_enabled", "video_upscale_factor"),
     "low_memory": ("low_memory",),
     "audio": ("audio",),
     "end_frame": END_FRAME_CONTROLS,
@@ -406,17 +405,16 @@ def workflow_mode(workflow: str) -> str:
     return "video" if workflow in {"txt2vid", "img2vid", "extend"} else "image"
 
 
-def build_workflow_contract(*, video_audio: bool = True, video_upscale_review: bool = True, video_extend: bool = True, audio_kinds: Collection[str] = ()) -> dict[str, Any]:
+def build_workflow_contract(*, video_audio: bool = True, video_extend: bool = True, audio_kinds: Collection[str] = ()) -> dict[str, Any]:
     """Build the backend-owned workflow and control visibility contract.
 
     Args:
         video_audio: Whether the video backend writes an audio track; without one the Audio control is hidden.
-        video_upscale_review: Whether the video backend can pause for review after the half-size render; without it the video Review control is hidden.
         video_extend: Whether the video backend can extend a clip; without it the ``extend`` workflow is left out.
         audio_kinds: The kinds (``music``, ``speech``, ``sound``) that have a model which runs on this machine. Only their
             workflows are listed; with none, no audio workflow is listed and the Audio tab stays hidden.
     """
-    hidden = frozenset(name for name, hide in (("audio", not video_audio), ("video_upscale_review", not video_upscale_review)) if hide)
+    hidden = frozenset({"audio"}) if not video_audio else frozenset()
     names = [name for name in CANONICAL_WORKFLOW_VALUES if _is_listed(name, video_extend=video_extend, audio_kinds=audio_kinds)]
     return {
         "values": names,

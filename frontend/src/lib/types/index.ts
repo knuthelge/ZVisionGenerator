@@ -1414,8 +1414,8 @@ export interface DraftState {
   upscaleReview: boolean;
   videoUpscaleEnabled: boolean;
   videoUpscaleFactor: number;
-  /** Pause after the half-size video render, to approve or discard it before the upscale. */
-  videoUpscaleReview: boolean;
+  /** Pause on each clip or part, to approve it, retake it or stop. */
+  videoReview: boolean;
   /** Text from the Enhance button (or typed); when non-blank it is the inline prompt that gets generated. */
   enhancedPrompt: string;
   /** The Enhanced scene of a video; used together with the Enhanced prompt. */
@@ -1640,7 +1640,7 @@ export interface JobContext {
   inputs?: JobInput[];
 }
 
-/** A small render that waits for the user to approve or discard it before its upscale. */
+/** A render that waits for the user to approve, retake or discard it. */
 export interface JobReview {
   /** 1-based position of the generation under review within the job. */
   iteration: number;
@@ -1648,6 +1648,12 @@ export interface JobReview {
   attempt?: number;
   /** Counts the video review pauses of the job, so each pause has its own preview URL; a missing value is 0. */
   version?: number;
+  /** A video's: the action sent for the clip or part under review, which Retake can edit first. */
+  prompt?: string;
+  /** A video's: the second in the shown file where the new footage begins; 0 for a new clip. */
+  start?: number;
+  /** A video's: the exact text of the third button, which names what it keeps. */
+  discard_label?: string;
 }
 
 /** What a job uses an input as: the picture or clip it works on (`source`), the first (`start`) or last (`end`) frame of a video, or a `reference`. */
@@ -1680,7 +1686,7 @@ export interface JobSnapshot extends JobContext {
   /** Version of the newest finished part of a video made in parts; 0 when there is none. */
   part_version?: number;
   started_at?: number | null;
-  /** The render waiting for approve or discard before its upscale; null otherwise. */
+  /** The render waiting for approve, retake or discard; null otherwise. */
   review?: JobReview | null;
   /** The newest live memory reading; null before the first sample or when the job is not measured. */
   memory?: MemoryReading | null;
@@ -1902,7 +1908,7 @@ export interface ProgressTextEvent {
 export interface JobPausedEvent {
   type: 'job_paused';
   job_id: string;
-  /** Set when the pause is a review before upscaling; the small render is the job preview at `preview_version`. */
+  /** Set when the pause is a review; an image's render is the job preview at `preview_version`, a video's is served by the review route. */
   review?: JobReview;
   preview_version?: number;
 }

@@ -30,9 +30,10 @@ Every key the Web UI answers to is in the tables below, grouped by where it work
 | ++left++ / ++right++ | Step through earlier outputs in the preview |
 | ++esc++ ++esc++ | Stop the running job (press twice) |
 | ++p++ | Pause or resume the running job |
-| ++n++ | Skip to the next image or video; during a review, discard the small render |
-| ++r++ | Repeat the current image or video; during a review, retake the small render with a new seed |
-| ++y++ | Approve the small render for upscaling (during a review) |
+| ++n++ | Skip to the next image or video; during a review, discard the render (a video's third button) |
+| ++r++ | Repeat the current image or video; during a review, retake it with a new seed |
+| ++y++ | Approve the render (during a review) |
+| ++space++ | Play or pause the clip (during a video review) |
 
 ### The Continue from bar
 

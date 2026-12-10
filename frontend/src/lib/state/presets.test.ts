@@ -39,7 +39,7 @@ function videoState(overrides: Partial<DraftState> = {}): DraftState {
   return {
     ...draft.state,
     workflow: 'txt2vid', model: 'ltx-8', ratio: '16:9', size: 'm', dimensionMode: 'ratio', width: 704, height: 448, steps: 8, frameCount: 97,
-    audio: true, lowMemory: true, videoUpscaleEnabled: false, videoUpscaleFactor: 2, videoUpscaleReview: false, loraString: '',
+    audio: true, lowMemory: true, videoUpscaleEnabled: false, videoUpscaleFactor: 2, videoReview: false, loraString: '',
     ...overrides,
   };
 }
@@ -71,11 +71,11 @@ describe('presetSettingsFromDraft', () => {
     expect(off).toMatchObject({ sharpen_enabled: false, sharpen_amount: null, upscale: null, review: null });
   });
 
-  it('stores null for the options and review of an upscale that is off, image and video', () => {
+  it('stores null for the options and review of an image upscale that is off, and a video review on its own', () => {
     const image = presetSettingsFromDraft(imageState({ upscaleEnabled: false, upscaleDenoise: 0.3, upscaleSteps: 12, upscaleGuidance: 1.5, upscaleSharpen: false, upscaleReview: true }), ctx).settings;
     expect(image).toMatchObject({ upscale: null, upscale_denoise: null, upscale_steps: null, upscale_guidance: null, upscale_sharpen: null, review: null });
-    const video = presetSettingsFromDraft(videoState({ videoUpscaleEnabled: false, videoUpscaleReview: true }), ctx).settings;
-    expect(video).toMatchObject({ video_upscale_factor: null, review: null });
+    const video = presetSettingsFromDraft(videoState({ videoUpscaleEnabled: false, videoReview: true }), ctx).settings;
+    expect(video).toMatchObject({ video_upscale_factor: null, review: true });
   });
 
   it('reads Transparent off the draft', () => {
@@ -94,7 +94,7 @@ describe('presetSettingsFromDraft', () => {
   });
 
   it('reads video frames, toggles and the upscale factor', () => {
-    expect(presetSettingsFromDraft(videoState({ audio: false, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true }), ctx).settings).toEqual({
+    expect(presetSettingsFromDraft(videoState({ audio: false, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: true }), ctx).settings).toEqual({
       lora: '', ratio: '16:9', size: 'm', width: null, height: null, runs: 1, steps: 8, frames: 97, audio: false, low_memory: true, auto_chain: false, longest_part: null, video_upscale_factor: 2, review: true,
     });
   });
@@ -250,12 +250,12 @@ describe('presetPrefill', () => {
     expect(presetPrefill(preset, imageState(), ctx).params).toMatchObject({ size: 'custom', width: '640', height: '960' });
   });
 
-  it('maps the video keys, with the upscale factor and review as one choice', () => {
+  it('maps the video keys; review is its own choice, kept without an upscale', () => {
     const preset = presetOf(videoState(), { model: 'ltx-2' }, { frames: 49, audio: false, low_memory: false, video_upscale_factor: 2, review: true, steps: 6 });
     const result = presetPrefill(preset, videoState(), ctx);
     expect(result).toMatchObject({ model: 'ltx-2', params: { frames: '49', steps: '6', lora: '', ratio: '16:9', size: 'm' } });
-    expect(result.patch).toEqual({ runs: 1, audio: false, lowMemory: false, autoChain: false, longestPart: null, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true });
-    expect(presetPrefill({ ...preset, settings: { ...preset.settings, video_upscale_factor: null } }, videoState(), ctx).patch).toMatchObject({ videoUpscaleEnabled: false, videoUpscaleReview: false });
+    expect(result.patch).toEqual({ runs: 1, audio: false, lowMemory: false, autoChain: false, longestPart: null, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: true });
+    expect(presetPrefill({ ...preset, settings: { ...preset.settings, video_upscale_factor: null } }, videoState(), ctx).patch).toMatchObject({ videoUpscaleEnabled: false, videoReview: true });
   });
 
   it('holds Auto chain in a video preset and applies it like Low memory', () => {
@@ -288,7 +288,7 @@ describe('presetPrefill', () => {
     const result = presetPrefill(preset, extend, ctx);
     expect(result.model).toBe('ltx-8');
     expect(result.params).toEqual({ lora: 'style-a:1', ratio: '9:16', size: 's', steps: '6', frames: '49' });
-    expect(result.patch).toEqual({ runs: 1, audio: false, lowMemory: true, autoChain: false, longestPart: null, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true });
+    expect(result.patch).toEqual({ runs: 1, audio: false, lowMemory: true, autoChain: false, longestPart: null, videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: true });
   });
 });
 
@@ -299,7 +299,7 @@ describe('presetDraftKeys', () => {
     for (const kept of ['prompt', 'seed', 'workflow', 'referenceImagePath', 'videoUpscaleEnabled', 'frameCount']) expect(image).not.toContain(kept);
     const extend = presetDraftKeys(videoState({ workflow: 'extend' }));
     expect(extend).toEqual(presetDraftKeys(videoState()));
-    for (const owned of ['model', 'loraString', 'ratio', 'size', 'frameCount', 'videoUpscaleEnabled', 'videoUpscaleReview', 'audio', 'runs']) expect(extend).toContain(owned);
+    for (const owned of ['model', 'loraString', 'ratio', 'size', 'frameCount', 'videoUpscaleEnabled', 'videoReview', 'audio', 'runs']) expect(extend).toContain(owned);
     for (const kept of ['prompt', 'scene', 'nextParts', 'extendSourcePath', 'extendFrames']) expect(extend).not.toContain(kept);
   });
 });

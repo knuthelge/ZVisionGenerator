@@ -55,7 +55,7 @@ const MARKED: DraftState = {
   postprocessSharpenEnabled: false, postprocessSharpenAmount: 0.6, postprocessContrastEnabled: true, postprocessContrastAmount: 1.3,
   postprocessSaturationEnabled: true, postprocessSaturationAmount: 1.2, postprocessTransparent: true,
   upscaleDenoise: 0.3, upscaleSteps: 12, upscaleGuidance: 1.5, upscaleSharpen: false, upscaleReview: true,
-  videoUpscaleEnabled: true, videoUpscaleFactor: 4, videoUpscaleReview: true,
+  videoUpscaleEnabled: true, videoUpscaleFactor: 4, videoReview: true,
   enhancedPrompt: 'enhanced prompt', enhancedScene: 'enhanced scene', enhancedNextParts: ['enhanced one'], enhancedFrom: { prompt: 'a prompt', scene: 'a scene', mode: 'image' },
   enhancedHistory: [{ prompt: 'plain rewrite', scene: '', from: { prompt: 'a prompt', scene: 'a scene', mode: 'image' } }],
   enhancedScratched: null,

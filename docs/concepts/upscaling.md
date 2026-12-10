@@ -48,7 +48,7 @@ With **Review** on (`--review`), each image pauses after the small render. **App
 - In a batch every image pauses. A Pause, Repeat or Skip pressed before the review still applies.
 - Everything stays in memory while it waits, so an approved image is identical to one made without review.
 
-Review works for video too; the small render is decoded to a short preview first. With LTX the sound may change slightly after upscaling; MiniMax H3 keeps the sound of the half-size render. In a video made in parts, every part pauses, and **Retake** makes only that part again; see [While it makes parts](../guides/video.md#while-it-makes-parts).
+Video is reviewed once per clip or part, with or without an upscale; see [Review a clip](../guides/video.md#review-a-clip).
 
 ## Upscaling a finished image { #upscaling-an-existing-image }
 
@@ -74,7 +74,7 @@ On a 10 GB GPU, **4× creative** on a MOSS-Image picture runs out of memory at a
 
 ## Video as it's made { #video-upscale }
 
-`--upscale 2`, or **Upscale** 2× in the **Video** group of *Settings*, renders the clip at half the width and height, enlarges it 2× in latent space and refines it at full size. The finished clip has the size you asked for. **Size** must be a multiple of 64 (every preset is), and is aligned with a warning when it isn't. [Review before upscaling](#review-before-upscaling) works too. Upscale also works when you [extend a clip](../guides/video.md#extend-a-clip) and for [every part of a long video](../guides/video.md#auto-chain). **Reuse settings** brings **Upscale** back as the video was made.
+`--upscale 2`, or **Upscale** 2× in the **Video** group of *Settings*, renders the clip at half the width and height, enlarges it 2× in latent space and refines it at full size. The finished clip has the size you asked for. **Size** must be a multiple of 64 (every preset is), and is aligned with a warning when it isn't. [Review a clip](../guides/video.md#review-a-clip) pauses before the upscale. Upscale also works when you [extend a clip](../guides/video.md#extend-a-clip) and for [every part of a long video](../guides/video.md#auto-chain). **Reuse settings** brings **Upscale** back as the video was made.
 
 ??? note "What each video model does"
 

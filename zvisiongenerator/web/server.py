@@ -40,8 +40,6 @@ from zvisiongenerator.backends import (
     supports_video_audio,
     supports_video_extend,
     video_file_upscale_method,
-    supports_video_upscale_review,
-    video_family_on_platform,
 )
 from zvisiongenerator.backends.prompt_enhancer_session import runs_on_cpu, smart_budget_bytes
 from zvisiongenerator.converters.convert_checkpoint import H3_MODEL_TYPE, LTX_MODEL_TYPES, MODEL_TYPES, VIDEO_MODEL_TYPES
@@ -69,6 +67,7 @@ from zvisiongenerator.utils.config import (
     resolve_upscale_steps,
     validate_scheduler,
     validate_sharpen_amount,
+    video_family,
 )
 from zvisiongenerator.utils.paths import join_huggingface_revision
 from zvisiongenerator.utils.enhance_record import parse_enhance_record
@@ -1722,14 +1721,40 @@ def _parse_ltx_video_upscale(source: ExtendSource, recorded_config: dict[str, An
 
 
 @app.post("/jobs/{job_id}/controls/{action}")
-async def control_job(job_id: str, action: str) -> dict[str, Any]:
-    """Queue a supported control action for an active Web job."""
+async def control_job(job_id: str, action: str, request: Request) -> dict[str, Any]:
+    """Queue a supported control action for an active Web job.
+
+    The optional JSON body ``{"prompt": "..."}`` carries the edited prompt of a retake of a video review; a plain control sends none.
+    """
+    prompt = await _control_prompt(request)
     try:
-        return web_runner.queue_job_control(job_id, action)
+        return web_runner.queue_job_control(job_id, action, prompt=prompt)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}") from exc
     except UnsupportedJobControlError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+async def _control_prompt(request: Request) -> str | None:
+    """Return the ``prompt`` of a control request's JSON body; ``None`` when it has no body.
+
+    Raises:
+        HTTPException: With status 422 when the body is not a JSON object or its ``prompt`` is not a string.
+    """
+    if not await request.body():
+        return None
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=422, detail="Request body must be JSON.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Request body must be a JSON object.")
+    prompt = payload.get("prompt")
+    if prompt is not None and not isinstance(prompt, str):
+        raise HTTPException(status_code=422, detail="prompt must be text.")
+    return prompt
 
 
 @app.get("/jobs/{job_id}")
@@ -1755,7 +1780,7 @@ async def get_job_preview(job_id: str) -> Response:
 
 @app.get("/jobs/{job_id}/review")
 async def get_job_review(job_id: str) -> Response:
-    """Serve the small render of a video that waits for review as an mp4; ``v`` only busts the browser cache."""
+    """Serve the clip or part of a video that waits for review as an mp4; ``v`` only busts the browser cache."""
     try:
         path = web_runner.get_job_review_path(job_id)
     except KeyError as exc:
@@ -1866,7 +1891,6 @@ def _build_workflow_contract(app_config: dict[str, Any]) -> dict[str, Any]:
     audio_models = runnable_audio_models(app_config)
     return build_workflow_contract(
         video_audio=supports_video_audio(),
-        video_upscale_review=supports_video_upscale_review(),
         video_extend=supports_video_extend(),
         audio_kinds={kind for preset in audio_models for kind in preset.kinds},
     )
@@ -2255,7 +2279,7 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
 
     Raises:
         ValueError: If the form is invalid.
-        HTTPException: With status 400 when review is asked for on a platform without it.
+        HTTPException: With status 400 when the prompts come from a file and next parts are also given.
     """
     app_config = web_config.app_config
     workflow = _workflow_from_form(optional_text(form, "workflow"), fallback="txt2vid")
@@ -2320,13 +2344,11 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
         upscale_steps=None,
         no_audio=not audio_enabled,
         audio=audio_enabled,
-        review=bool(upscale) and _checkbox(form, "review"),
+        review=_checkbox(form, "review"),
         next_parts=clean_part_lines(str(value) for value in _form_values(form, "next_part")),
         next_parts_input=clean_part_lines(str(value) for value in _form_values(form, "next_part_input")),
         longest_part=_optional_float(form, "longest_part"),
     )
-    if review_enabled(args) and not supports_video_upscale_review():
-        raise HTTPException(status_code=400, detail="Review before upscaling is not available for video on this platform.")
     if _is_idea_submit(form):
         _apply_idea_submission(args, form, mode="video")
     else:
@@ -2346,7 +2368,6 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
         model_info.family,
         image=image_path is not None,
         extend=extend,
-        review=review_enabled(args),
         end_image=end_image_path is not None,
         upscale=bool(args.upscale),
         audio_track=audio_track is not None,
@@ -2364,7 +2385,7 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
     if source is not None:
         # The window keeps the source's size and frame rate; no resolution or frame alignment applies.
         args.steps = clip_defaults(app_config, model_info, steps=args.steps)["steps"]
-        family = video_family_on_platform(app_config, model_info.family)
+        family = video_family(app_config, model_info.family)
         require_extend_family(source, family, upscale=bool(args.upscale))
         extend_frames = requested_extend_frames(_optional_int(form, "extend_frames"), _optional_float(form, "extend_seconds"), source.fps, step=extend_step(family))
         apply_extend_args(args, source, extend_frames, family)
@@ -2444,7 +2465,7 @@ def _parse_video_job(form: Any, web_config: WebUiConfig) -> ParsedJob:
         enhance_by_set=enhance_by_set,
         scene_by_set=scene_by_set,
         context=context,
-        supported_controls=generation_supported_controls(review=review_enabled(args)),
+        supported_controls=generation_supported_controls(review=bool(args.review)),
     )
 
 

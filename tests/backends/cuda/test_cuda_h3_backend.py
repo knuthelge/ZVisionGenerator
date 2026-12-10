@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import struct
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +18,7 @@ from PIL import Image
 
 torch = pytest.importorskip("torch")
 
-from tests._factories import make_extend_source  # noqa: E402
+from tests._factories import make_extend_source, stub_mp4  # noqa: E402
 from tests._images import is_bluish, is_reddish, write_cutout, write_sideways_photo  # noqa: E402
 
 from zvisiongenerator.backends.cuda.video.h3 import audio as h3_audio  # noqa: E402
@@ -38,7 +37,7 @@ from zvisiongenerator.utils.model_memory import MemoryBudget  # noqa: E402
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo  # noqa: E402
 
 WIDTH, HEIGHT = 96, 64
-MP4 = struct.pack(">I4s", 16, b"ftyp") + b"isom" + bytes(4)  # the smallest file the extend data can be appended to and read from
+MP4 = stub_mp4()
 FRAMES = 22  # the smallest valid clip, 17 * 1 + 5
 
 PRESET = H3Preset(

@@ -236,7 +236,7 @@ export function cliCommand(settings: JobSettings, options: CliCommandOptions = {
     for (const line of values(settings, 'next_part')) args.push('--next-part', line);
     const upscale = text(settings, 'video_upscale_factor') ?? text(settings, 'upscale');
     flag('--upscale', upscale);
-    if (upscale !== undefined && checked(settings, 'review')) args.push('--review');
+    if (checked(settings, 'review')) args.push('--review');
   } else {
     amountToggle(args, settings, 'sharpen', true);
     amountToggle(args, settings, 'contrast', false);

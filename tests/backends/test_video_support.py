@@ -10,7 +10,7 @@ import zvisiongenerator.backends as backends_module
 from zvisiongenerator.utils.config import load_config
 from zvisiongenerator.utils.video_support import unsupported_video_request
 
-_ALL_ON = {"i2v": True, "end_frame": False, "extend": True, "upscale": True, "upscale_review": True, "lora": True, "audio": True, "low_memory": True, "audio_track": True, "audio_track_upscale": True}
+_ALL_ON = {"i2v": True, "end_frame": False, "extend": True, "upscale": True, "lora": True, "audio": True, "low_memory": True, "audio_track": True, "audio_track_upscale": True}
 
 
 def _config(monkeypatch, tmp_path, **capabilities: bool) -> dict:
@@ -27,11 +27,11 @@ def _linux(monkeypatch):
 
 
 def test_a_request_the_family_can_do_is_not_refused(monkeypatch, tmp_path):
-    assert unsupported_video_request(_config(monkeypatch, tmp_path), "ltx", image=True, extend=True, review=True) is None
+    assert unsupported_video_request(_config(monkeypatch, tmp_path), "ltx", image=True, extend=True) is None
 
 
 def test_a_family_the_metadata_does_not_describe_is_not_refused():
-    assert unsupported_video_request(video_config(), "wan", image=True, extend=True, review=True) is None
+    assert unsupported_video_request(video_config(), "wan", image=True, extend=True) is None
 
 
 @pytest.mark.parametrize(
@@ -40,13 +40,12 @@ def test_a_family_the_metadata_does_not_describe_is_not_refused():
         ("i2v", {"image": True}, "LTX distilled model does not support image-to-video. Pick another video model."),
         ("extend", {"extend": True}, "LTX distilled model can't extend a clip. Pick another video model."),
         ("upscale", {"upscale": True}, "LTX distilled model can't upscale a clip on this platform."),
-        ("upscale_review", {"review": True}, "LTX distilled model can't pause for review before upscaling on this platform."),
         ("end_frame", {"end_image": True}, "LTX distilled model does not support a last-frame image. Pick another video model."),
     ],
 )
 def test_a_missing_capability_refuses_only_the_workflow_that_needs_it(monkeypatch, tmp_path, capability, request_flags, message):
     config = _config(monkeypatch, tmp_path, **{capability: False})
-    flags = {"image": False, "extend": False, "review": False, "upscale": False}
+    flags = {"image": False, "extend": False, "upscale": False}
 
     assert unsupported_video_request(config, "ltx", **{**flags, **request_flags}) == message
     assert unsupported_video_request(config, "ltx", **flags) is None
@@ -55,11 +54,11 @@ def test_a_missing_capability_refuses_only_the_workflow_that_needs_it(monkeypatc
 def test_a_platform_without_extend_refuses_an_extension(monkeypatch, tmp_path):
     monkeypatch.setattr(backends_module, "supports_video_extend", lambda: False)
 
-    assert unsupported_video_request(_config(monkeypatch, tmp_path), "ltx", image=False, extend=True, review=False) == "LTX distilled model can't extend a clip. Pick another video model."
+    assert unsupported_video_request(_config(monkeypatch, tmp_path), "ltx", image=False, extend=True) == "LTX distilled model can't extend a clip. Pick another video model."
 
 
 def _h3_request(**overrides):
-    return {"image": False, "extend": False, "review": False, "upscale": False, **overrides}
+    return {"image": False, "extend": False, "upscale": False, **overrides}
 
 
 def test_h3_on_macos_refuses_an_upscale_naming_the_model(monkeypatch):

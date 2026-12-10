@@ -759,7 +759,7 @@ class TestVideoControls:
 
         events = self._run(workflow, runs=1, skip_signal=skip_signal, on_event=_on_event, upscale=2, review=True)
 
-        assert [e["review"] for e in events if e["type"] == "job_paused"] == [{"iteration": 1, "attempt": 1}, {"iteration": 1, "attempt": 2}]
+        assert [(e["review"]["iteration"], e["review"]["attempt"]) for e in events if e["type"] == "job_paused"] == [(1, 1), (1, 2)]
 
     def test_a_retake_makes_the_clip_again_with_a_new_seed_and_saves_one_video(self):
         skip_signal = SkipSignal()
@@ -782,10 +782,32 @@ class TestVideoControls:
             events = self._run(workflow, runs=1, skip_signal=skip_signal, on_event=_on_event, upscale=2, review=True, seed=7)
 
         assert seeds == [7, 55]
-        assert [e["review"] for e in events if e["type"] == "job_paused"] == [{"iteration": 1, "attempt": 1}, {"iteration": 1, "attempt": 2}]
+        assert [(e["review"]["iteration"], e["review"]["attempt"]) for e in events if e["type"] == "job_paused"] == [(1, 1), (1, 2)]
         assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success"]
         assert len([e for e in events if e["type"] == "generation_started"]) == 2
         assert {key: events[-1][key] for key in ("type", "completed_iterations", "total_iterations")} == {"type": "batch_completed", "completed_iterations": 1, "total_iterations": 1}
+
+    def test_the_events_of_a_clip_made_again_with_an_edited_prompt_show_that_prompt(self):
+        skip_signal = SkipSignal()
+        answers = iter([("retake", "She {x|y}."), ("approve", None)])
+
+        def _render(request, artifacts):
+            request.review(Path("small.mp4"))
+            return StageOutcome.success
+
+        def _on_event(event):
+            if event["type"] == "job_paused" and "review" in event:
+                decision, prompt = next(answers)
+                skip_signal.set_review_decision(decision, prompt=prompt)
+
+        workflow = MagicMock()
+        workflow.run.side_effect = _render
+
+        events = self._run(workflow, runs=1, skip_signal=skip_signal, on_event=_on_event, upscale=2, review=True, seed=7)
+
+        starts = [e["prompt"] for e in events if e["type"] == "workflow_started"]
+        assert starts[0] == "a sunset" and starts[1] in ("She x.", "She y.")
+        assert [e["prompt"] for e in events if e["type"] == "generation_finished"] == [starts[1]]
 
 
 class TestEndImageBatch:
@@ -1624,7 +1646,7 @@ class TestVideoChainControls:
 
         assert failure is None
         assert all(request.review is not None for _, request in runs)
-        assert [e["review"] for e in events if e["type"] == "job_paused"] == [{"iteration": 1, "attempt": 1}] * 3
+        assert [(e["review"]["iteration"], e["review"]["attempt"]) for e in events if e["type"] == "job_paused"] == [(1, 1)] * 3
 
     def test_a_discard_in_part_two_saves_part_one_as_the_video(self, tmp_path, capsys):
         runs, events, failure, _ = self._run_reviewed(tmp_path, ["approve", "discard"])
@@ -1634,7 +1656,9 @@ class TestVideoChainControls:
         (done,) = [e for e in events if e["type"] == "generation_finished"]
         assert done["status"] == "skipped" and done["output_path"] == str(tmp_path / "chain.mp4")
         assert (tmp_path / "chain.mp4").read_text() == "part 1"
-        assert f"Video saved: {tmp_path / 'chain.mp4'}" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert f"Video saved: {tmp_path / 'chain.mp4'}" in out
+        assert "Video discarded." not in out
 
     def test_a_retake_in_part_two_keeps_part_one_and_remakes_only_part_two_with_a_new_seed(self, tmp_path):
         with patch("zvisiongenerator.job_controls.random.randint", return_value=55):
@@ -1644,9 +1668,9 @@ class TestVideoChainControls:
         assert [label for label, _ in runs] == ["new", "extend", "extend", "extend"]
         one, two, two_again, three = (request for _, request in runs)
         assert (one.seed, two.seed) == (100, 4)
-        assert two_again.seed == 55 and two_again.filename == two.filename == "part-2.mp4"
+        assert two_again.seed == 55 and (two.filename, two_again.filename) == ("part-2.mp4", "part-2-2.mp4")  # every take has its own file
         assert two_again.extend.source.path == two.extend.source.path
-        assert three.extend.source.path.name == "part-2.mp4" and three.seed == 5
+        assert three.extend.source.path.name == "part-2-2.mp4" and three.seed == 5
         (done,) = [e for e in events if e["type"] == "generation_finished"]
         assert done["status"] == "success"
         assert len([e for e in events if e["type"] == "generation_started"]) == 1
@@ -1675,7 +1699,9 @@ class TestVideoChainControls:
         (done,) = [e for e in events if e["type"] == "generation_finished"]
         assert done["status"] == "skipped" and done.get("output_path") is None
         assert not (tmp_path / "chain.mp4").exists()
-        assert "Video saved:" not in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "Video saved:" not in out
+        assert "Video discarded." in out
 
     def test_a_chain_folder_left_by_this_process_is_removed_when_the_next_chain_starts(self, tmp_path):
         leftover = tmp_path / f".ziv-tmp-chain-{os.getpid()}-old"
@@ -1779,10 +1805,270 @@ class TestVideoChainControls:
         assert (tmp_path / "chain.mp4").read_text() == "part 1"
 
 
+class _WaitClock:
+    """A fake ``time.monotonic`` that only moves when a review waits."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class TestVideoChainReviewWithoutUpscale:
+    """A review without an upscale pauses every part once, on the finished part, before it becomes the newest one."""
+
+    PARTS = TestVideoChains.PARTS
+    TEXTS = ("She turns.", "She leaves.")
+
+    _run = TestVideoChains._run
+    _source_at = staticmethod(TestVideoChains._source_at)
+
+    def _run_reviewed(self, tmp_path, answers, *, on_pause=None, wait: float | None = None, monkeypatch=None, **kwargs):
+        """Run a chain with Review on and no upscale; the nth pause is answered ``answers[n]``, a decision or ``(decision, edited prompt)``."""
+        skip_signal = SkipSignal()
+        pending = iter(answers)
+        pauses: list[dict] = []
+        clock = _WaitClock()
+        if wait is not None:
+            monkeypatch.setattr(time, "monotonic", clock)
+            original = skip_signal.wait_for_review
+
+            def _wait() -> str:
+                clock.now += wait
+                return original()
+
+            skip_signal.wait_for_review = _wait  # type: ignore[method-assign]
+
+        def _decide(event, folder):
+            if event["type"] != "job_paused" or "review" not in event:
+                return
+            pauses.append({**event, "visible": sorted(p.name for p in folder.iterdir() if not p.name.startswith(".ziv-tmp-")), "exists": Path(event["review_path"]).exists()})
+            if on_pause is not None:
+                on_pause(event, skip_signal)
+            answer = next(pending)
+            decision, prompt = (answer, None) if isinstance(answer, str) else answer
+            if decision in ("skip", "quit"):
+                skip_signal.queue_action(decision)
+            else:
+                skip_signal.set_review_decision(decision, prompt=prompt)
+
+        kwargs.setdefault("next_parts", self.TEXTS)
+        result = self._run(tmp_path, review=True, skip_signal=skip_signal, on_event=_decide, **kwargs)
+        return (*result, pauses)
+
+    # -- one pause per part ------------------------------------------------------
+
+    @pytest.mark.parametrize("new", [True, False], ids=["new-chain", "extend-chain"])
+    def test_every_part_pauses_once_and_is_reviewed_before_it_is_announced(self, tmp_path, new):
+        original = tmp_path / "original.mp4"
+        original.write_text("the user's clip")
+        runs, events, failure, _, pauses = self._run_reviewed(tmp_path, ["approve"] * 3, new=new)
+
+        assert failure is None and len(runs) == 3
+        assert [e["type"] for e in events if e["type"] in ("job_paused", "part_finished")] == ["job_paused", "part_finished"] * 3
+        assert [p["review"]["prompt"] for p in pauses] == ['She says "hello" loudly. She walks away.', *self.TEXTS]
+        first_start = 0.0 if new else 49 / 24
+        assert [p["review"]["start"] for p in pauses] == pytest.approx([first_start, 65 / 24, 129 / 24], abs=1e-3)
+        assert [p["review"]["discard_label"] for p in pauses] == ["Discard video" if new else "Discard extension", "Keep only part 1", "Keep only parts 1–2"]
+        assert [Path(p["review_path"]).name for p in pauses] == ["part-1.mp4", "part-2.mp4", "part-3.mp4"]
+        assert [p["exists"] for p in pauses] == [True] * 3
+        assert [p["visible"] for p in pauses] == [["original.mp4"]] * 3  # the hidden folder holds every part until the end
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4", "original.mp4"]
+        assert (tmp_path / "chain.mp4").read_text() == "part 3" and original.read_text() == "the user's clip"
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success"]
+
+    @pytest.mark.parametrize(("pause", "saved"), [(1, None), (2, "part 1"), (3, "part 2")])
+    def test_the_third_action_keeps_the_parts_before_the_one_under_review(self, tmp_path, capsys, pause, saved):
+        _, events, failure, _, _ = self._run_reviewed(tmp_path, ["approve"] * (pause - 1) + ["discard"])
+
+        assert failure is None
+        (done,) = [e for e in events if e["type"] == "generation_finished"]
+        if saved is None:
+            assert done["status"] == "skipped" and done.get("output_path") is None
+            assert list(tmp_path.iterdir()) == []
+            assert "Video saved:" not in capsys.readouterr().out
+        else:
+            assert (done["status"], done["output_path"]) == ("skipped", str(tmp_path / "chain.mp4"))
+            assert (tmp_path / "chain.mp4").read_text() == saved
+            assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4"]
+
+    @pytest.mark.parametrize("how", ["skip", "quit"])
+    def test_next_and_quit_at_a_review_keep_the_earlier_parts_as_the_video(self, tmp_path, how):
+        _, events, _, _, _ = self._run_reviewed(tmp_path, ["approve", how])
+
+        assert [e["type"] for e in events if e["type"] == "part_finished"] == ["part_finished"]
+        (done,) = [e for e in events if e["type"] == "generation_finished"]
+        assert (done["status"], done["output_path"]) == ("skipped", str(tmp_path / "chain.mp4"))
+        assert (tmp_path / "chain.mp4").read_text() == "part 1"
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4"]
+        assert (events[-1]["type"] == "batch_cancelled") is (how == "quit")
+
+    # -- retakes -----------------------------------------------------------------
+
+    def test_a_plain_retake_of_a_later_part_has_its_own_file_and_the_chain_goes_on_from_it(self, tmp_path):
+        with patch("zvisiongenerator.job_controls.random.randint", return_value=55):
+            runs, events, failure, _, pauses = self._run_reviewed(tmp_path, ["approve", "retake", "approve", "approve"])
+
+        assert failure is None
+        one, two, two_again, three = (request for _, request in runs)
+        assert (two.filename, two_again.filename) == ("part-2.mp4", "part-2-2.mp4") and two_again.seed == 55
+        assert two_again.resolved_prompt == two.resolved_prompt == self.TEXTS[0]
+        assert three.extend.source.path.name == "part-2-2.mp4" and three.resolved_prompt == self.TEXTS[1]
+        assert [Path(p["review_path"]).name for p in pauses] == ["part-1.mp4", "part-2.mp4", "part-2-2.mp4", "part-3.mp4"]
+        assert [p["review"]["prompt"] for p in pauses] == ['She says "hello" loudly. She walks away.', self.TEXTS[0], self.TEXTS[0], self.TEXTS[1]]
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success"]
+        assert (tmp_path / "chain.mp4").read_text() == "part 4"
+        assert three.record(VideoWorkingArtifacts())["next_parts"] == list(self.TEXTS)  # a plain retake leaves the texts as submitted
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4"]
+
+    def test_an_edited_retake_of_a_later_part_replaces_that_part_s_text_and_is_recorded(self, tmp_path):
+        runs, events, failure, _, pauses = self._run_reviewed(tmp_path, ["approve", ("retake", "She jumps."), "approve", "approve"], next_parts_input=("in one", "in two"))
+
+        assert failure is None
+        _, two, two_again, three = (request for _, request in runs)
+        assert (two.resolved_prompt, two_again.resolved_prompt, three.resolved_prompt) == (self.TEXTS[0], "She jumps.", self.TEXTS[1])
+        assert [p["review"]["prompt"] for p in pauses][1:3] == [self.TEXTS[0], "She jumps."]
+        assert [e["prompt"] for e in events if e["type"] == "workflow_started"][1:3] == [self.TEXTS[0], "She jumps."]
+        record = three.record(VideoWorkingArtifacts())
+        assert (record["next_parts"], record["next_parts_input"]) == (["She jumps.", self.TEXTS[1]], ["She jumps.", "in two"])
+        assert record["prompt"] == 'She says "hello" loudly. She walks away.'
+
+    def test_texts_beyond_the_last_part_are_recorded_as_the_last_part_sent_them(self, tmp_path):
+        runs, _, _, _, _ = self._run_reviewed(tmp_path, ["approve", ("retake", "She jumps."), "approve", "approve"], next_parts=("one", "two", "three"))
+
+        three = runs[-1][1]
+        assert three.resolved_prompt == "two three"
+        assert three.record(VideoWorkingArtifacts())["next_parts"] == ["She jumps.", "two three"]
+
+    def test_the_choices_of_a_part_are_drawn_once_and_those_of_an_edit_once(self, tmp_path):
+        with patch.object(_video_runner, "expand_random_choices", side_effect=lambda text: f"<{text}>") as draw:
+            runs, _, _, _, _ = self._run_reviewed(tmp_path, ["approve", "retake", ("retake", "She {a|b}."), "approve", "approve"])
+
+        _, two, plain, edited, three = (request for _, request in runs)
+        assert two.resolved_prompt == plain.resolved_prompt == "<She turns.>"
+        assert edited.resolved_prompt == "<She {a|b}.>" and three.resolved_prompt == "<She leaves.>"
+        assert draw.call_count == 3
+
+    def test_a_plain_retake_of_part_one_keeps_its_text_and_the_chain_follows_the_new_seed(self, tmp_path):
+        with patch("zvisiongenerator.job_controls.random.randint", return_value=55):
+            runs, _, failure, _, pauses = self._run_reviewed(tmp_path, ["retake", "approve", "approve", "approve"])
+
+        assert failure is None
+        first, again, two, three = (request for _, request in runs)
+        assert (first.seed, again.seed) == (100, 55) and first.prompt == again.prompt
+        assert Path(first.output_dir) != Path(again.output_dir)  # a new folder for each take of part 1
+        assert three.record(VideoWorkingArtifacts())["seed"] == 55
+        assert [p["review"]["discard_label"] for p in pauses] == ["Discard video", "Discard video", "Keep only part 1", "Keep only parts 1–2"]
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4"]
+
+    def test_an_edited_retake_of_part_one_is_what_the_file_records_as_its_prompt(self, tmp_path):
+        runs, events, failure, _, pauses = self._run_reviewed(tmp_path, [("retake", "She dances."), "approve", "approve", "approve"], scene="A street at night.")
+
+        assert failure is None
+        first, again, two, three = (request for _, request in runs)
+        assert (again.prompt, again.resolved_prompt, again.enhanced_prompt) == ("She dances.", "She dances.", None)
+        assert again.resolved_scene == "A street at night." and two.resolved_scene == three.resolved_scene == "A street at night."
+        assert (two.resolved_prompt, three.resolved_prompt) == self.TEXTS
+        record = three.record(VideoWorkingArtifacts())
+        assert (record["prompt"], record["next_parts"]) == ("She dances.", list(self.TEXTS))
+        assert [p["review"]["prompt"] for p in pauses][:2] == ['She says "hello" loudly. She walks away.', "She dances."]
+        assert [e["prompt"] for e in events if e["type"] == "workflow_started"][:2] == ['She says "hello" loudly. She walks away.', "She dances."]
+
+    def test_a_repeat_after_edited_retakes_goes_back_to_the_prompts_as_submitted_for_every_part(self, tmp_path):
+        def _repeat_after_the_last_part(event, skip_signal):
+            if event["review"]["discard_label"] == "Keep only parts 1–2" and not getattr(_repeat_after_the_last_part, "done", False):
+                _repeat_after_the_last_part.done = True
+                skip_signal.queue_action("repeat")
+
+        answers = [("retake", "She dances."), "approve", ("retake", "She jumps."), "approve", "approve", "approve", "approve", "approve"]
+        runs, events, failure, _, _ = self._run_reviewed(tmp_path, answers, on_pause=_repeat_after_the_last_part)
+
+        assert failure is None and len(runs) == 8
+        repeated = [request for _, request in runs[5:]]
+        assert [request.prompt for request in repeated][:1] == ['She says "hello" loudly. She walks away.']
+        assert [request.resolved_prompt for request in repeated][1:] == list(self.TEXTS)
+        assert repeated[-1].record(VideoWorkingArtifacts())["next_parts"] == list(self.TEXTS)
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success", "success"]
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4", "chain_2.mp4"]
+
+    # -- time and failures --------------------------------------------------------
+
+    @pytest.mark.parametrize("answers", [["approve", "approve", "discard"], ["approve", "retake", "discard"], ["approve", "retake", "approve", "discard"]])
+    def test_no_wait_is_counted_in_the_time_of_a_video_that_ends_at_a_review(self, tmp_path, monkeypatch, answers):
+        _, events, _, _, _ = self._run_reviewed(tmp_path, answers, wait=100.0, monkeypatch=monkeypatch)
+
+        (done,) = [e for e in events if e["type"] == "generation_finished"]
+        assert done["status"] == "skipped" and done["generation_time"] == pytest.approx(0.0)
+
+    def test_the_waits_of_a_saved_chain_stay_out_of_its_time_and_the_eta(self, tmp_path, monkeypatch):
+        _, events, _, _, _ = self._run_reviewed(tmp_path, ["approve", "retake", "approve", "approve"] * 2, wait=100.0, monkeypatch=monkeypatch, runs=2)
+
+        finished = [e for e in events if e["type"] == "generation_finished"]
+        assert [e["generation_time"] for e in finished] == [pytest.approx(30.0)] * 2
+        assert [e for e in events if e["type"] == "generation_started"][1]["avg_secs"] == pytest.approx(30.0)
+
+    @pytest.mark.filterwarnings("ignore::UserWarning")
+    def test_a_part_one_that_fails_is_not_reviewed_and_saves_nothing(self, tmp_path, capsys):
+        def _fail(number, request, artifacts):
+            artifacts.failure_message = "no model"
+            return StageOutcome.failed
+
+        _, events, failure, _, pauses = self._run_reviewed(tmp_path, [], script_new=_fail)
+
+        assert failure == "Part 1 of 3 failed: no model" and pauses == []
+        assert list(tmp_path.iterdir()) == []
+        assert ".ziv-tmp-" not in capsys.readouterr().out
+
+    @pytest.mark.filterwarnings("ignore::UserWarning")
+    def test_a_later_part_that_fails_is_not_reviewed_and_the_parts_before_it_are_kept(self, tmp_path):
+        def _fail(number, request, artifacts):
+            if number == 3:
+                artifacts.failure_message = "out of memory"
+                return StageOutcome.failed
+
+        _, events, failure, _, pauses = self._run_reviewed(tmp_path, ["approve", "approve"], script_extend=_fail)
+
+        assert failure == "Part 3 of 3 failed: out of memory" and len(pauses) == 2
+        assert (tmp_path / "chain.mp4").read_text() == "part 2"
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4"]
+
+    def test_a_job_without_review_runs_its_parts_with_no_pause_and_one_name_each(self, tmp_path):
+        runs, events, failure, _ = self._run(tmp_path)
+
+        assert failure is None and "job_paused" not in [e["type"] for e in events]
+        assert [request.review for _, request in runs] == [None, None, None]
+        assert [request.filename for _, request in runs] == ["part-1.mp4", "part-2.mp4", "part-3.mp4"]
+        assert "next_parts" not in runs[2][1].record(VideoWorkingArtifacts())
+
+    def test_an_upscaled_chain_leaves_each_review_to_its_backend_which_reviews_the_window(self, tmp_path):
+        def _review_like_a_backend(number, request, artifacts):
+            request.review(Path(f"small-{number}.mp4"))
+
+        runs, events, failure, _, pauses = self._run_reviewed(tmp_path, ["approve"] * 3, upscale=2, upscale_steps=6, script_new=_review_like_a_backend, script_extend=_review_like_a_backend)
+
+        assert failure is None
+        assert [Path(p["review_path"]).name for p in pauses] == ["small-1.mp4", "small-2.mp4", "small-3.mp4"]
+        assert [p["review"]["start"] for p in pauses] == pytest.approx([0.0, 25 / 24, 25 / 24], abs=1e-3)  # a window starts with the 25 frames it carries
+        assert [p["review"]["discard_label"] for p in pauses] == ["Discard video", "Keep only part 1", "Keep only parts 1\u20132"]
+        assert [request.filename for _, request in runs] == ["part-1.mp4", "part-2.mp4", "part-3.mp4"]
+        assert [e["type"] for e in events if e["type"] in ("job_paused", "part_finished")] == ["job_paused", "part_finished"] * 3
+
+
+def test_an_edit_replaces_the_prompt_and_the_rewrite_and_keeps_the_scene_as_sent():
+    request = make_video_request(prompt="{a|b} walks", resolved_prompt="a walks", enhanced_prompt="A woman walks.", prompt_input="mine", resolved_scene="Plain.", enhanced_scene="Written scene.")
+
+    edited = _video_runner._with_edited_prompt(request, _video_runner._EditedPrompt("She {x|y}.", "She x."))
+
+    assert (edited.prompt, edited.resolved_prompt, edited.enhanced_prompt, edited.prompt_input) == ("She {x|y}.", "She x.", None, None)
+    assert (edited.resolved_scene, edited.enhanced_scene) == ("Written scene.", None)
+    assert _video_runner._sent_action(request) == "A woman walks." and _video_runner._sent_action(edited) == "She x."
+
+
 class TestPartErrors:
     """``_part_errors`` names the part in an ordinary error and leaves the control exceptions of a run untouched."""
 
-    @pytest.mark.parametrize("control", [_video_runner._VideoCancelled, _video_runner._VideoSkipped, _video_runner._VideoDiscarded])
+    @pytest.mark.parametrize("control", [_video_runner.VideoCancelled, _video_runner.VideoSkipped, _video_runner.VideoDiscarded])
     def test_a_control_exception_passes_through_unchanged(self, control):
         raised = control()
 

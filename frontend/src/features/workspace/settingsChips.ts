@@ -104,7 +104,7 @@ export function settingsChips(f: ChipFacts): SettingChip[] {
     // One chip for the audio track; its value is where in the track the clip starts when that isn't the beginning.
     f.track ? { key: 'track', label: 'Track', value: !f.track.set ? 'none' : f.track.start > 0 ? formatTimestamp(f.track.start) : 'on', changed: false, on: f.track.set, warn: f.track.gone } : null,
     caps.showDimensions ? { key: 'size', label: '', value: `${f.width}×${f.height}`, changed: f.changed('size') } : null,
-    caps.showAudio || caps.showLowMemory || caps.showVideoUpscale
+    caps.showAudio || caps.showLowMemory || caps.showVideoUpscale || caps.showVideoReview
       ? { key: 'audio', label: 'Audio', value: caps.showAudio ? (s.audio ? 'on' : 'off') : s.lowMemory ? 'low mem' : 'off', changed: f.changed('audio'), on: caps.showAudio ? s.audio : s.lowMemory }
       : null,
     { key: 'loras', label: 'LoRA', value: f.loraNames.length ? f.loraNames.join(', ') : 'none', changed: false, on: f.loraNames.length > 0, download: f.loraDownload },

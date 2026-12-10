@@ -57,9 +57,9 @@ export function cancelJob(jobId: string): Promise<void> {
   return api.post(`/api/jobs/${jobId}/cancel`);
 }
 
-/** Send the running job a control: `POST /jobs/{id}/controls/{action}`. */
-export function sendJobControl(jobId: string, action: JobControlAction): Promise<unknown> {
-  return api.post(`/jobs/${encodeURIComponent(jobId)}/controls/${action}`);
+/** Send the running job a control: `POST /jobs/{id}/controls/{action}`, with a JSON body when there is one (a retake's edited prompt). */
+export function sendJobControl(jobId: string, action: JobControlAction, body?: Record<string, unknown>): Promise<unknown> {
+  return api.post(`/jobs/${encodeURIComponent(jobId)}/controls/${action}`, body);
 }
 
 export function listJobs(): Promise<JobList> {

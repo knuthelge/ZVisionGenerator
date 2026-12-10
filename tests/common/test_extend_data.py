@@ -5,11 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from tests._factories import mp4_box, stub_mp4
+
 from zvisiongenerator.utils.extend_data import EXTEND_DATA_BOX, append_extend_data, read_extend_data
-
-
-def _box(kind: bytes, payload: bytes) -> bytes:
-    return struct.pack(">I4s", 8 + len(payload), kind) + payload
 
 
 def _large_box(kind: bytes, payload: bytes) -> bytes:
@@ -18,12 +16,12 @@ def _large_box(kind: bytes, payload: bytes) -> bytes:
 
 def _mp4(tmp_path: Path, *boxes: bytes) -> Path:
     path = tmp_path / "clip.mp4"
-    path.write_bytes(_box(b"ftyp", b"isom\0\0\2\0isom") + b"".join(boxes))
+    path.write_bytes(stub_mp4(*boxes))
     return path
 
 
 def test_round_trips_the_bytes(tmp_path):
-    path = _mp4(tmp_path, _box(b"moov", b"m" * 40), _box(b"mdat", b"d" * 500))
+    path = _mp4(tmp_path, mp4_box(b"moov", b"m" * 40), mp4_box(b"mdat", b"d" * 500))
     data = bytes(range(256)) * 20
 
     append_extend_data(path, data)
@@ -32,7 +30,7 @@ def test_round_trips_the_bytes(tmp_path):
 
 
 def test_round_trips_empty_data(tmp_path):
-    path = _mp4(tmp_path, _box(b"mdat", b"d" * 10))
+    path = _mp4(tmp_path, mp4_box(b"mdat", b"d" * 10))
 
     append_extend_data(path, b"")
 
@@ -40,7 +38,7 @@ def test_round_trips_empty_data(tmp_path):
 
 
 def test_leaves_the_bytes_before_the_box_unchanged(tmp_path):
-    path = _mp4(tmp_path, _box(b"moov", b"m" * 40), _box(b"mdat", b"d" * 500))
+    path = _mp4(tmp_path, mp4_box(b"moov", b"m" * 40), mp4_box(b"mdat", b"d" * 500))
     before = path.read_bytes()
 
     append_extend_data(path, b"payload")
@@ -52,7 +50,7 @@ def test_leaves_the_bytes_before_the_box_unchanged(tmp_path):
 
 
 def test_the_last_box_is_the_one_read(tmp_path):
-    path = _mp4(tmp_path, _box(b"mdat", b"d" * 10))
+    path = _mp4(tmp_path, mp4_box(b"mdat", b"d" * 10))
     append_extend_data(path, b"first")
     append_extend_data(path, b"second")
 
@@ -60,7 +58,7 @@ def test_the_last_box_is_the_one_read(tmp_path):
 
 
 def test_walks_past_64_bit_boxes(tmp_path):
-    path = _mp4(tmp_path, _box(b"moov", b"m" * 8), _large_box(b"mdat", b"d" * 300))
+    path = _mp4(tmp_path, mp4_box(b"moov", b"m" * 8), _large_box(b"mdat", b"d" * 300))
 
     append_extend_data(path, b"after a large box")
 
@@ -74,19 +72,19 @@ def test_reads_a_64_bit_box_holding_the_data(tmp_path):
 
 
 def test_a_size_zero_box_ends_the_walk(tmp_path):
-    path = _mp4(tmp_path, _box(b"moov", b"m" * 8), struct.pack(">I4s", 0, b"mdat") + b"d" * 100)
+    path = _mp4(tmp_path, mp4_box(b"moov", b"m" * 8), struct.pack(">I4s", 0, b"mdat") + b"d" * 100)
 
     assert read_extend_data(path) is None
 
 
 def test_other_uuid_boxes_are_ignored(tmp_path):
-    path = _mp4(tmp_path, _box(b"uuid", b"x" * 16 + b"other"), _box(b"mdat", b"d" * 10))
+    path = _mp4(tmp_path, mp4_box(b"uuid", b"x" * 16 + b"other"), mp4_box(b"mdat", b"d" * 10))
 
     assert read_extend_data(path) is None
 
 
 def test_a_file_without_the_box_gives_none(tmp_path):
-    assert read_extend_data(_mp4(tmp_path, _box(b"mdat", b"d" * 10))) is None
+    assert read_extend_data(_mp4(tmp_path, mp4_box(b"mdat", b"d" * 10))) is None
 
 
 def test_a_missing_file_gives_none(tmp_path):
@@ -108,7 +106,7 @@ def test_an_empty_file_gives_none(tmp_path):
 
 
 def test_a_box_longer_than_the_file_gives_none(tmp_path):
-    path = _mp4(tmp_path, _box(b"mdat", b"d" * 10))
+    path = _mp4(tmp_path, mp4_box(b"mdat", b"d" * 10))
     append_extend_data(path, b"x" * 100)
     path.write_bytes(path.read_bytes()[:-10])
 

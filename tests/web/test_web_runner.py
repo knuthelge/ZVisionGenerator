@@ -1690,6 +1690,146 @@ class TestWebRunner:
             proceed.set()
             runner.shutdown()
 
+    @staticmethod
+    def _video_review_batch(reached: threading.Event, outcomes: list[tuple[str, str | None]], review: dict[str, object] | None = None):
+        """Return a fake run_video_batch that waits for one review and records its decision and retake prompt."""
+
+        def _fake_run_video_batch(backend, model, model_info, workflow, prompts_data, config, args, *, plan, progress_callback, skip_signal):
+            progress_callback({"type": "batch_started", "mode": "video", "total_iterations": 1, "total_runs": 1})
+            skip_signal.begin_review()
+            progress_callback({"type": "job_paused", "mode": "video", "completed_iterations": 0, "total_iterations": 1, "review": review or {"iteration": 1, "attempt": 1}})
+            reached.set()
+            decision = skip_signal.wait_for_review()
+            outcomes.append((decision, skip_signal.take_retake_prompt()))
+            progress_callback({"type": "job_resumed", "mode": "video", "completed_iterations": 0, "total_iterations": 1})
+            progress_callback({"type": "generation_finished", "mode": "video", "status": "skipped"})
+            progress_callback({"type": "batch_completed", "mode": "video", "completed_iterations": 1, "total_iterations": 1})
+
+        return _fake_run_video_batch
+
+    def _video_review_job(self, monkeypatch, runner, reached, outcomes, review=None):
+        monkeypatch.setattr(web_runner_module, "run_video_batch", self._video_review_batch(reached, outcomes, review))
+        job_id = _submit_video(monkeypatch, runner, prompts_data={"default": [("prompt", None)]}, config={}, args=_make_video_args(review=True))
+        assert reached.wait(timeout=1.0)
+        return job_id
+
+    @pytest.mark.parametrize(("prompt", "expected"), [(None, None), ("She turns.", "She turns.")], ids=["plain", "edited"])
+    def test_a_video_retake_reaches_the_signal_with_or_without_a_prompt(self, monkeypatch, prompt, expected):
+        reached = threading.Event()
+        outcomes: list[tuple[str, str | None]] = []
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = self._video_review_job(monkeypatch, runner, reached, outcomes)
+            assert runner.queue_job_control(job_id, "retake", prompt=prompt) == {"job_id": job_id, "action": "retake", "status": "queued"}
+            assert wait_for_status(runner, job_id, "completed")["status"] == "completed"
+            assert outcomes == [("retake", expected)]
+        finally:
+            runner.shutdown()
+
+    def test_the_first_video_decision_wins_over_a_later_retake_prompt(self, monkeypatch):
+        reached = threading.Event()
+        outcomes: list[tuple[str, str | None]] = []
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = self._video_review_job(monkeypatch, runner, reached, outcomes)
+            runner.queue_job_control(job_id, "approve")
+            with pytest.raises(web_runner_module.UnsupportedJobControlError):
+                runner.queue_job_control(job_id, "retake", prompt="Too late.")
+            assert wait_for_status(runner, job_id, "completed")["status"] == "completed"
+            assert outcomes == [("approve", None)]
+        finally:
+            runner.shutdown()
+
+    @pytest.mark.parametrize("prompt", ["", "   ", "\n\t"])
+    def test_a_blank_retake_prompt_is_refused_and_the_review_stays_open(self, monkeypatch, prompt):
+        reached = threading.Event()
+        outcomes: list[tuple[str, str | None]] = []
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = self._video_review_job(monkeypatch, runner, reached, outcomes)
+            with pytest.raises(ValueError, match="blank"):
+                runner.queue_job_control(job_id, "retake", prompt=prompt)
+            assert runner.get_job_snapshot(job_id)["review"] == {"iteration": 1, "attempt": 1}
+            assert outcomes == []
+
+            runner.queue_job_control(job_id, "retake", prompt="A real prompt.")
+            assert wait_for_status(runner, job_id, "completed")["status"] == "completed"
+            assert outcomes == [("retake", "A real prompt.")]
+        finally:
+            runner.shutdown()
+
+    @pytest.mark.parametrize("action", ["approve", "discard", "quit", "pause", "next"])
+    def test_a_prompt_with_anything_but_a_retake_is_refused_and_the_review_stays_open(self, monkeypatch, action):
+        reached = threading.Event()
+        outcomes: list[tuple[str, str | None]] = []
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = self._video_review_job(monkeypatch, runner, reached, outcomes)
+            with pytest.raises(ValueError, match="retake"):
+                runner.queue_job_control(job_id, action, prompt="Text.")
+            assert runner.get_job_snapshot(job_id)["status"] == "paused"
+            assert outcomes == []
+
+            runner.queue_job_control(job_id, "approve")
+            assert wait_for_status(runner, job_id, "completed")["status"] == "completed"
+            assert outcomes == [("approve", None)]
+        finally:
+            runner.shutdown()
+
+    def test_an_image_review_refuses_a_retake_prompt_and_stays_open(self, monkeypatch):
+        reached = threading.Event()
+        decisions: list[str] = []
+        monkeypatch.setattr(web_runner_module, "run_batch", self._review_batch(reached, decisions))
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = _submit_image(monkeypatch, runner, prompts_data={"default": [("prompt", None)]}, config={}, args=_make_args(upscale=2, review=True))
+            assert reached.wait(timeout=1.0)
+            with pytest.raises(ValueError, match="video"):
+                runner.queue_job_control(job_id, "retake", prompt="Text.")
+            assert runner.get_job_snapshot(job_id)["review"] == {"iteration": 1, "attempt": 1}
+
+            runner.queue_job_control(job_id, "retake")
+            assert wait_for_status(runner, job_id, "completed")["status"] == "completed"
+            assert decisions == ["retake"]
+        finally:
+            runner.shutdown()
+
+    def test_a_retake_prompt_without_a_waiting_review_conflicts(self, monkeypatch):
+        started = threading.Event()
+        release = threading.Event()
+
+        def _fake_run_video_batch(backend, model, model_info, workflow, prompts_data, config, args, *, plan, progress_callback, skip_signal):
+            progress_callback({"type": "batch_started", "mode": "video", "total_iterations": 1, "total_runs": 1})
+            started.set()
+            release.wait(timeout=1.0)
+
+        monkeypatch.setattr(web_runner_module, "run_video_batch", _fake_run_video_batch)
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = _submit_video(monkeypatch, runner, prompts_data={"default": [("prompt", None)]}, config={}, args=_make_video_args(review=True))
+            assert started.wait(timeout=1.0)
+            with pytest.raises(web_runner_module.UnsupportedJobControlError, match="No render is waiting"):
+                runner.queue_job_control(job_id, "retake", prompt="Text.")
+        finally:
+            release.set()
+            runner.shutdown()
+
+    def test_the_review_keys_of_a_video_pass_through_to_the_snapshot_and_the_event(self, monkeypatch):
+        reached = threading.Event()
+        outcomes: list[tuple[str, str | None]] = []
+        review = {"iteration": 1, "attempt": 2, "prompt": "She walks.", "start": 3.5, "discard_label": "Keep only part 1"}
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = self._video_review_job(monkeypatch, runner, reached, outcomes, review)
+            snapshot = runner.get_job_snapshot(job_id)
+            assert snapshot["review"] == review
+            assert snapshot["last_event"]["review"] == review
+            runner.queue_job_control(job_id, "quit")
+            wait_for_status(runner, job_id, "cancelled")
+            assert outcomes == [("quit", None)]
+        finally:
+            runner.shutdown()
+
     def test_shutdown_ends_a_waiting_review(self, monkeypatch):
         reached = threading.Event()
         decisions: list[str] = []
@@ -2363,6 +2503,51 @@ def test_a_video_review_over_http_serves_the_small_render_until_the_job_resumes(
         runner.shutdown()
 
 
+def test_a_video_retake_over_http_carries_its_prompt_to_the_signal(monkeypatch):
+    """Drive a review through the real route: a blank prompt is refused with 422 and leaves the review open, then a prompt retakes."""
+    reached = threading.Event()
+    outcomes: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(web_runner_module, "run_video_batch", TestWebRunner._video_review_batch(reached, outcomes))
+    runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+    monkeypatch.setattr(web_server, "web_runner", runner)
+    try:
+        job_id = _submit_video(monkeypatch, runner, prompts_data={"default": [("prompt", None)]}, config={}, args=_make_video_args(review=True))
+        with TestClient(web_server.app) as client:
+            assert reached.wait(timeout=1.0)
+            url = f"/jobs/{job_id}/controls/retake"
+            assert client.post(url, json={"prompt": "  "}).status_code == 422
+            assert client.post(url, json={"prompt": 7}).status_code == 422
+            assert client.post(url, json=["text"]).status_code == 422
+            assert client.post(url, content=b"not json").status_code == 422
+            assert client.post(f"/jobs/{job_id}/controls/approve", json={"prompt": "Text."}).status_code == 422
+            assert outcomes == []
+            assert client.get(f"/jobs/{job_id}").json()["review"] == {"iteration": 1, "attempt": 1}
+
+            assert client.post(url, json={"prompt": "She turns."}).status_code == 200
+            assert client.post(url, json={"prompt": "Again."}).status_code == 409
+            assert wait_for_status(runner, job_id, "completed")["status"] == "completed"
+        assert outcomes == [("retake", "She turns.")]
+    finally:
+        runner.shutdown()
+
+
+def test_a_plain_video_retake_over_http_sends_no_body(monkeypatch):
+    reached = threading.Event()
+    outcomes: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(web_runner_module, "run_video_batch", TestWebRunner._video_review_batch(reached, outcomes))
+    runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+    monkeypatch.setattr(web_server, "web_runner", runner)
+    try:
+        job_id = _submit_video(monkeypatch, runner, prompts_data={"default": [("prompt", None)]}, config={}, args=_make_video_args(review=True))
+        with TestClient(web_server.app) as client:
+            assert reached.wait(timeout=1.0)
+            assert client.post(f"/jobs/{job_id}/controls/retake").status_code == 200
+            assert wait_for_status(runner, job_id, "completed")["status"] == "completed"
+        assert outcomes == [("retake", None)]
+    finally:
+        runner.shutdown()
+
+
 class TestJobLogHook:
     """A started image, video or upscale job is logged once, when it first reaches a terminal status."""
 
@@ -2656,6 +2841,21 @@ class TestJobLifecycle:
             assert history[-1]["enhanced_prompt"] == "A fox in snow."
             runner._publish_event(job_id, {"type": "prompt_started", "prompt": "a cat", "run_index": 0})
             assert "enhanced_prompt" not in runner._get_job(job_id).history[-1]
+        finally:
+            runner.shutdown()
+
+    def test_a_clip_made_again_with_an_edited_prompt_drops_the_rewrite_of_the_first_take(self):
+        runner = web_runner_module.WebRunner(max_workers=1, heartbeat_seconds=0.01)
+        try:
+            job_id = runner._submit_job(job_type="video", target_factory=lambda cb: None)
+            history = runner._get_job(job_id).history
+            runner._publish_event(job_id, {"type": "prompt_started", "prompt": "a fox", "run_index": 0})
+            runner._publish_event(job_id, {"type": "prompt_enhanced", "enhanced_prompt": "A fox in snow."})
+            runner._publish_event(job_id, {"type": "generation_started", "prompt": "a fox"})
+            assert history[-1]["enhanced_prompt"] == "A fox in snow."
+            runner._publish_event(job_id, {"type": "generation_started", "prompt": "A fox waves.", "enhanced_prompt": ""})
+            runner._publish_event(job_id, {"type": "step_progress", "current_step": 1, "total_steps": 2})
+            assert (history[-1]["prompt"], history[-1]["enhanced_prompt"]) == ("A fox waves.", "")
         finally:
             runner.shutdown()
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import sys
 import threading
 
@@ -14,6 +16,9 @@ def stdin_is_interactive() -> bool:
 
 
 class SkipSignal:
+    _DEFAULT_APPROVED_MESSAGE = "✔  [y] approved — upscaling."
+    _DEFAULT_DECLINED_MESSAGE = "✖  [n] discarded."
+    _LISTENER_JOIN_SECONDS = 2.0
     _INTERRUPT_ACTIONS = frozenset({"skip", "quit"})
     _KNOWN_ACTIONS = frozenset({"skip", "quit", "pause", "repeat"})
     _REVIEW_DECISIONS = frozenset({"approve", "retake", "discard"})
@@ -39,13 +44,24 @@ class SkipSignal:
         self._review_decision: str | None = None
         self._review_open = True
         self._review_event = threading.Event()
+        self._retake_prompt: str | None = None
+        self._asks_prompt = False
+        self._stdin_handed_over = False
+        self._approved_message = self._DEFAULT_APPROVED_MESSAGE
+        self._declined_message = self._DEFAULT_DECLINED_MESSAGE
 
     def start(self):
         if not stdin_is_interactive():
             return  # Don't start listener in non-interactive contexts
-        self._running = True
         with self._lock:
             self._action = None
+        self._start_listener()
+
+    def _start_listener(self) -> None:
+        """Start the key listener thread, keeping any queued action."""
+        self._running = True
+        with self._lock:
+            self._stdin_handed_over = False
         self._thread = threading.Thread(target=self._listen, daemon=True)
         self._thread.start()
 
@@ -108,8 +124,13 @@ class SkipSignal:
         with self._lock:
             self._waiting_for_resume = False
 
-    def set_review_decision(self, decision: str) -> None:
+    def set_review_decision(self, decision: str, *, prompt: str | None = None) -> None:
         """Record the decision of a review (``"approve"``, ``"retake"`` or ``"discard"``) and wake the waiter; the first decision wins.
+
+        Args:
+            decision: The decision.
+            prompt: The edited prompt of a retake, kept for :meth:`take_retake_prompt` with the decision; ``None`` keeps the text.
+                Whether it is usable (not blank, only with a retake) is up to the caller.
 
         Raises:
             ValueError: If *decision* is not ``"approve"``, ``"retake"`` or ``"discard"``.
@@ -120,15 +141,34 @@ class SkipSignal:
             if not self._review_open or self._review_decision is not None:
                 return
             self._review_decision = decision
+            self._retake_prompt = prompt
         self._review_event.set()
 
-    def begin_review(self) -> None:
+    def take_retake_prompt(self) -> str | None:
+        """Return the edited prompt that came with a retake and forget it; ``None`` keeps the text."""
+        with self._lock:
+            prompt = self._retake_prompt
+            self._retake_prompt = None
+            return prompt
+
+    def begin_review(self, *, approved: str = _DEFAULT_APPROVED_MESSAGE, declined: str = _DEFAULT_DECLINED_MESSAGE, asks_prompt: bool = False) -> None:
         """Open the review to decisions; call it before announcing the review, so an answer to the announcement is kept.
 
         A review closes when :meth:`wait_for_review` ends, so a decision arriving after that cannot decide the next one.
+
+        Args:
+            approved: The message shown when the ``y`` key approves.
+            declined: The message shown when the ``n`` key declines.
+            asks_prompt: Whether the caller asks for a new prompt with :meth:`read_line` after a retake. The ``r`` key then
+                hands the terminal over: the key listener reads nothing more, so nothing typed after ``r`` can act as a key,
+                and :meth:`read_line` must follow (it starts the listener again).
         """
         with self._lock:
             self._review_open = True
+            self._retake_prompt = None
+            self._approved_message = approved
+            self._declined_message = declined
+            self._asks_prompt = asks_prompt
 
     def wait_for_review(self) -> str:
         """Block until the review is decided and return ``"approve"``, ``"retake"``, ``"discard"``, ``"skip"`` or ``"quit"``.
@@ -169,13 +209,14 @@ class SkipSignal:
         if ch == "y":
             self._review_decision = "approve"
             self._review_event.set()
-            return "✔  [y] approved — upscaling."
+            return self._approved_message
         if ch == "n":
             self._review_decision = "discard"
             self._review_event.set()
-            return "✖  [n] discarded."
+            return self._declined_message
         if ch == "r":
             self._review_decision = "retake"
+            self._stdin_handed_over = self._asks_prompt
             self._review_event.set()
             return "🔁  [r] retake — rendering again with a new seed."
         if ch == "q":
@@ -184,19 +225,22 @@ class SkipSignal:
             return "⏹  [q] quit."
         return None
 
-    def _on_key(self, ch):
+    def _on_key(self, ch) -> bool:
+        """Handle a key press; return whether the listener must stop reading, because a retake hands the terminal over."""
         msg = None
         with self._lock:
             if self._reviewing:
                 msg = self._on_review_key(ch.lower())
             elif self._waiting_for_resume:
                 self._resume_event.set()
-                return
+                return False
             else:
                 msg = self._on_command_key(ch.lower())
+            handed_over = self._stdin_handed_over
 
         if msg:
             self._live_line.message(msg)
+        return handed_over
 
     def _on_command_key(self, ch: str) -> str | None:
         """Queue the action for a command key and return the message to show (call with the lock held)."""
@@ -215,6 +259,42 @@ class SkipSignal:
             self._set_action("repeat")
             return "♻  [r] repeat — queued, takes effect after the current item."
         return None
+
+    def read_line(self, text: str) -> str:
+        """Ask a question in the terminal and return the answer; ``""`` on Enter alone and on Ctrl-D.
+
+        The key listener is stopped for the question and started again after it, with any queued action kept. After a retake
+        in a review begun with ``asks_prompt`` the listener has already stopped reading, in the thread that saw the ``r``, so
+        text typed straight after it waits in the terminal and is part of the answer, never a key. Arrow keys edit the answer
+        where the platform has ``readline``. After an error or Ctrl-C the listener stays stopped and the terminal in its
+        normal mode.
+
+        Args:
+            text: The question, printed on a fresh row.
+        """
+        with contextlib.suppress(ImportError):
+            import readline  # noqa: F401 - makes input() edit the line, so arrow keys do not end up in the answer
+
+        was_listening = self._running
+        self._stop_listener()
+        self._live_line.end()
+        try:
+            answer = input(text)
+        except EOFError:
+            answer = ""
+            print(file=sys.stdout)  # Ctrl-D leaves the cursor on the question's row
+        if was_listening:
+            self._start_listener()
+        return answer
+
+    def _stop_listener(self) -> None:
+        """Stop the key listener, wait for its thread and restore the terminal."""
+        self._running = False
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=self._LISTENER_JOIN_SECONDS)
+        self._thread = None
+        self._restore_terminal()
 
     def _listen(self):
         if sys.platform == "win32":
@@ -240,12 +320,14 @@ class SkipSignal:
         try:
             tty.setcbreak(fd)
             while self._running:
-                ready, _, _ = select.select([sys.stdin], [], [], 0.2)
+                ready, _, _ = select.select([fd], [], [], 0.2)
                 if ready:
-                    ch = sys.stdin.read(1)
-                    if not ch:
+                    # One unbuffered byte at a time, so nothing typed after a key waits in a buffer this thread owns.
+                    data = os.read(fd, 1)
+                    if not data:
                         break
-                    self._on_key(ch)
+                    if self._on_key(data.decode("utf-8", errors="ignore")):
+                        break
         finally:
             self._restore_terminal()
 
@@ -256,7 +338,8 @@ class SkipSignal:
         while self._running:
             if msvcrt.kbhit():
                 ch = msvcrt.getch().decode("utf-8", errors="ignore")
-                self._on_key(ch)
+                if self._on_key(ch):
+                    break
             else:
                 time.sleep(0.05)
 

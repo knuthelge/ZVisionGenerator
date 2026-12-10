@@ -142,7 +142,7 @@ def test_the_packaged_ltx_family_is_described_literally():
         name="ltx",
         label="LTX distilled model",
         frame_rule=FrameRule(8, 1, "nearest"),
-        capabilities=VideoCapabilities(i2v=True, end_frame=True, extend=True, upscale=True, upscale_review=True, lora=True, audio=True, low_memory=True, audio_track=True, audio_track_upscale=True),
+        capabilities=VideoCapabilities(i2v=True, end_frame=True, extend=True, upscale=True, lora=True, audio=True, low_memory=True, audio_track=True, audio_track_upscale=True),
         platform_capabilities={},
         default_steps=8,
         max_steps=8,
@@ -152,7 +152,6 @@ def test_the_packaged_ltx_family_is_described_literally():
         carry_frames=25,
         default_upscale_steps=8,
         extend_fps=None,
-        platform_carry_frames={},
     )
 
 
@@ -185,8 +184,8 @@ def test_the_packaged_h3_family_is_described_literally():
         name="h3",
         label="MiniMax H3",
         frame_rule=FrameRule(17, 5, "up"),
-        capabilities=VideoCapabilities(i2v=True, end_frame=True, extend=True, upscale=True, upscale_review=True, lora=True, audio=True, low_memory=False, audio_track=True, audio_track_upscale=False),
-        platform_capabilities={"darwin": {"upscale": False, "upscale_review": False}},
+        capabilities=VideoCapabilities(i2v=True, end_frame=True, extend=True, upscale=True, lora=True, audio=True, low_memory=False, audio_track=True, audio_track_upscale=False),
+        platform_capabilities={"darwin": {"upscale": False}},
         default_steps=8,
         max_steps=8,
         step_options=(4, 8),
@@ -195,7 +194,6 @@ def test_the_packaged_h3_family_is_described_literally():
         carry_frames=22,
         default_upscale_steps=8,
         extend_fps=24,
-        platform_carry_frames={"darwin": 1},
         max_reference_images=2,
     )
 
@@ -304,31 +302,15 @@ def test_the_carried_frames_match_what_the_backends_carry():
 
 
 # ---------------------------------------------------------------------------
-# The frames an extension carries, per platform
+# The frames an extension carries
 # ---------------------------------------------------------------------------
 
 
-def test_the_packaged_h3_carries_one_frame_on_macos_and_22_elsewhere():
-    from zvisiongenerator.backends import video_family_on_platform
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+def test_the_packaged_h3_carries_22_frames_on_every_platform(monkeypatch, platform):
     from zvisiongenerator.utils.video_extend import window_frames
 
-    config = load_config()
-    described = video_family(config, "h3")
+    monkeypatch.setattr("sys.platform", platform)
+    family = video_family(load_config(), "h3")
 
-    assert (described.carry_frames, described.platform_carry_frames) == (22, {"darwin": 1})
-    carried = {}
-    for platform in ("darwin", "linux", "win32"):
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr("zvisiongenerator.backends.sys.platform", platform)
-            family = video_family_on_platform(config, "h3")
-            carried[platform] = (family.carry_frames, window_frames(51, family), window_frames(17, family))
-    assert carried == {"darwin": (1, 56, 22), "linux": (22, 73, 39), "win32": (22, 73, 39)}
-
-
-def test_a_family_with_no_platform_carry_is_the_same_on_every_platform(monkeypatch):
-    from zvisiongenerator.backends import video_family_on_platform
-
-    monkeypatch.setattr("zvisiongenerator.backends.sys.platform", "darwin")
-
-    assert video_family_on_platform(load_config(), "ltx") == video_family(load_config(), "ltx")
-    assert video_family_on_platform(load_config(), "wan") is None
+    assert (family.carry_frames, window_frames(51, family), window_frames(17, family)) == (22, 73, 39)

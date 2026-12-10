@@ -37,16 +37,15 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from zvisiongenerator.backends.mac.h3_staged import TRACK_SAMPLE_RATE, generate_conditioned, latent_tail
+from zvisiongenerator.backends.mac.h3_staged import TRACK_SAMPLE_RATE, StagedClip, generate_conditioned, latent_tail
 from zvisiongenerator.backends.mac.memory import release_memory
 from zvisiongenerator.core.video_types import ExtendSegment
 from zvisiongenerator.processing.color_match import apply_color_curves, color_curves
 from zvisiongenerator.utils.audio_resample import resample_audio
 from zvisiongenerator.utils.audio_track import read_track, window_waveform
-from zvisiongenerator.utils.extend_data import append_extend_data
 from zvisiongenerator.utils.h3_memory import H3_FPS, H3_FRAMES_PER_CHUNK, H3_ROW_PIXELS, H3_TAIL_FRAMES
 from zvisiongenerator.utils.h3_ref2va import load_h3_reference, task_tag
-from zvisiongenerator.utils.h3_tail import H3Tail, pack_h3_tail, usable_h3_tail
+from zvisiongenerator.utils.h3_tail import MATCH_FRAMES, H3Tail, save_h3_tail, usable_h3_tail
 from zvisiongenerator.downloads.target import HubFiles
 from zvisiongenerator.utils.h3_preset import H3MlxFiles, H3MlxPreset, H3Schedule, job_preset
 from zvisiongenerator.utils.hf_snapshot import snapshot_download as hub_snapshot_download
@@ -79,8 +78,6 @@ _MODEL_INFO = VideoModelInfo(family="h3", backend="h3", supports_i2v=True, defau
 _MODES = ("t2v", "i2v", "extend")
 _LOAD_KEYS = frozenset({"mode", "low_memory", "loras", "upscale", "model_name", "preset", "lora", "lora_scale", "verbose", "models_dir", "end_image", "references", "also_extend"})
 _PROGRESS_PHASE = "video_generate"
-# The carried frames a colour match measures: the first 17 of the window, before the cross-fade into the new frames.
-_MATCH_FRAMES = 17
 
 # The text-encoder copy: its folder is ``<models>/<name>@mlx-te<bits>``; the vision tower goes into its own shard.
 _COPY_LAYOUT = 1
@@ -117,16 +114,6 @@ class _H3MlxModel:
     verbose: bool
     schedules: dict[int, H3Schedule]
     also_extend: bool = False
-
-
-@dataclass(frozen=True)
-class _Clip:
-    """A generated clip: RGB frames ``(frames, height, width, 3)``, stereo audio ``(2, samples)`` at ``sample_rate`` and the last 7 latent frames."""
-
-    video: np.ndarray
-    audio: np.ndarray
-    sample_rate: int
-    tail: np.ndarray | None = None
 
 
 # ---- File resolution ------------------------------------------------------------------------------------------------
@@ -578,7 +565,7 @@ def _generate(
     tail_latents: np.ndarray | None = None,
     tail_audio: np.ndarray | None = None,
     step_callback: Callable[[dict[str, Any]], None] | None = None,
-) -> _Clip:
+) -> StagedClip:
     """Make one clip and release everything it held.
 
     Text-to-video runs the fork's low-memory pipeline, which has no step hook, so it reports its start and end. With images,
@@ -628,7 +615,7 @@ def _generate(
                     tail_latents=tail_latents,
                     tail_audio=tail_audio,
                 )
-                return _Clip(video=staged.video, audio=staged.audio, sample_rate=staged.sample_rate, tail=staged.tail)
+                return staged
             _progress(step_callback, 0, 1)
             pipe = _load_pipeline(model, schedule)
             kept = _keep_decoded_rows(pipe)
@@ -641,7 +628,7 @@ def _generate(
                 width=width,
                 verbose=model.verbose,
             )
-            clip = _Clip(video=np.asarray(result.video), audio=np.asarray(result.audio), sample_rate=int(result.sample_rate), tail=kept.get("tail"))
+            clip = StagedClip(video=np.asarray(result.video), audio=np.asarray(result.audio), sample_rate=int(result.sample_rate), tail=kept.get("tail"))
             del result
     finally:
         pipe = None
@@ -671,13 +658,7 @@ def _fit_length(audio: np.ndarray, samples: int) -> np.ndarray:
     return np.pad(audio, ((0, 0), (0, samples - audio.shape[1])))
 
 
-def _save_tail(path: Path, tail: H3Tail | None, *, frame_count: int) -> None:
-    """Append *tail* to the video at *path* as its extend data; *frame_count* is the frame count of the file that keeps it. ``None`` stores nothing."""
-    if tail is not None:
-        append_extend_data(path, pack_h3_tail(tail, frame_count=frame_count))
-
-
-def _write_clip(clip: _Clip, output_path: Path) -> Path:
+def _write_clip(clip: StagedClip, output_path: Path) -> Path:
     """Encode a clip's frames as BT.709, tagged so, and mux its audio, writing *output_path* atomically; its last latent frames are appended as extend data."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(dir=output_path.parent, prefix=".h3-"))
@@ -693,7 +674,7 @@ def _write_clip(clip: _Clip, output_path: Path) -> Path:
         os.replace(muxed, output_path)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    _save_tail(output_path, None if clip.tail is None else H3Tail(full=clip.tail), frame_count=len(clip.video))
+    save_h3_tail(output_path, None if clip.tail is None else H3Tail(full=clip.tail), frame_count=len(clip.video))
     return output_path
 
 
@@ -1014,10 +995,10 @@ class H3MlxVideoBackend:
         directory = Path(segment_dir)
         video_path = directory / "segment.mp4"
         command = build_segment_command(source.width, source.height, source.fps_text, video_path, color_space=source.color_space, color_primaries=source.color_primaries, color_trc=source.color_trc)
-        curves = stored.curves if stored is not None else color_curves(tail[:_MATCH_FRAMES], clip.video[:_MATCH_FRAMES])
+        curves = stored.curves if stored is not None else color_curves(tail[:MATCH_FRAMES], clip.video[:MATCH_FRAMES])
         new_frames = clip.video[H3_TAIL_FRAMES:window]
         write_segment_frames(new_frames if curves is None else (apply_color_curves(frame, curves) for frame in new_frames), command)
-        _save_tail(video_path, None if clip.tail is None else H3Tail(full=clip.tail, curves=curves), frame_count=source.frame_count + extend_frames)
+        save_h3_tail(video_path, None if clip.tail is None else H3Tail(full=clip.tail, curves=curves), frame_count=source.frame_count + extend_frames)
 
         audio_path: Path | None = None
         if audio_output and source.has_audio:

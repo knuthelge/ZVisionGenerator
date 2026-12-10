@@ -13,7 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from zvisiongenerator.backends import accelerator_memory_budget_or_none, get_video_backend, supports_video_audio, supports_video_extend, supports_video_upscale_review, video_family_on_platform
+from zvisiongenerator.backends import accelerator_memory_budget_or_none, get_video_backend, supports_video_audio, supports_video_extend
 from zvisiongenerator.core.video_family import ANY_FRAMES, UNDESCRIBED_UPSCALE_STEPS, settle_video_steps
 from zvisiongenerator.core.video_types import AudioTrack
 from zvisiongenerator.preflight import run_preflight
@@ -178,7 +178,7 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         "--review",
         action="store_true",
         default=False,
-        help="Pause after each half-size render, before the upscale: press y to upscale it, r to make it again with a new seed, n to discard it or q to quit. Needs --upscale and a terminal.",
+        help="Pause once after each clip, extension or part, before its upscale when --upscale is given: press y to keep it, r to make it again with a new seed, n to discard it or q to quit. Needs a terminal.",
     )
     parser.add_argument("--audio", action=argparse.BooleanOptionalAction, default=True, help="Include audio in output (default: enabled).")
     parser.add_argument(
@@ -489,10 +489,6 @@ def main(*, prog: str = "ziv-video") -> None:
         parser.error("--longest-part needs --auto-chain.")
     if args.longest_part is not None and (not math.isfinite(args.longest_part) or args.longest_part <= 0):
         parser.error("--longest-part must be a finite number of seconds greater than 0.")
-    if args.review and args.upscale is None:
-        parser.error("--review needs --upscale: without an upscale there is no half-size render to review.")
-    if args.review and not supports_video_upscale_review():
-        parser.error("--review is not supported by the video backend of this platform.")
     if args.review and not stdin_is_interactive():
         parser.error("--review needs an interactive terminal to ask for each decision.")
     parse_enhance_args(parser, args, mode="video")
@@ -586,7 +582,6 @@ def main(*, prog: str = "ziv-video") -> None:
             model_info.family,
             image=args.image_path is not None,
             extend=source is not None,
-            review=bool(args.review),
             end_image=args.end_image_path is not None,
             upscale=bool(args.upscale),
             audio_track=args.audio_track is not None,
@@ -679,7 +674,7 @@ def main(*, prog: str = "ziv-video") -> None:
         )
         if note:
             warnings.warn(note, stacklevel=2)
-        apply_extend_args(args, source, extend_frames, video_family_on_platform(config, model_info.family))
+        apply_extend_args(args, source, extend_frames, video_family(config, model_info.family))
     else:
         args.width = defaults["width"]
         args.height = defaults["height"]

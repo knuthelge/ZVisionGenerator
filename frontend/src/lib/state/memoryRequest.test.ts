@@ -7,7 +7,7 @@ import { clipMemoryRequest, extensionMemoryRequest, imageMemoryRequest, type Cli
 function draftState(overrides: Partial<DraftState> = {}): DraftState {
   return {
     workflow: 'txt2vid', model: 'ltx-8', dimensionMode: 'ratio', ratio: '16:9', size: 'm', width: 704, height: 448, frameCount: 121, lowMemory: true,
-    videoUpscaleEnabled: false, videoUpscaleFactor: 2, videoUpscaleReview: false, loraString: '', ...overrides,
+    videoUpscaleEnabled: false, videoUpscaleFactor: 2, videoReview: false, loraString: '', ...overrides,
   } as DraftState;
 }
 
@@ -105,10 +105,10 @@ describe('clipMemoryRequest', () => {
   });
 
   it('sends Review only while an upscale is on and the model offers the toggle', () => {
-    const reviewing = { videoUpscaleEnabled: true, videoUpscaleReview: true };
+    const reviewing = { videoUpscaleEnabled: true, videoReview: true };
     const controls = { ...CONTROLS, review: true };
     expect(clipMemoryRequest(draftState(reviewing), controls)?.review).toBe(true);
-    expect(clipMemoryRequest(draftState({ ...reviewing, videoUpscaleReview: false }), controls)).not.toHaveProperty('review');
+    expect(clipMemoryRequest(draftState({ ...reviewing, videoReview: false }), controls)).not.toHaveProperty('review');
     expect(clipMemoryRequest(draftState({ ...reviewing, videoUpscaleEnabled: false }), controls)).not.toHaveProperty('review');
     expect(clipMemoryRequest(draftState(reviewing), CONTROLS)).not.toHaveProperty('review');
     expect(clipMemoryRequest(draftState(reviewing), { ...controls, upscale: false })).not.toHaveProperty('review');
@@ -257,15 +257,15 @@ describe('extensionMemoryRequest', () => {
   it('asks for the upscale factor, and for Review when it is on, shown and set', () => {
     const controls = { ...CONTROLS_EXTEND, upscale: true, review: true };
 
-    expect(extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true }), controls)).toMatchObject({ upscale: 2, review: true });
-    expect(extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: false }), controls)).toMatchObject({ upscale: 2 });
-    expect(extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: false }), controls)).not.toHaveProperty('review');
+    expect(extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: true }), controls)).toMatchObject({ upscale: 2, review: true });
+    expect(extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: false }), controls)).toMatchObject({ upscale: 2 });
+    expect(extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: false }), controls)).not.toHaveProperty('review');
   });
 
   it('sends no upscale or review while Upscale is off or the model does not show it', () => {
-    const off = extensionMemoryRequest(extend({ videoUpscaleEnabled: false, videoUpscaleReview: true }), { ...CONTROLS_EXTEND, upscale: true, review: true });
-    const hidden = extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleReview: true }), CONTROLS_EXTEND);
-    const noReview = extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoUpscaleReview: true }), { ...CONTROLS_EXTEND, upscale: true });
+    const off = extensionMemoryRequest(extend({ videoUpscaleEnabled: false, videoReview: true }), { ...CONTROLS_EXTEND, upscale: true, review: true });
+    const hidden = extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoReview: true }), CONTROLS_EXTEND);
+    const noReview = extensionMemoryRequest(extend({ videoUpscaleEnabled: true, videoReview: true }), { ...CONTROLS_EXTEND, upscale: true });
 
     expect(off).toMatchObject({ upscale: null });
     expect(off).not.toHaveProperty('review');

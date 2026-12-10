@@ -154,6 +154,7 @@ def _make_video_args(**overrides):
         upscale_steps=None,
         no_audio=False,
         audio=True,
+        review=False,
     )
     defaults.update(overrides)
     return Namespace(**defaults)
@@ -395,3 +396,16 @@ def safetensors_bytes(keys: dict[str, list[int]] | None = None, metadata: dict[s
         header["__metadata__"] = metadata
     payload = json.dumps(header).encode("utf-8")
     return struct.pack("<Q", len(payload)) + payload + b"\0" * tail
+
+
+def mp4_box(kind: bytes, payload: bytes = b"") -> bytes:
+    """Return one MP4 box: the 32-bit size, the four-letter *kind* and the *payload*."""
+    return struct.pack(">I4s", 8 + len(payload), kind) + payload
+
+
+def stub_mp4(*boxes: bytes) -> bytes:
+    """Return the bytes of a minimal MP4: an ``ftyp`` box followed by *boxes* (see :func:`mp4_box`).
+
+    It is the smallest file the extend data can be appended to and read from; nothing in it can be played.
+    """
+    return mp4_box(b"ftyp", b"isom\0\0\0\0") + b"".join(boxes)

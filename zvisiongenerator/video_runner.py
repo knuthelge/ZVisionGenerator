@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import logging
 import os
 import shutil
@@ -11,7 +12,7 @@ import tempfile
 import time
 import warnings
 from collections.abc import Callable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,6 @@ from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.core.workflow import GenerationWorkflow
 from zvisiongenerator.job_controls import announce_repeat, announce_retake, pause_until_resumed, seed_range, unwritten_outcome
-from zvisiongenerator.review import REVIEW_PROMPT, await_review_decision, review_enabled
 from zvisiongenerator.utils.enhance_record import planned_enhance_record
 from zvisiongenerator.utils.filename import generate_filename, unique_output_path
 from zvisiongenerator.utils.interactive import SkipSignal
@@ -36,76 +36,11 @@ from zvisiongenerator.utils.video_cut import sweep_stale_folders
 from zvisiongenerator.utils.video_extend import load_extend_source
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
 from zvisiongenerator.utils.prompt_compose import expand_random_choices
-from zvisiongenerator.utils.video_parts import ExtendPart, is_new_chain, part_seed, part_texts
+from zvisiongenerator.utils.video_parts import ExtendPart, clean_part_lines, is_new_chain, part_seed, part_texts
+from zvisiongenerator.video_review import VideoCancelled, VideoDiscarded, VideoRetaken, VideoSkipped, discard_label, make_video_review, review_start, timed_review
 from zvisiongenerator.workflows import build_video_workflow
 
 logger = logging.getLogger(__name__)
-
-
-class _VideoCancelled(Exception):
-    """Raised from a step callback to stop a running video when Quit is queued."""
-
-
-class _VideoSkipped(Exception):
-    """Raised from a step callback or the review callable to stop a running video when Next is queued."""
-
-
-class _VideoDiscarded(Exception):
-    """Raised from the review callable when the user discards the small render, so the upscale is skipped."""
-
-
-class _VideoRetaken(Exception):
-    """Raised from the review callable when the user retakes the small render, so the same step is made again with a new seed."""
-
-
-def _make_video_review(
-    skip_signal: SkipSignal,
-    *,
-    progress_callback: ProgressCallback | None,
-    ran_iterations: int,
-    attempt: int,
-    completed_iterations: int,
-    total_iterations: int,
-) -> Callable[[Path], None]:
-    """Build the ``review`` callable of one video generation.
-
-    The callable is called with the path of the decoded half-size render, shows it and waits for the decision. It
-    returns on approve only: it raises ``_VideoDiscarded`` on discard, ``_VideoRetaken`` on retake, ``_VideoSkipped`` on Next
-    (which declines the upscale) and ``_VideoCancelled`` on Quit (which stays queued).
-
-    Args:
-        skip_signal: The job's control signal; its review state carries the decision.
-        progress_callback: Receives ``job_paused`` (with ``review`` and, under the private key ``review_path``, the file
-            for the web runner to serve) and ``job_resumed``. Without one the job runs in a terminal: the path is printed.
-        ran_iterations: The 1-based iteration under review.
-        attempt: The 1-based attempt within that iteration (a Repeat starts the next one).
-        completed_iterations: Finished iterations when the review starts.
-        total_iterations: Iterations in the batch.
-    """
-
-    def _review(path: Path) -> None:
-        if progress_callback is None:
-            print(f"\nSmall render: {path}", flush=True)
-            print(REVIEW_PROMPT, flush=True)
-        decision = await_review_decision(
-            skip_signal,
-            progress_callback=progress_callback,
-            mode="video",
-            completed_iterations=completed_iterations,
-            total_iterations=total_iterations,
-            review={"iteration": ran_iterations, "attempt": attempt},
-            **({} if progress_callback is None else {"review_path": str(path)}),
-        )
-        if decision == "quit":
-            raise _VideoCancelled
-        if decision == "discard":
-            raise _VideoDiscarded
-        if decision == "retake":
-            raise _VideoRetaken
-        if decision == "skip":
-            raise _VideoSkipped
-
-    return _review
 
 
 def _interruptible_step_callback(step_callback: ProgressCallback | None, skip_signal: SkipSignal) -> ProgressCallback:
@@ -123,9 +58,9 @@ def _interruptible_step_callback(step_callback: ProgressCallback | None, skip_si
         if not payload.get("current_step", 0) >= payload.get("total_steps", 0) > 0:
             pending = skip_signal.pending()
             if pending == "quit":
-                raise _VideoCancelled
+                raise VideoCancelled
             if pending == "skip":
-                raise _VideoSkipped
+                raise VideoSkipped
         if step_callback is not None:
             step_callback(payload)
 
@@ -150,9 +85,12 @@ def run_video_batch(
     The controls are those of the image batch; Next and Quit stop the running video at its next step. After a failed
     video Pause is honoured and Repeat dropped; after a Next-stopped video both are dropped.
 
-    With ``args.review`` and an upscale, every video pauses after its half-size render until *skip_signal* carries a
-    decision. Approve continues with the upscale. Discard and Next skip the video (``generation_finished`` with status
-    ``skipped``, not a failure) without the upscale. Quit cancels the batch.
+    With ``args.review``, every clip or part pauses once until *skip_signal* carries a decision: after the half-size render when
+    there is an upscale (the backend calls the review), else on the finished clip (the runner calls it). Approve goes on (with the
+    upscale, or to the next part, or saves the clip). Retake makes the same clip or part again with a new seed, and the edited
+    prompt when the decision carries one. The third action and Next end the video (``generation_finished`` with status ``skipped``,
+    not a failure), keeping the parts before the one under review; Quit cancels the batch. Without an upscale a single clip and
+    part 1 are made in a hidden folder and become visible only on Approve.
 
     A job whose ``args.video_parts`` holds more than one part makes each video in that many parts: part 1 as the job's
     kind (a New clip or an Extend of the source), every later part an Extend of the file the earlier parts made. The
@@ -194,9 +132,9 @@ def run_video_batch(
     total_prompts = sum(len(p) for p in prompts_data.values())
     total_iterations = args.runs * total_prompts
     plan.require_runnable(total_iterations)
-    with_review = review_enabled(args)
+    with_review = bool(getattr(args, "review", False))
     if with_review and skip_signal is None:
-        raise ValueError("A review before upscaling needs a skip_signal to carry the decision.")
+        raise ValueError("A review needs a skip_signal to carry the decision.")
     if total_iterations == 0:
         print("No active prompt sets found. Exiting.")
         _emit_progress(progress_callback, "batch_completed", mode="video", total_iterations=0, completed_iterations=0)
@@ -277,6 +215,7 @@ def run_video_batch(
                     continue
 
                 attempt = 0
+                edit: _EditedPrompt | None = None
                 while True:
                     # Honour Pause and Quit queued before this attempt (e.g. during the model load); Next and Repeat
                     # have no video to act on yet and are dropped.
@@ -299,7 +238,8 @@ def run_video_batch(
                         set_name=set_name,
                         prompt_index=prompt_idx,
                         total_prompts=len(prompts),
-                        prompt=prompt,
+                        # A single clip made again with an edited prompt shows that text, not the first take's rewrite.
+                        **({"prompt": edit.drawn, "enhanced_prompt": ""} if edit is not None and not chained else {"prompt": prompt}),
                         seed=seed,
                         elapsed_secs=time.time() - batch_start,
                         avg_secs=avg,
@@ -352,18 +292,6 @@ def run_video_batch(
                         reference_paths=tuple(getattr(args, "reference_paths", None) or ()),
                         upscale=getattr(args, "upscale", None),
                         upscale_steps=getattr(args, "upscale_steps", None),
-                        review=(
-                            _make_video_review(
-                                skip,
-                                progress_callback=progress_callback,
-                                ran_iterations=ran_iterations,
-                                attempt=attempt,
-                                completed_iterations=completed_iterations,
-                                total_iterations=total_iterations,
-                            )
-                            if with_review
-                            else None
-                        ),
                         no_audio=getattr(args, "no_audio", False),
                         audio_track=getattr(args, "audio_track", None),
                         output_dir=args.output,
@@ -392,6 +320,29 @@ def run_video_batch(
                             seed=seed,
                         ),
                     )
+                    if edit is not None:
+                        request = _with_edited_prompt(request, edit)
+                    review_factory = (
+                        functools.partial(
+                            make_video_review,
+                            skip,
+                            progress_callback=progress_callback,
+                            ran_iterations=ran_iterations,
+                            attempt=attempt,
+                            completed_iterations=completed_iterations,
+                            total_iterations=total_iterations,
+                            upscale=bool(request.upscale),
+                        )
+                        if with_review
+                        else None
+                    )
+                    if review_factory is not None:
+                        review = review_factory(
+                            prompt=_sent_action(request),
+                            start=review_start(extend, num_frames=request.num_frames, upscale=bool(request.upscale)),
+                            discard_label=discard_label(1, extend is not None),
+                        )
+                        request = replace(request, review=review)
                     artifacts = VideoWorkingArtifacts()
                     event_context = {
                         "mode": "video",
@@ -402,8 +353,9 @@ def run_video_batch(
                         "set_name": set_name,
                         "prompt_index": prompt_idx,
                         "total_prompts": len(prompts),
-                        # A chained job's events carry the prompt of their own part instead (see ``_run_parts``).
-                        **({} if chained else {"prompt": prompt}),
+                        # A chained job's events carry the prompt of their own part instead (see ``_run_parts``); a clip made again with an edited
+                        # prompt shows that text.
+                        **({} if chained else {"prompt": prompt if edit is None else request.shown_prompt}),
                         "seed": seed,
                     }
                     next_stopped = False
@@ -425,7 +377,10 @@ def run_video_batch(
                                 completed_iterations=completed_iterations,
                                 total_iterations=total_iterations,
                                 longest_part=getattr(args, "longest_part", None),
+                                review=review_factory,
                             )
+                        elif review_factory is not None and not request.upscale:
+                            outcome = _run_reviewed_clip(workflow, request, artifacts, progress_callback=progress_callback, event_context=event_context)
                         else:
                             outcome = _run_workflow_with_progress(
                                 workflow,
@@ -434,7 +389,7 @@ def run_video_batch(
                                 progress_callback=progress_callback,
                                 event_context=event_context,
                             )
-                    except _VideoCancelled:
+                    except VideoCancelled:
                         print("\n⏹ Video cancelled.")
                         _print_partial_video(artifacts)
                         if artifacts.video_path is not None:
@@ -447,18 +402,24 @@ def run_video_batch(
                             )
                         _emit_cancelled(progress_callback, completed_iterations, total_iterations)
                         return None
-                    except _VideoRetaken:
-                        # The small render is thrown away and the same video is made again: the next attempt, not a finished item.
+                    except VideoRetaken as retaken:
+                        # The take is thrown away and the same video is made again: the next attempt, not a finished item. An edited prompt
+                        # stays for the attempts after it, with its choices drawn once.
                         seed = announce_retake(seed_min=seed_min, seed_max=seed_max)
+                        if retaken.prompt is not None:
+                            edit = _EditedPrompt(retaken.prompt, expand_random_choices(retaken.prompt))
                         continue
-                    except (_VideoDiscarded, _VideoSkipped) as stop:
-                        next_stopped = isinstance(stop, _VideoSkipped)
-                        print("  Video skipped." if next_stopped else "  Small render discarded; skipping the upscale.")
-                        # A discard in part 1 saved nothing, so this prints nothing then; later parts leave the finished ones as the video.
+                    except (VideoDiscarded, VideoSkipped) as stop:
+                        next_stopped = isinstance(stop, VideoSkipped)
+                        # A discard in a later part leaves the finished ones as the video, so only a discard that saved nothing says "discarded".
+                        if next_stopped:
+                            print("  Video skipped.")
+                        elif artifacts.video_path is None:
+                            print("  Video discarded.")
                         _print_partial_video(artifacts)
                         outcome = StageOutcome.skipped
                         skipped_generations += 1
-                        # A discarded small render took real time, so it counts toward the ETA (without the wait for the
+                        # A discarded clip took real time, so it counts toward the ETA (without the wait for the
                         # decision); the partial time of a Next-stopped video does not.
                         artifacts.generation_time = time.monotonic() - started - artifacts.review_wait
                     except Exception as exc:
@@ -518,6 +479,7 @@ def run_video_batch(
                     if action != "repeat" or next_stopped or outcome is StageOutcome.failed:
                         break
                     repeats += 1
+                    edit = None  # a Repeat makes the video again from the prompts as submitted
                     seed = announce_repeat(progress_callback, mode="video", completed_iterations=completed_iterations, total_iterations=total_iterations, seed_min=seed_min, seed_max=seed_max)
 
     total_time = time.time() - batch_start
@@ -538,7 +500,39 @@ def run_video_batch(
     return (last_failure or "Video generation failed.") if batch_failed else None
 
 
-_CONTROL_EXCEPTIONS = (_VideoCancelled, _VideoSkipped, _VideoDiscarded, _VideoRetaken)
+_CONTROL_EXCEPTIONS = (VideoCancelled, VideoSkipped, VideoDiscarded, VideoRetaken)
+
+# Builds the review of one clip or part from its ``prompt``, ``start`` and ``discard_label`` (``make_video_review`` with the iteration's own arguments).
+ReviewFactory = Callable[..., Callable[[Path], None]]
+
+
+@dataclass(frozen=True)
+class _EditedPrompt:
+    """The prompt a retake of a single clip or part 1 was given, and the text its ``{a|b}`` choices were drawn as."""
+
+    text: str
+    drawn: str
+
+
+def _with_edited_prompt(request: VideoGenerationRequest, edit: _EditedPrompt) -> VideoGenerationRequest:
+    """Return *request* with *edit* as its prompt: the planned rewrite and your own text no longer apply, the scene stays as sent."""
+    return replace(
+        request,
+        prompt=edit.text,
+        resolved_prompt=edit.drawn,
+        enhanced_prompt=None,
+        prompt_input=None,
+        resolved_scene=request.sent_scene,
+        enhanced_scene=None,
+    )
+
+
+def _sent_action(request: VideoGenerationRequest) -> str:
+    """Return the action part 1 of *request* sends: the enhanced one when there is one, else the resolved one."""
+    if request.enhanced_prompt is not None:
+        return request.enhanced_prompt
+    return request.resolved_prompt if request.resolved_prompt is not None else request.prompt
+
 
 # Hidden (the gallery skips ``.ziv-tmp-`` names) folder in the save folder that holds the parts of one video while it is made; the process id follows the prefix.
 _CHAIN_FOLDER_PREFIX = ".ziv-tmp-chain-"
@@ -586,6 +580,7 @@ def _run_parts(
     completed_iterations: int,
     total_iterations: int,
     longest_part: float | None = None,
+    review: ReviewFactory | None = None,
 ) -> tuple[StageOutcome, VideoGenerationRequest]:
     """Make one video in parts: part 1 on *workflow*, every later part an Extend of the file the earlier ones made.
 
@@ -595,7 +590,7 @@ def _run_parts(
     newest finished part is copied to a new visible file, which is the video; the folder is then removed. A failure of part 1
     saves nothing. The source an Extend chain started from is never touched.
 
-    Pause waits before a part, Quit and Next stop the video there (``_VideoCancelled`` / ``_VideoSkipped``), a retake in a part after the first makes that part again with a new seed (``_VideoRetaken``) and Repeat stays
+    Pause waits before a part, Quit and Next stop the video there (``VideoCancelled`` / ``VideoSkipped``), a retake in a part after the first makes that part again with a new seed (``VideoRetaken``) and Repeat stays
     queued for the batch. The control exceptions of a part pass through. A failed stage ends the video as ``failed`` with
     ``Part k of N failed: reason``; any other error is raised as a ``RuntimeError`` with that message for the batch loop's
     handler, which fails the video the same way.
@@ -620,18 +615,23 @@ def _run_parts(
         completed_iterations: Finished iterations, for the pause events.
         total_iterations: Iterations in the batch.
         longest_part: The Longest part in seconds the parts were planned under, recorded in the video; ``None`` without one.
+        review: Builds the review of a later part (``make_video_review`` with the iteration's own arguments); ``None`` for a job
+            without Review. Part 1's own is ``request.review``. Without an upscale the runner calls each part's review after the
+            part succeeds and before it becomes the newest part; with one the backend calls it.
 
     Returns:
         The outcome and the last request that ran (the end of the audio track range).
     """
     count = len(parts)
-    texts = part_texts(request.next_parts, count - 1)
+    texts = list(part_texts(request.next_parts, count - 1))
+    # Your own text per box, kept in step with *texts* when the record holds one; an edited prompt replaces both entries.
+    inputs = list(part_texts(request.next_parts_input, count - 1)) if request.next_parts_input else None
+    edited = False
     extends = request.extend is not None
+    by_runner = review is not None and not request.upscale
     save_dir = Path(request.output_dir)
     suffix = f".{request.output_format}"
-    # A process makes one video at a time, so an earlier chain folder of this process is a leftover (a part still locked when it was removed); so is a killed process's.
-    sweep_stale_folders(save_dir, _CHAIN_FOLDER_PREFIX, own=True)
-    folder = Path(tempfile.mkdtemp(dir=save_dir, prefix=f"{_CHAIN_FOLDER_PREFIX}{os.getpid()}-"))
+    folder = _make_hidden_folder(save_dir)
     newest: Path | None = None
     try:
         first_request = replace(request, output_dir=str(folder), filename=f"part-1{suffix}")
@@ -643,6 +643,9 @@ def _run_parts(
         if outcome is not StageOutcome.success:
             _label_failure(artifacts, 1, count, outcome)
             return outcome, request
+        if by_runner:
+            with _part_errors(1, count):
+                timed_review(first_request.review, artifacts)(Path(artifacts.video_path))
         newest = Path(artifacts.video_path)
         first = build_video_config_payload(first_request, artifacts)
         spent = artifacts.generation_time
@@ -651,6 +654,9 @@ def _run_parts(
         _emit_part_finished(progress_callback, event_context, 1, count, newest)
         for index, part in enumerate(parts[1:], start=2):
             seed = part_seed(request.seed, index, *seeds)
+            # The choices of a text are made once, so a plain retake changes only the seed.
+            action = expand_random_choices(texts[index - 2])
+            take = 1
             while True:
                 _between_parts(skip, progress_callback=progress_callback, part=index, count=count, completed_iterations=completed_iterations, total_iterations=total_iterations)
                 part_artifacts = VideoWorkingArtifacts()
@@ -658,15 +664,16 @@ def _run_parts(
                     with _part_errors(index, count):
                         source = replace(load_extend_source(newest), prompt=None)
                         step_callback = _interruptible_step_callback(_make_step_progress_callback(progress_callback, **step_context, part=index, n_parts=count), skip)
+                        # Every take has its own file: a browser may still hold the one before it open, and Windows cannot replace that.
                         last = _part_request(
                             request,
                             part,
                             source=source,
                             folder=folder,
-                            name=f"part-{index}{suffix}",
+                            name=f"part-{index}{suffix}" if take == 1 else f"part-{index}-{take}{suffix}",
                             done=done,
                             seed=seed,
-                            action=expand_random_choices(texts[index - 2]),
+                            action=action,
                             step_callback=step_callback,
                         )
                         record = _chain_record(
@@ -677,16 +684,39 @@ def _run_parts(
                             parts=index,
                             extend_frames=done + part.frames if extends else None,
                             longest_part=longest_part,
+                            next_parts=clean_part_lines(texts) if edited else None,
+                            next_parts_input=clean_part_lines(inputs) if edited and inputs is not None else None,
                         )
-                        last = replace(last, record=record)
+                        part_review = (
+                            None
+                            if review is None
+                            else review(
+                                prompt=action,
+                                start=review_start(last.extend, num_frames=last.num_frames, upscale=bool(last.upscale)),
+                                discard_label=discard_label(index, extends),
+                            )
+                        )
+                        last = replace(last, record=record, review=part_review)
                         print(_part_line(index, count, part, last.seed, extends=True))
                         outcome = _run_workflow_with_progress(
                             extend_workflow, last, part_artifacts, progress_callback=progress_callback, event_context={**event_context, "prompt": last.shown_prompt, "part": index, "n_parts": count}
                         )
-                except _VideoRetaken:
-                    # Only this part is made again, with a new seed; the finished parts stay.
+                        if outcome is StageOutcome.success and by_runner:
+                            timed_review(part_review, part_artifacts)(folder / last.filename)
+                except VideoRetaken as retaken:
+                    # Only this part is made again, with a new seed and the edited prompt, if any; the finished parts and the later texts stay.
                     seed = announce_retake(seed_min=seeds[0], seed_max=seeds[1])
+                    if retaken.prompt is not None:
+                        texts[index - 2] = retaken.prompt
+                        if inputs is not None:
+                            inputs[index - 2] = retaken.prompt
+                        action = expand_random_choices(retaken.prompt)
+                        edited = True
+                    take += 1
                     continue
+                finally:
+                    # The wait of every take, also one that ends in a retake or a stop, stays out of the video's time.
+                    artifacts.review_wait += part_artifacts.review_wait
                 break
             if outcome is not StageOutcome.success:
                 artifacts.failure_message = part_artifacts.failure_message
@@ -701,15 +731,67 @@ def _run_parts(
         return StageOutcome.success, last
     finally:
         try:
-            if newest is None:
-                artifacts.video_path = artifacts.filename = None
-            else:
-                video = unique_output_path(save_dir, generate_filename(request.filename_base), suffix)
-                try:
-                    shutil.copyfile(newest, video)
-                except OSError as exc:
-                    raise RuntimeError(f"the video could not be saved as {video.name} ({exc})") from exc
-                artifacts.video_path, artifacts.filename = video, video.name
+            _save_newest(newest, artifacts, request, save_dir=save_dir, suffix=suffix)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _make_hidden_folder(save_dir: Path) -> Path:
+    """Return a new hidden folder in *save_dir* (made when it does not exist yet) that holds the files of one video until one of them is saved."""
+    save_dir.mkdir(parents=True, exist_ok=True)
+    # A process makes one video at a time, so an earlier folder of this process is a leftover (a file still locked when it was removed); so is a killed process's.
+    sweep_stale_folders(save_dir, _CHAIN_FOLDER_PREFIX, own=True)
+    return Path(tempfile.mkdtemp(dir=save_dir, prefix=f"{_CHAIN_FOLDER_PREFIX}{os.getpid()}-"))
+
+
+def _save_newest(newest: Path | None, artifacts: VideoWorkingArtifacts, request: VideoGenerationRequest, *, save_dir: Path, suffix: str) -> None:
+    """Copy *newest*, the file in the hidden folder that is the video, to a new visible name and make it the video of *artifacts*.
+
+    The copy is a byte copy, so everything the file carries (its record, the data of an Extend) stays. With no *newest* the video
+    has no file, and nothing names the hidden folder.
+
+    Raises:
+        RuntimeError: If the copy fails.
+    """
+    if newest is None:
+        artifacts.video_path = artifacts.filename = None
+        return
+    video = unique_output_path(save_dir, generate_filename(request.filename_base), suffix)
+    try:
+        shutil.copyfile(newest, video)
+    except OSError as exc:
+        raise RuntimeError(f"the video could not be saved as {video.name} ({exc})") from exc
+    artifacts.video_path, artifacts.filename = video, video.name
+
+
+def _run_reviewed_clip(
+    workflow: GenerationWorkflow,
+    request: VideoGenerationRequest,
+    artifacts: VideoWorkingArtifacts,
+    *,
+    progress_callback: ProgressCallback | None,
+    event_context: dict[str, Any],
+) -> StageOutcome:
+    """Make one clip without an upscale, review it, and save it only on Approve.
+
+    The clip is made in a hidden folder in the save folder and reviewed there. On Approve it is copied to a new visible file, which is
+    the video; with any other decision, or a failure, nothing is saved and ``artifacts.video_path`` is ``None``. The folder is removed
+    at the end. The control exceptions of the review pass through.
+    """
+    save_dir = Path(request.output_dir)
+    suffix = f".{request.output_format}"
+    folder = _make_hidden_folder(save_dir)
+    approved: Path | None = None
+    try:
+        outcome = _run_workflow_with_progress(workflow, replace(request, output_dir=str(folder), filename=f"clip{suffix}"), artifacts, progress_callback=progress_callback, event_context=event_context)
+        if outcome is StageOutcome.success:
+            clip = Path(artifacts.video_path)
+            timed_review(request.review, artifacts)(clip)
+            approved = clip
+        return outcome
+    finally:
+        try:
+            _save_newest(approved, artifacts, request, save_dir=save_dir, suffix=suffix)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -742,7 +824,7 @@ def _label_failure(artifacts: VideoWorkingArtifacts, index: int, count: int, out
 def _between_parts(skip: SkipSignal, *, progress_callback: ProgressCallback | None, part: int, count: int, completed_iterations: int, total_iterations: int) -> None:
     """Act on a control queued before part *part* starts.
 
-    Pause waits for a resume, Quit raises ``_VideoCancelled`` and Next ``_VideoSkipped``. Repeat is left queued for the
+    Pause waits for a resume, Quit raises ``VideoCancelled`` and Next ``VideoSkipped``. Repeat is left queued for the
     batch, which acts on it after the last part.
     """
     if skip.pending() not in {"pause", "quit", "skip"}:
@@ -752,9 +834,9 @@ def _between_parts(skip: SkipSignal, *, progress_callback: ProgressCallback | No
         print(f"  Resumes with part {part} of {count}")
         action = pause_until_resumed(skip, progress_callback=progress_callback, mode="video", completed_iterations=completed_iterations, total_iterations=total_iterations)
     if action == "quit":
-        raise _VideoCancelled
+        raise VideoCancelled
     if action == "skip":
-        raise _VideoSkipped
+        raise VideoSkipped
     if action == "repeat":
         skip.queue_action("repeat")
 
@@ -796,8 +878,13 @@ def _chain_record(
     parts: int,
     extend_frames: int | None,
     longest_part: float | None,
+    next_parts: tuple[str, ...] | None = None,
+    next_parts_input: tuple[str, ...] | None = None,
 ) -> Callable[[VideoWorkingArtifacts], dict[str, Any]]:
-    """Return the builder of the payload a chain's file carries after part *parts* (part 1's payload brought up to date)."""
+    """Return the builder of the payload a chain's file carries after part *parts* (part 1's payload brought up to date).
+
+    *next_parts* and *next_parts_input* replace the texts part 1's payload holds, when a part was retaken with an edited prompt.
+    """
 
     def _record(artifacts: VideoWorkingArtifacts) -> dict[str, Any]:
         return chain_config_payload(
@@ -808,6 +895,8 @@ def _chain_record(
             parts=parts,
             extend_frames=extend_frames,
             longest_part=longest_part,
+            next_parts=next_parts,
+            next_parts_input=next_parts_input,
         )
 
     return _record

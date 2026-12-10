@@ -70,7 +70,7 @@
     next: phase === 'enhance' ? 'Skip this rewrite'
       : job.stageName === 'upscale' && stageBars(job).length ? `Skip this ${noun} (the base ${noun} is discarded too)` : `Skip this ${noun}`,
     repeat: `Repeat this ${noun}`,
-    approve: 'Approve and upscale',
+    approve: 'Approve',
     retake: `Make this ${noun} again with a new seed`,
     discard: `Discard this ${noun}`,
     quit: 'Cancel job'

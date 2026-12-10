@@ -257,7 +257,7 @@ class _JobRecord:
     # ``{"iteration": n, "attempt": k}`` (a video's also ``"version"``) from the pause of a render until ``job_resumed``; reconnecting browsers see it in the snapshot.
     review: dict[str, Any] | None = None
     review_decided: bool = False
-    # Temporary video of the small render under review; server-side only, never in events or snapshots.
+    # Temporary video of the clip or part under review; server-side only, never in events or snapshots.
     review_path: str | None = None
     # Counts the video review pauses of the job, so each one has its own preview URL; carried in ``review.version``.
     review_version: int = 0
@@ -410,7 +410,7 @@ class WebRunner:
             job_type="video",
             exclusive=True,
             control_signal=control_signal,
-            supported_controls=supported_controls if supported_controls is not None else generation_supported_controls(review=review_enabled(args)),
+            supported_controls=supported_controls if supported_controls is not None else generation_supported_controls(review=bool(args.review)),
             context={"output_dir": getattr(args, "output", None), **(context or {})},
             planned_targets=planned_targets,
             admission_check=admission_check,
@@ -740,7 +740,7 @@ class WebRunner:
             return record.result_path
 
     def get_job_review_path(self, job_id: str) -> str | None:
-        """Return the temporary video of the small render under review, or ``None`` when no review of this job is pending."""
+        """Return the temporary video of the clip or part under review, or ``None`` when no review of this job is pending."""
         record = self._get_job(job_id)
         with record.lock:
             return record.review_path if record.review is not None else None
@@ -773,9 +773,25 @@ class WebRunner:
         """Return the active generation job (running, paused, or next in line), if one exists."""
         return self.list_jobs()["active_job"]
 
-    def queue_job_control(self, job_id: str, action: str) -> dict[str, Any]:
-        """Queue a supported control action for an active job; quitting a queued job removes it."""
+    def queue_job_control(self, job_id: str, action: str, *, prompt: str | None = None) -> dict[str, Any]:
+        """Queue a supported control action for an active job; quitting a queued job removes it.
+
+        Args:
+            job_id: The job.
+            action: The control.
+            prompt: The edited prompt of a retake of a video review; ``None`` keeps the text.
+
+        Raises:
+            KeyError: If the job is unknown.
+            UnsupportedJobControlError: If the job cannot take the control now.
+            ValueError: If *prompt* is blank, or comes with anything but a retake of a video review. The review stays open.
+        """
         normalized = action.strip().lower()
+        if prompt is not None:
+            if not prompt.strip():
+                raise ValueError("The retake prompt cannot be blank.")
+            if normalized != "retake":
+                raise ValueError("Only a retake carries a prompt.")
         if normalized == "quit" and self.cancel_queued(job_id):
             return {"job_id": job_id, "action": normalized, "status": "cancelled"}
         record = self._get_job(job_id)
@@ -791,11 +807,13 @@ class WebRunner:
                     raise UnsupportedJobControlError(f"'{action}' is not available for this job.")
                 # The first decision latches, so any later one is a conflict. The review itself stays on the record
                 # until job_resumed, so a snapshot taken in between still shows the render instead of a plain pause.
+                if prompt is not None and record.job_type != "video":
+                    raise ValueError("Only the review of a video carries a retake prompt.")
                 record.review_decided = True
                 if normalized == "quit":
                     record.control_signal.queue_action("quit")
                 else:
-                    record.control_signal.set_review_decision(normalized)
+                    record.control_signal.set_review_decision(normalized, prompt=prompt)
             elif normalized in REVIEW_DECISION_CONTROLS:
                 if record.review is not None:
                     raise UnsupportedJobControlError("This review has already been decided.")
@@ -1489,6 +1507,9 @@ class WebRunner:
             elif event["type"] in ("workflow_started", "generation_finished") and "prompt" in event:
                 # A part of a video made in parts shows its own text, and the finished video part 1's, on later events and for reconnecting clients too.
                 record.prompt_progress = {**record.prompt_progress, "prompt": event["prompt"]}
+            elif event["type"] == "generation_started" and "enhanced_prompt" in event:
+                # A clip made again with an edited prompt drops the first take's rewrite from the progress later events carry.
+                record.prompt_progress = {**record.prompt_progress, "prompt": event["prompt"], "enhanced_prompt": event["enhanced_prompt"]}
             enriched_event = {
                 **record.prompt_progress,
                 "event_id": record.next_event_id,

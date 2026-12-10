@@ -7,10 +7,10 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from zvisiongenerator.backends import supports_video_audio, supports_video_extend, video_family_on_platform
+from zvisiongenerator.backends import supports_video_audio, supports_video_extend
 from zvisiongenerator.core.video_types import ExtendSource
 from zvisiongenerator.utils.model_metadata import alias_map
-from zvisiongenerator.utils.config import load_config
+from zvisiongenerator.utils.config import load_config, video_family
 from zvisiongenerator.utils.ffmpeg import require_ffmpeg
 from zvisiongenerator.utils.paths import resolve_model_path
 from zvisiongenerator.utils.prompt_enhance import EnhanceContext
@@ -152,7 +152,7 @@ def extend_source_response(payload: Any, web_config: WebUiConfig) -> dict[str, A
     fps = probe.fps if probe is not None else 0.0
     chosen_model = model or (recorded_model if recorded_model in web_config.video_model_options else None) or preferred_option(web_config.default_models.video, web_config.video_model_options)
     resolved_model = _resolve_video_model(chosen_model, web_config.app_config)
-    family = video_family_on_platform(web_config.app_config, resolved_model[1]) if resolved_model is not None else None
+    family = video_family(web_config.app_config, resolved_model[1]) if resolved_model is not None else None
     inspection = with_family_problems(inspection, family)
     extend_frames = None if requested_frames is None and fps <= 0 else resolve_extend_frames(frames=requested_frames, seconds=None, fps=fps, strict=False, step=extend_step(family))[0]
     window = window_frames(extend_frames, family) if extend_frames is not None else None
@@ -201,7 +201,7 @@ def _model_family(model: str | None) -> VideoFamily | None:
         return None
     config = load_config()
     resolved = _resolve_video_model(model, config)
-    return video_family_on_platform(config, resolved[1]) if resolved is not None else None
+    return video_family(config, resolved[1]) if resolved is not None else None
 
 
 def extend_context_from_body(raw: dict[str, Any], prompt: str) -> EnhanceContext:

@@ -9,19 +9,22 @@ from __future__ import annotations
 import json
 import struct
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 from safetensors.numpy import load as _load_tensors
 from safetensors.numpy import save as _save_tensors
 
-from zvisiongenerator.utils.extend_data import read_extend_data
+from zvisiongenerator.utils.extend_data import append_extend_data, read_extend_data
 
 if TYPE_CHECKING:
     from zvisiongenerator.core.video_types import ExtendSource
 
-__all__ = ["H3Tail", "pack_h3_tail", "unpack_h3_tail", "usable_h3_tail"]
+__all__ = ["MATCH_FRAMES", "H3Tail", "pack_h3_tail", "save_h3_tail", "unpack_h3_tail", "usable_h3_tail"]
 
+# The carried frames a colour match measures: the first 17 of the window, before the cross-fade into the new frames.
+MATCH_FRAMES = 17
 _LATENT_CHANNELS = 24
 _LATENT_FRAMES = 7
 _FULL_STRIDE = 16
@@ -47,6 +50,12 @@ def pack_h3_tail(tail: H3Tail, *, frame_count: int) -> bytes:
     tensors = {"full": tail.full, "half": tail.half, "curves": tail.curves}
     present = {name: np.ascontiguousarray(array) for name, array in tensors.items() if array is not None}
     return _save_tensors(present, metadata={_FRAME_COUNT_KEY: str(frame_count)})
+
+
+def save_h3_tail(path: Path, tail: H3Tail | None, *, frame_count: int) -> None:
+    """Append *tail* to the video at *path* as its extend data; *frame_count* is the frame count of the file that keeps it. ``None`` stores nothing."""
+    if tail is not None:
+        append_extend_data(path, pack_h3_tail(tail, frame_count=frame_count))
 
 
 def unpack_h3_tail(data: bytes, *, width: int, height: int, frame_count: int) -> H3Tail | None:

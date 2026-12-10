@@ -321,11 +321,11 @@ describe('jobSettingsPrefill', () => {
     expect(jobSettingsPrefill({ mode: 'image', prompt: 'a lake', review: 'true' }).patch.upscaleReview).toBe(false);
   });
 
-  it('restores the review choice of an upscaled video job', () => {
+  it('restores the review choice of a video job, upscaled or not', () => {
     const video = { mode: 'video', prompt: 'waves', video_upscale_factor: '2', upscale: '2' };
-    expect(jobSettingsPrefill({ ...video, review: 'true' }).patch).toMatchObject({ videoUpscaleEnabled: true, videoUpscaleReview: true });
-    expect(jobSettingsPrefill(video).patch.videoUpscaleReview).toBe(false);
-    expect(jobSettingsPrefill({ mode: 'video', prompt: 'waves', review: 'true' }).patch.videoUpscaleReview).toBe(false);
+    expect(jobSettingsPrefill({ ...video, review: 'true' }).patch).toMatchObject({ videoUpscaleEnabled: true, videoReview: true });
+    expect(jobSettingsPrefill(video).patch.videoReview).toBe(false);
+    expect(jobSettingsPrefill({ mode: 'video', prompt: 'waves', review: 'true' }).patch).toMatchObject({ videoUpscaleEnabled: false, videoReview: true });
     expect(jobSettingsPrefill({ ...video, review: 'true' }).patch.upscaleReview).toBeUndefined();
   });
 

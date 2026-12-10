@@ -264,7 +264,7 @@ describe('WorkspacePage on a phone', () => {
 
     it('drops the Audio chip while a track is set, when nothing else is left in it', async () => {
       const context = makeContext();
-      context.video_model_defaults = { 'ltx-8': makeVideoDefaults({ hidden_controls: ['low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'] }) };
+      context.video_model_defaults = { 'ltx-8': makeVideoDefaults({ hidden_controls: ['low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_review'] }) };
       draft.patch({ workflow: 'txt2vid', model: 'ltx-8' });
       workspaceApiMocks.getWorkspaceCoreContext.mockResolvedValue(context);
       app = flushSync(() => mount(WorkspacePage, { target }));

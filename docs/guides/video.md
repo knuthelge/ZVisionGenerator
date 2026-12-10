@@ -131,7 +131,7 @@ Extend continues a clip from where it ends: it generates what happens next, with
 
 The extension takes the source's size and frame rate, and starts from its model and LoRAs when they're still installed. In the Web UI, Extend keeps its own prompt, model, settings, **Batch size** and **Seed** apart from **New**'s, and offers only the models that can extend: choosing a source never changes what **New** holds. **Reuse settings** on an extension brings back its source, scene, prompt, length, **Upscale** as it was made, and **Auto chain** when it was made in parts. **On a phone,** the **Extend** kind's **Source** chip takes the place of **Images**.
 
-**Upscale** works in Extend as it does in **New**: the new part is made at half the clip's size, upscaled 2× and joined, so the clip keeps its size. Turn on **Review** to look at the half-size render first; it shows the whole window, which opens with about a second of the clip's end. The clip's width and height must be multiples of 64 (clips made with Upscale always are). A clip made with Upscale can be extended with Upscale on or off; with it off the extension is made at full size. MiniMax H3 upscales on Windows and Linux only. See [Video as it's made](../concepts/upscaling.md#video-upscale).
+**Upscale** works in Extend as it does in **New**: the new part is made at half the clip's size, upscaled 2× and joined, so the clip keeps its size. The clip's width and height must be multiples of 64 (clips made with Upscale always are). A clip made with Upscale can be extended with Upscale on or off; with it off the extension is made at full size. MiniMax H3 upscales on Windows and Linux only. See [Video as it's made](../concepts/upscaling.md#video-upscale).
 
 ### Extend from a point { #from-a-point }
 
@@ -155,6 +155,8 @@ Extend can also continue from a moment inside the clip instead of from its end. 
 - With the enhancer on, it writes only the action by default, using the previous clip's action as context without repeating it, so a chain of extensions keeps the same look. For a clip made in parts, that is its last part's action.
 
 Extend a result again to make the clip longer still. Several runs or several prompts make separate extensions of the same source, each with a new seed.
+
+MiniMax H3 slows the colour change that builds up over many Extends: each clip saves the model's own data for its last second, and the next Extend, or the next part of an Auto chain, continues from it. Where the clip being extended has no data, such as a clip from another program, an upscale or HDR copy from the Gallery, or the cut that an [Extend from a point](#from-a-point) continues from, the new part is colour matched to the clip's end instead, and the new clip has data again.
 
 If the source's model isn't downloaded, the default video model runs instead, and a LoRA the source used that is no longer installed is skipped.
 
@@ -246,17 +248,15 @@ What happens depends on which boxes hold text:
     - Put a spoken line in the part where it is said. A line in quotes in the Scene is spoken in every part; a warning says so, and **Move to Part 1** moves the quoted sentences to the end of Part 1.
     - Describe each voice in the Scene, so it sounds the same in every part.
     - Keep a part's speech short and let it end before the part does.
-    - A Mac running MiniMax H3 carries no sound across seams, so a voice can change at one.
 
 ??? note "Seams"
 
-    Each part starts from the last frames of the one before, so a seam can show as a small jump in the picture or the sound. LTX carries 25 frames from one part to the next. MiniMax H3 carries 22 on Windows and Linux but 1 on a Mac, so its seams show more there.
+    Each part starts from the last frames of the one before, so a seam can show as a small jump in the picture or the sound. LTX carries 25 frames from one part to the next, and MiniMax H3 carries 22.
 
 ### While it makes parts
 
 - **Nothing reaches the Gallery until the video ends.** The Workspace preview plays the newest finished part, muted, and a newer part waits behind a *Part 3 ready* chip while you watch one. When the video ends, the newest part is saved as one normal video.
 - **Cancel** and **Skip** keep the parts that finished: the newest one is saved as the video. A part that was stopped is not in the file.
-- **With Review on,** every part pauses before its upscale, and the line names the part, as in *Part 2 of 3*. **Approve** carries on, **Retake** makes that part again with a new seed, and **Discard** ends the video there and keeps the parts that finished, like **Skip**; a discard in part 1 leaves nothing to keep.
 - **A failure after part 1** says *Part 3 of 5 failed*, with the reason, and the saved video keeps the parts that finished. A failure in part 1 saves nothing.
 - **If the app is killed mid-run,** nothing is saved.
 - **Pause** waits until the running part ends.
@@ -264,7 +264,17 @@ What happens depends on which boxes hold text:
 
 ### What the file records
 
-The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. **Reuse settings** turns **Auto chain** on, sets **Longest part** as the video was made (empty when it had none), sets **Upscale** as it was made, and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene and then **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings). A later part you retook used a seed of its own, so the recorded seed doesn't make the video again.
+The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. **Reuse settings** turns **Auto chain** on, sets **Longest part** as the video was made (empty when it had none), sets **Upscale** as it was made, and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene and then **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings). A later part you retook used a seed of its own, so the recorded seed doesn't make the video again. A part retaken with an edited action is recorded with it.
+
+## Review a clip { #review-a-clip }
+
+Turn on **Review** (`--review`) to look at each clip before it goes on. It is in the **Video** group of *Settings* and works in **New**, **Extend** and **Auto chain**, with **Upscale** on or off. **On a phone,** it is in the **Audio** chip.
+
+Every clip, extension or part pauses once: before its upscale when **Upscale** is on, otherwise when it is finished.
+
+- **Approve** (++y++) carries on, to the upscale, the next part or the saved video.
+- **Retake** (++r++) makes the clip or part again with a new seed. To change what happens, press the prompt line, edit the action and press **Retake**. The parts after a retaken part continue from the new one.
+- The third button (++n++) ends the video and says what is kept: **Discard video**, **Discard extension** (the clip you extended stays as it was), **Keep only part 1**, **Keep only parts 1–2** and so on. A batch carries on with its next video.
 
 ## Make an HDR copy { #hdr }
 

@@ -15,12 +15,13 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from zvisiongenerator.backends import prompt_enhancer_session, release_accelerator_memory, video_family_on_platform
+from zvisiongenerator.backends import prompt_enhancer_session, release_accelerator_memory
 from zvisiongenerator.core.job_plan import EnhancerUsed, EnhanceStatus, IterationPlan, JobPlan
 from zvisiongenerator.core.progress_events import ProgressCallback, emit_progress
 from zvisiongenerator.downloads.plans import enhancer_plan
 from zvisiongenerator.job_controls import pause_until_resumed, seed_range
 from zvisiongenerator.licence_cli import print_licence_notice
+from zvisiongenerator.utils.config import video_family
 from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, NoteMemory, describe_sources, job_note_sources, load_note_image, unseen_message
 from zvisiongenerator.utils.prompt_compose import expand_random_choices, is_original_prompt
 from zvisiongenerator.utils.paths import join_huggingface_revision
@@ -233,7 +234,7 @@ def run_preflight(
         return JobPlan(iterations, cancelled=True, idea=idea)
     pause = _make_pause(control, mode=mode, total_iterations=total_iterations, progress_callback=progress_callback)
     caption = mode == "image" and getattr(args, "enhance_format", None) == "json"
-    family = video_family_on_platform(config, model_family) if video and model_family else None
+    family = video_family(config, model_family) if video and model_family else None
     context = _job_context(args, mode=mode, family=family)
     note_sources = job_note_sources(args, mode=mode)
 

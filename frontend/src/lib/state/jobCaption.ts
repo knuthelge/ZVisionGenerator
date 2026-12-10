@@ -2,7 +2,7 @@ import type { ActiveJobState, JobControlAction, JobInput } from '$lib/types';
 import { jobStatusLine } from './jobStatusLine';
 import {
   activeDownload, audioRows, downloadView, enhanceProgress, finishingLabel, headline, isActive, isAudioJob, isCutoutJob, isFileJob, isHdrJob, isPaused, isVoiceDesignJob, itemActivity, itemNoun, iterations,
-  jobPhase, jobTone, loadBody, outcome, stageBars, stepUnit, voiceDesignProgress,
+  isVideo, jobPhase, jobTone, loadBody, outcome, stageBars, stepUnit, voiceDesignProgress,
 } from './jobView';
 
 /** The words beside the job ring: the "now" caption, the headline and the time line. Every function here is pure. */
@@ -22,6 +22,12 @@ export interface Caption {
 
 const sentence = (text: string): Caption => ({ lead: [text], line: [], wrap: true });
 const parts = (lead: string[], line: string[] = []): Caption => ({ lead, line });
+
+/** What waits for a decision in a video's review: the part of a video made in parts, the extension, or the video. The decisions are not listed, so none can be left out. */
+function reviewReady(job: ActiveJobState): string {
+  if (job.videoPart && job.videoPart.parts > 1) return `Part ${job.videoPart.part} of ${job.videoPart.parts} is ready`;
+  return job.workflow === 'extend' ? 'The extension is ready' : 'The video is ready';
+}
 
 /** The "now" caption beside the ring, or null when the headline and the mark already say it (Done). */
 export function caption(job: ActiveJobState): Caption | null {
@@ -48,7 +54,7 @@ function _caption(job: ActiveJobState): Caption | null {
     if (tone === 'failed') return phase === 'generate' && job.totalSteps > 0 && !isHdrJob(job) ? parts([`Stopped at ${stepUnit(job).toLowerCase()} ${job.currentStep} of ${job.totalSteps}`]) : null;
     return sentence(ended.text);
   }
-  if (job.review) return sentence('Approve or discard the small render');
+  if (job.review) return sentence(isVideo(job) ? reviewReady(job) : 'Approve or discard the small render');
   const download = activeDownload(job);
   if (download) {
     // The part and the time left are what a person waits for; the bytes and the speed are the raw line.

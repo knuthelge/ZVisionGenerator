@@ -197,7 +197,7 @@ video_families:
     extend_frame_step: 8
     # The frames of the source's end an extension carries into its window (4 latent frames); the window is these plus the new frames.
     carry_frames: 25
-    capabilities: { i2v: true, end_frame: true, extend: true, upscale: true, upscale_review: true, lora: true, audio: true, low_memory: true, audio_track: true, audio_track_upscale: true }
+    capabilities: { i2v: true, end_frame: true, extend: true, upscale: true, lora: true, audio: true, low_memory: true, audio_track: true, audio_track_upscale: true }
     # Lightricks' distilled LoRA: `ziv model model --model-type ltx-2.3 --distill` merges it into a plain-dev
     # checkpoint, which otherwise renders broken at the 8 steps the app runs LTX at.
     distilled_lora:
@@ -251,10 +251,9 @@ video_families:
     extend_frame_step: 17
     extend_fps: 24 # an Extend source must run at 24 fps
     carry_frames: 22 # 17 * 1 + 5, the smallest valid clip
-    platform_carry_frames: { darwin: 1 } # macOS renders an image-to-video clip from the source's last frame, so one frame is carried
-    capabilities: { i2v: true, end_frame: true, extend: true, upscale: true, upscale_review: true, lora: true, audio: true, low_memory: false, audio_track: true, audio_track_upscale: false }
+    capabilities: { i2v: true, end_frame: true, extend: true, upscale: true, lora: true, audio: true, low_memory: false, audio_track: true, audio_track_upscale: false }
     platform_capabilities:
-      darwin: { upscale: false, upscale_review: false }
+      darwin: { upscale: false }
     schedules: # both platforms
       8: { forwards: 8, video_shift: 6.0, audio_shift: 3.0 }
       4: { forwards: 4, video_shift: 6.0, audio_shift: 3.0 }

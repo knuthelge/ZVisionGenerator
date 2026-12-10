@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import struct
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from tests._factories import make_extend_source
+from tests._factories import make_extend_source, mp4_box, stub_mp4
 from zvisiongenerator.utils.extend_data import append_extend_data
 from zvisiongenerator.utils.h3_tail import H3Tail, pack_h3_tail, unpack_h3_tail, usable_h3_tail
 
@@ -30,7 +29,7 @@ def _unpack(data: bytes, **overrides) -> H3Tail | None:
 def _clip(tmp_path: Path, tail: H3Tail | None, *, frame_count: int = FRAMES) -> Path:
     """Write a minimal MP4 that carries *tail* (when given) for a clip of *frame_count* frames."""
     path = tmp_path / "clip.mp4"
-    path.write_bytes(struct.pack(">I4s", 12, b"ftyp") + b"isom" + struct.pack(">I4s", 18, b"mdat") + b"d" * 10)
+    path.write_bytes(stub_mp4(mp4_box(b"mdat", b"d" * 10)))
     if tail is not None:
         append_extend_data(path, pack_h3_tail(tail, frame_count=frame_count))
     return path

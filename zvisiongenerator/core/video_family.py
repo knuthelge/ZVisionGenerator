@@ -6,7 +6,7 @@ branching on its name. Everything here is pure.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 __all__ = ["ANY_FRAMES", "UNDESCRIBED_UPSCALE_STEPS", "FrameRule", "SettledSteps", "VideoCapabilities", "VideoFamily", "settle_video_steps"]
@@ -46,7 +46,6 @@ class VideoCapabilities:
     end_frame: bool
     extend: bool
     upscale: bool
-    upscale_review: bool
     lora: bool
     audio: bool
     low_memory: bool
@@ -74,7 +73,6 @@ class VideoFamily:
         carry_frames: The frames of the source's end an extension carries into its window (the window is these plus the new frames).
         default_upscale_steps: The steps of an upscaled clip when none are given.
         extend_fps: The one frame rate an extension source must run at, or ``None`` when the family extends a clip at its own rate.
-        platform_carry_frames: Per ``sys.platform``, the ``carry_frames`` that differ there (H3 on macOS continues from the last frame alone).
         max_reference_images: The most reference images a clip takes; 0 when the family takes none.
     """
 
@@ -91,7 +89,6 @@ class VideoFamily:
     carry_frames: int
     default_upscale_steps: int
     extend_fps: int | None = None
-    platform_carry_frames: dict[str, int] = field(default_factory=dict)
     max_reference_images: int = 0
 
 

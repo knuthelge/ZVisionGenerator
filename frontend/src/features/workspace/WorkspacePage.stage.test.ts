@@ -1076,7 +1076,7 @@ describe('WorkspacePage extend', () => {
       'workflow', 'model', 'preset', 'loras', 'prompt_source', 'prompt_scene', 'prompt_inline', 'prompt_enhance', 'prompt_enhance_auto',
       'prompt_file_path', 'prompt_file_option', 'prompt_file_preview', 'prompt_file_edit',
       'source_video', 'source_video_path', 'source_video_clear', 'extend_length', 'runs', 'steps', 'seed', 'audio', 'low_memory',
-      'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review',
+      'video_upscale_enabled', 'video_upscale_factor', 'video_review',
     ];
     context.prompt_enhancer = ENHANCER;
     return context;
@@ -1556,7 +1556,7 @@ describe('WorkspacePage extend', () => {
       await mountExtend();
       await chooseSource(sceneSource());
       draft.update('videoUpscaleEnabled', true);
-      draft.update('videoUpscaleReview', true);
+      draft.update('videoReview', true);
       await settle();
 
       const form = await submit();
@@ -1629,7 +1629,7 @@ describe('WorkspacePage extend', () => {
 
       await applyClip();
 
-      expect(draft.state).toMatchObject({ steps: 6, ratio: '9:16', size: 's', audio: false, lowMemory: true, videoUpscaleEnabled: true, videoUpscaleReview: true, appliedPreset: 'clip' });
+      expect(draft.state).toMatchObject({ steps: 6, ratio: '9:16', size: 's', audio: false, lowMemory: true, videoUpscaleEnabled: true, videoReview: true, appliedPreset: 'clip' });
       const form = await submit();
       expect(form?.get('workflow')).toBe('extend');
       expect(form?.get('source_video')).toBe(SOURCE);

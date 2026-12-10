@@ -2137,15 +2137,16 @@ describe('hydrateFromContext – keepChangedSettings', () => {
       });
 
       it('clears the low-memory and upscale settings the model lacks', () => {
-        const ctx = familyContext({ hidden_controls: ['low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'] });
+        const ctx = familyContext({ hidden_controls: ['low_memory', 'video_upscale_enabled', 'video_upscale_factor'] });
         draft.hydrateFromContext(ctx, 'ltx-2');
-        draft.patch({ lowMemory: false, videoUpscaleEnabled: true, videoUpscaleReview: true });
+        draft.patch({ lowMemory: false, videoUpscaleEnabled: true, videoReview: true });
 
         switchTo(ctx, 'h3');
 
         expect(draft.state.lowMemory).toBe(true);
         expect(draft.state.videoUpscaleEnabled).toBe(false);
-        expect(draft.state.videoUpscaleReview).toBe(false);
+        // Review is its own setting: a model that cannot upscale keeps it.
+        expect(draft.state.videoReview).toBe(true);
       });
 
       it('leaves those settings alone for a model that has the controls', () => {
@@ -2279,7 +2280,7 @@ describe('applyPreset', () => {
     enhanceSettings: { style: 'cinematic' } as DraftState['enhanceSettings'], enhanceSettingsVideo: { style: 'dreamy' } as DraftState['enhanceSettingsVideo'],
     enhanceAuto: true, enhanceModel: 'smart', describeTier: 'smart', enhanceFormat: 'json',
     extendSourcePath: '/clips/source.mp4', extendFrames: 16, extendFrom: 3.208333, missingSourceVideo: true, extendPrefill: { path: '/clips/source.mp4', scene: 's', prompt: 'p' },
-    videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true,
+    videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: true,
     editSourcePath: '/out/edit.png', editSourceUpload: 'edit.png', editMode: 'extend', editMaskUpload: 'mask.png', editPaintedShare: 0.2, editExtendSide: 'top', editExtendAmount: 320, editRepaint: true,
     videoKind: 'extend', imageKind: 'edit', audioKind: 'speech', audioModels: { music: 'yue2', speech: 'qwen3_tts', sound: 'sa3' }, audioStyle: 'a style', lyrics: '[verse]\nla', speechText: 'some text', soundPrompt: 'rain',
     audioSeconds: 30, audioTempo: 96, audioKey: 'F#m', musicSeconds: 45, soundType: 'effect',
@@ -2451,7 +2452,7 @@ describe('applyPreset', () => {
     const after = draft.state;
     expect(after).toMatchObject({
       model: 'ltx-2', loraString: 'detail-b:0.4', ratio: '9:16', size: 's', dimensionMode: 'ratio', audio: false, lowMemory: false,
-      videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true, runs: 2, appliedPreset: 'clip',
+      videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: true, runs: 2, appliedPreset: 'clip',
     });
     // The new model's frame grid and step limit apply, as on a manual switch.
     expect(after.frameCount).toBe(49);
@@ -2477,7 +2478,7 @@ describe('applyPreset', () => {
 
     expect(draft.state).toMatchObject({
       model: 'ltx-v-0.9', loraString: 'style-a:0.4', ratio: '9:16', size: 's', steps: 5, audio: false, lowMemory: false,
-      videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true, appliedPreset: 'clip',
+      videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: true, appliedPreset: 'clip',
     });
     for (const key of ['prompt', 'scene', 'seed', 'extendSourcePath', 'extendFrames', 'workflow'] as (keyof DraftState)[]) {
       expect(draft.state[key], `${key} must be left alone`).toEqual(before[key]);
@@ -3309,12 +3310,12 @@ describe('image slots', () => {
     it('keeps Upscale and Review in each Video kind\'s own settings', () => {
       draft.setTab('video');
       openKind('video', 'extend', null);
-      draft.patch({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true });
+      draft.patch({ videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: true });
       openKind('video', 'new', null);
-      expect(draft.state).toMatchObject({ videoUpscaleEnabled: false, videoUpscaleReview: false });
+      expect(draft.state).toMatchObject({ videoUpscaleEnabled: false, videoReview: false });
 
       openKind('video', 'extend', null);
-      expect(draft.state).toMatchObject({ workflow: 'extend', videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoUpscaleReview: true });
+      expect(draft.state).toMatchObject({ workflow: 'extend', videoUpscaleEnabled: true, videoUpscaleFactor: 2, videoReview: true });
     });
 
     it('opens Video on the kind a prefill named, once the draft is left and entered again', () => {
