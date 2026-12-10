@@ -28,8 +28,6 @@ from tests.backends.cuda._h3_helpers import tiny_transformer  # noqa: E402
 
 from zvisiongenerator.backends.cuda.video.h3 import sampler as sampler_module  # noqa: E402
 from zvisiongenerator.backends.cuda.video.h3.conditioning import (  # noqa: E402
-    TAIL_AUDIO_LATENTS,
-    TAIL_LATENT_FRAMES,
     prenoise,
     tail_audio_rows,
     tail_first_audio_order,
@@ -43,6 +41,7 @@ from zvisiongenerator.backends.cuda.video.h3.sampler import (  # noqa: E402
 )
 from zvisiongenerator.backends.cuda.video.h3.schedule import AUDIO_COND_T, KEYFRAME_T, build_schedulers  # noqa: E402
 from zvisiongenerator.backends.cuda.video.h3.text_encoder import TEXT_TAG, VIDEO_TAG  # noqa: E402
+from zvisiongenerator.utils.h3_memory import H3_TAIL_AUDIO_LATENTS, H3_TAIL_LATENT_FRAMES  # noqa: E402
 from zvisiongenerator.utils.h3_preset import H3Schedule  # noqa: E402
 
 _SCHEDULE_8 = H3Schedule(8, 6.0, 3.0)
@@ -115,11 +114,11 @@ def _latents(frames: int, seed: int, geo=_PLAIN) -> torch.Tensor:
 
 
 def _tail_audio(seed: int = 5) -> torch.Tensor:
-    return torch.randn(2 * TAIL_AUDIO_LATENTS, 32, generator=torch.Generator().manual_seed(seed))
+    return torch.randn(2 * H3_TAIL_AUDIO_LATENTS, 32, generator=torch.Generator().manual_seed(seed))
 
 
 def _extend() -> Conditioning:
-    return Conditioning(tail_latents=_latents(TAIL_LATENT_FRAMES, 3, _WINDOW), tail_audio=_tail_audio())
+    return Conditioning(tail_latents=_latents(H3_TAIL_LATENT_FRAMES, 3, _WINDOW), tail_audio=_tail_audio())
 
 
 def _keyframes(*anchors: str) -> Conditioning:
@@ -203,11 +202,11 @@ def test_extend_layout_puts_the_tail_first_in_both_modalities():
     layout = build_layout(_TEXT_TAGS, _WINDOW, _CPU, _extend())
     audio_block = layout.kwargs["audio_indices"]
     assert layout.keyframe_rows == 0
-    assert layout.tail_rows == layout.condition_video_rows == TAIL_LATENT_FRAMES * _CELLS
-    assert layout.condition_audio_rows == 2 * TAIL_AUDIO_LATENTS == 74
+    assert layout.tail_rows == layout.condition_video_rows == H3_TAIL_LATENT_FRAMES * _CELLS
+    assert layout.condition_audio_rows == 2 * H3_TAIL_AUDIO_LATENTS == 74
     # The video tail is the leading part of the video block, already first in the video indices.
     assert torch.equal(layout.timestep_video_idx, layout.kwargs["video_indices"])
-    assert layout.video_generated.sum() == (_WINDOW.latent_frames - TAIL_LATENT_FRAMES) * _CELLS
+    assert layout.video_generated.sum() == (_WINDOW.latent_frames - H3_TAIL_LATENT_FRAMES) * _CELLS
     # Audio: channel 0's 37 tail rows and channel 1's, then the rest ascending.
     assert torch.equal(layout.timestep_audio_idx, audio_block[tail_first_audio_order(_WINDOW.audio_latents)])
     assert torch.equal(layout.timestep_audio_idx[:74], audio_block[tail_audio_rows(_WINDOW.audio_latents)])
@@ -244,7 +243,7 @@ def test_bad_conditioning_is_refused(conditioning, match):
 
 
 def test_the_held_audio_length_is_a_parameter_of_the_conditioning():
-    for latents in (1, 20, TAIL_AUDIO_LATENTS):
+    for latents in (1, 20, H3_TAIL_AUDIO_LATENTS):
         conditioning = Conditioning(tail_audio=torch.zeros(2 * latents, 32))
         layout = build_layout(_TEXT_TAGS, _PLAIN, _CPU, conditioning)
         assert conditioning.held_audio_latents == latents
@@ -496,10 +495,10 @@ def test_a_track_run_gives_the_audio_rows_the_clean_level_at_every_step():
 
 
 def test_a_track_run_with_an_extend_tail_keeps_the_tail_and_the_track_apart():
-    conditioning = Conditioning(tail_latents=_latents(TAIL_LATENT_FRAMES, 3, _WINDOW), tail_audio=torch.randn(2 * _WINDOW.audio_latents, 32, generator=torch.Generator().manual_seed(2)))
+    conditioning = Conditioning(tail_latents=_latents(H3_TAIL_LATENT_FRAMES, 3, _WINDOW), tail_audio=torch.randn(2 * _WINDOW.audio_latents, 32, generator=torch.Generator().manual_seed(2)))
     transformer, (video, audio) = _run(_WINDOW, conditioning=conditioning)
     layout = build_layout(_TEXT_TAGS, _WINDOW, _CPU, conditioning)
-    assert not layout.audio_generated.any() and layout.video_generated.sum() == (_WINDOW.latent_frames - TAIL_LATENT_FRAMES) * _CELLS
+    assert not layout.audio_generated.any() and layout.video_generated.sum() == (_WINDOW.latent_frames - H3_TAIL_LATENT_FRAMES) * _CELLS
     for call, t in zip(transformer.calls, _schedulers()[0].timesteps, strict=True):
         assert set(call["timestep"].tolist()) == {1.0, KEYFRAME_T_FLOAT, float(torch.tensor(float(t)))}
     assert audio.shape == (2, 32, _WINDOW.audio_latents)
@@ -689,11 +688,11 @@ def test_a_refine_refuses_inputs_that_do_not_fit_the_window():
 
 
 def test_a_refine_holds_an_extend_tail_prenoised_in_its_first_rows_and_returns_the_whole_window():
-    tail = _latents(TAIL_LATENT_FRAMES, 3, _WINDOW)
+    tail = _latents(H3_TAIL_LATENT_FRAMES, 3, _WINDOW)
     transformer, result, (latents, _audio, (noise, _noise_audio)) = _refine(geo=_WINDOW, start=6, conditioning=Conditioning(tail_latents=tail), keyframe_seed=77)
     scheduler = _schedulers()[0]
     expected = patchify_video_latents(prenoise(scheduler, tail, KEYFRAME_T, torch.Generator().manual_seed(77)), (1, 2, 2))
-    tail_rows = TAIL_LATENT_FRAMES * _CELLS
+    tail_rows = H3_TAIL_LATENT_FRAMES * _CELLS
     assert len(transformer.calls) == 2
     for call in transformer.calls:
         assert call["video"].shape == (1, _WINDOW.video_rows, 96)
@@ -703,8 +702,8 @@ def test_a_refine_holds_an_extend_tail_prenoised_in_its_first_rows_and_returns_t
         assert not torch.all(levels[tail_rows:] == torch.tensor(KEYFRAME_T, dtype=torch.float32))
     assert result.shape == latents.shape
     t6 = float(scheduler.timesteps[6])
-    assert torch.allclose(result[:, :, TAIL_LATENT_FRAMES:], t6 * latents[:, :, TAIL_LATENT_FRAMES:] + (1 - t6) * noise[:, :, TAIL_LATENT_FRAMES:], atol=1e-5)  # only the rest is stepped
-    assert torch.allclose(result[:, :, :TAIL_LATENT_FRAMES], prenoise(scheduler, tail, KEYFRAME_T, torch.Generator().manual_seed(77)), atol=1e-5)
+    assert torch.allclose(result[:, :, H3_TAIL_LATENT_FRAMES:], t6 * latents[:, :, H3_TAIL_LATENT_FRAMES:] + (1 - t6) * noise[:, :, H3_TAIL_LATENT_FRAMES:], atol=1e-5)  # only the rest is stepped
+    assert torch.allclose(result[:, :, :H3_TAIL_LATENT_FRAMES], prenoise(scheduler, tail, KEYFRAME_T, torch.Generator().manual_seed(77)), atol=1e-5)
 
 
 def test_a_refine_refuses_extend_tail_audio():
@@ -756,17 +755,17 @@ def test_a_last_frame_follows_the_first_after_the_references_at_the_last_anchor_
 
 
 def test_an_extend_with_references_pins_the_tail_at_the_start_of_the_target_after_them():
-    conditioning = _with_references(tail_latents=_latents(TAIL_LATENT_FRAMES, 3, _WINDOW), tail_audio=_tail_audio())
+    conditioning = _with_references(tail_latents=_latents(H3_TAIL_LATENT_FRAMES, 3, _WINDOW), tail_audio=_tail_audio())
     layout = build_layout(_TEXT_TAGS, _WINDOW, _CPU, conditioning)
     refs = sum(_REFERENCE_CELLS)
-    assert (layout.keyframe_rows, layout.tail_rows, layout.condition_video_rows) == (refs, TAIL_LATENT_FRAMES * _CELLS, refs + TAIL_LATENT_FRAMES * _CELLS)
-    assert layout.video_generated.sum() == (_WINDOW.latent_frames - TAIL_LATENT_FRAMES) * _CELLS
-    assert layout.condition_audio_rows == 2 * TAIL_AUDIO_LATENTS and not layout.audio_generated[layout.held_audio].any()
+    assert (layout.keyframe_rows, layout.tail_rows, layout.condition_video_rows) == (refs, H3_TAIL_LATENT_FRAMES * _CELLS, refs + H3_TAIL_LATENT_FRAMES * _CELLS)
+    assert layout.video_generated.sum() == (_WINDOW.latent_frames - H3_TAIL_LATENT_FRAMES) * _CELLS
+    assert layout.condition_audio_rows == 2 * H3_TAIL_AUDIO_LATENTS and not layout.audio_generated[layout.held_audio].any()
 
 
 def test_the_references_are_held_at_the_keyframe_level_and_drawn_before_everything_else():
     keyframe = _latents(1, 10)
-    conditioning = _with_references(keyframes=(keyframe,), anchors=("first",), tail_latents=_latents(TAIL_LATENT_FRAMES, 3, _WINDOW), tail_audio=_tail_audio())
+    conditioning = _with_references(keyframes=(keyframe,), anchors=("first",), tail_latents=_latents(H3_TAIL_LATENT_FRAMES, 3, _WINDOW), tail_audio=_tail_audio())
     transformer, (video, audio) = _run(_WINDOW, conditioning=conditioning, seed=23)
     layout = build_layout(_TEXT_TAGS, _WINDOW, _CPU, conditioning)
     scheduler = _schedulers()[0]

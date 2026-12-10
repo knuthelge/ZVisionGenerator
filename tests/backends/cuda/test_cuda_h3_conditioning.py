@@ -24,9 +24,7 @@ from tests.backends.cuda._h3_helpers import AUDIO_CONFIG, VAE_CONFIG, write_vae_
 
 from zvisiongenerator.backends.cuda.video.h3.conditioning import (  # noqa: E402
     KEYFRAME_ENCODE_SEED,
-    TAIL_AUDIO_LATENTS,
     TAIL_FRAMES,
-    TAIL_LATENT_FRAMES,
     encode_keyframe,
     encode_reference,
     encode_tail,
@@ -38,6 +36,7 @@ from zvisiongenerator.backends.cuda.video.h3.conditioning import (  # noqa: E402
     tail_first_audio_order,
 )
 from zvisiongenerator.backends.cuda.video.h3.schedule import AUDIO_COND_T, KEYFRAME_T  # noqa: E402
+from zvisiongenerator.utils.h3_memory import H3_TAIL_AUDIO_LATENTS, H3_TAIL_LATENT_FRAMES  # noqa: E402
 
 _HOP = 4  # samples per audio latent of the tiny audio VAE (the real one has 800)
 _CANVAS = (64, 32)  # width, height: 4 x 2 latent cells
@@ -163,7 +162,7 @@ class TestEncodeTail:
         state = _run_step(MiniMaxH3Ref2VAReferenceEncoderStep(), _components(vae=vae, audio_vae=audio_vae), normalized_references=[reference])
         expected = state.get("condition_latents")[0]
         latents = encode_tail(vae, frames)
-        assert latents.shape == (1, 4, TAIL_LATENT_FRAMES, 2, 4)
+        assert latents.shape == (1, 4, H3_TAIL_LATENT_FRAMES, 2, 4)
         assert torch.equal(latents, expected)
 
     @pytest.mark.parametrize("count", [21, 39])
@@ -199,15 +198,15 @@ def _trim_or_pad(rows: torch.Tensor, frames: int) -> torch.Tensor:
 
 
 class TestEncodeTailAudio:
-    @pytest.mark.parametrize("latents", [TAIL_AUDIO_LATENTS - 5, TAIL_AUDIO_LATENTS, TAIL_AUDIO_LATENTS + 9])
+    @pytest.mark.parametrize("latents", [H3_TAIL_AUDIO_LATENTS - 5, H3_TAIL_AUDIO_LATENTS, H3_TAIL_AUDIO_LATENTS + 9])
     def test_it_equals_the_reference_audio_encode_trimmed_or_padded_to_37(self, audio_vae, latents):
         waveform = torch.randn(2, latents * _HOP, generator=torch.Generator().manual_seed(3))
         rows = encode_tail_audio(audio_vae, waveform)
-        assert rows.shape == (2 * TAIL_AUDIO_LATENTS, 4)
-        assert torch.equal(rows, _trim_or_pad(_oracle_audio(audio_vae, waveform), TAIL_AUDIO_LATENTS))
+        assert rows.shape == (2 * H3_TAIL_AUDIO_LATENTS, 4)
+        assert torch.equal(rows, _trim_or_pad(_oracle_audio(audio_vae, waveform), H3_TAIL_AUDIO_LATENTS))
 
     def test_it_returns_float32_on_the_cpu_and_takes_the_posterior_mean(self, audio_vae):
-        waveform = torch.randn(2, TAIL_AUDIO_LATENTS * _HOP)
+        waveform = torch.randn(2, H3_TAIL_AUDIO_LATENTS * _HOP)
         rows = encode_tail_audio(audio_vae, waveform)
         assert rows.dtype == torch.float32 and rows.device.type == "cpu" and not rows.requires_grad
         assert torch.equal(rows, encode_tail_audio(audio_vae, waveform))  # no sampling: repeatable

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from zvisiongenerator.backends.cuda.video.h3.decode import PIXEL_MEAN, PIXEL_STD, _weight_files
 from zvisiongenerator.backends.cuda.video.runtime import fit_image
-from zvisiongenerator.utils.h3_memory import H3_AUDIO_CHANNELS, H3_TAIL_FRAMES, h3_audio_latents, h3_latent_frames
+from zvisiongenerator.utils.h3_memory import H3_AUDIO_CHANNELS, H3_TAIL_AUDIO_LATENTS, H3_TAIL_FRAMES
 
 if TYPE_CHECKING:
     import numpy as np
@@ -27,9 +27,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "KEYFRAME_ENCODE_SEED",
-    "TAIL_AUDIO_LATENTS",
     "TAIL_FRAMES",
-    "TAIL_LATENT_FRAMES",
     "encode_keyframe",
     "encode_reference",
     "encode_tail",
@@ -43,8 +41,6 @@ __all__ = [
 
 KEYFRAME_ENCODE_SEED = 42  # the seed the released model samples every conditioning posterior under
 TAIL_FRAMES = H3_TAIL_FRAMES  # an extension carries 17 * 1 + 5 frames of the source, the smallest valid clip
-TAIL_LATENT_FRAMES = h3_latent_frames(TAIL_FRAMES)  # 7
-TAIL_AUDIO_LATENTS = h3_audio_latents(TAIL_FRAMES)  # 37 per channel
 _ENCODER_PREFIXES = ("encoder.", "quant_conv.")
 
 
@@ -148,7 +144,7 @@ def encode_reference(encoder: Any, image: Image.Image) -> torch.Tensor:
 
 
 def encode_tail(encoder: Any, frames: np.ndarray) -> torch.Tensor:
-    """Encode the last :data:`TAIL_FRAMES` frames of a source clip as :data:`TAIL_LATENT_FRAMES` conditioning latent frames.
+    """Encode the last :data:`TAIL_FRAMES` frames of a source clip as ``H3_TAIL_LATENT_FRAMES`` conditioning latent frames.
 
     Args:
         encoder: The video VAE from :func:`load_vae_encoder`.
@@ -170,7 +166,7 @@ def encode_tail(encoder: Any, frames: np.ndarray) -> torch.Tensor:
     return _encode_condition(encoder, pixels)
 
 
-def encode_tail_audio(audio_vae: Any, waveform: torch.Tensor, latents: int = TAIL_AUDIO_LATENTS) -> torch.Tensor:
+def encode_tail_audio(audio_vae: Any, waveform: torch.Tensor, latents: int = H3_TAIL_AUDIO_LATENTS) -> torch.Tensor:
     """Encode held sound as *latents* normalised latents per stereo channel: the source tail's, or a whole clip's with a track.
 
     The mono audio VAE codes each channel as a batch item and its posterior mean is used. The latents of each channel
@@ -179,7 +175,7 @@ def encode_tail_audio(audio_vae: Any, waveform: torch.Tensor, latents: int = TAI
     Args:
         audio_vae: The audio VAE from ``load_audio_vae``.
         waveform: Stereo float samples ``(2, samples)`` at the audio VAE's sample rate (32 kHz).
-        latents: The latents to hold per channel; :data:`TAIL_AUDIO_LATENTS` for an Extend tail.
+        latents: The latents to hold per channel; ``H3_TAIL_AUDIO_LATENTS`` for an Extend tail.
 
     Returns:
         Float32 CPU rows ``(2 * latents, latent_channels)`` in channel-major order: channel 0's latents, then channel 1's.
@@ -206,7 +202,7 @@ def encode_tail_audio(audio_vae: Any, waveform: torch.Tensor, latents: int = TAI
     return normalised[:, :latents].reshape(H3_AUDIO_CHANNELS * latents, -1).contiguous()
 
 
-def tail_audio_rows(audio_latents: int, tail: int = TAIL_AUDIO_LATENTS) -> torch.Tensor:
+def tail_audio_rows(audio_latents: int, tail: int = H3_TAIL_AUDIO_LATENTS) -> torch.Tensor:
     """Return the positions of the held tail rows inside the channel-major audio block of a clip.
 
     The block is ``audio_latents`` rows of channel 0 followed by ``audio_latents`` rows of channel 1; the tail is the
@@ -219,7 +215,7 @@ def tail_audio_rows(audio_latents: int, tail: int = TAIL_AUDIO_LATENTS) -> torch
     return positions[held]
 
 
-def tail_first_audio_order(audio_latents: int, tail: int = TAIL_AUDIO_LATENTS) -> torch.Tensor:
+def tail_first_audio_order(audio_latents: int, tail: int = H3_TAIL_AUDIO_LATENTS) -> torch.Tensor:
     """Return every position of the audio block with the held tail rows first: channel 0's tail, channel 1's tail, then the rest ascending.
 
     Pass the result (offset by the block's start in the sequence) as the audio indices of ``row_timesteps`` with

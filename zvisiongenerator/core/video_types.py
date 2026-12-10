@@ -278,6 +278,8 @@ class VideoWorkingArtifacts:
     metadata: dict[str, Any] = field(default_factory=dict)
     # One-line reason set by a stage (or the runner) when the generation fails.
     failure_message: str | None = None
+    # Opaque bytes the backend stored in a data box of the clip it wrote; ``log_video_stage`` puts them back last.
+    extend_data: bytes | None = None
 
 
 VideoStage = Callable[[VideoGenerationRequest, VideoWorkingArtifacts], StageOutcome]

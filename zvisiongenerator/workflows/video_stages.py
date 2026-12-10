@@ -21,6 +21,7 @@ from zvisiongenerator.core.progress_events import failure_with_detail
 from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.core.video_types import ExtendSegment, VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.utils.audio_track import extension_audio, read_track
+from zvisiongenerator.utils.extend_data import read_extend_data
 from zvisiongenerator.utils.ffmpeg import STAGING_FILE_PREFIX, strip_audio
 from zvisiongenerator.utils.provenance import build_video_config_payload, embed_mp4_config
 from zvisiongenerator.utils.prompt_compose import compose_video_prompt, expand_random_choices, strip_quotes_while_original
@@ -159,6 +160,7 @@ def text_to_video_stage(request: VideoGenerationRequest, artifacts: VideoWorking
         artifacts.failure_message = "Text-to-video produced no video file."
         return StageOutcome.failed
     artifacts.video_path = result
+    artifacts.extend_data = read_extend_data(result)
     return StageOutcome.success
 
 
@@ -192,6 +194,7 @@ def image_to_video_stage(request: VideoGenerationRequest, artifacts: VideoWorkin
         artifacts.failure_message = "Image-to-video produced no video file."
         return StageOutcome.failed
     artifacts.video_path = result
+    artifacts.extend_data = read_extend_data(result)
     return StageOutcome.success
 
 
@@ -242,6 +245,7 @@ def extend_video_stage(request: VideoGenerationRequest, artifacts: VideoWorkingA
         return StageOutcome.failed
     artifacts.metadata["extend_segment"] = segment
     artifacts.metadata["extend_segment_dir"] = segment_dir
+    artifacts.extend_data = read_extend_data(segment.video_path)
     return StageOutcome.success
 
 
@@ -325,7 +329,7 @@ def log_video_stage(request: VideoGenerationRequest, artifacts: VideoWorkingArti
     if artifacts.video_path is not None:
         payload = request.record(artifacts) if request.record is not None else build_video_config_payload(request, artifacts)
         try:
-            embed_mp4_config(artifacts.video_path, payload)
+            embed_mp4_config(artifacts.video_path, payload, extend_data=artifacts.extend_data)
         except subprocess.CalledProcessError as e:
             err_msg = e.stderr.decode("utf-8", "replace").strip() if e.stderr else str(e)
             warnings.warn(f"ffmpeg metadata embed failed: {err_msg}", stacklevel=2)

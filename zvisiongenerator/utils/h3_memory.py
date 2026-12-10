@@ -28,7 +28,9 @@ __all__ = [
     "H3_REFINE_WINDOW_LATENT_FRAMES",
     "H3_ROW_PIXELS",
     "H3_SPATIAL_RATIO",
+    "H3_TAIL_AUDIO_LATENTS",
     "H3_TAIL_FRAMES",
+    "H3_TAIL_LATENT_FRAMES",
     "H3_TEXT_TOKENS",
     "H3_VISION_MERGE",
     "H3_VISION_PATCH",
@@ -188,6 +190,10 @@ def h3_refine_windows(latent_frames: int) -> tuple[tuple[int, int], ...]:
 def h3_audio_latents(num_frames: int) -> int:
     """Return the number of audio latents that cover a *num_frames* clip."""
     return round(num_frames / H3_FPS * H3_AUDIO_LATENTS_PER_SECOND)
+
+
+H3_TAIL_LATENT_FRAMES = h3_latent_frames(H3_TAIL_FRAMES)  # 7: the latent frames an extension's carried tail holds
+H3_TAIL_AUDIO_LATENTS = h3_audio_latents(H3_TAIL_FRAMES)  # 37 per channel
 
 
 def _cell_rows(width: int, height: int) -> int:
