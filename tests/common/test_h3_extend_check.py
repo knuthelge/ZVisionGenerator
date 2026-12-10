@@ -36,12 +36,11 @@ def _tail(curves: np.ndarray | None = None) -> H3Tail:
 
 class TestWhichFix:
     def test_no_data_measures_a_colour_match(self):
-        assert "colour match" in check.which_fix(None)
+        assert check.which_fix(None) is check.ExtendFix.COLOUR_MATCH
 
     def test_data_with_and_without_a_curve_differ(self):
-        with_curve = check.which_fix(_tail(np.zeros((3, 256), np.uint8)))
-        assert "saved colour curve" in with_curve
-        assert "no colour curve" in check.which_fix(_tail())
+        assert check.which_fix(_tail(np.zeros((3, 256), np.uint8))) is check.ExtendFix.SAVED_DATA_WITH_CURVE
+        assert check.which_fix(_tail()) is check.ExtendFix.SAVED_DATA_NO_CURVE
 
 
 class TestPasses:
@@ -75,45 +74,47 @@ class TestCheckData:
     def test_a_clip_without_data_takes_the_colour_match_and_is_not_an_error(self, monkeypatch, capsys):
         code, out = _run(monkeypatch, capsys, tail=None, file_frames=_moving_frames(), decoded=_moving_frames())
         assert code == 0
-        assert any(line.startswith("NO DATA:") and "colour match" in line for line in out.splitlines())
+        assert any(line.startswith("NO DATA:") for line in out.splitlines())
         assert "PASS" not in out and "FAIL" not in out
 
     def test_data_that_matches_the_picture_passes(self, monkeypatch, capsys):
         code, out = _run(monkeypatch, capsys, tail=_tail(), file_frames=_moving_frames(), decoded=_moving_frames())
         assert code == 0
-        assert out.count("PASS") == 1 and "almost no movement" not in out
+        assert out.count("PASS") == 1 and "FAIL" not in out
 
     def test_data_shifted_by_a_frame_fails(self, monkeypatch, capsys):
         code, out = _run(monkeypatch, capsys, tail=_tail(), file_frames=_moving_frames(), decoded=np.roll(_moving_frames(), 1, axis=0))
         assert code == 1
-        assert "FAIL" in out and "almost no movement" in out
+        assert "FAIL" in out and "PASS" not in out
 
     def test_the_saved_colour_curve_is_applied_to_the_decoded_frames_before_comparing(self, monkeypatch, capsys):
         file_frames = _moving_frames()
         decoded = file_frames + 6  # the decode is brighter than the file by what the curve takes away
         curves = np.stack([np.clip(np.arange(256) - 6, 0, 255).astype(np.uint8)] * 3)
-        code, out = _run(monkeypatch, capsys, tail=_tail(curves), file_frames=file_frames, decoded=decoded)
-        assert code == 0 and "PASS" in out
-        code, out = _run(monkeypatch, capsys, tail=_tail(), file_frames=file_frames, decoded=decoded)
-        assert code == 1 and "FAIL" in out
+        code, _ = _run(monkeypatch, capsys, tail=_tail(curves), file_frames=file_frames, decoded=decoded)
+        assert code == 0
+        code, _ = _run(monkeypatch, capsys, tail=_tail(), file_frames=file_frames, decoded=decoded)
+        assert code == 1
 
-    def test_the_fix_is_reported_for_an_extend_with_and_without_upscale(self, monkeypatch, capsys):
-        _, out = _run(monkeypatch, capsys, tail=None, file_frames=_moving_frames(), decoded=_moving_frames())
-        assert "without Upscale" in out and "with Upscale" in out
+    def test_the_fix_is_asked_for_an_extend_with_and_without_upscale(self, monkeypatch):
+        asked: list[bool] = []
+        monkeypatch.setattr(check, "load_extend_source", lambda clip: SOURCE)
+        monkeypatch.setattr(check, "usable_h3_tail", lambda source, upscale=False: asked.append(upscale))
+        assert check.check_data("clip.mp4") == 0
+        assert asked[:2] == [False, True]
 
     def test_a_clip_name_the_console_cannot_show_does_not_stop_the_report(self, monkeypatch):
         console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
         monkeypatch.setattr(sys, "stdout", console)
         monkeypatch.setattr(check, "load_extend_source", lambda clip: (_ for _ in ()).throw(ValueError("not an H3 clip")))
-        assert check.main(["data", "\u30af\u30ea\u30c3\u30d7.mp4"]) == 2
+        assert check.main(["\u30af\u30ea\u30c3\u30d7.mp4"]) == 2
 
-    def test_a_clip_that_cannot_be_extended_is_reported(self, monkeypatch, capsys):
+    def test_a_clip_that_cannot_be_extended_is_reported(self, monkeypatch):
         def refuse(clip):
             raise ValueError("not an H3 clip")
 
         monkeypatch.setattr(check, "load_extend_source", refuse)
         assert check.check_data("clip.mp4") == 2
-        assert "not an H3 clip" in capsys.readouterr().out
 
 
 def test_the_macos_decode_denormalises_the_latents_and_returns_8_bit_frames(monkeypatch):

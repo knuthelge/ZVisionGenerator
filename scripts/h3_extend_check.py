@@ -1,52 +1,11 @@
 """Check which fix the next Extend of a MiniMax H3 clip uses, and that the data saved in the clip lines up with its picture.
 
-    uv run python scripts/h3_extend_check.py data "CLIP.mp4"
+    uv run python scripts/h3_extend_check.py CLIP.mp4
 
-It says which fix an Extend of the clip takes, with and without Upscale. With saved data it also decodes the data with this platform's
-video VAE, applies the saved colour curve and compares the result with the clip's last frames: PASS or FAIL first, then the numbers.
-A line starting NO DATA: is a clip with no usable data, which takes the colour match. That is not an error.
-
-Checklist for a Mac and for Windows. Run it from the repository folder after `uv sync`, in order; the first run downloads the model.
-A name in capitals, such as "TEXT.mp4", is the path printed after `Video saved:` by the command that made that clip (only the path, not the time after it). A step that
-does not give its Good result is a fail: stop and keep the output of that command.
-
-1. The tests of the extend data, the colour match and the review. On a Mac add `tests/backends/mac` at the end. Good: all pass.
-       uv run pytest tests/common/test_extend_data.py tests/common/test_h3_tail.py tests/image/test_color_match.py tests/video/test_video_review.py
-2. Make a short clip with movement, check it, extend it by 17 frames, check that. Good: both checks say PASS (stop here if not).
-       uv run ziv-video -m h3 --size s --frames 39 --steps 4 --prompt "A dog runs across a field, the camera follows it." -o "ziv-check"
-       uv run python scripts/h3_extend_check.py data "TEXT.mp4"
-       uv run ziv-video -m h3 --extend "TEXT.mp4" --extend-frames 17 --steps 4 -o "ziv-check"
-       uv run python scripts/h3_extend_check.py data "EXTENDED.mp4"
-3. A clip from a picture (PICTURE.png is any picture of a person). Good: PASS.
-       uv run ziv-video -m h3 --size s --frames 39 --steps 4 --image "PICTURE.png" --prompt "The person turns and walks away." -o "ziv-check"
-       uv run python scripts/h3_extend_check.py data "IMAGE.mp4"
-4. One longer Extend (about 3.75 s in all), to judge the join by eye and ear. Good: PASS, and playing LONGER.mp4 shows no jump, flash or colour shift at the
-   join and the sound goes on without a gap.
-       uv run ziv-video -m h3 --extend "IMAGE.mp4" --extend-seconds 2 --steps 4 -o "ziv-check"
-       uv run python scripts/h3_extend_check.py data "LONGER.mp4"
-5. Extend from a point; this one is always colour matched, so it checks the saved curve. Good: the result continues from the picture at
-   3 s, its first line says it applies the saved colour curve, and PASS.
-       uv run ziv-video -m h3 --extend "LONGER.mp4" --extend-from 3 --extend-frames 17 --steps 4 -o "ziv-check"
-       uv run python scripts/h3_extend_check.py data "FROMPOINT.mp4"
-6. Both: the Web UI. Start `uv run ziv ui --host local` and open the address it prints (Safari on a Mac, Edge on Windows). Stop it
-   with Ctrl+C when done. In Video, choose MiniMax H3 and a small size, set Steps to 4 and leave Upscale off. Review is a switch in
-   Settings, in the Video group after Upscale. Auto chain, Duration (s) and Longest part (s) are in Sampling. At a review, the buttons
-   are Approve, Retake and a third that names what it keeps.
-   a. Switch Review on and make a clip. Press Approve. Good: it plays, and its end can be reached with the player's bar.
-   b. Switch Auto chain on, set Duration 3 s and Longest part 2 s (Compose then shows Part 1 and Part 2) and generate. Press Approve at
-      part 1. At part 2 click the prompt line above the buttons (it ends in Edit), change the text in the dialog and press Retake there
-      (the Retake button on the screen retakes at once, without the edit). When part 2 comes back, press Approve; do not press Keep only
-      part 1. Good: the saved video plays, its end can be reached, it has both parts, and the output folder (shown as Output folder in
-      Config) has no `.ziv-tmp-` folder (`ls -a "FOLDER"` on a Mac, `dir -Force "FOLDER"` in PowerShell on Windows).
-   c. Mac only: open the address the Web UI printed for the network on an iPhone and play the video of b, jumping to its end. Good: it plays.
-7. Mac only: Extend with speech, with a sound track and with a reference (TRACK.wav is any speech, FACE.png a portrait). Good: no first
-   word clipped, sound in step with the picture, the same face as the reference.
-       uv run ziv-video -m h3 --extend "IMAGE.mp4" --extend-frames 34 --steps 4 --prompt 'The person says "Good morning, everyone."' -o "ziv-check"
-       uv run ziv-video -m h3 --extend "IMAGE.mp4" --extend-frames 34 --steps 4 --audio-file "TRACK.wav" -o "ziv-check"
-       uv run ziv-video -m h3 --extend "IMAGE.mp4" --extend-frames 34 --steps 4 --reference "FACE.png" --prompt "<Picture 1> turns to the camera." -o "ziv-check"
-8. Windows only: Review in a terminal. When asked, press r and edit the new prompt with the arrow keys, Backspace and typing, then
-   Enter. Good: the cursor moves with the arrow keys (no `^[[D` is printed), the clip is made again from the new prompt, and y keeps it.
-       uv run ziv-video -m h3 --size s --frames 39 --steps 4 --review --prompt "A dog runs across a field." -o "ziv-check"
+It prints which fix an Extend of the clip takes, with and without Upscale. With saved data it also decodes the data with this platform's
+video VAE, applies the saved colour curve and compares the result with the clip's last frames. A line starting PASS: or FAIL: gives the
+verdict (exit code 0 or 1), followed by the numbers. A line starting NO DATA: is a clip with no usable data, which takes the colour match;
+that is not an error (exit code 0). Exit code 2 means the clip could not be read.
 """
 
 from __future__ import annotations
@@ -54,6 +13,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections import deque
+from enum import Enum
 from pathlib import Path
 
 import numpy as np
@@ -71,11 +31,19 @@ FIRST_COMPARED, WINDOW = 5, 22
 _ON_MAC = sys.platform == "darwin"
 
 
-def which_fix(tail: H3Tail | None) -> str:
-    """Return the fix an Extend takes for *tail* (the table in the design: no data, data with a curve, data without)."""
+class ExtendFix(Enum):
+    """The fix an Extend of an H3 clip takes."""
+
+    COLOUR_MATCH = "measures a colour match (no usable data)"
+    SAVED_DATA_WITH_CURVE = "pins the saved data and applies its saved colour curve"
+    SAVED_DATA_NO_CURVE = "pins the saved data, with no colour curve"
+
+
+def which_fix(tail: H3Tail | None) -> ExtendFix:
+    """Return the fix an Extend takes for *tail* (no data, data with a curve, data without)."""
     if tail is None:
-        return "measures a colour match (no usable data)"
-    return "pins the saved data and applies its saved colour curve" if tail.curves is not None else "pins the saved data, with no colour curve"
+        return ExtendFix.COLOUR_MATCH
+    return ExtendFix.SAVED_DATA_WITH_CURVE if tail.curves is not None else ExtendFix.SAVED_DATA_NO_CURVE
 
 
 def _vae_dir() -> Path:
@@ -132,7 +100,7 @@ def check_data(clip: str) -> int:
         print(f"Cannot read {clip}: {error}")
         return 2
     for upscale in (False, True):
-        print(f"Extend {'with' if upscale else 'without'} Upscale: {which_fix(usable_h3_tail(source, upscale=upscale))}")
+        print(f"Extend {'with' if upscale else 'without'} Upscale: {which_fix(usable_h3_tail(source, upscale=upscale)).value}")
     tail = usable_h3_tail(source)
     if tail is None:
         print("NO DATA: this clip has no saved data to check, so its next Extend takes the colour match. That is not an error.")
@@ -153,9 +121,8 @@ def check_data(clip: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command line; return the exit code."""
-    parser = argparse.ArgumentParser(description="Check an H3 clip's Extend data.")
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("data", help="Say which fix the next Extend uses and check the saved data against the picture.").add_argument("clip")
+    parser = argparse.ArgumentParser(description="Say which fix the next Extend of an H3 clip uses and check its saved data against the picture.")
+    parser.add_argument("clip")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")  # a Windows console may not hold every character of a file name
     return check_data(args.clip)
