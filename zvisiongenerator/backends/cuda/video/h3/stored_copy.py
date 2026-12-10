@@ -219,7 +219,8 @@ def load_copy(
 
     The model is built empty and filled from the copy; only the AdaLN tables of *keys* are read. Each user LoRA is applied
     by target before streaming starts: the token refiner is merged into its bf16 weights, the AdaLN part is added to the
-    loaded tables, and the rest goes to PEFT on the NF4 layers.
+    loaded tables, and the rest goes to PEFT on the NF4 layers. The layers outside the blocks live on *device*, except the
+    text front end (the context embedder and the token refiner), which stays on the CPU for :mod:`text_conditioning` to run once.
 
     Args:
         copy_dir: A copy written by :func:`write_copy`.
@@ -253,7 +254,7 @@ def load_copy(
         model.set_adapters([name for name, _ in active], [weight for _, weight in active])
     model.eval()
     stream_blocks(blocks, device)
-    move_outside(model, blocks, device)
+    move_outside(model, blocks, device, keep=(model.context_embedder, model.token_refiner))
     return model
 
 

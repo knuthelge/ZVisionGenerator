@@ -87,6 +87,15 @@ class TestMoveOutside:
         assert all(param.device.type == "cpu" for param in model.transformer_blocks.parameters())
         assert model.transformer_blocks[0].table.device.type == "cpu"
 
+    def test_modules_to_keep_stay_with_everything_inside_them(self):
+        model = _Model()
+        model.front = torch.nn.Sequential(torch.nn.Linear(4, 4), torch.nn.Linear(4, 4))
+
+        move_outside(model, model.transformer_blocks, _DEVICE, keep=(model.front,))
+
+        assert all(param.device.type == "cpu" for param in model.front.parameters())
+        assert model.proj_in.weight.device == _DEVICE
+
 
 class TestOffloadType:
     def test_a_top_level_layer_list_streams_by_block(self):

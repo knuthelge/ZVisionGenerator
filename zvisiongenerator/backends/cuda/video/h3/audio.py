@@ -54,6 +54,7 @@ def decode_audio(audio_vae: Any, audio_latents: torch.Tensor) -> torch.Tensor:
         raise ValueError(f"Expected audio latents shaped (2, channels, frames); got {tuple(audio_latents.shape)}.")
     mean = torch.tensor(audio_vae.config.latents_mean, device=audio_latents.device).view(1, -1, 1)
     std = torch.tensor(audio_vae.config.latents_std, device=audio_latents.device).view(1, -1, 1)
-    with torch.no_grad():
+    # cuDNN's autotune (``benchmark``, on for the video) takes every free byte as scratch the first time it sees a shape.
+    with torch.no_grad(), torch.backends.cudnn.flags(enabled=True, benchmark=False):
         waveform = audio_vae.decode(audio_latents * std + mean, return_dict=False)[0]
     return waveform.float().permute(1, 0, 2)[0].cpu()

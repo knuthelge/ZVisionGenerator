@@ -122,15 +122,21 @@ def _is_on(module: Any, device: Any) -> bool:
     return first is None or first.device.type == torch.device(device).type
 
 
-def move_outside(model: Any, blocks: Any, device: Any) -> None:
-    """Move every parameter and buffer of *model* that is not inside *blocks* to *device*, in place.
+def move_outside(model: Any, blocks: Any, device: Any, keep: Iterable[Any] = ()) -> None:
+    """Move every parameter and buffer of *model* that is not inside *blocks* or *keep* to *device*, in place.
 
     Used with :func:`stream_blocks`: the streamed blocks stay on the CPU, the rest of the model (embeddings, norms,
     output projections) lives on the GPU.
+
+    Args:
+        model: The model.
+        blocks: The streamed layers (a module whose submodules stay where they are).
+        device: The GPU the rest goes to.
+        keep: Further modules that stay where they are, with everything inside them.
     """
-    streamed = {id(module) for module in blocks.modules()}
+    staying = {id(module) for part in (blocks, *keep) for module in part.modules()}
     for module in model.modules():
-        if id(module) not in streamed:
+        if id(module) not in staying:
             module._apply(lambda tensor: tensor.to(device), recurse=False)  # its own parameters and buffers only
 
 

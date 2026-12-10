@@ -42,11 +42,11 @@ def _decide(args, *, machine=MACHINE, weights=WEIGHTS, family="ltx"):
 
 
 class TestRealPlannerOnACudaCard:
-    """The real estimators, graded against the 10 GB card's budget: Auto chain leaves 0.5 GiB of it free for other programs, and nothing else does."""
+    """The real estimators, graded against the 10 GB card's budget: Auto chain leaves 0.6 GiB of it free for other programs, and nothing else does."""
 
     CARD_TOTAL = 10_737_418_240
     DRIVER_RESERVE = 386_531_328
-    ROOM = 512 * 1024**2
+    ROOM = int(0.6 * GIB)
 
     def _machine(self) -> MemoryBudget:
         return MemoryBudget(self.CARD_TOTAL - self.DRIVER_RESERVE, 30 * GIB, gpu_total_bytes=self.CARD_TOTAL)
@@ -56,10 +56,10 @@ class TestRealPlannerOnACudaCard:
         args.width, args.height = 1920, 1088
         return args
 
-    def test_an_upscaled_h3_clip_at_1920x1088_is_planned_in_328_frame_windows(self):
+    def test_an_upscaled_h3_clip_at_1920x1088_is_planned_in_379_frame_windows(self):
         decision = _decide(self._h3_args(685), machine=self._machine(), weights=MemoryWeights(), family="h3")
 
-        assert [part.frames for part in decision.parts] == [328, 306, 51]  # 345-frame windows without the room, which ran out of memory
+        assert [part.frames for part in decision.parts] == [379, 306]  # 396-frame windows are Too large with the room
 
     def test_the_room_is_taken_from_the_card_only_where_parts_are_sized(self):
         machine = self._machine()
@@ -68,16 +68,16 @@ class TestRealPlannerOnACudaCard:
         assert leave_room(machine).system_bytes == machine.system_bytes
 
     def test_a_clip_that_is_tight_but_would_be_too_large_with_the_room_is_split_when_auto_chain_is_on(self):
-        args = self._h3_args(345)
+        args = self._h3_args(396)
         job = args_memory_job(args, "h3")
 
         assert judge(job, self._machine(), MemoryWeights()).status == TIGHT  # the label of the clip itself, as without Auto chain
         assert judge(job, leave_room(self._machine()), MemoryWeights()).status == TOO_LARGE
         decision = _decide(args, machine=self._machine(), weights=MemoryWeights(), family="h3")
-        assert decision.parts is not None and max(part.window for part in decision.parts) < 345
+        assert decision.parts is not None and max(part.window for part in decision.parts) < 396
 
     def test_a_clip_that_is_tight_with_the_room_left_free_is_one_clip(self):
-        decision = _decide(self._h3_args(328), machine=self._machine(), weights=MemoryWeights(), family="h3")
+        decision = _decide(self._h3_args(379), machine=self._machine(), weights=MemoryWeights(), family="h3")
 
         assert decision == AutoChainDecision()
 
@@ -94,7 +94,7 @@ class TestRealPlannerOnACudaCard:
     def test_the_same_clip_without_auto_chain_keeps_its_own_label_on_the_whole_budget(self):
         machine = self._machine()
 
-        for frames, status in ((328, TIGHT), (345, TIGHT), (362, TOO_LARGE)):
+        for frames, status in ((328, FITS), (345, FITS), (362, FITS), (379, TIGHT), (413, TIGHT), (430, TOO_LARGE)):
             assert judge(args_memory_job(self._h3_args(frames), "h3"), machine, MemoryWeights()).status == status
 
     def test_a_mac_plans_exactly_as_before(self):

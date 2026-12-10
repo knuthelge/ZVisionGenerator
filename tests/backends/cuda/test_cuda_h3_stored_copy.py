@@ -84,6 +84,7 @@ class _Recorder:
     def __init__(self) -> None:
         self.packed: list[str] = []
         self.events: list[str] = []
+        self.kept: list = []  # the modules the load left off the device
 
 
 @pytest.fixture
@@ -111,7 +112,12 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
     monkeypatch.setattr(stored_copy, "place_nf4", lambda tensors, layers: tensors)
     monkeypatch.setattr(stored_copy, "fill_weights", fill)
     monkeypatch.setattr(stored_copy, "stream_blocks", lambda blocks, device: record.events.append("stream"))
-    monkeypatch.setattr(stored_copy, "move_outside", lambda model, blocks, device: record.events.append("move_outside"))
+
+    def move_outside(model, blocks, device, keep=()):
+        record.events.append("move_outside")
+        record.kept = list(keep)
+
+    monkeypatch.setattr(stored_copy, "move_outside", move_outside)
     return record
 
 
@@ -562,6 +568,12 @@ def test_a_lora_without_a_peft_part_adds_no_adapter(sources: _Sources, copy_dir:
     assert ordered.events.count("adaln_delta") == 1
 
 
+def test_the_text_front_end_stays_off_the_device(sources: _Sources, copy_dir: Path, recorder: _Recorder) -> None:
+    loaded = load_copy(copy_dir, _ALL_KEYS[:2], "cpu")
+
+    assert recorder.kept == [loaded.context_embedder, loaded.token_refiner]
+
+
 def test_the_refiner_and_the_adaln_tables_take_the_user_lora(sources: _Sources, copy_dir: Path, recorder: _Recorder, ordered, tmp_path: Path) -> None:
     user = _user_lora(tmp_path / "user.safetensors", 11)
     keys = _ALL_KEYS[:3]
@@ -626,7 +638,7 @@ def test_the_packed_copy_loads_back_into_linear4bit_layers(sources: _Sources, tm
     if not torch.cuda.is_available():
         pytest.skip("bitsandbytes packs NF4 weights on a GPU")
     monkeypatch.setattr(stored_copy, "stream_blocks", lambda blocks, device: [])
-    monkeypatch.setattr(stored_copy, "move_outside", lambda model, blocks, device: None)
+    monkeypatch.setattr(stored_copy, "move_outside", lambda model, blocks, device, keep=(): None)
 
     target = tmp_path / "packed"
     write_copy(sources.shards, sources.config, sources.turbo, _SCALE, _ALL_KEYS[:3], target, "cuda")
