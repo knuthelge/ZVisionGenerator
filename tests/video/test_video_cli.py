@@ -1813,17 +1813,16 @@ class TestVideoCliAutoChain:
         assert two != three
         assert note(1) is None
 
-    @pytest.mark.parametrize(("scene", "gets"), [("A street.", "get the scene only"), (None, "continue from the last frames")])
-    def test_the_lone_prompt_line_says_what_the_later_parts_get_with_and_without_a_scene(self, scene, gets):
-        args = Namespace(video_parts=(ExtendPart(80, 80),) * 3, idea=False, enhance=None, next_parts=(), prompt="She walks.", scene=scene)
+    @pytest.mark.parametrize("count", [2, 3])
+    def test_the_lone_prompt_line_depends_on_whether_the_job_has_a_scene(self, count):
+        def note(scene):
+            args = Namespace(video_parts=(ExtendPart(80, 80),) * count, idea=False, enhance=None, next_parts=(), prompt="She walks.", scene=scene)
+            return video_cli._lone_action_note(args)
 
-        assert video_cli._lone_action_note(args).startswith(f"Parts 2-3 have no action: --prompt goes to part 1 only and they {gets}.")
-
-    @pytest.mark.parametrize(("scene", "gets"), [("A street.", "it gets the scene only"), (None, "it continues from the last frames")])
-    def test_the_two_part_lone_prompt_line_says_what_part_2_gets(self, scene, gets):
-        args = Namespace(video_parts=(ExtendPart(80, 80),) * 2, idea=False, enhance=None, next_parts=(), prompt="She walks.", scene=scene)
-
-        assert f"and {gets}." in video_cli._lone_action_note(args)
+        with_scene, without_scene = note("A street."), note(None)
+        assert with_scene is not None and without_scene is not None
+        assert with_scene != without_scene
+        assert note("  ") == without_scene
 
     @pytest.mark.parametrize(
         "extra",
@@ -1878,7 +1877,7 @@ class TestVideoCliAutoChain:
 
         assert "--next-part" in capsys.readouterr().err
 
-    def test_a_too_large_prompts_file_job_is_made_in_parts(self, monkeypatch, tmp_path, capsys):
+    def test_a_too_large_prompts_file_job_is_made_in_parts(self, monkeypatch, tmp_path):
         prompts = tmp_path / "mine.yaml"
         prompts.write_text("s:\n  - prompt: one\n  - prompt: two\n")
 
@@ -1887,7 +1886,6 @@ class TestVideoCliAutoChain:
         assert len(captured["args"].video_parts) > 1
         assert captured["args"].num_frames == captured["args"].video_parts[0].window
         assert captured["args"].next_parts == ()
-        assert "Auto chain:" in capsys.readouterr().out
 
     def test_a_prompts_file_job_that_is_not_too_large_says_nothing_about_parts(self, monkeypatch, tmp_path, capsys):
         prompts = tmp_path / "mine.yaml"

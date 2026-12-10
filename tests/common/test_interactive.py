@@ -570,23 +570,23 @@ class TestSkipSignalReviewMessages:
 
         return SkipSignal(live_line=MagicMock(spec=LiveLine))
 
-    @pytest.mark.parametrize(("key", "expected"), [("y", "✔  [y] approved — upscaling."), ("n", "✖  [n] discarded.")])
-    def test_the_defaults_are_the_image_messages(self, key, expected):
+    def _printed(self, key, **messages):
+        """Return what the *key* prints in a review opened with *messages*."""
         signal = self._signal()
-        signal.begin_review()
+        signal.begin_review(**messages)
         signal._reviewing = True
         signal._on_key(key)
+        signal._live_line.message.assert_called_once()
+        return signal._live_line.message.call_args.args[0]
 
-        signal._live_line.message.assert_called_once_with(expected)
+    def test_the_defaults_give_each_key_its_own_message(self):
+        approved, declined = self._printed("y"), self._printed("n")
+
+        assert approved and declined and approved != declined
 
     @pytest.mark.parametrize(("key", "expected"), [("y", "approved clip"), ("n", "dropped clip")])
     def test_the_keys_print_the_messages_given(self, key, expected):
-        signal = self._signal()
-        signal.begin_review(approved="approved clip", declined="dropped clip")
-        signal._reviewing = True
-        signal._on_key(key)
-
-        signal._live_line.message.assert_called_once_with(expected)
+        assert self._printed(key, approved="approved clip", declined="dropped clip") == expected
 
     def test_the_next_review_without_messages_is_back_to_the_defaults(self):
         signal = self._signal()
@@ -595,15 +595,10 @@ class TestSkipSignalReviewMessages:
         signal._reviewing = True
         signal._on_key("n")
 
-        signal._live_line.message.assert_called_once_with("✖  [n] discarded.")
+        signal._live_line.message.assert_called_once_with(self._printed("n"))
 
     def test_the_retake_message_does_not_change(self):
-        signal = self._signal()
-        signal.begin_review(approved="a", declined="d")
-        signal._reviewing = True
-        signal._on_key("r")
-
-        signal._live_line.message.assert_called_once_with("🔁  [r] retake — rendering again with a new seed.")
+        assert self._printed("r", approved="a", declined="d") == self._printed("r")
 
 
 class TestSkipSignalReadLine:

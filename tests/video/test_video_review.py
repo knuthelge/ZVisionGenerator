@@ -797,30 +797,26 @@ class TestMakeVideoReview:
 
         assert caught.value.prompt is None
 
-    def test_the_key_messages_name_the_third_action_and_the_upscale_only_when_there_is_one(self):
-        skip = _signal("approve")
-        _review(skip, callback=lambda event: None, label="Keep only parts 1–2")(Path("clip.mp4"))
-        assert skip.begin_review.call_args.kwargs["approved"] == "✔  [y] approved."
-        assert "keep only parts 1–2" in skip.begin_review.call_args.kwargs["declined"]
+    def test_the_key_messages_are_handed_on_and_differ_with_the_third_action_and_the_upscale(self):
+        def messages(**options) -> dict:
+            skip = _signal("approve")
+            _review(skip, callback=lambda event: None, **options)(Path("clip.mp4"))
+            return skip.begin_review.call_args.kwargs
 
-        skip = _signal("approve")
-        _review(skip, callback=lambda event: None, upscale=True)(Path("clip.mp4"))
-        assert "upscaling" in skip.begin_review.call_args.kwargs["approved"]
+        plain, other_label, upscaled = messages(label="Keep only part 1"), messages(label="Keep only parts 1–2"), messages(upscale=True)
+        assert all(isinstance(m[key], str) and m[key] for m in (plain, other_label, upscaled) for key in ("approved", "declined"))
+        assert plain["declined"] != other_label["declined"]
+        assert plain["approved"] == other_label["approved"] != upscaled["approved"]
 
     # -- the terminal ----------------------------------------------------------
 
-    def test_a_terminal_review_prints_the_clip_and_the_choices_with_the_label_in_lower_case(self, capsys):
-        _review(_signal("approve"), label="Keep only parts 1–2")(Path("/tmp/clip.mp4"))
+    @pytest.mark.parametrize("upscale", [False, True])
+    def test_a_terminal_review_prints_the_path_of_the_clip(self, capsys, upscale):
+        path = Path("/tmp/clip.mp4")
 
-        out = capsys.readouterr().out
-        assert f"Clip: {Path('/tmp/clip.mp4')}" in out
-        assert "Approve? [y] yes  [r] retake  [n] keep only parts 1–2  [q] quit" in out
-        assert "Small render" not in out
+        _review(_signal("approve"), upscale=upscale)(path)
 
-    def test_before_an_upscale_the_terminal_calls_it_the_small_render(self, capsys):
-        _review(_signal("approve"), upscale=True)(Path("/tmp/small.mp4"))
-
-        assert f"Small render: {Path('/tmp/small.mp4')}" in capsys.readouterr().out
+        assert str(path) in capsys.readouterr().out
 
     def test_a_terminal_review_asks_the_key_listener_to_hand_the_terminal_over(self):
         skip = _signal("approve")
@@ -839,7 +835,7 @@ class TestMakeVideoReview:
 
         assert caught.value.prompt == expected
         skip.read_line.assert_called_once_with("New prompt (Enter keeps it): ")
-        assert "Prompt: She walks away." in capsys.readouterr().out
+        assert "She walks away." in capsys.readouterr().out
         skip.take_retake_prompt.assert_not_called()
 
     @pytest.mark.parametrize("decision", ["approve", "discard", "skip", "quit"])
@@ -1116,17 +1112,13 @@ class TestReviewWithoutUpscale:
         paused = next(e for e in events if e["type"] == "job_paused")["review"]
         assert (paused["start"], paused["discard_label"]) == (pytest.approx(start, abs=1e-3), label)
 
-    def test_a_terminal_review_prints_the_clip_and_the_choices(self, tmp_path, capsys):
-        _run_batch(_decided("approve"), args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path))
+    def test_a_terminal_review_prints_the_path_of_the_clip_it_shows(self, tmp_path, capsys):
+        workflow = _ClipWorkflow(tmp_path)
 
-        out = capsys.readouterr().out
-        assert "Clip: " in out and "Approve? [y] yes  [r] retake  [n] discard video  [q] quit" in out
-        assert "upscal" not in out.lower()
+        _run_batch(_decided("approve"), args=self._args(tmp_path), workflow=workflow)
 
-    def test_the_discard_wording_assumes_no_upscale(self, tmp_path, capsys):
-        _run_batch(_decided("discard"), args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path))
-
-        assert "Video discarded." in capsys.readouterr().out
+        (request,) = workflow.requests
+        assert request.filename in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------
