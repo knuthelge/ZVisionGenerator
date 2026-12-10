@@ -157,6 +157,7 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Rig:
     )
     monkeypatch.setattr(stored_copy, "load_copy", lambda copy_dir, keys, device, *, loras=(), lora_names=(): (rig.note("copy.load", keys=keys, loras=loras), object())[1])
     monkeypatch.setattr(h3_backend, "install_int8_attention", lambda transformer, device: False)  # the fake transformer has no attention modules
+    monkeypatch.setattr(h3_backend, "install_lean_forward", lambda transformer: None)  # the fake transformer is not a module
     monkeypatch.setattr(text_conditioning, "detach_front_end", lambda transformer: (rig.front_ends.append(_FrontEnd(rig)), rig.front_ends[-1])[1])  # the fake transformer has no text front end
 
     def denoise(transformer, embeds, geo, schedulers, seed, device, *, conditioning=None, step_callback=None, phase="video", text_token_tags=None):

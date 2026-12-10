@@ -43,6 +43,7 @@ from zvisiongenerator.backends.cuda.memory import release_memory
 from zvisiongenerator.backends.cuda.video.encode import encode_video
 from zvisiongenerator.backends.cuda.video.h3 import audio as h3_audio
 from zvisiongenerator.backends.cuda.video.h3.attention import install_int8_attention
+from zvisiongenerator.backends.cuda.video.h3.lean_forward import install_lean_forward
 from zvisiongenerator.backends.cuda.video.h3 import conditioning, decode, sampler, schedule, stored_copy, text_conditioning, text_encoder
 from zvisiongenerator.backends.cuda.video.h3 import converted as converted_h3
 from zvisiongenerator.backends.cuda.video.h3.frames import Geometry, geometry
@@ -427,7 +428,7 @@ def _chunk_feed_forwards(transformer: Any, preset: H3Preset) -> None:
 
 
 def _load_transformer(model: _H3Model, keys: Sequence[Any]) -> tuple[Any, text_conditioning.TextFrontEnd]:
-    """Load the transformer from the stored copy for the forwards that use the fold *keys*, with the user LoRAs, the preset's feed-forward chunks and INT8 attention where the card runs it.
+    """Load the transformer from the stored copy for the forwards that use the fold *keys*, with the user LoRAs, the preset's feed-forward chunks, INT8 attention where the card runs it, and a forward that releases the packed embeddings.
 
     The transformer comes back with its text front end taken off (its forwards take refined text) and the front end beside it, still on the CPU.
     A caller that has no text to refine lets it go.
@@ -435,6 +436,7 @@ def _load_transformer(model: _H3Model, keys: Sequence[Any]) -> tuple[Any, text_c
     transformer = stored_copy.load_copy(model.copy_dir, keys, model.device, loras=model.loras)
     _chunk_feed_forwards(transformer, model.preset)
     install_int8_attention(transformer, model.device)
+    install_lean_forward(transformer)
     return transformer, text_conditioning.detach_front_end(transformer)
 
 

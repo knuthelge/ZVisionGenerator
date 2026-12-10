@@ -101,14 +101,15 @@ _CUDA_VISION_BYTES = int(1.11 * GIB)  # ... plus its vision tower when keyframes
 # The tokens are those of the text block that carry an image: each reference's merged 2x2 patches and framing, and an Extend's tail block. measured at 2 references: h3-5s-refs, the refine runs of 2 references at 1920x1088 with and without a tail, and an Extend at 1280x704
 # with two square references; not measured at 1 reference (the same per-token term) or with a keyframe (its tokens are not counted).
 _CUDA_VISION_BYTES_PER_TOKEN = int(1.02 * 1024**2)
-# The streamed transformer's allocated peak (the figure the CUDA offset the verdict adds is on top of) is one line over the sequence rows, with the feed-forward chunked: 2.57 GiB at the reference rows and 127.9 KiB per further row.
-# The text front end (the context embedder and the token refiner, about 1.4 GiB of bfloat16) runs once before the forwards and is let go of, so it is not on the GPU while the transformer runs. The intercept, 2.57 GiB, is that of a free fit through the six
-# transformer-stage peaks of 19,272 to 52,872 rows (the stage-1 denoise and the refine of upscaled clips, with and without two references, up to the full-size window of 1920x1088), measured on a 10 GB card, each size in a fresh
-# process on the app's own backend; the line passes within 0.08 GiB of each (it reads 0.07 GiB below the 2-reference refine at 24,050 rows and 0.08 above the full-size one). The slope is unchanged by that: the five stage-1 clips of 37,541 to 50,575 rows
-# (960x544, no references) measured before the front end was moved fixed it at 127.9 KiB per row, and a free fit through the six points gives 126.0. At that fixed slope the mean intercept of the six is 2.55 GiB, so 2.57 errs 0.02 GiB high. Clips below 19,000 rows read up to 0.4 GiB above the line (5,184 to 9,530 rows measured),
-# which the video decode's floor covers: the line stays below the decode's 4.5 GiB up to about 31,500 rows. Not measured beyond 52,872 rows.
-_CUDA_DIT_REFERENCE_BYTES = int(2.57 * GIB)
-_CUDA_DIT_BYTES_PER_ROW = int(127.9 * 1024)  # growth of the figure per further row, with the feed-forward chunked
+# The streamed transformer's allocated peak (the figure the CUDA offset the verdict adds is on top of) is one line over the sequence rows, with the feed-forward chunked: 2.05 GiB at the reference rows and 89.2 KiB per further row.
+# The text front end (the context embedder and the token refiner, about 1.4 GiB of bfloat16) runs once before the forwards and is let go of, and the forward lets go of the video and audio embeddings once they are packed and attends on quantized,
+# in-place rotated queries, keys and values, so none of those is on the GPU beside the blocks' activations. The line is the least-squares line through the six transformer-stage peaks of 19,272 to 52,872 rows (the stage-1 denoise of a 2-reference
+# clip, the refine of upscaled clips at 19,704 rows with and without a tail or references, and at 24,050 and 52,872 rows with two references, up to the full-size window of 1920x1088), measured on a 10 GB card, each size in a fresh process on
+# the app's own backend, with the intercept (1.96 GiB, free) raised by 0.09 GiB so that no point reads more than 0.05 GiB above it (the stage-1 denoise at 19,272 rows is the highest; the others read 0.02 to 0.18 below). Four distinct row counts carry the
+# slope, and the one at 52,872 rows alone fixes the far end: without it the slope of the other five is 104.8 KiB per row, so a clip near 52,872 rows rests on that one measurement. Not measured beyond 52,872 rows.
+# Clips below 19,000 rows read up to 0.6 GiB above the line (5,184 to 9,530 rows measured), which the video decode's floor covers: the line stays below the decode's 4.5 GiB up to about 44,000 rows.
+_CUDA_DIT_REFERENCE_BYTES = int(2.05 * GIB)
+_CUDA_DIT_BYTES_PER_ROW = int(89.2 * 1024)  # growth of the figure per further row, with the feed-forward chunked
 # A user LoRA adds to the transformer phase this many GPU bytes per byte of its file, the difference of the hold-probe brackets of h3-5s-1280-lora and h3-5s-1280. measured with one LoRA, at one size; the bracket's width allows 0 to 0.7.
 # The LoRA does not lift a small clip's peak above the decode: h3-5s-864-lora peaks where h3-5s-864 does.
 _CUDA_DIT_LORA_BYTES_PER_BYTE = 0.27
