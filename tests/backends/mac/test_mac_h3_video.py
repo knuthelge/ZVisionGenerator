@@ -10,6 +10,7 @@ import re
 import sys
 import types
 import wave
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,6 +29,9 @@ from tests._images import is_bluish, is_reddish, write_cutout, write_sideways_ph
 from tests._paths import REPO_ROOT  # noqa: E402
 
 from zvisiongenerator.backends.mac import h3_video  # noqa: E402
+from zvisiongenerator.backends.mac.h3_staged import StagedClip  # noqa: E402
+from zvisiongenerator.utils.extend_data import read_extend_data  # noqa: E402
+from zvisiongenerator.utils.h3_tail import H3Tail, unpack_h3_tail  # noqa: E402
 from zvisiongenerator.backends.mac.h3_video import (  # noqa: E402
     H3_MLX_COMMIT,
     H3MlxVideoBackend,
@@ -41,6 +45,7 @@ from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment  # noqa:
 from zvisiongenerator.utils import hf_snapshot  # noqa: E402
 from zvisiongenerator.downloads.target import HubFiles  # noqa: E402
 from zvisiongenerator.utils.h3_preset import H3MlxFiles, H3MlxPreset, H3Schedule, reference_preset  # noqa: E402
+from zvisiongenerator.utils.h3_ref2va import task_tag  # noqa: E402
 
 HIDDEN = 8
 FF = 6
@@ -151,18 +156,49 @@ def _clip(env: SimpleNamespace, frames: int, height: int, width: int) -> tuple[n
     return video, audio
 
 
+def _latent_frames(frames: int) -> int:
+    return (frames - 5) // 17 * 5 + 2
+
+
+def _latents(frames: int, height: int, width: int) -> np.ndarray:
+    """Return the normalised latents ``(24, latent frames, height / 16, width / 16)`` a fake clip of *frames* frames was made of."""
+    shape = (24, _latent_frames(frames), height // 16, width // 16)
+    return (np.arange(np.prod(shape), dtype=np.float32).reshape(shape) % 997 / 100).astype(np.float16).astype(np.float32)
+
+
+def _tail_of(frames: int, height: int, width: int) -> np.ndarray:
+    """Return what the clip's file must store: the last 7 latent frames as float16 ``(24, 7, h, w)``."""
+    return _latents(frames, height, width)[:, -7:].astype(np.float16)
+
+
+def _packed(latents: np.ndarray) -> np.ndarray:
+    """Return *latents* ``(24, F, h, w)`` as the packed rows ``(F * h/2 * w/2, 96)`` of the patch ``(1, 2, 2)``, frame-major then row-major."""
+    channels, frames, height, width = latents.shape
+    return latents.reshape(channels, frames, 1, height // 2, 2, width // 2, 2).transpose(1, 3, 5, 0, 2, 4, 6).reshape(-1, channels * 4)
+
+
 class _FakePipeline:
-    """Stands in for the fork's low-memory ``MiniMaxH3Pipeline``: records its call and returns a clip."""
+    """Stands in for the fork's low-memory ``MiniMaxH3Pipeline``: records its call and decodes through ``self._decode_video``, as the fork does."""
+
+    _video_config = SimpleNamespace(latent_channels=24)
+    _dit_config = SimpleNamespace(patch_size=(1, 2, 2))
 
     def __init__(self, env: SimpleNamespace) -> None:
         self.env = env
+
+    def _decode_video(self, rows: Any, num_latent_frames: int, latent_height: int, latent_width: int) -> np.ndarray:
+        self.env.decoded.append((np.array(rows), num_latent_frames, latent_height, latent_width))
+        return _clip(self.env, _grid(self.env.frames), latent_height * 16, latent_width * 16)[0]
 
     def __call__(self, prompt: str, **kwargs: Any) -> SimpleNamespace:
         env = self.env
         env.calls.append({"prompt": prompt, **kwargs})
         if env.fail_in_call:
             raise RuntimeError("out of memory")
-        video, audio = _clip(env, _grid(round(kwargs["duration_seconds"] * 24)), kwargs["height"], kwargs["width"])
+        env.frames = _grid(round(kwargs["duration_seconds"] * 24))
+        height, width = kwargs["height"], kwargs["width"]
+        video = self._decode_video(_packed(_latents(env.frames, height, width)), _latent_frames(env.frames), height // 16, width // 16)
+        audio = _clip(env, env.frames, height, width)[1]
         return SimpleNamespace(video=video, audio=audio, sample_rate=env.sample_rate)
 
 
@@ -171,6 +207,8 @@ def env(tmp_path, monkeypatch):
     """Fake ``minimax_h3_mlx`` (pipeline and converter) and ``mlx.core`` in ``sys.modules``, plus the files a load resolves."""
     state = SimpleNamespace(
         calls=[],
+        pipes=[],
+        decoded=[],
         staged=[],
         loads=[],
         converts=[],
@@ -185,7 +223,8 @@ def env(tmp_path, monkeypatch):
         @classmethod
         def from_pretrained(cls, **kwargs: Any) -> _FakePipeline:
             state.loads.append(kwargs)
-            return _FakePipeline(state)
+            state.pipes.append(_FakePipeline(state))
+            return state.pipes[-1]
 
     def convert(source: Path, output: Path, *, bits: int, group_size: int, num_layers: int) -> dict:
         state.converts.append((source, output, bits, group_size, num_layers))
@@ -210,15 +249,16 @@ def env(tmp_path, monkeypatch):
     for name, module in (("mlx", mlx), ("mlx.core", mx), ("minimax_h3_mlx", package), ("minimax_h3_mlx.pipeline", pipeline_module), ("minimax_h3_mlx.quantize_text_encoder", quantize_module)):
         monkeypatch.setitem(sys.modules, name, module)
 
-    def generate_conditioned(**kwargs: Any) -> tuple[np.ndarray, np.ndarray, int]:
+    def generate_conditioned(**kwargs: Any) -> StagedClip:
         state.staged.append(kwargs)
         if state.fail_in_call:
             raise RuntimeError("out of memory")
         total = kwargs["schedule"].forwards
         for done in range(1, total + 1):
             kwargs["step_callback"](done, total)
-        video, audio = _clip(state, _grid(kwargs["frames"]), kwargs["height"], kwargs["width"])
-        return video, audio, state.sample_rate
+        frames = _grid(kwargs["frames"])
+        video, audio = _clip(state, frames, kwargs["height"], kwargs["width"])
+        return StagedClip(video, audio, state.sample_rate, _tail_of(frames, kwargs["height"], kwargs["width"]))
 
     monkeypatch.setattr(h3_video, "generate_conditioned", generate_conditioned)
     state.files = _make_files(tmp_path)
@@ -260,21 +300,30 @@ def _image(path: Path, size: tuple[int, int], color: tuple[int, int, int] = (200
     return str(path)
 
 
+_STUB_MP4 = b"\x00\x00\x00\x08ftyp"
+
+
+def _stored(path: Path, *, width: int, height: int, frame_count: int) -> H3Tail | None:
+    """Return the extend data a clip's file holds, as the next Extend would read it for a clip of this size and length."""
+    data = read_extend_data(path)
+    return None if data is None else unpack_h3_tail(data, width=width, height=height, frame_count=frame_count)
+
+
 @pytest.fixture
 def written(monkeypatch):
-    """Replace the ffmpeg writers: the encoded frames and the WAV settings are recorded, and the output file is a stub."""
+    """Replace the ffmpeg writers: the encoded frames and the WAV settings are recorded, and the output file is a stub MP4 (an ``ftyp`` box)."""
     record = SimpleNamespace(frames=None, wav=None, commands=[], muxed=[])
 
     def write_frames(frames, command):
         record.frames = np.array(list(frames))
         record.commands.append(command)
-        Path(command[-1]).write_bytes(b"video")
+        Path(command[-1]).write_bytes(_STUB_MP4)
 
     def mux(video, wav, output):
         record.muxed.append((Path(video), Path(wav), Path(output)))
         with wave.open(str(wav)) as reader:
             record.wav = (reader.getnchannels(), reader.getframerate(), reader.getnframes())
-        Path(output).write_bytes(b"muxed")
+        Path(output).write_bytes(_STUB_MP4)
 
     monkeypatch.setattr(h3_video, "write_segment_frames", write_frames)
     monkeypatch.setattr(h3_video, "mux_audio", mux)
@@ -621,7 +670,7 @@ class TestTextToVideo:
         result = H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(output))
 
         assert result == output
-        assert output.read_bytes() == b"muxed"
+        assert output.read_bytes().startswith(_STUB_MP4)
         assert written.frames.shape == (22, 32, 64, 3)
         assert "24/1" in written.commands[0] and "64x32" in written.commands[0]
         assert written.wav == (2, 32000, round(22 / 24 * 32000))
@@ -657,6 +706,201 @@ class TestTextToVideo:
         assert [event["current_step"] for event in events] == [0]
         assert env.limits[-2:] == [("cache", 111), ("memory", 222)]
         assert not (tmp_path / "out.mp4").exists()
+
+
+class TestSavedTail:
+    """Every clip ends with the last 7 latent frames of its window, stored in the file with the file's final frame count."""
+
+    def test_text_to_video_stores_the_tail_of_the_rows_the_pipelines_decode_was_given(self, env, written, tmp_path):
+        output = tmp_path / "out.mp4"
+        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 124, 7, 8, str(output))
+
+        stored = _stored(output, width=64, height=32, frame_count=124)
+        assert stored is not None and stored.half is None and stored.curves is None
+        np.testing.assert_array_equal(stored.full, _tail_of(124, 32, 64))
+        # The original decode ran on the same rows, once.
+        assert len(env.decoded) == 1 and env.decoded[0][1:] == (_latent_frames(124), 2, 4)
+        assert written.frames.shape[0] == 124
+
+    def test_the_decode_is_shadowed_on_the_instance_only(self, env, written, tmp_path):
+        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
+
+        (pipe,) = env.pipes
+        assert "_decode_video" in vars(pipe), "the shadow lives on the instance"
+        assert "_decode_video" in vars(_FakePipeline) and vars(pipe)["_decode_video"] is not vars(_FakePipeline)["_decode_video"], "the class keeps the original"
+
+    def test_the_shadow_does_not_keep_the_pipeline_alive_once_the_clip_is_made(self, env, written, tmp_path, monkeypatch):
+        monkeypatch.setattr(h3_video, "release_memory", gc.collect)  # the real one collects garbage too
+        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
+
+        pipe = weakref.ref(env.pipes.pop())
+        gc.collect()
+        assert pipe() is None
+
+    def test_the_file_is_stored_under_the_frame_count_it_is_written_with(self, env, written, tmp_path):
+        output = tmp_path / "out.mp4"
+        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 124, 7, 8, str(output))
+
+        assert _stored(output, width=64, height=32, frame_count=123) is None
+        assert _stored(output, width=32, height=32, frame_count=124) is None
+        assert _stored(output, width=64, height=32, frame_count=124) is not None
+
+    def test_image_to_video_stores_the_staged_clips_tail(self, env, written, tmp_path):
+        output = tmp_path / "out.mp4"
+        H3MlxVideoBackend().image_to_video(_load(env, mode="i2v"), _image(tmp_path / "a.png", (64, 32)), "a fox", 64, 32, 56, 7, 8, str(output))
+
+        stored = _stored(output, width=64, height=32, frame_count=56)
+        assert stored is not None
+        np.testing.assert_array_equal(stored.full, _tail_of(56, 32, 64))
+
+    def test_a_clip_that_follows_a_track_stores_it_too(self, env, written, tmp_path, monkeypatch):
+        monkeypatch.setattr(h3_video, "read_track", lambda track, rate, seconds: np.zeros((2, round(seconds * rate)), dtype=np.float32))
+        output = tmp_path / "out.mp4"
+        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(output), audio_track=AudioTrack("voice.wav", 0.0))
+
+        assert env.calls == [] and len(env.staged) == 1
+        assert _stored(output, width=64, height=32, frame_count=22) is not None
+
+    def test_an_extension_stores_its_windows_tail_on_the_segment_for_the_joined_file(self, env, written, tmp_path, monkeypatch):
+        _, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
+
+        # The source has 49 frames and gets 51 more: the file the segment joins into has 100.
+        stored = _stored(segment_dir / "segment.mp4", width=64, height=32, frame_count=100)
+        assert stored is not None
+        np.testing.assert_array_equal(stored.full, _tail_of(73, 32, 64))
+
+
+class TestExtendFixes:
+    """An Extend uses data or a colour match, from one ``usable_h3_tail`` call; see the table in the PRD."""
+
+    CURVES = np.stack([255 - np.arange(256), np.arange(256), np.full(256, 7)]).astype(np.uint8)
+
+    @pytest.fixture
+    def match(self, monkeypatch):
+        """Replace the curve measurement with a recorder that returns known curves; ``apply_color_curves`` stays real."""
+        calls = []
+
+        def measure(given, decoded):
+            calls.append((np.array(list(given)), np.array(list(decoded))))
+            return self.CURVES
+
+        monkeypatch.setattr(h3_video, "color_curves", measure)
+        return calls
+
+    @staticmethod
+    def _data(monkeypatch, curves=None, *, full=None):
+        stored = H3Tail(full=_tail_of(56, 32, 64) + np.float16(1) if full is None else full, curves=curves)
+        monkeypatch.setattr(h3_video, "usable_h3_tail", lambda source: stored)
+        return stored
+
+    def test_no_data_encodes_the_tail_measures_a_curve_on_the_first_17_frames_and_applies_it_to_the_new_ones(self, env, written, match, tmp_path, monkeypatch):
+        _, segment_dir, tail = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
+
+        call = env.staged[0]
+        assert np.array_equal(call["tail_frames"], tail) and call["tail_latents"] is None
+        ((given, decoded),) = match
+        assert given.shape[0] == decoded.shape[0] == 17
+        assert np.array_equal(given, tail[:17])
+        assert [int(frame[0, 0, 0]) for frame in decoded] == list(range(17)), "the decoded window's first 17 frames"
+        # Frame k of the window is filled with k; curve 0 maps v to 255 - v, curve 1 is the identity, curve 2 is 7.
+        assert [tuple(int(value) for value in frame[0, 0]) for frame in written.frames[:2]] == [(255 - 22, 22, 7), (255 - 23, 23, 7)]
+        stored = _stored(segment_dir / "segment.mp4", width=64, height=32, frame_count=100)
+        assert stored is not None and np.array_equal(stored.curves, self.CURVES)
+
+    def test_data_with_a_curve_pins_the_data_encodes_nothing_and_applies_the_saved_curve_unchanged(self, env, written, match, tmp_path, monkeypatch):
+        stored_tail = self._data(monkeypatch, self.CURVES)
+        _, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
+
+        call = env.staged[0]
+        assert call["tail_frames"] is None and call["tail_latents"] is stored_tail.full
+        assert env.tail_reads == [("audio", 32000, 22)], "the frames are not read when the data stands in for them"
+        assert match == [], "no curve is measured with data"
+        assert [tuple(int(value) for value in frame[0, 0]) for frame in written.frames[:2]] == [(255 - 22, 22, 7), (255 - 23, 23, 7)]
+        saved = _stored(segment_dir / "segment.mp4", width=64, height=32, frame_count=100)
+        assert saved is not None and np.array_equal(saved.curves, self.CURVES)
+        np.testing.assert_array_equal(saved.full, _tail_of(73, 32, 64))  # the window's own tail, not the data that was pinned
+
+    def test_data_without_a_curve_leaves_the_new_frames_alone_and_saves_none(self, env, written, match, tmp_path, monkeypatch):
+        self._data(monkeypatch)
+        _, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
+
+        assert match == []
+        assert [int(frame[0, 0, 0]) for frame in written.frames] == list(range(22, 73))
+        saved = _stored(segment_dir / "segment.mp4", width=64, height=32, frame_count=100)
+        assert saved is not None and saved.curves is None
+
+    def test_a_data_extend_is_image_free_staged_work_not_plain_text_to_video(self, env, written, match, tmp_path, monkeypatch):
+        self._data(monkeypatch)
+        _extend(env, tmp_path, written, monkeypatch)
+
+        assert env.calls == [] and len(env.staged) == 1
+        assert list(env.staged[0]["images"]) == [] and env.staged[0]["tail_latents"] is not None
+
+    def test_a_data_extend_with_references_gets_the_extend_tag_and_the_frames_beside_the_latents(self, env, written, match, tmp_path, monkeypatch):
+        from zvisiongenerator.backends.mac import h3_converted
+
+        folder = tmp_path / "models" / "h3@ref2va-q8"
+        folder.mkdir(parents=True)
+        from zvisiongenerator.utils.h3_converted import write_converted_h3
+
+        write_converted_h3(folder, {"storage": "mlx-int8", "turbo": "merged"})
+        monkeypatch.setattr(h3_converted, "ensure_ref2va_copy", lambda models_dir, preset: folder)
+        monkeypatch.setattr(h3_video, "resolve_mlx_files", lambda model_ref, preset, *, lora: env.files)
+        monkeypatch.setattr(h3_video, "snapshot_with", lambda files, download: env.files.fl2va_dir.parent)
+        self._data(monkeypatch)
+
+        stored = self._data(monkeypatch)
+
+        _, _, tail = _extend(env, tmp_path, written, monkeypatch, references=[_image(tmp_path / "man.png", (100, 50))], load={"references": True})
+
+        call = env.staged[0]
+        assert call["prompt"] == f"{task_tag('extend', False)} the fox stops"
+        # The data is pinned; the frames come along for the text encoder's <Video 1> block.
+        assert call["tail_latents"] is stored.full and np.array_equal(call["tail_frames"], tail)
+        assert env.tail_reads[0] == ("frames", 22)
+        assert match == [], "no curve is measured with data, though the frames were read"
+
+    def test_data_with_a_track_pins_the_data_and_holds_the_whole_windows_sound(self, env, written, match, tmp_path, monkeypatch):
+        self._data(monkeypatch)
+        monkeypatch.setattr(h3_video, "window_waveform", lambda source, track, *, carry_frames, extend_frames, rate: np.zeros((2, round((carry_frames + extend_frames) / 24 * rate)), dtype=np.float32))
+        _extend(env, tmp_path, written, monkeypatch, audio_track=AudioTrack("voice.wav", 0.0))
+
+        call = env.staged[0]
+        assert call["tail_latents"] is not None and call["track_audio"] is not None and call["tail_audio"] is None
+
+    def test_a_source_file_that_a_clip_stored_is_read_back_and_pinned(self, env, written, match, tmp_path, monkeypatch):
+        """The whole chain with the real reader: a clip's file, its stored latents, the next Extend pinning them."""
+        output = tmp_path / "clip.mp4"
+        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 56, 7, 8, str(output))
+        source = make_extend_source(path=output, width=64, height=32, frame_count=56)
+
+        _extend(env, tmp_path, written, monkeypatch, source=source)
+
+        assert np.array_equal(env.staged[0]["tail_latents"], _tail_of(56, 32, 64)) and env.staged[0]["tail_frames"] is None
+        assert match == []
+
+    def test_data_that_does_not_fit_the_source_is_a_colour_match(self, env, written, match, tmp_path, monkeypatch):
+        output = tmp_path / "clip.mp4"
+        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 56, 7, 8, str(output))
+        source = make_extend_source(path=output, width=64, height=32, frame_count=49)  # the file was stored for 56 frames
+
+        _extend(env, tmp_path, written, monkeypatch, source=source)
+
+        assert env.staged[0]["tail_latents"] is None and len(match) == 1
+
+    def test_a_second_extend_uses_the_data_the_first_one_stored_with_its_curve(self, env, written, match, tmp_path, monkeypatch):
+        _, first_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
+        joined = tmp_path / "joined.mp4"
+        joined.write_bytes((first_dir / "segment.mp4").read_bytes())  # the joined file carries the segment's box
+        source = make_extend_source(path=joined, width=64, height=32, frame_count=100)
+        match.clear()
+        env.staged.clear()
+
+        _extend(env, tmp_path, written, monkeypatch, source=source, extend_frames=17)
+
+        assert match == [] and env.staged[0]["tail_frames"] is None
+        np.testing.assert_array_equal(env.staged[0]["tail_latents"], _tail_of(73, 32, 64))
+        assert [tuple(int(value) for value in frame[0, 0]) for frame in written.frames[:1]] == [(255 - 22, 22, 7)], "the curve measured the first time is applied again"
 
 
 class TestImageToVideo:
@@ -744,10 +988,15 @@ class TestImageToVideo:
 
 
 def _extend(env, tmp_path, written, monkeypatch, *, extend_frames=51, audio_output=None, source=None, mode="extend", callback=None, audio_track=None, load=None, **extra):
+    """Run an Extend with the source's tail and its sound faked; ``env.tail_reads`` records what was asked of the source."""
     source = source or make_extend_source(path=tmp_path / "clip.mp4", width=64, height=32, frame_count=49)
-    tail = np.zeros((25, 32, 64, 3), dtype=np.uint8)
+    tail = np.zeros((22, 32, 64, 3), dtype=np.uint8)
     tail[-1] = (10, 120, 230)
-    monkeypatch.setattr(h3_video, "read_source_tail", lambda _source: tail)
+    env.tail_reads = []
+    monkeypatch.setattr(h3_video, "read_source_tail", lambda _source, frames: env.tail_reads.append(("frames", frames)) or tail)
+    monkeypatch.setattr(
+        h3_video, "read_source_tail_audio", lambda _source, rate, frames: env.tail_reads.append(("audio", rate, frames)) or np.full((2, round(frames / 24 * rate)), 0.3, dtype=np.float32)
+    )
     segment_dir = tmp_path / "segment"
     segment_dir.mkdir(exist_ok=True)
     segment = H3MlxVideoBackend().extend_video(
@@ -768,29 +1017,46 @@ def _extend(env, tmp_path, written, monkeypatch, *, extend_frames=51, audio_outp
 
 
 class TestExtend:
-    def test_returns_exactly_the_extend_frames_after_the_anchor_frame(self, env, written, tmp_path, monkeypatch):
+    def test_returns_exactly_the_extend_frames_after_the_carried_tail(self, env, written, tmp_path, monkeypatch):
+        monkeypatch.setattr(h3_video, "color_curves", lambda given, decoded: np.tile(np.arange(256, dtype=np.uint8), (3, 1)))  # the identity: the frames stay as made
         segment, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
 
-        # 52 frames are asked for: the next clip length on the 17n + 5 grid is 56; frame 0 repeats the anchor and is dropped.
-        assert env.staged[0]["frames"] == 56
+        # The window is the 22 carried frames and the 51 new ones; the carried frames are dropped.
+        assert env.staged[0]["frames"] == 73
         assert written.frames.shape == (51, 32, 64, 3)
-        assert [int(frame[0, 0, 0]) for frame in written.frames] == list(range(1, 52))
+        assert [int(frame[0, 0, 0]) for frame in written.frames] == list(range(22, 73))
         assert segment == ExtendSegment(video_path=segment_dir / "segment.mp4", audio_path=segment_dir / "segment.wav", lead_samples=0)
 
-    @pytest.mark.parametrize(("extend", "window"), [(17, 22), (34, 39), (51, 56), (68, 73)])
-    def test_the_window_is_the_next_grid_length_above_extend_plus_one(self, env, written, tmp_path, monkeypatch, extend, window):
+    @pytest.mark.parametrize(("extend", "window"), [(17, 39), (34, 56), (51, 73), (68, 90)])
+    def test_the_window_is_the_carried_tail_plus_the_new_frames(self, env, written, tmp_path, monkeypatch, extend, window):
         _extend(env, tmp_path, written, monkeypatch, extend_frames=extend)
         assert env.staged[0]["frames"] == window
         assert written.frames.shape[0] == extend
 
-    def test_pins_the_last_source_frame_as_the_first_anchor_on_the_staged_path(self, env, written, tmp_path, monkeypatch):
+    def test_pins_the_last_22_frames_as_the_tail_and_no_keyframe_on_the_staged_path(self, env, written, tmp_path, monkeypatch):
         _, _, tail = _extend(env, tmp_path, written, monkeypatch)
 
         call = env.staged[0]
-        assert list(call["anchors"]) == ["first"]
+        assert (list(call["images"]), list(call["anchors"])) == ([], [])
+        assert np.array_equal(call["tail_frames"], tail) and call["tail_frames"].shape == (22, 32, 64, 3)
         assert (call["height"], call["width"], call["seed"]) == (32, 64, 3)
-        assert np.array_equal(np.asarray(call["images"][0]), tail[-1])
+        assert call["prompt"] == "the fox stops" and list(call["references"]) == []
         assert env.loads == []
+
+    def test_reads_the_tail_and_the_sound_under_it_at_the_audio_vaes_rate(self, env, written, tmp_path, monkeypatch):
+        _extend(env, tmp_path, written, monkeypatch)
+
+        assert env.tail_reads == [("frames", 22), ("audio", 32000, 22)]
+        assert env.staged[0]["tail_audio"].shape == (2, round(22 / 24 * 32000))
+        assert env.staged[0]["track_audio"] is None
+
+    def test_a_silent_source_holds_no_sound(self, env, written, tmp_path, monkeypatch):
+        silent = make_extend_source(path=tmp_path / "silent.mp4", width=64, height=32, has_audio=False)
+        segment, _, _ = _extend(env, tmp_path, written, monkeypatch, source=silent)
+
+        assert env.tail_reads == [("frames", 22)]
+        assert env.staged[0]["tail_audio"] is None
+        assert segment.audio_path is None
 
     def test_the_audio_is_cut_to_the_new_frames_and_written_at_the_joins_rate(self, env, written, tmp_path, monkeypatch):
         _, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
@@ -798,9 +1064,9 @@ class TestExtend:
         with wave.open(str(segment_dir / "segment.wav")) as reader:
             assert (reader.getnchannels(), reader.getframerate(), reader.getnframes()) == (2, 48000, 51 * 2000)
             samples = np.frombuffer(reader.readframes(reader.getnframes()), dtype=np.int16).reshape(-1, 2).astype(np.float32) / 32767
-        # The model's audio is a ramp of k / 100000 at 32 kHz; the wav starts at frame 1 (sample 1333) and runs at 48 kHz.
+        # The model's audio is a ramp of k / 100000 at 32 kHz; the wav starts at frame 22 (sample 29333) and runs at 48 kHz.
         position = 1000
-        assert samples[position, 0] == pytest.approx((round(32000 / 24) + position * 32000 / 48000) / 100000, abs=2e-4)
+        assert samples[position, 0] == pytest.approx((round(22 * 32000 / 24) + position * 32000 / 48000) / 100000, abs=2e-4)
 
     def test_no_wav_without_audio_output_or_for_a_silent_source(self, env, written, tmp_path, monkeypatch):
         segment, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, audio_output=False)
@@ -842,11 +1108,10 @@ class TestExtend:
         with pytest.raises(ValueError, match="text-to-video"):
             _extend(env, tmp_path, written, monkeypatch, mode="t2v")
 
-    def test_a_text_to_video_handle_loaded_with_also_extend_extends_from_the_last_frame(self, env, written, tmp_path, monkeypatch):
+    def test_a_text_to_video_handle_loaded_with_also_extend_extends_from_the_tail(self, env, written, tmp_path, monkeypatch):
         _, _, tail = _extend(env, tmp_path, written, monkeypatch, mode="t2v", load={"also_extend": True})
         call = env.staged[0]
-        assert list(call["anchors"]) == ["first"]
-        assert np.array_equal(np.asarray(call["images"][0]), tail[-1])
+        assert list(call["images"]) == [] and np.array_equal(call["tail_frames"], tail)
         assert written.frames.shape[0] == 51
 
     def test_an_i2v_handle_extends_with_or_without_the_flag(self, env, written, tmp_path, monkeypatch):
@@ -854,8 +1119,12 @@ class TestExtend:
         assert len(env.staged) == 1
 
     def test_a_short_pipeline_result_is_an_error(self, env, written, tmp_path, monkeypatch):
-        monkeypatch.setattr(h3_video, "align_frames", lambda _count, _rule: 22)
-        with pytest.raises(RuntimeError, match="expected at least 52"):
+        def short(**kwargs: Any) -> StagedClip:
+            video, audio = _clip(env, 56, kwargs["height"], kwargs["width"])
+            return StagedClip(video, audio, env.sample_rate)
+
+        monkeypatch.setattr(h3_video, "generate_conditioned", short)
+        with pytest.raises(RuntimeError, match="expected at least 73"):
             _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
 
 
@@ -904,7 +1173,7 @@ class TestAudioTrack:
         assert (len(call["images"]), list(call["anchors"])) == (1, ["first"])
         assert call["track_audio"].shape == (2, round(22 / 24 * 32000))
 
-    def test_extend_holds_the_last_frames_sound_then_the_track_and_writes_no_wav(self, env, written, tmp_path, monkeypatch):
+    def test_extend_holds_the_tails_sound_then_the_track_and_writes_no_wav(self, env, written, tmp_path, monkeypatch):
         asked = []
 
         def waveform(source, track, *, carry_frames, extend_frames, rate):
@@ -914,8 +1183,10 @@ class TestAudioTrack:
         monkeypatch.setattr(h3_video, "window_waveform", waveform)
         segment, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51, audio_track=self.TRACK)
 
-        assert asked == [(self.TRACK, 1, 51, 32000)]
-        assert env.staged[0]["track_audio"].shape == (2, round(52 / 24 * 32000))
+        assert asked == [(self.TRACK, 22, 51, 32000)]
+        assert env.staged[0]["track_audio"].shape == (2, round(73 / 24 * 32000))
+        assert env.staged[0]["tail_audio"] is None  # the window's waveform already holds the sound under the tail
+        assert env.tail_reads == [("frames", 22)]
         assert (segment.audio_path, segment.lead_samples) == (None, 0)
         assert not (segment_dir / "segment.wav").exists()
         assert written.frames.shape == (51, 32, 64, 3)
@@ -1081,12 +1352,12 @@ class TestReferences:
         assert [call["prompt"] for call in env.staged] == ["[reference generation + audio reuse] a fox", "[reference generation + keyframe completion + audio reuse] a fox"]
         assert all(call["track_audio"] is not None for call in env.staged)
 
-    def test_extend_passes_the_references_with_the_last_frame_and_gets_the_image_to_video_tag(self, env, copy, written, tmp_path, monkeypatch):
+    def test_extend_passes_the_references_with_the_tail_and_gets_the_extend_tag(self, env, copy, written, tmp_path, monkeypatch):
         _, _, tail = _extend(env, tmp_path, written, monkeypatch, references=self._references(tmp_path))
 
         call = env.staged[0]
-        assert call["prompt"] == "[reference generation + keyframe completion] the fox stops"
-        assert np.array_equal(np.asarray(call["images"][0]), tail[-1]) and list(call["anchors"]) == ["first"]
+        assert call["prompt"] == f"{task_tag('extend', False)} the fox stops"
+        assert np.array_equal(call["tail_frames"], tail) and (list(call["images"]), list(call["anchors"])) == ([], [])
         assert [reference.size for reference in call["references"]] == [(2048, 1024), (1024, 2048)]
         assert written.frames.shape == (51, 32, 64, 3)
 
@@ -1094,7 +1365,7 @@ class TestReferences:
         monkeypatch.setattr(h3_video, "window_waveform", lambda source, track, *, carry_frames, extend_frames, rate: np.zeros((2, round((carry_frames + extend_frames) / 24 * rate)), dtype=np.float32))
         _extend(env, tmp_path, written, monkeypatch, audio_track=self.TRACK, references=self._references(tmp_path))
 
-        assert env.staged[0]["prompt"] == "[reference generation + keyframe completion + audio reuse] the fox stops"
+        assert env.staged[0]["prompt"] == f"{task_tag('extend', True)} the fox stops"
 
     def test_without_references_the_prompt_is_the_users_text_and_none_are_passed(self, env, written, tmp_path):
         H3MlxVideoBackend().image_to_video(_load(env, mode="i2v"), _image(tmp_path / "a.png", (64, 32)), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
@@ -1338,14 +1609,15 @@ class TestSettingsFromThePreset:
 
     def test_extend_gets_the_shipped_arguments(self, env, written, tmp_path, monkeypatch):
         source = make_extend_source(path=tmp_path / "clip.mp4", width=64, height=32, frame_count=49)
-        monkeypatch.setattr(h3_video, "read_source_tail", lambda _source: np.zeros((25, 32, 64, 3), dtype=np.uint8))
+        monkeypatch.setattr(h3_video, "read_source_tail", lambda _source, frames: np.zeros((frames, 32, 64, 3), dtype=np.uint8))
+        monkeypatch.setattr(h3_video, "read_source_tail_audio", lambda _source, rate, frames: np.zeros((2, round(frames / 24 * rate)), dtype=np.float32))
         segment_dir = tmp_path / "segment"
         segment_dir.mkdir()
 
         H3MlxVideoBackend().extend_video(_shipped_load(env, "extend"), source, "the fox stops", extend_frames=51, seed=3, steps=8, segment_dir=segment_dir, audio_output=False)
 
         call = env.staged[0]
-        assert (call["frames"], call["schedule"], call["turbo_lora_scale"], list(call["anchors"])) == (56, SHIPPED_SCHEDULES[8], 1.0, ["first"])
+        assert (call["frames"], call["schedule"], call["turbo_lora_scale"], list(call["anchors"])) == (73, SHIPPED_SCHEDULES[8], 1.0, [])
         assert (call["seed"], call["height"], call["width"]) == (3, 32, 64)
 
     def test_a_changed_shift_reaches_the_pipeline(self, env, written, tmp_path):
@@ -1364,18 +1636,6 @@ class TestSettingsFromThePreset:
 
         assert env.calls[0]["num_inference_steps"] == 11
 
-    def test_a_changed_frame_rule_changes_the_extension_window(self, env, written, tmp_path, monkeypatch):
-        source = make_extend_source(path=tmp_path / "clip.mp4", width=64, height=32, frame_count=49)
-        monkeypatch.setattr(h3_video, "read_source_tail", lambda _source: np.zeros((25, 32, 64, 3), dtype=np.uint8))
-        segment_dir = tmp_path / "segment"
-        segment_dir.mkdir()
-
-        # 18 frames are asked for: the shipped rule (17k + 5, up) gives 22, 8k + 1 gives 25.
-        model = _load(env, mode="extend", preset=dataclasses.replace(PRESET, frame_rule=FrameRule(8, 1, "up")))
-        H3MlxVideoBackend().extend_video(model, source, "p", extend_frames=17, seed=3, steps=8, segment_dir=segment_dir, audio_output=False)
-
-        assert env.staged[0]["frames"] == 25
-
     @pytest.mark.parametrize("steps", [0, 1, 6, 12])
     def test_steps_outside_the_schedules_are_refused_before_a_pipeline_is_built(self, env, written, tmp_path, steps):
         with pytest.raises(ValueError, match=rf"MiniMax H3 runs 4 or 8 steps, got {steps}\."):
@@ -1387,7 +1647,7 @@ class TestSettingsFromThePreset:
             H3MlxVideoBackend().image_to_video(_load(env, mode="i2v"), _image(tmp_path / "a.png", (64, 32)), "a fox", 64, 32, 22, 7, 6, str(tmp_path / "out.mp4"))
         source = make_extend_source(path=tmp_path / "clip.mp4", width=64, height=32, frame_count=49)
         read = []
-        monkeypatch.setattr(h3_video, "read_source_tail", lambda _source: read.append(True))
+        monkeypatch.setattr(h3_video, "read_source_tail", lambda _source, frames: read.append(True))
         with pytest.raises(ValueError, match="runs 4 or 8 steps, got 6"):
             H3MlxVideoBackend().extend_video(_load(env, mode="extend"), source, "p", extend_frames=17, seed=3, steps=6, segment_dir=tmp_path, audio_output=False)
         assert env.loads == [] and read == []
