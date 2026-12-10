@@ -276,14 +276,14 @@ def h3_sequence_rows(
 
 
 def _mlx_rows(width: int, height: int, frames: int, mode: str, references: Sequence[tuple[int, int]] = ()) -> int:
-    """Return the sequence rows of a macOS clip; the image modes carry one keyframe (an extend continues from the last frame), and each reference its block.
+    """Return the sequence rows of a macOS clip; an image-to-video clip carries one keyframe, an extend its 22-frame tail (rows of its own only beside references, as on CUDA), and each reference its block.
 
     Raises:
         ValueError: If *mode* is unknown, or the canvas or frame count is invalid.
     """
     if mode != "t2v" and mode not in _MLX_IMAGE_MODES:
         raise ValueError(f"mode must be one of t2v, {', '.join(_MLX_IMAGE_MODES)}, got {mode!r}.")
-    return h3_sequence_rows(width, height, frames, keyframes=1 if mode in _MLX_IMAGE_MODES else 0, references=references)
+    return h3_sequence_rows(width, height, frames, keyframes=1 if mode == "i2v" else 0, tail_frames=H3_TAIL_FRAMES if mode == "extend" else 0, references=references)
 
 
 def estimate_h3_mlx_clip_memory(width: int, height: int, frames: int, *, mode: str = "t2v", references: Sequence[tuple[int, int]] = ()) -> int:

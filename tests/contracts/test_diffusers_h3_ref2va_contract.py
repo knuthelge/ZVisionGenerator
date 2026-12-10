@@ -69,3 +69,26 @@ def test_an_image_reference_holds_one_image():
 def test_a_video_reference_holds_frames_a_rate_and_its_soundtrack():
     assert [field.name for field in dataclasses.fields(MiniMaxH3VideoReference)] == ["frames", "fps", "audio", "sample_rate"]
     assert MiniMaxH3VideoReference.kind == "video"
+
+
+def test_the_presentation_of_an_extend_is_built_from_stand_in_references_without_pixels_or_samples():
+    """The macOS backend presents an Extend from references that hold no pixels, and an empty array as the video's sound."""
+    import numpy as np
+
+    class Tokenizer:
+        def __call__(self, text, add_special_tokens=False):
+            return {"input_ids": [ord(char) for char in text]}
+
+        def convert_tokens_to_ids(self, token):
+            return {"<|vision_start|>": 1001, "<|vision_end|>": 1002, "<|image_pad|>": 1003, "<|video_pad|>": 1004}[token]
+
+    def present(sound):
+        references = [MiniMaxH3ImageReference(image=None), MiniMaxH3VideoReference(frames=None, fps=24.0, audio=np.empty(0) if sound else None)]
+        ids, tags = MiniMaxH3Ref2VATextEncoderStep._build_presentation(Tokenizer(), "go", references, [2], [1], [[0.25]], text_tag=1, video_tag=0)
+        marks = {1001: "", 1002: "", 1003: "#", 1004: "%"}
+        return "".join(marks[token] if token in marks else chr(token) for token in ids), tags
+
+    text, tags = present(sound=True)
+    assert text == "<Picture 1>: ##<Audio 1>: <Video 1>: <0.2 seconds>%go"
+    assert present(sound=False)[0] == "<Picture 1>: ##<Video 1>: <0.2 seconds>%go"
+    assert tags.count(0) == (2 + 2) + (1 + 2)  # each vision block, start and end included, is tagged video

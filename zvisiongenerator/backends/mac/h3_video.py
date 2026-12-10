@@ -11,7 +11,11 @@ What this module adds around the fork's pipeline:
 * The image modes (image-to-video, first and last frame, Extend) and any clip that follows an audio track run through
   :mod:`~zvisiongenerator.backends.mac.h3_staged`, which holds one component in memory at a time; text-to-video without a
   track runs the fork's low-memory pipeline.
-* Extend as image-to-video from the source's last frame.
+* Extend from the source's last 22 frames and the sound under them: the tail is pinned in the window's first rows and its sound
+  held, so the new frames continue the source's motion and sound instead of one frame.
+* Extend data: every clip ends with the last 7 latent frames it made, stored in the file (``utils/extend_data``). An Extend whose
+  source stores usable ones pins them, encodes nothing and measures no colour curve; any other source has its tail encoded and
+  the new frames colour matched, and the result stores the curves with its latents.
 * Reference images (Ref2VA): stock H3 loads the Ref2VA copy ``h3@ref2va-q8`` as a converted folder; a converted folder
   that was picked runs as it is. Every clip with references runs staged with the references ahead of the keyframes and
   the prompt led by the Ref2VA task tag (:func:`~zvisiongenerator.utils.h3_ref2va.task_tag`).
@@ -33,15 +37,16 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from zvisiongenerator.backends.mac.h3_staged import TRACK_SAMPLE_RATE, generate_conditioned
+from zvisiongenerator.backends.mac.h3_staged import TRACK_SAMPLE_RATE, generate_conditioned, latent_tail
 from zvisiongenerator.backends.mac.memory import release_memory
-from zvisiongenerator.core.video_family import FrameRule
 from zvisiongenerator.core.video_types import ExtendSegment
-from zvisiongenerator.utils.alignment import align_frames
+from zvisiongenerator.processing.color_match import apply_color_curves, color_curves
 from zvisiongenerator.utils.audio_resample import resample_audio
 from zvisiongenerator.utils.audio_track import read_track, window_waveform
-from zvisiongenerator.utils.h3_memory import H3_FPS, H3_FRAMES_PER_CHUNK, H3_ROW_PIXELS
+from zvisiongenerator.utils.extend_data import append_extend_data
+from zvisiongenerator.utils.h3_memory import H3_FPS, H3_FRAMES_PER_CHUNK, H3_ROW_PIXELS, H3_TAIL_FRAMES
 from zvisiongenerator.utils.h3_ref2va import load_h3_reference, task_tag
+from zvisiongenerator.utils.h3_tail import H3Tail, pack_h3_tail, usable_h3_tail
 from zvisiongenerator.downloads.target import HubFiles
 from zvisiongenerator.utils.h3_preset import H3MlxFiles, H3MlxPreset, H3Schedule, job_preset
 from zvisiongenerator.utils.hf_snapshot import snapshot_download as hub_snapshot_download
@@ -51,7 +56,7 @@ from zvisiongenerator.utils.video_extend import AUDIO_SAMPLE_RATE, EXTEND_FPS_TO
 from zvisiongenerator.utils.stored_quant import ensure_stored_copy, file_identities, text_encoder_copy_name
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
 from zvisiongenerator.utils.video_splice import build_segment_command, mux_audio, write_pcm16_wav, write_segment_frames
-from zvisiongenerator.utils.video_tail import read_source_tail
+from zvisiongenerator.utils.video_tail import read_source_tail, read_source_tail_audio
 
 if TYPE_CHECKING:
     import numpy as np
@@ -74,6 +79,8 @@ _MODEL_INFO = VideoModelInfo(family="h3", backend="h3", supports_i2v=True, defau
 _MODES = ("t2v", "i2v", "extend")
 _LOAD_KEYS = frozenset({"mode", "low_memory", "loras", "upscale", "model_name", "preset", "lora", "lora_scale", "verbose", "models_dir", "end_image", "references", "also_extend"})
 _PROGRESS_PHASE = "video_generate"
+# The carried frames a colour match measures: the first 17 of the window, before the cross-fade into the new frames.
+_MATCH_FRAMES = 17
 
 # The text-encoder copy: its folder is ``<models>/<name>@mlx-te<bits>``; the vision tower goes into its own shard.
 _COPY_LAYOUT = 1
@@ -108,18 +115,18 @@ class _H3MlxModel:
     turbo_lora_scale: float
     mode: str
     verbose: bool
-    frame_rule: FrameRule
     schedules: dict[int, H3Schedule]
     also_extend: bool = False
 
 
 @dataclass(frozen=True)
 class _Clip:
-    """A generated clip: RGB frames ``(frames, height, width, 3)`` and stereo audio ``(2, samples)`` at ``sample_rate``."""
+    """A generated clip: RGB frames ``(frames, height, width, 3)``, stereo audio ``(2, samples)`` at ``sample_rate`` and the last 7 latent frames."""
 
     video: np.ndarray
     audio: np.ndarray
     sample_rate: int
+    tail: np.ndarray | None = None
 
 
 # ---- File resolution ------------------------------------------------------------------------------------------------
@@ -522,6 +529,38 @@ def _progress(callback: Callable[[dict[str, Any]], None] | None, current: int, t
         callback({"phase": _PROGRESS_PHASE, "current_step": current, "total_steps": total})
 
 
+def _input_mode(images: Sequence[Image.Image], has_tail: bool) -> str:
+    """Return the input mode the Ref2VA task tag names: an Extend's tail, keyframe images, or none."""
+    if has_tail:
+        return "extend"
+    return "i2v" if images else "t2v"
+
+
+def _keep_decoded_rows(pipe: Any) -> dict[str, np.ndarray]:
+    """Shadow *pipe*'s ``_decode_video`` on the instance so that the last 7 latent frames of the rows it decodes are kept.
+
+    The fork's low-memory pipeline returns no latents. Its decode is handed the clip's whole normalised video rows
+    ``(latent frames * rows per frame, 96)``; the shadow keeps the tail of them under ``"tail"`` and calls the original.
+    """
+
+    original = pipe._decode_video
+    kept: dict[str, np.ndarray] = {}
+
+    def decode(rows: Any, num_latent_frames: int, latent_height: int, latent_width: int) -> np.ndarray:
+        kept["tail"] = latent_tail(
+            rows,
+            latent_frames=num_latent_frames,
+            latent_height=latent_height,
+            latent_width=latent_width,
+            channels=pipe._video_config.latent_channels,
+            patch=pipe._dit_config.patch_size,
+        )
+        return original(rows, num_latent_frames, latent_height, latent_width)
+
+    pipe._decode_video = decode
+    return kept
+
+
 def _generate(
     model: _H3MlxModel,
     prompt: str,
@@ -535,15 +574,20 @@ def _generate(
     anchors: Sequence[str] = (),
     references: Sequence[Image.Image] = (),
     track_audio: np.ndarray | None = None,
+    tail_frames: np.ndarray | None = None,
+    tail_latents: np.ndarray | None = None,
+    tail_audio: np.ndarray | None = None,
     step_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> _Clip:
     """Make one clip and release everything it held.
 
     Text-to-video runs the fork's low-memory pipeline, which has no step hook, so it reports its start and end. With images,
-    *references* or a *track_audio* (stereo ``(2, samples)`` at the audio VAE's rate, held as the clip's whole sound) the staged
-    path runs and reports every denoise step; the clip's audio is then silence for the caller to replace. With *references* the
-    prompt gets the Ref2VA task tag of the clip's input: image to video when there are keyframes (Extend's last frame included),
-    else text to video.
+    *references*, a *track_audio* (stereo ``(2, samples)`` at the audio VAE's rate, held as the clip's whole sound) or an
+    Extend's tail (*tail_frames*, the source's last 22 frames, or *tail_latents*, its stored latents, which are pinned in place of
+    an encode; with *tail_audio*, the sound under them) the staged path runs and reports every denoise step; with a track the
+    clip's audio is then silence for the caller to replace. With *references* the prompt gets the Ref2VA task tag of the clip's
+    input: extend when there is a tail, image to video when there are keyframes, else text to video. The clip comes back with
+    its last 7 latent frames, also from the low-memory pipeline, whose decode is shadowed to keep the rows it is given.
 
     Raises:
         ValueError: If images are given to a model loaded for text-to-video, or the preset has no schedule for *steps*.
@@ -553,14 +597,15 @@ def _generate(
     import mlx.core as mx
     import numpy as np
 
+    has_tail = tail_frames is not None or tail_latents is not None
     if images and model.mode == "t2v" and not model.also_extend:
         raise ValueError("This MiniMax H3 model was loaded for text-to-video; reload it for image-to-video to use images.")
     pipe = None
     try:
         with _process_limits(mx):
-            if images or references or track_audio is not None:
+            if images or references or track_audio is not None or has_tail:
                 _progress(step_callback, 0, schedule.forwards)
-                video, audio, sample_rate = generate_conditioned(
+                staged = generate_conditioned(
                     fl2va_dir=model.files.fl2va_dir,
                     transformer_dir=model.files.transformer_dir,
                     text_encoder_dir=model.text_encoder_dir,
@@ -568,7 +613,7 @@ def _generate(
                     turbo_lora_alpha=model.turbo_lora_alpha,
                     turbo_lora_scale=model.turbo_lora_scale,
                     schedule=schedule,
-                    prompt=f"{task_tag('i2v' if images else 't2v', track_audio is not None)} {prompt}" if references else prompt,
+                    prompt=f"{task_tag(_input_mode(images, has_tail), track_audio is not None)} {prompt}" if references else prompt,
                     width=width,
                     height=height,
                     frames=frames,
@@ -579,10 +624,14 @@ def _generate(
                     verbose=model.verbose,
                     track_audio=track_audio,
                     references=references,
+                    tail_frames=tail_frames,
+                    tail_latents=tail_latents,
+                    tail_audio=tail_audio,
                 )
-                return _Clip(video=video, audio=audio, sample_rate=sample_rate)
+                return _Clip(video=staged.video, audio=staged.audio, sample_rate=staged.sample_rate, tail=staged.tail)
             _progress(step_callback, 0, 1)
             pipe = _load_pipeline(model, schedule)
+            kept = _keep_decoded_rows(pipe)
             result = pipe(
                 prompt,
                 duration_seconds=frames / H3_FPS,
@@ -592,7 +641,7 @@ def _generate(
                 width=width,
                 verbose=model.verbose,
             )
-            clip = _Clip(video=np.asarray(result.video), audio=np.asarray(result.audio), sample_rate=int(result.sample_rate))
+            clip = _Clip(video=np.asarray(result.video), audio=np.asarray(result.audio), sample_rate=int(result.sample_rate), tail=kept.get("tail"))
             del result
     finally:
         pipe = None
@@ -622,8 +671,14 @@ def _fit_length(audio: np.ndarray, samples: int) -> np.ndarray:
     return np.pad(audio, ((0, 0), (0, samples - audio.shape[1])))
 
 
+def _save_tail(path: Path, tail: H3Tail | None, *, frame_count: int) -> None:
+    """Append *tail* to the video at *path* as its extend data; *frame_count* is the frame count of the file that keeps it. ``None`` stores nothing."""
+    if tail is not None:
+        append_extend_data(path, pack_h3_tail(tail, frame_count=frame_count))
+
+
 def _write_clip(clip: _Clip, output_path: Path) -> Path:
-    """Encode a clip's frames as BT.709, tagged so, and mux its audio, writing *output_path* atomically."""
+    """Encode a clip's frames as BT.709, tagged so, and mux its audio, writing *output_path* atomically; its last latent frames are appended as extend data."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(dir=output_path.parent, prefix=".h3-"))
     try:
@@ -638,6 +693,7 @@ def _write_clip(clip: _Clip, output_path: Path) -> Path:
         os.replace(muxed, output_path)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    _save_tail(output_path, None if clip.tail is None else H3Tail(full=clip.tail), frame_count=len(clip.video))
     return output_path
 
 
@@ -743,7 +799,7 @@ class H3MlxVideoBackend:
             if directory is not None:
                 shutil.rmtree(directory, ignore_errors=True)
             raise
-        model = _H3MlxModel(files, text_encoder_dir, lora_path, alpha, adapter_scale, mode, bool(kwargs.get("verbose", True)), preset.frame_rule, preset.schedules, bool(kwargs.get("also_extend")))
+        model = _H3MlxModel(files, text_encoder_dir, lora_path, alpha, adapter_scale, mode, bool(kwargs.get("verbose", True)), preset.schedules, bool(kwargs.get("also_extend")))
         if directory is not None:
             weakref.finalize(model, shutil.rmtree, directory, True)
         return model, _MODEL_INFO
@@ -883,10 +939,16 @@ class H3MlxVideoBackend:
         stage1_steps: int | None = None,
         review: Callable[[Path], None] | None = None,
     ) -> ExtendSegment | None:
-        """Generate the continuation of a clip as image-to-video from its last frame.
+        """Generate the continuation of a clip from its last 22 frames and the sound under them.
 
-        The last source frame is the first-frame anchor of a clip of ``extend_frames + 1`` frames moved to the frame rule. Its first frame
-        repeats the anchor, so the segment is the next ``extend_frames`` frames, with the audio cut to the same span.
+        The window is the 22 carried frames and ``extend_frames`` new ones. The tail is pinned in the window's first rows, which no
+        step writes, and the sound under it is held, so the segment is the window's frames from the 23rd on, with the audio cut to
+        the same span.
+
+        A source whose file stores usable latents (``usable_h3_tail``) has them pinned: nothing is encoded and no curve is measured,
+        and the curves it stored, if any, are applied to the new frames. Any other source has its tail encoded, and the new frames
+        go through curves measured on the window's first 17 frames against the source's. Either way the segment's video ends with
+        the window's last 7 latent frames and those curves, for the file the part is joined into.
 
         Args:
             model: Handle returned by ``load_model`` with ``mode="extend"`` (or ``"i2v"``).
@@ -898,10 +960,11 @@ class H3MlxVideoBackend:
             segment_dir: Existing directory that receives ``segment.mp4`` and, with audio, ``segment.wav``.
             audio_output: Whether to write the new part's sound (only when the clip has any).
             step_callback: Receives a progress event when the clip starts and after every denoise step.
-            audio_track: A track to follow. The window's whole sound is held: the last source frame's sound (silence for a
+            audio_track: A track to follow. The window's whole sound is held: the sound under the carried frames (silence for a
                 silent source), then the track from its start. No ``segment.wav`` is written; the Extend sound stage writes it
                 from the same window waveform.
-            references: As for ``text_to_video``; they go with the last frame, which makes the clip image to video.
+            references: As for ``text_to_video``; the clip's prompt gets the extend task tag, and the text encoder is shown the
+                references as pictures, then the sound's label when sound is held, then the tail as ``<Video 1>``.
             stage1_steps: Refused: MiniMax H3 on macOS has no upscale.
             review: Refused, as *stage1_steps*.
 
@@ -911,7 +974,7 @@ class H3MlxVideoBackend:
         Raises:
             ValueError: If an upscale option is set, ``extend_frames`` is not a positive multiple of 17, the source is not 24 fps or not a multiple of
                 32 in size, the model was loaded for text-to-video, or the preset has no schedule for *steps*.
-            RuntimeError: If the clip's last frame cannot be read, or the pipeline returns fewer frames than asked.
+            RuntimeError: If the clip's last frames or their sound cannot be read, or the pipeline returns fewer frames than asked.
         """
         _reject_upscale({"stage1_steps": stage1_steps, "review": review})
         if extend_frames < H3_FRAMES_PER_CHUNK or extend_frames % H3_FRAMES_PER_CHUNK:
@@ -924,36 +987,42 @@ class H3MlxVideoBackend:
             raise ValueError("This MiniMax H3 model was loaded for text-to-video; reload it with mode='extend' to extend a clip.")
         _schedule(model, steps)
 
-        from PIL import Image
-
-        last_frame = Image.fromarray(read_source_tail(source)[-1])
-        track_audio = None if audio_track is None else window_waveform(source, audio_track, carry_frames=1, extend_frames=extend_frames, rate=TRACK_SAMPLE_RATE)
+        stored = usable_h3_tail(source)
+        # Data stands in for the frames, except that references show the encoder the tail as ``<Video 1>``.
+        tail = None if stored is not None and not references else read_source_tail(source, frames=H3_TAIL_FRAMES)
+        track_audio = None if audio_track is None else window_waveform(source, audio_track, carry_frames=H3_TAIL_FRAMES, extend_frames=extend_frames, rate=TRACK_SAMPLE_RATE)
+        tail_audio = read_source_tail_audio(source, TRACK_SAMPLE_RATE, frames=H3_TAIL_FRAMES) if audio_track is None and source.has_audio else None
+        window = H3_TAIL_FRAMES + extend_frames
         clip = _generate(
             model,
             prompt,
             width=source.width,
             height=source.height,
-            frames=align_frames(extend_frames + 1, model.frame_rule),
+            frames=window,
             seed=seed,
             steps=steps,
-            images=[last_frame],
-            anchors=["first"],
             references=[load_h3_reference(path) for path in references],
             track_audio=track_audio,
+            tail_frames=tail,
+            tail_latents=None if stored is None else stored.full,
+            tail_audio=tail_audio,
             step_callback=step_callback,
         )
-        if len(clip.video) < 1 + extend_frames:
-            raise RuntimeError(f"MiniMax H3 returned {len(clip.video)} frames, expected at least {1 + extend_frames}.")
+        if len(clip.video) < window:
+            raise RuntimeError(f"MiniMax H3 returned {len(clip.video)} frames, expected at least {window}.")
 
         directory = Path(segment_dir)
         video_path = directory / "segment.mp4"
         command = build_segment_command(source.width, source.height, source.fps_text, video_path, color_space=source.color_space, color_primaries=source.color_primaries, color_trc=source.color_trc)
-        write_segment_frames(clip.video[1 : 1 + extend_frames], command)
+        curves = stored.curves if stored is not None else color_curves(tail[:_MATCH_FRAMES], clip.video[:_MATCH_FRAMES])
+        new_frames = clip.video[H3_TAIL_FRAMES:window]
+        write_segment_frames(new_frames if curves is None else (apply_color_curves(frame, curves) for frame in new_frames), command)
+        _save_tail(video_path, None if clip.tail is None else H3Tail(full=clip.tail, curves=curves), frame_count=source.frame_count + extend_frames)
 
         audio_path: Path | None = None
         if audio_output and source.has_audio:
             rate = clip.sample_rate
-            span = clip.audio[:, round(rate / H3_FPS) : round((1 + extend_frames) * rate / H3_FPS)]
+            span = clip.audio[:, round(H3_TAIL_FRAMES * rate / H3_FPS) : round(window * rate / H3_FPS)]
             audio_path = directory / "segment.wav"
             write_pcm16_wav(_fit_length(resample_audio(span, rate, AUDIO_SAMPLE_RATE), round(extend_frames / H3_FPS * AUDIO_SAMPLE_RATE)), audio_path)
         return ExtendSegment(video_path=video_path, audio_path=audio_path, lead_samples=0)

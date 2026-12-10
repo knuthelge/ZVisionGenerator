@@ -247,12 +247,18 @@ class TestMacMemory:
     def test_an_image_mode_is_the_conditioning_phase_when_that_is_larger(self, mode):
         assert estimate_h3_mlx_clip_memory(576, 320, 73, mode=mode) == pytest.approx(15.34 * GIB, abs=1)
 
-    @pytest.mark.parametrize("mode", ["i2v", "extend"])
-    def test_an_image_mode_is_the_denoise_phase_with_its_keyframe_when_that_is_larger(self, mode):
-        large = estimate_h3_mlx_clip_memory(1920, 1088, 243, mode=mode)
+    def test_an_image_to_video_clip_is_the_denoise_phase_with_its_keyframe_when_that_is_larger(self):
+        large = estimate_h3_mlx_clip_memory(1920, 1088, 243, mode="i2v")
 
         assert large > 15.34 * GIB
         assert large > estimate_h3_mlx_clip_memory(1920, 1088, 243)  # it also holds the keyframe's rows
+
+    def test_an_extension_is_the_denoise_phase_of_its_window_when_that_is_larger_and_holds_no_rows_for_its_tail(self):
+        large = estimate_h3_mlx_clip_memory(1920, 1088, 243, mode="extend")
+
+        assert large > 15.34 * GIB
+        assert large == estimate_h3_mlx_clip_memory(1920, 1088, 243)  # the 22 carried frames are the window's first rows, not extra ones
+        assert estimate_h3_mlx_seconds(768, 448, 124, forwards=8, mode="extend") == estimate_h3_mlx_seconds(768, 448, 124, forwards=8)
 
     def test_an_image_mode_never_needs_less_than_text_to_video(self):
         for width, height, frames in [(512, 288, 22), (768, 448, 124), (1280, 704, 243), (1920, 1088, 243)]:
@@ -321,8 +327,14 @@ class TestMacMemory:
 
         assert with_references - plain == int(186.5 * 1024) * (2056 + 3592)
 
-    def test_an_extension_has_no_tail_block_on_the_mac(self):
-        assert estimate_h3_mlx_clip_memory(1280, 704, 243, mode="extend", references=[SQUARE]) == estimate_h3_mlx_clip_memory(1280, 704, 243, mode="i2v", references=[SQUARE])
+    def test_an_extension_beside_references_counts_its_tail_block_as_on_cuda_and_no_keyframe(self):
+        extend = estimate_h3_mlx_clip_memory(1280, 704, 243, mode="extend", references=[SQUARE])
+        plain = estimate_h3_mlx_clip_memory(1280, 704, 243, references=[SQUARE])
+        tail_rows = h3_sequence_rows(1280, 704, 243, tail_frames=22, references=[SQUARE]) - h3_sequence_rows(1280, 704, 243, references=[SQUARE])
+
+        assert tail_rows > 0
+        assert extend - plain == int(186.5 * 1024) * tail_rows
+        assert extend != estimate_h3_mlx_clip_memory(1280, 704, 243, mode="i2v", references=[SQUARE])
 
     def test_references_take_longer(self):
         assert estimate_h3_mlx_seconds(768, 448, 124, forwards=8, references=[SQUARE]) > estimate_h3_mlx_seconds(768, 448, 124, forwards=8)

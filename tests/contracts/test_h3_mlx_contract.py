@@ -521,3 +521,139 @@ def test_imported_audio_track_dependencies() -> None:
     table, _plan = MiniMaxH3Pipeline._row_timestep_plan(None, held, scheduler.timesteps, scheduler.timesteps)
     assert 1.0 in table.tolist()
     assert 1.0 not in MiniMaxH3Pipeline._row_timestep_plan(None, layout, scheduler.timesteps, scheduler.timesteps)[0].tolist()
+
+
+# ---- Extend tail -----------------------------------------------------------------------------------------------------
+# ``h3_staged`` encodes an Extend's 22 frames with the video VAE, pins the 7 latent frames in the window's first rows, and holds the
+# first 37 audio latents of each channel; the fork's timestep plan treats the leading rows of each block as the held ones.
+
+
+def test_the_video_vae_encodes_a_clip_to_moments_with_the_latent_frames_on_axis_two() -> None:
+    encode = _function(_class(_tree("video_vae.py"), "VideoVAE"), "encode")
+    assert list(_parameters(encode)) == ["x"]
+    returned = [node.value for node in ast.walk(encode) if isinstance(node, ast.Return)]
+    assert [ast.unparse(value) for value in returned] == ["moments.transpose(0, 4, 1, 2, 3)"]
+
+
+def test_the_pixel_statistics_the_tail_encode_normalises_with() -> None:
+    packing = _tree("packing.py")
+    assert ast.literal_eval(_assigned(packing, "PIXEL_MEAN")) == (0.485, 0.456, 0.406)
+    assert ast.literal_eval(_assigned(packing, "PIXEL_STD")) == (0.229, 0.224, 0.225)
+
+
+def test_the_timestep_plan_pins_the_leading_rows_of_each_block_as_conditioning() -> None:
+    rows = ast.unparse(_module_function("packing.py", "build_row_timesteps"))
+    assert "rows[video_idx[:n_cond_v]] = float(condition_video_timestep)" in rows
+    assert "n_cond_v = layout.num_condition_video_rows" in rows
+    assert "n_cond_a = layout.num_condition_audio_rows" in rows
+    plan = ast.unparse(_function(_pipeline_class(), "_row_timestep_plan"))
+    assert "max(float(t), KEYFRAME_NOISE_AUG)" in plan
+
+
+def test_the_scheduler_mixes_a_conditioning_sample_with_noise_as_t_times_the_sample() -> None:
+    scale = ast.unparse(_function(_class(_tree("scheduler.py"), "MiniMaxH3Scheduler"), "scale_noise"))
+    assert "float(t32) * sample + float(np.float32(1.0) - t32) * noise" in scale
+
+
+def test_the_tail_is_22_frames_and_the_fork_counts_7_latent_frames_and_37_audio_latents_for_it() -> None:
+    pytest.importorskip("mlx.core")
+    import numpy as np
+    from minimax_h3_mlx.packing import align_num_frames, audio_latent_num_frames, video_latent_num_frames
+
+    from zvisiongenerator.backends.mac.h3_staged import TAIL_AUDIO_LATENTS, TAIL_LATENT_FRAMES
+    from zvisiongenerator.utils.h3_memory import H3_TAIL_FRAMES
+
+    assert (H3_TAIL_FRAMES, TAIL_LATENT_FRAMES, TAIL_AUDIO_LATENTS) == (22, 7, 37)
+    assert (align_num_frames(22), video_latent_num_frames(22), audio_latent_num_frames(22)) == (22, 7, 37)
+    # An Extend's window of 22 + 17k frames is already on the grid.
+    assert [align_num_frames(22 + 17 * count) for count in range(1, 4)] == [39, 56, 73]
+    assert np.array_equal([video_latent_num_frames(39), audio_latent_num_frames(39)], [12, 65])
+
+
+def _decode_calls(statements: list[ast.stmt]) -> list[str]:
+    """Return the arguments of every ``self._decode_video(...)`` call inside *statements*, one source line each."""
+    return [
+        ", ".join(ast.unparse(arg) for arg in node.args) for statement in statements for node in ast.walk(statement) if isinstance(node, ast.Call) and ast.unparse(node.func) == "self._decode_video"
+    ]
+
+
+def test_the_low_memory_pipeline_the_app_runs_ends_in_the_decode_the_backend_shadows() -> None:
+    """The backend keeps the last 7 latent frames of a text-to-video clip by shadowing ``_decode_video`` on the pipeline instance.
+
+    Text to video without a track or pictures runs the fork's low-memory pipeline, which returns no latents. Its decode is
+    called through ``self`` with the whole clip's normalised rows (the conditioning rows of an image mode already cut off), so a
+    wrapper set on the instance sees them. The decode reads the channel count and the patch from the instance's configs.
+    """
+    call = _function(_pipeline_class(), "__call__")
+    (branch,) = [node for node in ast.walk(call) if isinstance(node, ast.If) and ast.unparse(node.test) == "self._low_memory" and _decode_calls(node.body)]
+    assert "video_rows = mx.array(np.array(video_rows[n_cond_v:]), dtype=mx.float32)" in [ast.unparse(statement) for statement in branch.body]
+    assert _decode_calls(branch.body) == ["video_rows, num_latent_frames, latent_height, latent_width"]
+    assert _decode_calls(branch.orelse) == ["video_rows[n_cond_v:], num_latent_frames, latent_height, latent_width"]
+    decode = _function(_pipeline_class(), "_decode_video")
+    assert list(_parameters(decode)) == ["rows", "num_latent_frames", "latent_height", "latent_width"]
+    assert "unpatchify_video_tokens(rows, num_latent_frames, latent_height, latent_width, cfg.latent_channels, self._dit_config.patch_size)" in ast.unparse(decode)
+
+
+# ---- Encoder-only video VAE ------------------------------------------------------------------------------------------
+# ``h3_video_encoder`` builds the fork's ``VideoVAE``, drops its decoder and loads only the encoder tensors. It mirrors ``load_video_vae``
+# (the config, the layout change of 5-D conv weights on the CPU stream, float32 weights, default tiling), so each piece it relies on is pinned.
+
+
+def _video_vae() -> ast.ClassDef:
+    return _class(_tree("video_vae.py"), "VideoVAE")
+
+
+def test_the_video_vae_is_built_from_its_config_and_holds_the_four_parts_the_encoder_load_splits() -> None:
+    init = _function(_video_vae(), "__init__")
+    assert list(_parameters(init)) == ["config"]
+    assert {"config", "encoder", "decoder", "quant_conv", "post_quant_conv"} <= _self_writes(init)
+
+
+def test_encoding_never_reads_the_decoder_or_its_post_quant_conv() -> None:
+    video_vae = _video_vae()
+    for name in ("encode", "_encode_clip"):
+        assert not {"decoder", "post_quant_conv"} & _self_reads(_function(video_vae, name)), name
+    assert list(_parameters(_function(video_vae, "encode"))) == ["x"]
+    assert list(_parameters(_function(video_vae, "_encode_clip"))) == ["x"]
+
+
+def test_the_video_vae_tiles_its_encode_by_default() -> None:
+    """The encoder-only load changes no tiling setting, so the defaults are what encodes run under."""
+    defaults = {
+        node.targets[0].attr: ast.literal_eval(node.value)
+        for node in ast.walk(_function(_video_vae(), "__init__"))
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Attribute) and node.targets[0].attr.startswith(("use_tiling", "tile_sample_min"))
+    }
+    assert defaults == {"use_tiling": True, "tile_sample_min_height": 256, "tile_sample_min_width": 256, "tile_sample_min_overlap_height": 64, "tile_sample_min_overlap_width": 64}
+
+
+def test_video_vae_weights_load_the_way_the_encoder_only_load_mirrors() -> None:
+    source = ast.unparse(_module_function("load.py", "load_video_vae"))
+    # 5-D conv weights move from torch's (C_out, C_in, kD, kH, kW) to channels-last, one at a time on the CPU stream.
+    assert "tensor.ndim == 5" in source
+    assert "tensor.transpose(0, 2, 3, 4, 1)" in source
+    assert "mx.stream(mx.cpu)" in source
+    # The weights keep the checkpoint's dtype (float32), and the module's own parameter names are the checkpoint's.
+    assert ".astype(" not in source
+    assert "tree_flatten(model.parameters())" in source
+    assert "model.update(tree_unflatten(" in source
+
+
+def test_load_video_vae_and_read_video_vae_config_build_the_same_config() -> None:
+    """The encoder-only load takes its config from ``read_video_vae_config``; ``load_video_vae`` builds the same one inline."""
+
+    def config_keywords(function: ast.FunctionDef) -> list[str | None]:
+        (call,) = [node for node in ast.walk(function) if isinstance(node, ast.Call) and ast.unparse(node.func) == "VideoVAEConfig"]
+        return [keyword.arg for keyword in call.keywords]
+
+    assert config_keywords(_module_function("load.py", "load_video_vae")) == config_keywords(_module_function("load.py", "read_video_vae_config"))
+
+
+def test_imported_encoder_only_load_dependencies() -> None:
+    pytest.importorskip("mlx.core")
+    import inspect
+
+    from minimax_h3_mlx.video_vae import VideoVAE
+
+    assert list(inspect.signature(VideoVAE.__init__).parameters)[1:] == ["config"]
+    assert list(inspect.signature(VideoVAE.encode).parameters)[1:] == ["x"]
