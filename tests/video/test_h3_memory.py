@@ -357,6 +357,7 @@ class TestCudaEstimate:
     """The CUDA calibration: GPU peak, system peak and time of an H3 clip on a discrete GPU."""
 
     BUDGET = MemoryBudget(10 * GIB, system_bytes=32 * GIB)  # a clip's process memory is about 25 GiB, which reads Fits up to 80 % of 32 GiB
+    PER_ROW = int(127.9 * 1024)  # the transformer's growth per sequence row
 
     # Measured generation time (the app's own "Video saved" figure: text encode, transformer load, 8 forwards, decode and mux) of five text-to-video clips on INT8 attention, one run each, excluding the one-time weight preparation.
     @pytest.mark.parametrize(
@@ -424,20 +425,53 @@ class TestCudaEstimate:
 
         assert estimate.gpu_bytes == pytest.approx(h3_memory._CUDA_DECODE_BASE_BYTES + h3_memory._CUDA_DECODE_BYTES_PER_PIXEL * 864 * 480, abs=0.01 * GIB)
 
-    # Measured figures, in the quantity the bench compares (a probed case: the middle of its hold-probe bracket; else the allocated peak plus the CUDA offset): h3-5s (512x320) and h3-s (768x448 at 22 frames), 4.77 GiB allocated at both;
-    # h3-5s-864 (4.98 allocated); then the three the transformer sets: h3-10s-864 (6.20, the stand-in of 5.80 allocated plus the offset, not probed), h3-5s-1280 (6.65, bracket 6.50..6.80) and h3-14s-864 (7.95, bracket 7.81..8.09).
-    # The estimate plus the CUDA offset is within the bench's tolerance of each, and the transformer's three within 0.15 GiB (a line through three points that do not lie on one).
+    # Measured figures, in the quantity the bench compares (a probed case: the middle of its hold-probe bracket; else the allocated peak plus the CUDA offset): h3-5s (512x320) and h3-s (768x448 at 22 frames), 4.77 GiB allocated at both,
+    # and h3-5s-864 (4.98 allocated), the three clips the video decode sets. The estimate plus the CUDA offset is within the bench's tolerance of each.
     @pytest.mark.parametrize(
         ("width", "height", "frames", "figure_gib"),
-        [(512, 320, 124, 4.77 + 0.40), (768, 448, 22, 4.77 + 0.40), (864, 480, 124, 4.98 + 0.40), (864, 480, 243, 6.20), (1280, 736, 124, 6.65), (864, 480, 345, 7.95)],
+        [(512, 320, 124, 4.77 + 0.40), (768, 448, 22, 4.77 + 0.40), (864, 480, 124, 4.98 + 0.40)],
     )
     def test_the_gpu_estimate_is_within_the_bench_tolerance_of_the_measured_figure(self, width, height, frames, figure_gib):
         figure = h3_memory.estimate_h3_cuda_clip_memory(width, height, frames).gpu_bytes + CUDA_OFFSET_LINUX_BYTES
         measured = figure_gib * GIB
 
         assert abs(figure - measured) <= max(0.10 * measured, GIB)
-        if frames > 124 or width > 864:
-            assert abs(figure - measured) <= 0.15 * GIB
+
+    # The allocated peak of the transformer stage (the stage-1 denoise or the refine) on a 10 GB card, one fresh process per size on the app's own backend, with the text front end run once before the forwards:
+    # (rows of the stage, allocated GiB); the rows are those of the sequence the sampler packed. The line passes within 0.1 GiB of each.
+    @pytest.mark.parametrize(
+        ("rows", "allocated_gib"),
+        [(19_272, 3.025), (19_704, 3.065), (19_704, 3.020), (24_050, 3.682), (52_872, 7.051)],
+        ids=["extend-2-refs-stage-1", "upscale-refine", "upscale-refine-reviewed", "extend-2-refs-refine-1280", "extend-2-refs-refine-1920"],
+    )
+    def test_the_transformer_line_is_within_0_1_gib_of_the_measured_peak(self, rows, allocated_gib):
+        line = h3_memory._CUDA_DIT_REFERENCE_BYTES + h3_memory._CUDA_DIT_BYTES_PER_ROW * (rows - h3_memory._CUDA_REFERENCE_ROWS)
+
+        assert line == pytest.approx(allocated_gib * GIB, abs=0.1 * GIB)
+
+    # The five stage-1 clips of 37,541 to 50,575 rows (960x544, no references) measured before the text front end was moved off the GPU (allocated peaks of 6.8 to 8.5 GiB), less the 1.5 GiB that move saved at each size
+    # (the shift measured per point: the same clip before and after, 1.3 to 1.7 GiB over cases of 9,530 to 19,272 rows). The derived figures are not measured after the change; they cover the range between the measured 24,050 and 52,872 rows.
+    @pytest.mark.parametrize(
+        ("rows", "allocated_gib"),
+        [(37_541, 5.29), (50_575, 6.88)],
+        ids=["960x544-243-frames", "960x544-345-frames"],
+    )
+    def test_the_transformer_line_is_within_0_1_gib_of_the_measured_peak_less_the_front_ends_shift(self, rows, allocated_gib):
+        line = h3_memory._CUDA_DIT_REFERENCE_BYTES + h3_memory._CUDA_DIT_BYTES_PER_ROW * (rows - h3_memory._CUDA_REFERENCE_ROWS)
+
+        assert line == pytest.approx(allocated_gib * GIB, abs=0.1 * GIB)
+
+    # An upscale to 1920x1088 with two references at the size the app prepares, as an Extend window of 73 frames: the text encoder's turn peaks at 7.26 GiB allocated, above the refine's transformer (7.05 GiB at 52,872 rows).
+    def test_the_peak_of_the_full_size_extend_window_with_two_references_is_the_text_encoders_turn_within_0_1_gib_of_the_measured_figure(self):
+        sizes = h3_nominal_references(2, 1920, 1088)
+        estimate = h3_memory.estimate_h3_cuda_clip_memory(1920, 1088, 73, mode="extend", upscale=True, references=sizes).gpu_bytes
+
+        assert estimate == pytest.approx(7.26 * GIB, abs=0.1 * GIB)
+
+    def test_a_refine_window_of_56_frames_is_set_by_the_full_size_decode(self):
+        estimate = h3_memory.estimate_h3_cuda_clip_memory(1920, 1088, 56, upscale=True).gpu_bytes
+
+        assert estimate == pytest.approx(h3_memory._CUDA_DECODE_BASE_BYTES + h3_memory._CUDA_DECODE_BYTES_PER_PIXEL * 1920 * 1088, abs=0.01 * GIB)
 
     def test_two_references_take_the_text_encoders_turn_to_the_measured_peak(self):
         """A 5 s clip at 512x320 with two references (h3-5s-refs) peaked at 6.45 GiB allocated, 1.68 GiB above the plain clip."""
@@ -447,12 +481,40 @@ class TestCudaEstimate:
         assert abs(referenced.gpu_bytes + CUDA_OFFSET_LINUX_BYTES - (6.45 * GIB + CUDA_OFFSET_LINUX_BYTES)) <= 0.1 * GIB
         assert referenced.gpu_bytes > plain.gpu_bytes
 
-    def test_the_transformer_grows_150_kib_per_row_and_a_keyframe_adds_its_rows(self):
-        plain = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124)
-        image = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, mode="i2v")
+    # The text encoder's allocated peak, one fresh process per case (the stage-1 canvas, the references as the app prepares them, and the tail block of an Extend):
+    # 2 references at 512x320 (h3-5s-refs, 3,280 vision tokens) 6.45; 2 at 1920x1088, a Text to video refine run (3,600) 6.73 and an Extend (4,124) 7.26; 2 square at 1280x704, an Extend (2,298) 5.56.
+    @pytest.mark.parametrize(
+        ("width", "height", "mode", "upscale", "reference_canvas", "tokens", "allocated_gib"),
+        [
+            (512, 320, "t2v", False, (512, 320), 3_280, 6.45),
+            (960, 544, "t2v", True, (1920, 1088), 3_600, 6.73),
+            (960, 544, "extend", True, (1920, 1088), 4_124, 7.26),
+            (640, 352, "extend", True, (1024, 1024), 2_298, 5.56),
+        ],
+        ids=["two-refs-512x320", "two-refs-1920x1088", "two-refs-1920x1088-extend", "two-square-refs-1280x704-extend"],
+    )
+    def test_the_text_encoder_stage_grows_with_the_size_of_the_references_within_0_1_gib_of_the_measured_peak(self, width, height, mode, upscale, reference_canvas, tokens, allocated_gib):
+        references = h3_nominal_references(2, *reference_canvas)
 
-        assert image.gpu_bytes - plain.gpu_bytes == 150 * 1024 * 40 * 23
-        assert h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, mode="extend").gpu_bytes == plain.gpu_bytes
+        assert h3_memory._cuda_vision_tokens(width, height, mode, references) == tokens
+        assert h3_memory._cuda_text_encoder_bytes(width, height, mode, references) == pytest.approx(allocated_gib * GIB, abs=0.1 * GIB)
+
+    def test_the_text_encoder_stage_without_references_keeps_its_measured_figure(self):
+        assert h3_memory._cuda_text_encoder_bytes(960, 544, "t2v", ()) == h3_memory._CUDA_TEXT_ENCODER_BYTES == pytest.approx(2.10 * GIB, abs=1)
+        assert h3_memory._cuda_text_encoder_bytes(960, 544, "extend", ()) == h3_memory._CUDA_TEXT_ENCODER_BYTES
+
+    def test_larger_references_raise_the_text_encoder_stage(self):
+        small = h3_memory._cuda_text_encoder_bytes(960, 544, "t2v", h3_nominal_references(2, 1024, 1024))
+        large = h3_memory._cuda_text_encoder_bytes(960, 544, "t2v", h3_nominal_references(2, 1920, 1088))
+
+        assert large - small == pytest.approx(h3_memory._CUDA_VISION_BYTES_PER_TOKEN * 2 * (WIDE[0] // 32 * WIDE[1] // 32 - 1024 // 32 * 1024 // 32), abs=1)
+
+    def test_the_transformer_grows_with_the_rows_and_a_keyframe_adds_its_rows(self):
+        plain = h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328)
+        image = h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328, mode="i2v")
+
+        assert image.gpu_bytes - plain.gpu_bytes == self.PER_ROW * 30 * 17
+        assert h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328, mode="extend").gpu_bytes == plain.gpu_bytes
 
     def test_an_image_to_video_clip_adds_the_vision_tower_to_system_memory(self):
         plain = h3_memory.estimate_h3_cuda_clip_memory(864, 480, 124)
@@ -462,30 +524,30 @@ class TestCudaEstimate:
         assert h3_memory.estimate_h3_cuda_clip_memory(864, 480, 124, mode="extend").system_bytes == plain.system_bytes
 
     def test_references_add_their_rows_to_the_transformer_in_every_mode(self):
-        plain = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124)
-        per_row = 150 * 1024
+        plain = h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328)
+        per_row = self.PER_ROW
 
-        assert h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, references=[WIDE]).gpu_bytes - plain.gpu_bytes == per_row * 3592
-        assert h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, references=[SQUARE, WIDE]).gpu_bytes - plain.gpu_bytes == per_row * (2056 + 3592)
-        image = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, mode="i2v")
-        assert h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, mode="i2v", references=[WIDE]).gpu_bytes - image.gpu_bytes == per_row * 3592
+        assert h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328, references=[WIDE]).gpu_bytes - plain.gpu_bytes == per_row * 3592
+        assert h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328, references=[SQUARE, WIDE]).gpu_bytes - plain.gpu_bytes == per_row * (2056 + 3592)
+        image = h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328, mode="i2v")
+        assert h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328, mode="i2v", references=[WIDE]).gpu_bytes - image.gpu_bytes == per_row * 3592
         # An extension with references also shows its tail to the text encoder: one block of the canvas's rows.
-        extension = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, mode="extend", references=[WIDE])
-        assert extension.gpu_bytes - plain.gpu_bytes == per_row * (3592 + 40 * 23 + 14)
+        extension = h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328, mode="extend", references=[WIDE])
+        assert extension.gpu_bytes - plain.gpu_bytes == per_row * (3592 + 30 * 17 + 14)
 
     def test_an_upscaled_extension_shows_its_tail_to_the_text_encoder_at_half_size_in_every_pass(self):
-        per_row = 150 * 1024
+        per_row = self.PER_ROW
         plain = h3_memory.estimate_h3_cuda_clip_memory(1920, 1088, 124, upscale=True, references=[WIDE])
         extension = h3_memory.estimate_h3_cuda_clip_memory(1920, 1088, 124, mode="extend", upscale=True, references=[WIDE])
 
         assert extension.gpu_bytes - plain.gpu_bytes == per_row * ((960 // 32) * (544 // 32) + 14)
 
     def test_an_extension_that_is_not_upscaled_keeps_the_full_size_tail_block(self):
-        per_row = 150 * 1024
-        plain = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, references=[WIDE])
-        extension = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, mode="extend", references=[WIDE])
+        per_row = self.PER_ROW
+        plain = h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328, references=[WIDE])
+        extension = h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328, mode="extend", references=[WIDE])
 
-        assert extension.gpu_bytes - plain.gpu_bytes == per_row * (40 * 23 + 14)
+        assert extension.gpu_bytes - plain.gpu_bytes == per_row * (30 * 17 + 14)
 
     def test_an_upscaled_extension_without_references_is_estimated_like_text_to_video(self):
         extension = h3_memory.estimate_h3_cuda_clip_memory(1920, 1088, 124, mode="extend", upscale=True)
@@ -565,8 +627,8 @@ class TestCudaEstimate:
 
     def test_a_user_lora_adds_a_share_of_its_size_to_the_transformer_and_a_multiple_of_it_to_system_memory(self):
         lora = 310_000_000
-        plain = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124)
-        loaded = h3_memory.estimate_h3_cuda_clip_memory(1280, 736, 124, loras_bytes=lora)
+        plain = h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328)
+        loaded = h3_memory.estimate_h3_cuda_clip_memory(960, 544, 328, loras_bytes=lora)
 
         assert loaded.gpu_bytes - plain.gpu_bytes == pytest.approx(h3_memory._CUDA_DIT_LORA_BYTES_PER_BYTE * lora, abs=1024)
         assert loaded.system_bytes - plain.system_bytes == pytest.approx(h3_memory._CUDA_SYSTEM_LORA_BYTES_PER_BYTE * lora, abs=1)
@@ -592,9 +654,11 @@ class TestCudaEstimate:
         # 5.7 GiB: the full-size decode at 1280x704, a reserved peak.
         assert h3_memory.estimate_h3_cuda_clip_memory(1280, 704, 124, upscale=True).gpu_bytes + CUDA_OFFSET_LINUX_BYTES >= 5.7 * GIB
 
-    def test_the_upscale_gpu_estimate_is_the_refines_allocated_peak(self):
-        # h3-5s-1600-upscale: 5 s at 1600x896, rendered at half size and refined at the full size, peaked at 5.97 GiB allocated (the refine's transformer).
-        assert abs(h3_memory.estimate_h3_cuda_clip_memory(1600, 896, 124, upscale=True).gpu_bytes - 5.97 * GIB) <= 0.1 * GIB
+    def test_the_upscale_gpu_estimate_of_a_5_s_clip_is_the_full_size_decodes_peak(self):
+        # 5 s at 1600x896, rendered at half size and refined at the full size: the refine's transformer is below the decode.
+        estimate = h3_memory.estimate_h3_cuda_clip_memory(1600, 896, 124, upscale=True).gpu_bytes
+
+        assert estimate == pytest.approx(h3_memory._CUDA_DECODE_BASE_BYTES + h3_memory._CUDA_DECODE_BYTES_PER_PIXEL * 1600 * 896, abs=0.01 * GIB)
 
     @pytest.mark.parametrize(("width", "height"), [(1280, 704), (1600, 896)])
     def test_the_large_upscales_fit_a_10_gib_card(self, width, height):
@@ -673,7 +737,7 @@ class TestCudaEstimate:
         assert h3_memory.estimate_h3_cuda_clip_memory(864, 480, 124, keep_transformer=True) == h3_memory.estimate_h3_cuda_clip_memory(864, 480, 124)
 
     def test_a_clip_whose_resident_stages_would_not_fit_loads_twice(self, monkeypatch):
-        monkeypatch.setattr(h3_memory, "_cuda_upsampler_bytes", lambda width, height, frames: 7 * GIB)
+        monkeypatch.setattr(h3_memory, "_cuda_upsampler_bytes", lambda width, height, frames: 9 * GIB)
 
         assert not h3_memory.h3_upscale_keeps_transformer(1280, 704, 124, 10 * GIB)
         assert h3_memory.h3_upscale_keeps_transformer(1280, 704, 124, 24 * GIB)
@@ -690,7 +754,7 @@ class TestCudaEstimate:
         assert review["expected_seconds"] - no_review["expected_seconds"] == h3_memory._CUDA_REFINE_LOAD_SECONDS
 
     def test_the_fit_loads_twice_where_the_single_load_does_not_fit(self, monkeypatch):
-        monkeypatch.setattr(h3_memory, "_cuda_upsampler_bytes", lambda width, height, frames: 7 * GIB)
+        monkeypatch.setattr(h3_memory, "_cuda_upsampler_bytes", lambda width, height, frames: 9 * GIB)
 
         fit = _h3_fit(1280, 704, 124, self.BUDGET, forwards=8, upscale=True)
 
@@ -699,7 +763,7 @@ class TestCudaEstimate:
     @pytest.mark.parametrize("room", [True, False])
     def test_an_extend_job_is_judged_with_the_decision_the_backend_takes_for_its_window(self, monkeypatch, room):
         if not room:
-            monkeypatch.setattr(h3_memory, "_cuda_upsampler_bytes", lambda width, height, frames: 7 * GIB)
+            monkeypatch.setattr(h3_memory, "_cuda_upsampler_bytes", lambda width, height, frames: 9 * GIB)
         keeps = h3_memory.h3_upscale_keeps_transformer(1280, 704, 124, int(self.BUDGET.gpu_bytes), mode="extend")
         assert keeps is room
 

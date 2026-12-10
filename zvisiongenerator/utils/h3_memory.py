@@ -97,14 +97,18 @@ _CUDA_MODES = ("t2v", "i2v", "extend")
 _CUDA_REFERENCE_ROWS = 15_499  # 864x480 at 124 frames
 _CUDA_TEXT_ENCODER_BYTES = int(2.10 * GIB)  # the 4-bit text encoder while the prompt is encoded
 _CUDA_VISION_BYTES = int(1.11 * GIB)  # ... plus its vision tower when keyframes are encoded
-# The text encoder's turn with references: its figure above plus this per reference, from the allocated peak of the 2-reference clip less the text encoder and the vision tower, per reference. measured at 2 references: h3-5s-refs;
-# not measured at 1 (the same per-reference term) or with a keyframe.
-_CUDA_REFERENCE_ENCODE_BYTES = int(1.62 * GIB)
-# The streamed transformer's allocated-equivalent peak (the figure less the CUDA offset the verdict adds) is a least-squares line over the sequence rows, through the three clips that the transformer, not the decode, sets the peak of,
-# with the feed-forward chunked: h3-10s-864 (30,070 rows), h3-5s-1280 (34,554) and h3-14s-864 (42,560). Each figure is the middle of the case's hold-probe bracket, less the offset; h3-10s-864 is not probed, so its stand-in is its allocated peak plus
-# the offset (not measured). The three do not lie on one line, and the line reads below the video decode at the reference rows, so no measured clip there sets the peak at it. measured between 30,070 and 42,560 rows; smaller clips are extrapolated and their peak is the decode's or the text encoder's.
-_CUDA_DIT_REFERENCE_BYTES = int(3.65 * GIB)
-_CUDA_DIT_BYTES_PER_ROW = 150 * 1024  # growth of the figure per further row, with the feed-forward chunked
+# The text encoder's turn with references: its figure above plus this per token of the pictures it is shown, as the least-squares line through four measured peaks (3,280 tokens 6.45 GiB; 3,600 tokens 6.73; 4,124 tokens 7.26; 2,298 tokens 5.56), each within 0.07 GiB.
+# The tokens are those of the text block that carry an image: each reference's merged 2x2 patches and framing, and an Extend's tail block. measured at 2 references: h3-5s-refs, the refine runs of 2 references at 1920x1088 with and without a tail, and an Extend at 1280x704
+# with two square references; not measured at 1 reference (the same per-token term) or with a keyframe (its tokens are not counted).
+_CUDA_VISION_BYTES_PER_TOKEN = int(1.02 * 1024**2)
+# The streamed transformer's allocated peak (the figure the CUDA offset the verdict adds is on top of) is one line over the sequence rows, with the feed-forward chunked: 2.57 GiB at the reference rows and 127.9 KiB per further row.
+# The text front end (the context embedder and the token refiner, about 1.4 GiB of bfloat16) runs once before the forwards and is let go of, so it is not on the GPU while the transformer runs. The intercept, 2.57 GiB, is that of a free fit through the six
+# transformer-stage peaks of 19,272 to 52,872 rows (the stage-1 denoise and the refine of upscaled clips, with and without two references, up to the full-size window of 1920x1088), measured on a 10 GB card, each size in a fresh
+# process on the app's own backend; the line passes within 0.08 GiB of each (it reads 0.07 GiB below the 2-reference refine at 24,050 rows and 0.08 above the full-size one). The slope is unchanged by that: the five stage-1 clips of 37,541 to 50,575 rows
+# (960x544, no references) measured before the front end was moved fixed it at 127.9 KiB per row, and a free fit through the six points gives 126.0. At that fixed slope the mean intercept of the six is 2.55 GiB, so 2.57 errs 0.02 GiB high. Clips below 19,000 rows read up to 0.4 GiB above the line (5,184 to 9,530 rows measured),
+# which the video decode's floor covers: the line stays below the decode's 4.5 GiB up to about 31,500 rows. Not measured beyond 52,872 rows.
+_CUDA_DIT_REFERENCE_BYTES = int(2.57 * GIB)
+_CUDA_DIT_BYTES_PER_ROW = int(127.9 * 1024)  # growth of the figure per further row, with the feed-forward chunked
 # A user LoRA adds to the transformer phase this many GPU bytes per byte of its file, the difference of the hold-probe brackets of h3-5s-1280-lora and h3-5s-1280. measured with one LoRA, at one size; the bracket's width allows 0 to 0.7.
 # The LoRA does not lift a small clip's peak above the decode: h3-5s-864-lora peaks where h3-5s-864 does.
 _CUDA_DIT_LORA_BYTES_PER_BYTE = 0.27
@@ -139,8 +143,8 @@ _CUDA_UPSAMPLER_BYTES_PER_CELL = 8.43e-6 * GIB
 _CUDA_LATENT_UPSCALE_SECONDS = 10  # the network: 6.7 to 10.9 s measured for 37 to 72 latent frames
 _CUDA_REFINE_LOAD_SECONDS = 62  # the second load of the stored transformer copy for the refine: 35 to 62 s measured
 # An upscale without review keeps the transformer loaded from stage 1 to the refine (one load, not two), so it stays on the GPU while the waveform is decoded, the latents are enlarged and the keyframes are encoded. What stays is the part outside
-# the streamed blocks plus the quantization state and fold tables of the blocks, rounded up. measured: h3-5s-1600-upscale.
-_CUDA_RESIDENT_TRANSFORMER_BYTES = int(2.1 * GIB)
+# the streamed blocks plus the quantization state and fold tables of the blocks, rounded up. measured: 0.49 GiB without references and 0.60 GiB with two, in the allocated memory after the stage-1 denoise of an upscale that keeps the transformer.
+_CUDA_RESIDENT_TRANSFORMER_BYTES = int(0.61 * GIB)
 _CUDA_AUDIO_DECODE_BYTES = GIB  # the audio VAE's 0.58 GiB of weights and a few seconds of audio
 _CUDA_ENCODE_BASE_BYTES = int(1.5 * GIB)  # the keyframe encode: the video VAE's encoder (0.67 GiB in float32) and slack
 _CUDA_ENCODE_BYTES_PER_PIXEL = 2 * _CUDA_DECODE_BYTES_PER_PIXEL  # one frame in float32 against the decoder's chunks in bfloat16
@@ -329,6 +333,21 @@ def _cuda_rows(width: int, height: int, frames: int, mode: str, references: Sequ
     return h3_sequence_rows(width, height, frames, keyframes=1 if mode == "i2v" else 0, tail_frames=H3_TAIL_FRAMES if mode == "extend" else 0, references=references, tail_canvas=tail_canvas)
 
 
+def _cuda_vision_tokens(width: int, height: int, mode: str, references: Sequence[tuple[int, int]]) -> int:
+    """Return the tokens of the text block the text encoder's vision tower reads: each reference's merged patches and framing, and an Extend's tail block at the ``width x height`` canvas."""
+    factor = H3_VISION_PATCH * H3_VISION_MERGE
+    tokens = sum((ref_width // factor) * (ref_height // factor) + _REFERENCE_FRAMING_TOKENS for ref_width, ref_height in references)
+    if mode == "extend" and references:
+        tokens += _cell_rows(width, height) + _TAIL_FRAMING_TOKENS
+    return tokens
+
+
+def _cuda_text_encoder_bytes(width: int, height: int, mode: str, references: Sequence[tuple[int, int]]) -> float:
+    """Return the GPU peak of the text encoder at the ``width x height`` canvas stage 1 works at: its figure, its vision tower when it reads pictures, and the tokens of those pictures."""
+    vision = _CUDA_VISION_BYTES if _cuda_vision(mode, references) else 0
+    return _CUDA_TEXT_ENCODER_BYTES + vision + _CUDA_VISION_BYTES_PER_TOKEN * _cuda_vision_tokens(width, height, mode, references)
+
+
 def _cuda_vision(mode: str, references: Sequence[tuple[int, int]]) -> bool:
     """Return whether the text encoder runs with its vision tower: an image-to-video clip has a keyframe, and any clip with references shows them."""
     return mode == "i2v" or bool(references)
@@ -420,7 +439,7 @@ def estimate_h3_cuda_clip_memory(
     rows = _cuda_rows(work_width, work_height, frames, mode, references)
     lora = _CUDA_DIT_LORA_BYTES_PER_BYTE * loras_bytes
     vision = _cuda_vision(mode, references)
-    text_encoder = _CUDA_TEXT_ENCODER_BYTES + (_CUDA_VISION_BYTES if vision else 0) + _CUDA_REFERENCE_ENCODE_BYTES * len(references)
+    text_encoder = _cuda_text_encoder_bytes(work_width, work_height, mode, references)
     transformer = _CUDA_DIT_REFERENCE_BYTES + _CUDA_DIT_BYTES_PER_ROW * (rows - _CUDA_REFERENCE_ROWS) + lora
     decode = _CUDA_DECODE_BASE_BYTES + _CUDA_DECODE_BYTES_PER_PIXEL * width * height
     stages = [text_encoder, transformer, decode]
@@ -429,7 +448,7 @@ def estimate_h3_cuda_clip_memory(
         refine_rows = _cuda_refine_rows(width, height, frames, mode, references)
         stages.append(_CUDA_DIT_REFERENCE_BYTES + _CUDA_DIT_BYTES_PER_ROW * (refine_rows - _CUDA_REFERENCE_ROWS) + lora)
         if keep_transformer:
-            resident = _CUDA_RESIDENT_TRANSFORMER_BYTES  # user LoRAs sit in the streamed blocks (CPU) and the token refiner, which the figure covers
+            resident = _CUDA_RESIDENT_TRANSFORMER_BYTES  # user LoRAs sit in the streamed blocks (CPU) and are merged into the token refiner, which runs before the forwards and is not resident
             stages.append(_CUDA_AUDIO_DECODE_BYTES + resident)
             stages.append(_cuda_upsampler_bytes(width, height, frames) + resident)
             if mode == "i2v":

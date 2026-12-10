@@ -23,7 +23,7 @@ from tests._images import is_bluish, is_reddish, write_cutout, write_sideways_ph
 
 from zvisiongenerator.backends.cuda.video.h3 import audio as h3_audio  # noqa: E402
 from zvisiongenerator.backends.cuda.video.h3 import backend as h3_backend  # noqa: E402
-from zvisiongenerator.backends.cuda.video.h3 import conditioning, decode, sampler, schedule, sources, stored_copy, text_encoder  # noqa: E402
+from zvisiongenerator.backends.cuda.video.h3 import conditioning, decode, sampler, schedule, sources, stored_copy, text_conditioning, text_encoder  # noqa: E402
 from zvisiongenerator.backends.cuda.video.h3.backend import H3VideoBackend  # noqa: E402
 from zvisiongenerator.core.video_backend import VideoBackend  # noqa: E402
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment  # noqa: E402
@@ -62,6 +62,22 @@ class _Stop(Exception):
     """Raised by a review to end the generation."""
 
 
+REFINED = 7.0  # what the stand-in text front end makes of the text: every value of the refined text
+
+
+class _FrontEnd:
+    """Stands in for ``TextFrontEnd``: counts its refinements and answers with text of :data:`REFINED` of the same shape."""
+
+    def __init__(self, rig: Rig) -> None:
+        self.rig = rig
+        self.refinements: list[torch.Tensor] = []
+
+    def refine(self, embeds: torch.Tensor, device: Any) -> torch.Tensor:
+        self.refinements.append(embeds)
+        self.rig.order.append("text")
+        return torch.full_like(embeds, REFINED)
+
+
 class Rig:
     """The recorder: an ordered event log, the arguments of each stage and the knobs the fakes read."""
 
@@ -71,6 +87,8 @@ class Rig:
         self.real_encode = False
         self.row_sets: list[str] = []
         self.refine_forwards: list[int] = []
+        self.front_ends: list[_FrontEnd] = []  # one per transformer loaded
+        self.order: list[str] = []  # "text" (a front end refined), "denoise" and "refine" (a sampler ran), kept apart from the events
         self.calls: dict[str, list[Any]] = {}
         self.window_waveform: Any = None  # a callable (latent audio frames) -> (2, samples), else a quiet sine
         self.oom_in: str | None = None
@@ -139,9 +157,11 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Rig:
     )
     monkeypatch.setattr(stored_copy, "load_copy", lambda copy_dir, keys, device, *, loras=(), lora_names=(): (rig.note("copy.load", keys=keys, loras=loras), object())[1])
     monkeypatch.setattr(h3_backend, "install_int8_attention", lambda transformer, device: False)  # the fake transformer has no attention modules
+    monkeypatch.setattr(text_conditioning, "detach_front_end", lambda transformer: (rig.front_ends.append(_FrontEnd(rig)), rig.front_ends[-1])[1])  # the fake transformer has no text front end
 
     def denoise(transformer, embeds, geo, schedulers, seed, device, *, conditioning=None, step_callback=None, phase="video", text_token_tags=None):
-        rig.note("denoise", geo=geo, seed=seed, conditioning=conditioning, text_token_tags=text_token_tags, phase=phase, transformer=transformer, schedulers=schedulers)
+        rig.note("denoise", geo=geo, seed=seed, conditioning=conditioning, text_token_tags=text_token_tags, phase=phase, transformer=transformer, schedulers=schedulers, embeds=embeds)
+        rig.order.append("denoise")
         rig.maybe_oom("denoise")
         forwards = rig.last("schedulers")["schedule"].forwards
         for step in range(forwards):
@@ -200,6 +220,7 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Rig:
             embeds=embeds,
             transformer=transformer,
         )
+        rig.order.append("refine")
         rig.maybe_oom("refine")
         forwards = rig.last("schedulers")["schedule"].forwards - start
         rig.refine_forwards.append(forwards)
@@ -240,6 +261,8 @@ def _load(rig: Rig, **kwargs: Any) -> Any:
     rig.calls.clear()
     rig.row_sets.clear()
     rig.refine_forwards.clear()
+    rig.front_ends.clear()
+    rig.order.clear()
     return model
 
 
@@ -366,6 +389,7 @@ class TestTextToVideo:
             "text_encoder.encode",
             "release",
             "copy.load",
+            "release",  # the text front end ran and let go of its GPU memory
             "denoise",
             "release",
             "video_vae.load",
@@ -512,6 +536,7 @@ class TestImageToVideo:
             "keyframe",
             "release",
             "copy.load",
+            "release",  # the text front end ran and let go of its GPU memory
             "denoise",
             "release",
             "video_vae.load",
@@ -719,7 +744,7 @@ class TestUpscale:
         assert events.count("copy.load") == 1
         assert load > max(events.index("text_encoder.encode"), events.index("vae_encoder.load"), events.index("keyframe"))
         assert events[load - 1] == "release"  # the last encoder was released before the load
-        assert events[load + 1] == "denoise"
+        assert events[load + 1 : load + 3] == ["release", "denoise"]  # the text front end ran and let go before the first forward
 
     def test_a_review_makes_the_refine_load_its_own_copy_with_the_user_loras(self, rig, tmp_path):
         lora = tmp_path / "style.safetensors"
@@ -934,6 +959,7 @@ class TestExtend:
             "tail_audio",
             "release",
             "copy.load",
+            "release",  # the text front end ran and let go of its GPU memory
             "denoise",
             "release",
             "video_vae.load",
@@ -1108,6 +1134,79 @@ def track_reads(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Rig:
     monkeypatch.setattr(h3_backend, "read_track", read_track)
     monkeypatch.setattr(h3_backend, "window_waveform", window_waveform)
     return rig
+
+
+class TestTextFrontEnd:
+    """The transformer's text front end (context embedder and token refiner) runs once per clip, before the forwards, and every forward takes its result."""
+
+    REFINED_TEXT = torch.full((1, 3, 4), REFINED)
+
+    def _upscaled(self, rig: Rig, tmp_path: Path, **kwargs: Any) -> Any:
+        arguments: dict[str, Any] = dict(width=128, height=64, num_frames=FRAMES, stage1_steps=4)
+        arguments.update(kwargs)
+        return _t2v(_load(rig, upscale=True), tmp_path / "out.mp4", **arguments)
+
+    def test_a_clip_refines_the_encoders_text_once_before_its_forwards(self, rig, tmp_path):
+        _t2v(_load(rig), tmp_path / "out.mp4")
+
+        assert [len(front_end.refinements) for front_end in rig.front_ends] == [1]
+        assert torch.equal(rig.front_ends[0].refinements[0], torch.zeros(1, 3, 4))  # what the text encoder made
+        assert rig.order == ["text", "denoise"]
+
+    def test_the_forwards_take_the_refined_text(self, rig, tmp_path):
+        _t2v(_load(rig), tmp_path / "out.mp4")
+
+        assert torch.equal(rig.last("denoise")["embeds"], self.REFINED_TEXT)
+
+    def test_a_shared_transformer_refines_once_for_stage_one_and_every_refine_window(self, rig, tmp_path):
+        self._upscaled(rig, tmp_path, num_frames=124)
+
+        assert len(rig.calls["refine"]) == 2
+        assert [len(front_end.refinements) for front_end in rig.front_ends] == [1]
+        assert rig.order == ["text", "denoise", "refine", "refine"]
+        assert torch.equal(rig.calls["denoise"][0]["embeds"], self.REFINED_TEXT)
+        assert all(torch.equal(call["embeds"], self.REFINED_TEXT) for call in rig.calls["refine"])
+
+    def test_the_second_load_of_a_review_takes_the_stage_one_text_and_refines_nothing(self, rig, tmp_path):
+        self._upscaled(rig, tmp_path, review=lambda path: None)
+
+        assert rig.events.count("copy.load") == 2
+        assert [len(front_end.refinements) for front_end in rig.front_ends] == [1, 0]
+        assert rig.order == ["text", "denoise", "refine"]
+        assert torch.equal(rig.last("refine")["embeds"], self.REFINED_TEXT)
+
+    def test_an_extension_refines_once(self, rig, tmp_path):
+        H3VideoBackend().extend_video(
+            _load(rig, mode="extend"), make_extend_source(width=WIDTH, height=HEIGHT), "she waves", extend_frames=EXTEND, seed=7, steps=8, segment_dir=tmp_path, audio_output=True
+        )
+
+        assert [len(front_end.refinements) for front_end in rig.front_ends] == [1]
+        assert rig.order == ["text", "denoise"]
+
+    def test_each_clip_refines_its_own_text(self, rig, tmp_path):
+        model = _load(rig)
+        _t2v(model, tmp_path / "first.mp4")
+        _t2v(model, tmp_path / "second.mp4")
+
+        assert [len(front_end.refinements) for front_end in rig.front_ends] == [1, 1]
+
+    def test_user_loras_are_in_the_transformer_before_its_front_end_is_taken(self, rig, tmp_path):
+        lora = tmp_path / "style.safetensors"
+        lora.write_bytes(b"x")
+
+        _t2v(_load(rig, loras=[(str(lora), 0.7)]), tmp_path / "out.mp4")
+
+        assert rig.last("copy.load")["loras"] == ((lora, 0.7),)  # the load merges the refiner and sets the embedder's adapter; the front end then runs as loaded
+        assert len(rig.front_ends) == 1
+
+    def test_a_shared_front_end_is_handed_over_once(self):
+        shared = h3_backend._SharedTransformer([])
+        shared.front_end = _FrontEnd(Rig(Path()))
+
+        shared.take_front_end()
+
+        with pytest.raises(RuntimeError, match="no text front end"):
+            shared.take_front_end()
 
 
 class TestClipSpecRowSet:

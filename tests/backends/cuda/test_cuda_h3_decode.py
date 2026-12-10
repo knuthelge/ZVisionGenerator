@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from unittest.mock import patch
 
 import pytest
 
@@ -237,6 +238,26 @@ class TestDecodeAudio:
     def test_it_decodes_without_gradients(self, audio_vae):
         latents = _audio_latents().requires_grad_(True)
         assert not decode_audio(audio_vae, latents).requires_grad
+
+    def test_it_decodes_with_cudnn_enabled_and_its_autotune_off_then_restores_the_runtime_flags(self, audio_vae):
+        seen = {}
+        real_decode = audio_vae.decode
+
+        def decode(*args, **kwargs):
+            seen["enabled"], seen["benchmark"] = torch.backends.cudnn.enabled, torch.backends.cudnn.benchmark
+            return real_decode(*args, **kwargs)
+
+        was = torch.backends.cudnn.benchmark
+        torch.backends.cudnn.benchmark = True  # what configure_torch_runtime sets for the video
+        try:
+            with patch.object(audio_vae, "decode", side_effect=decode):
+                decode_audio(audio_vae, _audio_latents())
+            restored = torch.backends.cudnn.benchmark
+        finally:
+            torch.backends.cudnn.benchmark = was
+
+        assert seen == {"enabled": True, "benchmark": False}
+        assert restored is True
 
     @pytest.mark.parametrize("shape", [(4, 5), (3, 4, 5)])
     def test_it_refuses_latents_that_are_not_two_channels(self, audio_vae, shape):

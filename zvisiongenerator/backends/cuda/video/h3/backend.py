@@ -6,7 +6,8 @@ frees it right after, so the stages never overlap in memory:
 1. the prompt (and any references and keyframes) become one tokenized presentation;
 2. the text encoder, with its vision tower when there are references or keyframes, encodes it;
 3. the video VAE encoder turns the references, keyframes or extension tail into latents, then the audio VAE encodes the tail audio;
-4. the stored 4-bit transformer copy loads, with the AdaLN tables of the clip's forwards and the user LoRAs, and denoises;
+4. the stored 4-bit transformer copy loads, with the AdaLN tables of the clip's forwards and the user LoRAs. Its text front end (the
+   context embedder and the token refiner) runs once, on the GPU, and is let go of before the transformer denoises on the refined text;
 5. the video VAE decodes the video, then the audio VAE decodes the sound.
 
 Upscale renders stage 1 at half size and lets a review look at it. It then enlarges the stage-1 latents 2x with a 3D
@@ -42,7 +43,7 @@ from zvisiongenerator.backends.cuda.memory import release_memory
 from zvisiongenerator.backends.cuda.video.encode import encode_video
 from zvisiongenerator.backends.cuda.video.h3 import audio as h3_audio
 from zvisiongenerator.backends.cuda.video.h3.attention import install_int8_attention
-from zvisiongenerator.backends.cuda.video.h3 import conditioning, decode, sampler, schedule, stored_copy, text_encoder
+from zvisiongenerator.backends.cuda.video.h3 import conditioning, decode, sampler, schedule, stored_copy, text_conditioning, text_encoder
 from zvisiongenerator.backends.cuda.video.h3 import converted as converted_h3
 from zvisiongenerator.backends.cuda.video.h3.frames import Geometry, geometry
 from zvisiongenerator.backends.cuda.video.h3.sources import resolve_base_files, resolve_files, transformer_files
@@ -184,7 +185,7 @@ class _Denoised:
     Attributes:
         video: Video latents ``(1, 24, frames, latent_height, latent_width)``.
         audio: Audio latents ``(2, 32, audio_latents)``.
-        embeds: The text conditioning ``(1, rows, hidden)``.
+        embeds: The text conditioning ``(1, rows, hidden)``, refined by the transformer's text front end (what its forwards take).
         token_tags: The modality tag of each row of *embeds*.
         references: The reference latents the clip was made with, encoded once and held again by an upscale's refine windows.
     """
@@ -215,20 +216,33 @@ class _SharedTransformer:
     Attributes:
         refine_keys: The fold keys of the refine's forwards; the first load adds those of the stage-1 forwards.
         value: The loaded transformer, or ``None``.
+        front_end: The loaded transformer's text front end until stage 1 takes it, else ``None``.
     """
 
     refine_keys: list[Any]
     value: Any = None
+    front_end: text_conditioning.TextFrontEnd | None = None
 
     def get(self, model: _H3Model, stage_one_keys: Sequence[Any]) -> Any:
         """Return the transformer, loading it the first time with the fold keys of both passes."""
         if self.value is None:
-            self.value = _load_transformer(model, list(dict.fromkeys([*stage_one_keys, *self.refine_keys])))
+            self.value, self.front_end = _load_transformer(model, list(dict.fromkeys([*stage_one_keys, *self.refine_keys])))
         return self.value
+
+    def take_front_end(self) -> text_conditioning.TextFrontEnd:
+        """Hand over the text front end of the loaded transformer, which stage 1 runs once; the refine takes the stage-1 text as it is.
+
+        Raises:
+            RuntimeError: If no transformer was loaded, or the front end was taken already.
+        """
+        front_end, self.front_end = self.front_end, None
+        if front_end is None:
+            raise RuntimeError("The shared transformer has no text front end to take.")
+        return front_end
 
     def drop(self) -> bool:
         """Let go of the transformer; return whether one was loaded."""
-        loaded, self.value = self.value is not None, None
+        loaded, self.value, self.front_end = self.value is not None, None, None
         return loaded
 
 
@@ -412,12 +426,23 @@ def _chunk_feed_forwards(transformer: Any, preset: H3Preset) -> None:
         chunk_tokens([block.ff for block in transformer.transformer_blocks], preset.ffn_chunk_tokens)
 
 
-def _load_transformer(model: _H3Model, keys: Sequence[Any]) -> Any:
-    """Load the transformer from the stored copy for the forwards that use the fold *keys*, with the user LoRAs, the preset's feed-forward chunks and INT8 attention where the card runs it."""
+def _load_transformer(model: _H3Model, keys: Sequence[Any]) -> tuple[Any, text_conditioning.TextFrontEnd]:
+    """Load the transformer from the stored copy for the forwards that use the fold *keys*, with the user LoRAs, the preset's feed-forward chunks and INT8 attention where the card runs it.
+
+    The transformer comes back with its text front end taken off (its forwards take refined text) and the front end beside it, still on the CPU.
+    A caller that has no text to refine lets it go.
+    """
     transformer = stored_copy.load_copy(model.copy_dir, keys, model.device, loras=model.loras)
     _chunk_feed_forwards(transformer, model.preset)
     install_int8_attention(transformer, model.device)
-    return transformer
+    return transformer, text_conditioning.detach_front_end(transformer)
+
+
+def _refined_text(front_end: text_conditioning.TextFrontEnd, embeds: torch.Tensor, device: Any) -> torch.Tensor:
+    """Return the transformer's text rows for the text encoder's *embeds*, computed once on *device*, and free the GPU memory the front end held."""
+    refined = front_end.refine(embeds, device)
+    release_memory()
+    return refined
 
 
 def _denoise(
@@ -429,16 +454,21 @@ def _denoise(
     schedulers: tuple[Any, Any],
     held: sampler.Conditioning,
     shared: _SharedTransformer | None = None,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Denoise the clip's latents and return the video and audio latents on the CPU.
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Denoise the clip's latents and return the video and audio latents and the refined text, all on the CPU.
 
     The transformer loads here, after the encoders have let go, for the clip's forwards and LoRAs. A *shared* transformer is
-    loaded (the first time) with the fold keys of both passes instead, and stays with the caller.
+    loaded (the first time) with the fold keys of both passes instead, and stays with the caller. The text front end runs once, on the
+    text *embeds*, before the first forward and is let go of, so every forward takes the refined text it returns.
     """
     stage_keys = _fold_keys(schedulers, spec.row_set)
-    transformer = shared.get(model, stage_keys) if shared is not None else _load_transformer(model, stage_keys)
-    video, audio = sampler.denoise(transformer, embeds, geo, schedulers, spec.seed, model.device, conditioning=held, step_callback=spec.on_step, phase=_PHASE, text_token_tags=token_tags)
-    return video.cpu(), audio.cpu()
+    if shared is not None:
+        transformer, front_end = shared.get(model, stage_keys), shared.take_front_end()
+    else:
+        transformer, front_end = _load_transformer(model, stage_keys)
+    refined = _refined_text(front_end, embeds, model.device)
+    video, audio = sampler.denoise(transformer, refined, geo, schedulers, spec.seed, model.device, conditioning=held, step_callback=spec.on_step, phase=_PHASE, text_token_tags=token_tags)
+    return video.cpu(), audio.cpu(), refined.cpu()
 
 
 def _decode_frames(model: _H3Model, latents: torch.Tensor) -> list[np.ndarray]:
@@ -475,8 +505,8 @@ def _generate(model: _H3Model, spec: _ClipSpec, shared: _SharedTransformer | Non
     keyframes, tail_latents, references = _staged(_encode_visuals, model, spec, images, spec.references) if needs_encoder else ((), spec.tail_latents, ())
     tail_audio = _staged(_encode_tail_audio, model, spec.tail_audio, spec.held_audio_latents) if spec.tail_audio is not None else None
     held = sampler.Conditioning(keyframes=keyframes, anchors=spec.anchors, tail_latents=tail_latents, tail_audio=tail_audio, references=references)
-    video_latents, audio_latents = _staged(_denoise, model, spec, geo, embeds, token_tags, schedulers, held, shared)
-    return _Denoised(video=video_latents, audio=audio_latents, embeds=embeds, token_tags=tuple(token_tags), references=references)
+    video_latents, audio_latents, refined = _staged(_denoise, model, spec, geo, embeds, token_tags, schedulers, held, shared)
+    return _Denoised(video=video_latents, audio=audio_latents, embeds=refined, token_tags=tuple(token_tags), references=references)
 
 
 def _render(model: _H3Model, spec: _ClipSpec) -> _Rendered:
@@ -549,7 +579,7 @@ def _refine(
     if tail is not None:
         held[0] = replace(held[0], tail_latents=tail)
     keys = _refine_fold_keys(schedulers, spec.anchors, len(windows), start, references=bool(stage1.references), tail=tail is not None)
-    transformer = shared.value if shared is not None else _load_transformer(model, keys)
+    transformer = shared.value if shared is not None else _load_transformer(model, keys)[0]  # its front end goes: the refine takes the stage-1 text refined
     noise_video, noise_audio = refine.draw_refine_noise(latents.shape, stage1.audio.shape, spec.seed)
     latent_frames, audio_latents = latents.shape[2], stage1.audio.shape[2]
     parts = []

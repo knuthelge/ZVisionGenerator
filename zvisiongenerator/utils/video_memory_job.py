@@ -17,6 +17,7 @@ from zvisiongenerator.utils.lora_size import lora_files_bytes
 from zvisiongenerator.utils.memory_grade import TOO_LARGE
 from zvisiongenerator.utils.memory_verdict import MemoryJob, MemoryVerdict, MemoryWeights, judge
 from zvisiongenerator.utils.model_files import find_local_model_dir
+from zvisiongenerator.utils.model_memory import GIB
 from zvisiongenerator.utils.video_parts import ExtendPart, fewest_parts, plan_new
 from zvisiongenerator.utils.weight_totals import resolve_ltx_weights
 
@@ -28,8 +29,8 @@ if TYPE_CHECKING:
 
 __all__ = ["OTHER_PROGRAMS_BYTES", "ChainPlan", "args_memory_job", "clip_memory_job", "leave_room", "plan_extend_chain", "plan_new_chain", "video_weights"]
 
-# Memory on a discrete card that other programs hold (the desktop, a browser, an idle Web UI); measured about 0.5 GiB. Auto chain sizes parts around it.
-OTHER_PROGRAMS_BYTES = 512 * 1024**2
+# Memory on a discrete card that other programs hold (the desktop, a browser, an idle Web UI). measured twice at about 0.58 GiB: a part sized to 0.5 GiB ran out of memory. Auto chain sizes parts around it.
+OTHER_PROGRAMS_BYTES = int(0.6 * GIB)
 
 _DEFAULT_FORWARDS = 8
 

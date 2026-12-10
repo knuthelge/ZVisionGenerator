@@ -20,7 +20,7 @@ from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3Attent
 from tests.backends.cuda._h3_helpers import layout_inputs, tiny_layout, tiny_transformer  # noqa: E402
 
 from zvisiongenerator.backends.cuda.video.h3 import backend as h3_backend  # noqa: E402
-from zvisiongenerator.backends.cuda.video.h3 import stored_copy  # noqa: E402
+from zvisiongenerator.backends.cuda.video.h3 import stored_copy, text_conditioning  # noqa: E402
 from zvisiongenerator.backends.cuda.video.h3.attention import Int8AttnProcessor, install_int8_attention  # noqa: E402
 
 _DEVICE = torch.device("cpu")
@@ -141,6 +141,7 @@ def test_load_transformer_installs_the_attention_on_the_loaded_transformer(monke
     installs: list[tuple[Any, Any]] = []
     monkeypatch.setattr(stored_copy, "load_copy", lambda *_args, **_kwargs: transformer)
     monkeypatch.setattr(h3_backend, "install_int8_attention", lambda tr, device: installs.append((tr, device)))
+    monkeypatch.setattr(text_conditioning, "detach_front_end", lambda tr: "front end")  # the stand-in has no text front end
     model = SimpleNamespace(copy_dir="copy", device=_DEVICE, loras=(), preset=SimpleNamespace(ffn_chunk_tokens=None))
-    assert h3_backend._load_transformer(model, []) is transformer
+    assert h3_backend._load_transformer(model, []) == (transformer, "front end")
     assert installs == [(transformer, _DEVICE)]

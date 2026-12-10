@@ -182,7 +182,7 @@ A clip too large for your computer's memory can be made in parts: each part cont
 
 ### When it makes parts
 
-Auto chain acts on a job the [memory tag](../concepts/memory.md#the-memory-tag) calls **Too large**, as you have set it, and on a job longer than **Longest part**. On Windows and Linux, Auto chain also leaves 0.5 GB of the graphics card free for other programs, so a clip the tag calls **Tight** can still be made in parts. Any other job is made as one clip.
+Auto chain acts on a job the [memory tag](../concepts/memory.md#the-memory-tag) calls **Too large**, as you have set it, and on a job longer than **Longest part**. On Windows and Linux, Auto chain also leaves 0.6 GB of the graphics card free for other programs, so a clip the tag calls **Tight** can still be made in parts. Any other job is made as one clip.
 
 **Longest part (s)** sits under **Auto chain** while it is on, and empty (*Auto*) means no cap. It caps how long each part is, rounded up to whole Extend steps, so a longer video is made in parts even when it would fit in one go. Memory can still make parts shorter. A job with a **Last frame** runs as one clip. A **Prompt file** is planned once, and every prompt in it is made in the same parts: part 1 gets the prompt, and each later part gets the entry's scene alone (or continues from the last frames with none) unless **Enhance each image when generating** writes the parts.
 

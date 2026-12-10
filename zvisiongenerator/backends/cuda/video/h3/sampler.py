@@ -359,7 +359,7 @@ def denoise(
 
     Args:
         transformer: The H3 transformer; called as a module so its hooks fire.
-        embeds: Text conditioning ``(1, rows, hidden)``.
+        embeds: The text rows ``(1, rows, hidden)`` the transformer takes, already refined by its text front end (see ``text_conditioning``).
         geo: The clip geometry of the window.
         schedulers: The ``(video, audio)`` schedulers from ``build_schedulers``.
         seed: Seed of the noise (a CPU generator), or ``None`` for unseeded.
@@ -417,7 +417,7 @@ def refine(
 
     Args:
         transformer: The H3 transformer; called as a module so its hooks fire.
-        embeds: Text conditioning ``(1, rows, hidden)``.
+        embeds: The text rows ``(1, rows, hidden)`` the transformer takes, already refined by its text front end (see ``text_conditioning``).
         geo: The clip geometry of the window the latents cover.
         schedulers: The ``(video, audio)`` schedulers from ``build_schedulers``.
         latents: Clean video latents ``(1, 24, geo.latent_frames, latent_height, latent_width)``.
