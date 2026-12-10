@@ -68,7 +68,7 @@ from zvisiongenerator.utils.h3_memory import (
 )
 from zvisiongenerator.utils.h3_converted import read_converted_h3
 from zvisiongenerator.utils.h3_preset import H3Files, H3Preset, job_preset
-from zvisiongenerator.utils.h3_ref2va import load_h3_reference, task_tag
+from zvisiongenerator.utils.h3_ref2va import h3_text, load_h3_reference, task_tag
 from zvisiongenerator.utils.h3_tail import MATCH_FRAMES, H3Tail, save_h3_tail, usable_h3_tail
 from zvisiongenerator.utils.input_images import open_image_upright
 from zvisiongenerator.utils.lora_size import lora_files_bytes
@@ -469,7 +469,8 @@ def _generate(model: _H3Model, spec: _ClipSpec, shared: _SharedTransformer | Non
     geo = geometry(spec.width, spec.height, spec.num_frames)
     images = [fit_image(image, spec.width, spec.height) for image in spec.keyframes]
     schedulers = schedule.build_schedulers(model.preset.schedules[spec.forwards], model.files.repo_dir)
-    prompt = f"{task_tag(spec.mode or model.mode, spec.track)} {spec.prompt}" if spec.references else spec.prompt
+    text = h3_text(spec.prompt)
+    prompt = f"{task_tag(spec.mode or model.mode, spec.track)} {text}" if spec.references else text
     embeds, token_tags = _staged(_encode_text, model, prompt, images, spec.references, spec.tail, spec.tail_audio is not None)
     needs_encoder = bool(images or spec.references) or spec.encodes_tail
     keyframes, tail_latents, references = _staged(_encode_visuals, model, spec, images, spec.references) if needs_encoder else ((), spec.tail_latents, ())

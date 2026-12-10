@@ -59,6 +59,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Dragging a snippet onto a prompt.** Type `$` in the prompt to add one.
 
 ### Fixed
+- **MiniMax H3 parts and Extends with no text finish on Windows and Linux.** Auto chain parts with no action and no scene, and an Extend with Scene and Prompt empty (such as of a clip from another program), failed; they now continue from the last frames.
 - **Videos show their length and can be skipped through on an iPhone or iPad before they play.** A saved video's index sat at the end of the file, so Safari had to load the whole clip first.
 - **Extend darkens less.** Each Extend and Auto chain part read the end of the clip slightly too dark, which added up over several parts. A video you upscale from a file and an HDR copy came out slightly darker for the same reason.
 - **Pruned MiniMax H3 checkpoints stored in bf16 convert.** They were refused with "pruned AdaLN curve is not a projection of stock's time embedding", because the check counted the rounding of bf16 as a mismatch.

@@ -9,6 +9,8 @@ from typing import Any
 _SNIPPET_REF_RE = re.compile(r"\$([a-zA-Z_][a-zA-Z0-9_]*)")
 _STANDALONE_REF_RE = re.compile(r"^\s*\$([a-zA-Z_][a-zA-Z0-9_]*)\s*$")
 SEPARATOR = ". "
+# What a continuation is told when it has no direction of its own: the enhancer's user message, and the text MiniMax H3 is sent in place of a blank one.
+CONTINUE_NATURALLY = "Continue the scene naturally."
 
 
 def flatten_value(value: Any) -> str:

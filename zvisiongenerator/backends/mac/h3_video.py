@@ -44,7 +44,7 @@ from zvisiongenerator.processing.color_match import apply_color_curves, color_cu
 from zvisiongenerator.utils.audio_resample import resample_audio
 from zvisiongenerator.utils.audio_track import read_track, window_waveform
 from zvisiongenerator.utils.h3_memory import H3_FPS, H3_FRAMES_PER_CHUNK, H3_ROW_PIXELS, H3_TAIL_FRAMES
-from zvisiongenerator.utils.h3_ref2va import load_h3_reference, task_tag
+from zvisiongenerator.utils.h3_ref2va import h3_text, load_h3_reference, task_tag
 from zvisiongenerator.utils.h3_tail import MATCH_FRAMES, H3Tail, save_h3_tail, usable_h3_tail
 from zvisiongenerator.downloads.target import HubFiles
 from zvisiongenerator.utils.h3_preset import H3MlxFiles, H3MlxPreset, H3Schedule, job_preset
@@ -580,6 +580,7 @@ def _generate(
         ValueError: If images are given to a model loaded for text-to-video, or the preset has no schedule for *steps*.
     """
     schedule = _schedule(model, steps)
+    prompt = h3_text(prompt)
 
     import mlx.core as mx
     import numpy as np

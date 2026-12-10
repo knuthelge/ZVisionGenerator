@@ -46,6 +46,7 @@ from zvisiongenerator.utils import hf_snapshot  # noqa: E402
 from zvisiongenerator.downloads.target import HubFiles  # noqa: E402
 from zvisiongenerator.utils.h3_preset import H3MlxFiles, H3MlxPreset, H3Schedule, reference_preset  # noqa: E402
 from zvisiongenerator.utils.h3_ref2va import task_tag  # noqa: E402
+from zvisiongenerator.utils.prompt_compose import CONTINUE_NATURALLY  # noqa: E402
 
 HIDDEN = 8
 FF = 6
@@ -664,6 +665,12 @@ class TestTextToVideo:
         assert call["duration_seconds"] == pytest.approx(124 / 24)
         assert call["num_inference_steps"] == 9
         assert (call["seed"], call["height"], call["width"]) == (7, 32, 64)
+
+    @pytest.mark.parametrize("blank", ["", "  \n "])
+    def test_a_blank_prompt_sends_the_fixed_sentence_to_the_pipeline(self, env, written, tmp_path, blank):
+        H3MlxVideoBackend().text_to_video(_load(env), blank, 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
+
+        assert env.calls[0]["prompt"] == CONTINUE_NATURALLY
 
     def test_writes_the_frames_and_muxes_the_audio_at_the_models_rate(self, env, written, tmp_path):
         output = tmp_path / "videos" / "out.mp4"
@@ -1366,6 +1373,12 @@ class TestReferences:
         _extend(env, tmp_path, written, monkeypatch, audio_track=self.TRACK, references=self._references(tmp_path))
 
         assert env.staged[0]["prompt"] == f"{task_tag('extend', True)} the fox stops"
+
+    def test_a_blank_prompt_on_the_staged_path_sends_the_fixed_sentence_with_and_without_references(self, env, copy, written, tmp_path):
+        H3MlxVideoBackend().image_to_video(_load(env, mode="i2v"), _image(tmp_path / "a.png", (64, 32)), "", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
+        H3MlxVideoBackend().text_to_video(_load(env, references=True), "  ", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"), references=self._references(tmp_path))
+
+        assert [call["prompt"] for call in env.staged] == [CONTINUE_NATURALLY, f"{task_tag('t2v', False)} {CONTINUE_NATURALLY}"]
 
     def test_without_references_the_prompt_is_the_users_text_and_none_are_passed(self, env, written, tmp_path):
         H3MlxVideoBackend().image_to_video(_load(env, mode="i2v"), _image(tmp_path / "a.png", (64, 32)), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))

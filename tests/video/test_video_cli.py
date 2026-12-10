@@ -1804,7 +1804,7 @@ class TestVideoCliAutoChain:
 
     def test_the_lone_prompt_line_has_a_form_for_two_parts_and_a_range_form_for_more(self):
         def note(count):
-            args = Namespace(video_parts=tuple(ExtendPart(80, 80) for _ in range(count)), idea=False, enhance=None, next_parts=(), prompt="She walks.")
+            args = Namespace(video_parts=tuple(ExtendPart(80, 80) for _ in range(count)), idea=False, enhance=None, next_parts=(), prompt="She walks.", scene=None)
             return video_cli._lone_action_note(args)
 
         two, three, five = note(2), note(3), note(5)
@@ -1812,6 +1812,18 @@ class TestVideoCliAutoChain:
         assert "2-3" in three and "2-5" in five
         assert two != three
         assert note(1) is None
+
+    @pytest.mark.parametrize(("scene", "gets"), [("A street.", "get the scene only"), (None, "continue from the last frames")])
+    def test_the_lone_prompt_line_says_what_the_later_parts_get_with_and_without_a_scene(self, scene, gets):
+        args = Namespace(video_parts=(ExtendPart(80, 80),) * 3, idea=False, enhance=None, next_parts=(), prompt="She walks.", scene=scene)
+
+        assert video_cli._lone_action_note(args).startswith(f"Parts 2-3 have no action: --prompt goes to part 1 only and they {gets}.")
+
+    @pytest.mark.parametrize(("scene", "gets"), [("A street.", "it gets the scene only"), (None, "it continues from the last frames")])
+    def test_the_two_part_lone_prompt_line_says_what_part_2_gets(self, scene, gets):
+        args = Namespace(video_parts=(ExtendPart(80, 80),) * 2, idea=False, enhance=None, next_parts=(), prompt="She walks.", scene=scene)
+
+        assert f"and {gets}." in video_cli._lone_action_note(args)
 
     @pytest.mark.parametrize(
         "extra",

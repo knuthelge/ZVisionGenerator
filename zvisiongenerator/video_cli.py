@@ -148,7 +148,7 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         default=None,
         metavar="TEXT",
         help="With --auto-chain: the action of one part after the first; --prompt is part 1. The first --next-part is part 2, the next part 3, and so on; "
-        '"" keeps a place, which gets the scene only, and extra ones join the last part. Used only when the video is made in parts; not with --idea or a prompts file.',
+        '"" keeps a place, which gets the scene only (with no --scene, it continues from the last frames), and extra ones join the last part. Used only when the video is made in parts; not with --idea or a prompts file.',
     )
     parser.add_argument("--image", dest="image_path", type=str, default=None, help="First frame for image-to-video.")
     parser.add_argument("--end-image", dest="end_image_path", type=str, default=None, help="Last frame: the clip runs from --image to it. Needs --image.")
@@ -399,16 +399,20 @@ def _auto_chain(args: argparse.Namespace, config: dict[str, Any], *, prompt_file
 
 
 def _lone_action_note(args: argparse.Namespace) -> str | None:
-    """Return the line that says a chained job's later parts get the scene only, or ``None`` when they don't.
+    """Return the line that says a chained job's later parts have no action of their own, or ``None`` when they do.
 
     That is the Lone Action reading without ``--enhance``: a typed ``--prompt``, every ``--next-part`` blank, and a job made in two or more parts.
+    The later parts get the scene when there is one, else they continue from the last frames of the part before.
     """
     parts = getattr(args, "video_parts", None) or ()
     if len(parts) < 2 or args.idea or args.enhance is not None or args.next_parts or not (args.prompt or "").strip():
         return None
+    has_scene = bool((args.scene or "").strip())
     if len(parts) == 2:
-        return "Part 2 has no action: --prompt goes to part 1 only and it gets the scene only. Use --enhance to spread it over both parts, or add a --next-part."
-    return f"Parts 2-{len(parts)} have no action: --prompt goes to part 1 only and they get the scene only. Use --enhance to spread it over all parts, or add --next-part for each."
+        gets = "it gets the scene only" if has_scene else "it continues from the last frames"
+        return f"Part 2 has no action: --prompt goes to part 1 only and {gets}. Use --enhance to spread it over both parts, or add a --next-part."
+    gets = "they get the scene only" if has_scene else "they continue from the last frames"
+    return f"Parts 2-{len(parts)} have no action: --prompt goes to part 1 only and {gets}. Use --enhance to spread it over all parts, or add --next-part for each."
 
 
 def _one_clip_reason(decision: AutoChainDecision) -> str:

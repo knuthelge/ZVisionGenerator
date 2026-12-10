@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from zvisiongenerator.utils.prompt_compose import strip_quoted_lines
+from zvisiongenerator.utils.prompt_compose import CONTINUE_NATURALLY, strip_quoted_lines
 from zvisiongenerator.utils.prompt_enhance import (
     DEFAULT_MAX_NEW_TOKENS,
     DEFAULT_TEMPERATURE,
@@ -87,7 +87,6 @@ _SCENE_WORDS = ("SCENE", "ACTION", "PROMPT")
 _ACTION_WORDS = ("ACTION", "PROMPT")
 _NON_WORD_RE = re.compile(r"\W+")
 
-CONTINUE_NATURALLY = "Continue the scene naturally."
 # Word-set Jaccard similarity from which a rewrite counts as a repeat of the previous prompt.
 _PREVIOUS_CLOSENESS = 0.9
 # A quoted line of at least this many words also counts as repeated when a longer new line contains it.
