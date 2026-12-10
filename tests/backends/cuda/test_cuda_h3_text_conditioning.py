@@ -1,7 +1,7 @@
 """Tests for the H3 transformer's text front end, on a tiny random transformer and the CPU.
 
-A forward on the text a front end refined must equal a forward that refines the text itself, to the last bit, at every timestep, with the
-user LoRAs merged into the token refiner or applied by PEFT to the context embedder.
+The lean forward on the text a front end refined must equal the stock forward that refines the text itself, to the last bit, at every
+timestep, with the user LoRAs merged into the token refiner or applied by PEFT to the context embedder.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ pytest.importorskip("diffusers")
 from tests.backends.cuda._h3_helpers import layout_inputs, lora_factors, tiny_layout, tiny_transformer  # noqa: E402
 
 from zvisiongenerator.backends.cuda.video.h3 import lora as h3_lora  # noqa: E402
+from zvisiongenerator.backends.cuda.video.h3.lean_forward import install_lean_forward  # noqa: E402
 from zvisiongenerator.backends.cuda.video.h3.text_conditioning import detach_front_end  # noqa: E402
 
 _CPU = torch.device("cpu")
@@ -43,8 +44,9 @@ def _assert_same(got: tuple[torch.Tensor, torch.Tensor], want: tuple[torch.Tenso
 
 
 def _refined(transformer, call: dict) -> dict:
-    """Detach *transformer*'s front end, run it on the call's text, and return the call with the refined text."""
+    """Detach *transformer*'s front end, run it on the call's text, give it the lean forward, and return the call with the refined text."""
     refined = detach_front_end(transformer).refine(call["encoder_hidden_states"], _CPU)
+    install_lean_forward(transformer)
     return {**call, "encoder_hidden_states": refined}
 
 

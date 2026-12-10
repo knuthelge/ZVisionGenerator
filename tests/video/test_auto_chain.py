@@ -61,6 +61,14 @@ class TestRealPlannerOnACudaCard:
 
         assert [part.frames for part in decision.parts] == [379, 306]  # 396-frame windows are Too large with the room
 
+    def test_two_references_do_not_shorten_the_windows_of_an_upscaled_h3_clip_at_1920x1088(self):
+        args = self._h3_args(481)
+        args.reference_paths = ["first.png", "second.png"]
+
+        decision = _decide(args, machine=self._machine(), weights=MemoryWeights(), family="h3")
+
+        assert [part.frames for part in decision.parts] == [379, 102]  # the latent upscaler sets the window, whatever the references add to the transformer
+
     def test_the_room_is_taken_from_the_card_only_where_parts_are_sized(self):
         machine = self._machine()
 

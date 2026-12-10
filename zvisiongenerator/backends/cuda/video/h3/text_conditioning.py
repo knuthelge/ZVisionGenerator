@@ -2,8 +2,8 @@
 
 The transformer turns the text encoder's output into the text rows of its sequence with a context embedder and a token refiner
 (about 1.4 GiB of bfloat16 weights). Neither takes a timestep, a position or any other row: the result depends on the text alone, yet
-every forward would run them. :func:`detach_front_end` takes both off the transformer and leaves pass-throughs in their place, so a
-forward takes the text already refined, and :meth:`TextFrontEnd.refine` computes it once on the GPU with the very modules the
+every forward would run them. :func:`detach_front_end` takes both off the transformer, so a forward (the lean one, see
+``lean_forward``) takes the text already refined, and :meth:`TextFrontEnd.refine` computes it once on the GPU with the very modules the
 forward would have run (their LoRA merges, adapters and attention processors included), then lets them go.
 """
 
@@ -54,20 +54,15 @@ class TextFrontEnd:
 
 
 def detach_front_end(transformer: Any) -> TextFrontEnd:
-    """Replace the transformer's context embedder and token refiner with pass-throughs and return the real ones.
+    """Take the transformer's context embedder and token refiner off it and return them as a :class:`TextFrontEnd`.
 
-    The transformer then takes the text rows :meth:`TextFrontEnd.refine` returns as its ``encoder_hidden_states``. The embedder's
-    stand-in keeps its dtype, which the forward casts the text to before the embedder.
+    The transformer then has neither module, and its forward must be the lean one, which takes the text rows
+    :meth:`TextFrontEnd.refine` returns as its ``encoder_hidden_states``.
 
     Args:
         transformer: The H3 transformer, with its attention, LoRAs and chunking already set up.
     """
-    import torch
-    from diffusers.models.modeling_utils import get_parameter_dtype
-
     front_end = TextFrontEnd(transformer.context_embedder, transformer.token_refiner)
-    embedder = torch.nn.Identity()
-    embedder.register_buffer("dtype_marker", torch.empty(0, dtype=get_parameter_dtype(transformer.context_embedder)), persistent=False)
-    transformer.context_embedder = embedder
-    transformer.token_refiner = torch.nn.Identity()
+    transformer.context_embedder = None
+    transformer.token_refiner = None
     return front_end
