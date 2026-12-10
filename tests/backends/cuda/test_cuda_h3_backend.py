@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import struct
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,6 +29,8 @@ from zvisiongenerator.backends.cuda.video.h3.backend import H3VideoBackend  # no
 from zvisiongenerator.core.video_backend import VideoBackend  # noqa: E402
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment  # noqa: E402
 from zvisiongenerator.utils import hf_snapshot  # noqa: E402
+from zvisiongenerator.utils.extend_data import append_extend_data, read_extend_data  # noqa: E402
+from zvisiongenerator.utils.h3_tail import H3Tail, pack_h3_tail, unpack_h3_tail  # noqa: E402
 from zvisiongenerator.downloads.target import HubFiles  # noqa: E402
 from zvisiongenerator.utils.h3_memory import h3_cuda_system_bytes  # noqa: E402
 from zvisiongenerator.utils.h3_preset import H3Files, H3Preset, H3Schedule, reference_preset  # noqa: E402
@@ -35,6 +38,7 @@ from zvisiongenerator.utils.model_memory import MemoryBudget  # noqa: E402
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo  # noqa: E402
 
 WIDTH, HEIGHT = 96, 64
+MP4 = struct.pack(">I4s", 16, b"ftyp") + b"isom" + bytes(4)  # the smallest file the extend data can be appended to and read from
 FRAMES = 22  # the smallest valid clip, 17 * 1 + 5
 
 PRESET = H3Preset(
@@ -72,6 +76,7 @@ class Rig:
         self.window_waveform: Any = None  # a callable (latent audio frames) -> (2, samples), else a quiet sine
         self.oom_in: str | None = None
         self.gpu_bytes = 10 * 2**30  # the card the backend asks about
+        self.curves = np.tile(np.arange(256, dtype=np.uint8), (3, 1))  # what the measured colour curves come out as: the identity
 
     def note(self, name: str, **info: Any) -> None:
         self.events.append(name)
@@ -169,7 +174,7 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Rig:
         if rig.real_encode:
             real_encode(frames, fps, output_path, audio=audio, audio_sample_rate=audio_sample_rate)
         else:
-            Path(output_path).write_bytes(b"mp4")
+            Path(output_path).write_bytes(MP4)
 
     monkeypatch.setattr(h3_backend, "encode_video", encode_video)
 
@@ -213,7 +218,18 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Rig:
         "read_source_tail_audio",
         lambda source, sample_rate, frames: (rig.note("read_tail_audio", sample_rate=sample_rate, frames=frames), np.zeros((2, round(frames / 24 * sample_rate)), np.float32))[1],
     )
-    monkeypatch.setattr(h3_backend, "write_segment_frames", lambda frames, command: rig.note("segment_frames", frames=list(frames), command=command))
+
+    def write_segment_frames(frames, command):
+        rig.note("segment_frames", frames=list(frames), command=command)
+        Path(command[-1]).write_bytes(MP4)  # the segment file the stored latents are appended to
+
+    monkeypatch.setattr(h3_backend, "write_segment_frames", write_segment_frames)
+
+    def measure_curves(given, decoded):
+        rig.calls.setdefault("color_curves", []).append({"given": np.asarray(given), "decoded": np.asarray(decoded)})  # not an event: the stage order tests stay as they are
+        return rig.curves
+
+    monkeypatch.setattr(h3_backend, "color_curves", measure_curves)
     return rig
 
 
@@ -1690,6 +1706,249 @@ class TestExtendUpscale:
         assert held.tail_latents is tails[1]["latents"]
         assert len(refs.calls["reference"]) == 1  # encoded in stage 1 only
         assert set(refs.calls["copy.load"][0]["keys"]) == {("fold", "extend"), ("fold", "keyframe", 6)}
+
+
+# --- stored latents and colour match -------------------------------------------------------------------------------
+
+
+def _shifted(by: int) -> np.ndarray:
+    """Colour curves ``(3, 256)`` that lift every level by *by*."""
+    return np.tile(np.clip(np.arange(256) + by, 0, 255).astype(np.uint8), (3, 1))
+
+
+def _stored_source(
+    directory: Path, *, width: int = WIDTH, height: int = HEIGHT, frames: int = 49, half: bool = False, curves: np.ndarray | None = None, stored_frames: int | None = None
+) -> tuple[Any, H3Tail]:
+    """Return a source whose file carries extend data (full latents of 3.0, half-size ones of 4.0) and the tail that was stored."""
+    path = directory / "source.mp4"
+    path.write_bytes(MP4)
+    tail = H3Tail(
+        full=np.full((24, 7, height // 16, width // 16), 3.0, np.float16),
+        half=np.full((24, 7, height // 32, width // 32), 4.0, np.float16) if half else None,
+        curves=curves,
+    )
+    append_extend_data(path, pack_h3_tail(tail, frame_count=frames if stored_frames is None else stored_frames))
+    return make_extend_source(path=path, width=width, height=height, frame_count=frames), tail
+
+
+def _saved(path: Path, *, width: int = WIDTH, height: int = HEIGHT, frame_count: int) -> H3Tail:
+    """Return the tail stored in the file at *path*, failing when there is none that fits."""
+    data = read_extend_data(path)
+    assert data is not None, "no extend data in the file"
+    tail = unpack_h3_tail(data, width=width, height=height, frame_count=frame_count)
+    assert tail is not None, "the extend data does not fit the file"
+    return tail
+
+
+@pytest.fixture
+def marked(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Rig:
+    """The rig whose stage-1 latents hold their own latent frame index and whose refined latents hold 100 plus it."""
+    denoise, refine = sampler.denoise, sampler.refine
+
+    def marked_denoise(*args, **kwargs):
+        video, audio = denoise(*args, **kwargs)
+        return video + torch.arange(video.shape[2], dtype=torch.float32).view(1, 1, -1, 1, 1), audio
+
+    def marked_refine(*args, **kwargs):
+        video = refine(*args, **kwargs)
+        return video + 100 + torch.arange(video.shape[2], dtype=torch.float32).view(1, 1, -1, 1, 1)
+
+    monkeypatch.setattr(sampler, "denoise", marked_denoise)
+    monkeypatch.setattr(sampler, "refine", marked_refine)
+    return rig
+
+
+class TestStoredLatents:
+    """Every clip ends with its last 7 latent frames; the review's small render has none."""
+
+    def test_a_new_clip_stores_the_last_7_latent_frames_as_float16(self, marked, tmp_path):
+        rig = marked
+        _t2v(_load(rig), tmp_path / "out.mp4", num_frames=39)  # 12 latent frames
+        saved = _saved(tmp_path / "out.mp4", frame_count=39)
+        assert saved.full.dtype == np.float16 and saved.full.shape == (24, 7, HEIGHT // 16, WIDTH // 16)
+        assert saved.full[0, :, 0, 0].tolist() == [5, 6, 7, 8, 9, 10, 11]  # layout (channels, frames, height, width)
+        assert saved.half is None and saved.curves is None
+        assert (tmp_path / "out.mp4").read_bytes().startswith(MP4)  # the video comes first and is not touched
+
+    def test_an_image_clip_stores_them_too(self, marked, tmp_path):
+        rig = marked
+        H3VideoBackend().image_to_video(_load(rig, mode="i2v"), _image(tmp_path / "a.png"), "waves", WIDTH, HEIGHT, 39, 3, 8, str(tmp_path / "out.mp4"))
+        assert _saved(tmp_path / "out.mp4", frame_count=39).full[0, :, 0, 0].tolist() == [5, 6, 7, 8, 9, 10, 11]
+
+    def test_an_upscaled_clip_stores_the_refined_latents_and_the_stage_one_latents(self, marked, tmp_path):
+        rig = marked
+        _t2v(_load(rig, upscale=True), tmp_path / "out.mp4", width=128, height=64, num_frames=39, stage1_steps=4)
+        saved = _saved(tmp_path / "out.mp4", width=128, height=64, frame_count=39)
+        assert saved.full.shape == (24, 7, 4, 8) and saved.half is not None and saved.half.shape == (24, 7, 2, 4)
+        assert saved.full[0, :, 0, 0].tolist() == [105, 106, 107, 108, 109, 110, 111]  # from the refine, not the enlarged latents
+        assert saved.half[0, :, 0, 0].tolist() == [5, 6, 7, 8, 9, 10, 11]
+
+    def test_the_review_sees_a_small_render_without_the_data(self, rig, tmp_path):
+        seen: list[bytes] = []
+        _t2v(_load(rig, upscale=True), tmp_path / "out.mp4", width=128, height=64, stage1_steps=4, review=lambda path: seen.append(path.read_bytes()))
+        assert seen == [MP4]
+        assert read_extend_data(tmp_path / "out.mp4") is not None
+
+    def test_an_extend_stores_the_last_7_latents_of_its_window_including_pinned_ones(self, marked, tmp_path):
+        rig = marked
+        source, _ = _stored_source(tmp_path)
+        segment = TestExtend()._extend(rig, tmp_path, source=source)
+        # a 17-frame Extend is a 12 latent frame window: its last 7 are frames 5 to 11, and the tail pins frames 0 to 6
+        saved = _saved(segment.video_path, frame_count=49 + EXTEND)
+        assert saved.full[0, :, 0, 0].tolist() == [5, 6, 7, 8, 9, 10, 11]
+
+    def test_an_upscaled_extend_stores_both_sizes(self, marked, tmp_path):
+        rig = marked
+        source, _ = _stored_source(tmp_path, width=128, height=64, half=True)
+        segment = TestExtendUpscale()._extend(rig, tmp_path, source=source)
+        saved = _saved(segment.video_path, width=128, height=64, frame_count=49 + EXTEND)
+        assert saved.full[0, :, 0, 0].tolist() == [105, 106, 107, 108, 109, 110, 111]
+        assert saved.half is not None and saved.half[0, :, 0, 0].tolist() == [5, 6, 7, 8, 9, 10, 11]
+
+
+class TestExtendWithoutUsableData:
+    """A source with no data (or data that does not fit) is encoded as before and colour matched."""
+
+    def test_the_tail_is_encoded_and_the_new_frames_are_matched_to_the_carried_ones(self, rig, tmp_path):
+        rig.curves = _shifted(5)
+        segment = TestExtend()._extend(rig, tmp_path)
+        assert rig.last("tail")["shape"] == (22, HEIGHT, WIDTH, 3)
+        match = rig.last("color_curves")
+        assert match["given"].shape == (17, HEIGHT, WIDTH, 3) and match["decoded"].shape == (17, HEIGHT, WIDTH, 3)
+        assert [int(frame[0, 0, 0]) for frame in match["decoded"]] == list(range(17))  # window frames 0 to 16
+        written = rig.last("segment_frames")["frames"]
+        assert [int(frame[0, 0, 0]) for frame in written] == [index + 5 for index in range(22, WINDOW)]  # all new frames, none of the carried
+        assert _saved(segment.video_path, frame_count=49 + EXTEND).curves.tolist() == rig.curves.tolist()
+
+    def test_the_curve_is_measured_against_the_sources_own_tail_frames(self, rig, tmp_path, monkeypatch):
+        pixels = np.random.default_rng(1).integers(0, 256, (22, HEIGHT, WIDTH, 3), dtype=np.uint8)
+        monkeypatch.setattr(h3_backend, "read_source_tail", lambda source, frames: pixels.copy())
+        TestExtend()._extend(rig, tmp_path)
+        assert np.array_equal(rig.last("color_curves")["given"], pixels[:17])
+
+    def test_a_normal_clip_extended_upscaled_is_matched_with_both_tails_encoded(self, rig, tmp_path):
+        rig.curves = _shifted(2)
+        source, _ = _stored_source(tmp_path, width=128, height=64)  # full-size latents only: no half-size set to pin
+        segment = TestExtendUpscale()._extend(rig, tmp_path, source=source)
+        assert [call["shape"] for call in rig.calls["tail"]] == [(22, 64, 128, 3), (22, 32, 64, 3)]
+        assert len(rig.calls["color_curves"]) == 1
+        assert rig.last("color_curves")["decoded"].shape == (17, 64, 128, 3)  # measured on the full-size window
+        saved = _saved(segment.video_path, width=128, height=64, frame_count=49 + EXTEND)
+        assert saved.half is not None and saved.curves.tolist() == rig.curves.tolist()
+
+    @pytest.mark.parametrize("frame_count", [48, 50])
+    def test_data_that_does_not_fit_the_file_is_the_same_as_none(self, rig, tmp_path, frame_count):
+        source, _ = _stored_source(tmp_path, stored_frames=frame_count)
+        TestExtend()._extend(rig, tmp_path, source=source)
+        assert "tail" in rig.calls and "color_curves" in rig.calls and "vae_encoder.load" in rig.calls
+
+    def test_a_clip_extended_twice_uses_data_the_second_time_and_keeps_its_curve(self, rig, tmp_path):
+        rig.curves = _shifted(5)
+        first = tmp_path / "first"
+        first.mkdir()
+        segment = TestExtend()._extend(rig, first)
+        # the part's file becomes the next source (its frame count is the sum the data was stored for)
+        joined = tmp_path / "joined.mp4"
+        joined.write_bytes(segment.video_path.read_bytes())
+        rig.calls.clear()
+        TestExtend()._extend(rig, tmp_path, source=make_extend_source(path=joined, width=WIDTH, height=HEIGHT, frame_count=49 + EXTEND))
+        assert "tail" not in rig.calls and "color_curves" not in rig.calls and "vae_encoder.load" not in rig.calls
+        written = rig.last("segment_frames")["frames"]
+        assert [int(frame[0, 0, 0]) for frame in written] == [index + 5 for index in range(22, WINDOW)]  # the saved curve, unchanged
+
+
+class TestExtendWithData:
+    """A source with usable data has it pinned: nothing is encoded and no curve is measured."""
+
+    def test_a_curve_stored_with_the_data_is_applied_unchanged_and_stored_again(self, rig, tmp_path):
+        rig.curves = _shifted(99)  # must not be used
+        source, stored = _stored_source(tmp_path, curves=_shifted(9))
+        segment = TestExtend()._extend(rig, tmp_path, source=source)
+        assert "tail" not in rig.calls and "color_curves" not in rig.calls and "vae_encoder.load" not in rig.calls
+        held = rig.last("denoise")["conditioning"]
+        assert held.tail_latents.dtype == torch.float32 and tuple(held.tail_latents.shape) == (1, 24, 7, HEIGHT // 16, WIDTH // 16)
+        assert torch.equal(held.tail_latents[0], torch.from_numpy(stored.full).float())
+        written = rig.last("segment_frames")["frames"]
+        assert [int(frame[0, 0, 0]) for frame in written] == [index + 9 for index in range(22, WINDOW)]
+        assert _saved(segment.video_path, frame_count=49 + EXTEND).curves.tolist() == _shifted(9).tolist()
+
+    def test_data_without_a_curve_leaves_the_new_frames_alone(self, rig, tmp_path):
+        rig.curves = _shifted(99)
+        source, _ = _stored_source(tmp_path)
+        segment = TestExtend()._extend(rig, tmp_path, source=source)
+        assert "color_curves" not in rig.calls and "tail" not in rig.calls
+        assert [int(frame[0, 0, 0]) for frame in rig.last("segment_frames")["frames"]] == list(range(22, WINDOW))
+        assert _saved(segment.video_path, frame_count=49 + EXTEND).curves is None
+
+    def test_pinning_changes_only_the_tail_tensor_so_the_noise_draws_are_the_same(self, rig, tmp_path):
+        TestExtend()._extend(rig, tmp_path)
+        encoded = rig.last("denoise")
+        rig.calls.clear()
+        rig.row_sets.clear()
+        source, _ = _stored_source(tmp_path)
+        TestExtend()._extend(rig, tmp_path, source=source)
+        pinned = rig.last("denoise")
+        assert (pinned["seed"], pinned["geo"]) == (encoded["seed"], encoded["geo"])
+        a, b = encoded["conditioning"], pinned["conditioning"]
+        assert (a.keyframes, a.anchors, a.references) == (b.keyframes, b.anchors, b.references)
+        assert (a.tail_latents.dtype, a.tail_latents.shape) == (b.tail_latents.dtype, b.tail_latents.shape)
+        assert torch.equal(a.tail_audio, b.tail_audio)
+        assert rig.row_sets == ["extend"] and rig.last("copy.load")["keys"] == [("fold", "extend")]
+
+    def test_the_tail_pixels_are_still_read_and_the_vae_encoder_never_loads(self, rig, tmp_path):
+        source, _ = _stored_source(tmp_path)
+        TestExtend()._extend(rig, tmp_path, source=source)
+        assert rig.last("read_tail") == {"frames": 22}
+        assert "vae_encoder.load" not in rig.calls
+        assert "tail_audio" in rig.calls  # the held sound is encoded as before
+
+    def test_a_source_with_a_track_pins_the_data_too(self, track_reads, tmp_path):
+        rig = track_reads
+        source, stored = _stored_source(tmp_path)
+        TestAudioTrack()._extend(rig, tmp_path, source=source)
+        assert "tail" not in rig.calls and rig.row_sets == ["track_keyframe"]
+        assert torch.equal(rig.last("denoise")["conditioning"].tail_latents[0], torch.from_numpy(stored.full).float())
+
+    def test_references_are_encoded_but_the_tail_is_pinned_and_still_presented(self, refs, tmp_path):
+        source, stored = _stored_source(tmp_path)
+        TestReferencesExtend()._extend(refs, tmp_path, source=source)
+        assert refs.last("continuation")["tail"] == (22, HEIGHT, WIDTH, 3)  # <Video 1> is still the carried pixels
+        assert "tail" not in refs.calls and len(refs.calls["reference"]) == 1 and "vae_encoder.load" in refs.calls
+        held = refs.last("denoise")["conditioning"]
+        assert torch.equal(held.tail_latents[0], torch.from_numpy(stored.full).float()) and len(held.references) == 1
+        assert refs.row_sets == ["extend"]
+
+
+class TestUpscaledExtendWithData:
+    """The upscale pins the half-size set in stage 1 and the full-size set in the first refine window."""
+
+    def _extend(self, rig: Rig, tmp_path: Path, source: Any, **kwargs: Any) -> Any:
+        return TestExtendUpscale()._extend(rig, tmp_path, source=source, **kwargs)
+
+    def test_stage_one_pins_the_half_set_and_the_refine_the_full_set_with_nothing_encoded(self, rig, tmp_path):
+        rig.curves = _shifted(99)
+        source, stored = _stored_source(tmp_path, width=128, height=64, half=True, curves=_shifted(4))
+        segment = self._extend(rig, tmp_path, source)
+        assert "tail" not in rig.calls and "color_curves" not in rig.calls and "vae_encoder.load" not in rig.calls
+        stage_one = rig.calls["denoise"][0]["conditioning"].tail_latents
+        assert tuple(stage_one.shape) == (1, 24, 7, 2, 4) and torch.equal(stage_one[0], torch.from_numpy(stored.half).float())
+        refine = [call["conditioning"].tail_latents for call in rig.calls["refine"]]
+        assert torch.equal(refine[0][0], torch.from_numpy(stored.full).float()) and tuple(refine[0].shape) == (1, 24, 7, 4, 8)
+        assert [int(frame[0, 0, 0]) for frame in rig.last("segment_frames")["frames"]] == [index + 4 for index in range(22, WINDOW)]
+        assert _saved(segment.video_path, width=128, height=64, frame_count=49 + EXTEND).curves.tolist() == _shifted(4).tolist()
+
+    def test_a_clip_that_was_upscaled_extends_without_the_upscale_from_its_full_set(self, rig, tmp_path):
+        source, stored = _stored_source(tmp_path, width=128, height=64, half=True)
+        segment = TestExtend()._extend(rig, tmp_path, source=source)
+        assert "tail" not in rig.calls and "color_curves" not in rig.calls
+        assert torch.equal(rig.last("denoise")["conditioning"].tail_latents[0], torch.from_numpy(stored.full).float())
+        assert _saved(segment.video_path, width=128, height=64, frame_count=49 + EXTEND).half is None  # the new clip was not upscaled
+
+    def test_a_review_still_sees_the_half_size_window_without_the_data(self, rig, tmp_path):
+        source, _ = _stored_source(tmp_path, width=128, height=64, half=True)
+        seen: list[bytes] = []
+        self._extend(rig, tmp_path, source, review=lambda path: seen.append(path.read_bytes()))
+        assert seen == [MP4]
 
 
 class TestRefineFoldKeysWithATail:

@@ -21,6 +21,7 @@ from tests.video._helpers import make_video_request
 from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment, ExtendSource, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.utils.audio_track import TRACK_UNREADABLE
+from zvisiongenerator.utils.extend_data import append_extend_data
 from zvisiongenerator.utils.video_extend import AUDIO_SAMPLE_RATE
 from zvisiongenerator.workflows.video_stages import (
     audio_track_stage,
@@ -62,6 +63,14 @@ def _printed_prompt(capsys) -> str:
     """Return the text after ``Prompt:`` on the line a stage printed."""
     (line,) = [line for line in capsys.readouterr().out.splitlines() if "Prompt:" in line]
     return line.split("Prompt:", 1)[1].strip()
+
+
+def _mp4_with_data(path: Path, data: bytes | None) -> Path:
+    """Write a stand-in MP4 (an ``ftyp`` box and a ``free`` box), with *data* in a data box at its end when given."""
+    path.write_bytes(b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00" + b"\x00\x00\x00\x08free")
+    if data is not None:
+        append_extend_data(path, data)
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +355,25 @@ class TestTextToVideoStage:
 
         assert backend.text_to_video.call_args.kwargs["audio_track"] is track
 
+    @pytest.mark.parametrize("data", [b"tail-bytes", None])
+    def test_keeps_the_data_box_of_the_file_the_backend_wrote(self, tmp_path, data):
+        backend = MagicMock()
+        backend.text_to_video.return_value = _mp4_with_data(tmp_path / "out.mp4", data)
+        arts = VideoWorkingArtifacts(filename="out.mp4", resolved_prompt="p")
+
+        assert text_to_video_stage(make_video_request(backend=backend, output_dir=str(tmp_path)), arts) is StageOutcome.success
+
+        assert arts.extend_data == data
+
+    def test_a_failed_generation_keeps_no_data(self):
+        backend = MagicMock()
+        backend.text_to_video.return_value = None
+        arts = VideoWorkingArtifacts(filename="out.mp4", resolved_prompt="p")
+
+        text_to_video_stage(make_video_request(backend=backend), arts)
+
+        assert arts.extend_data is None
+
 
 class TestReferenceKwargs:
     """Verify the reference images reach the backend only when the request has any."""
@@ -458,6 +486,16 @@ class TestImageToVideoStage:
         assert outcome is StageOutcome.failed
         assert arts.failure_message
 
+    @pytest.mark.parametrize("data", [b"tail-bytes", None])
+    def test_keeps_the_data_box_of_the_file_the_backend_wrote(self, tmp_path, data):
+        backend = MagicMock()
+        backend.image_to_video.return_value = _mp4_with_data(tmp_path / "out.mp4", data)
+        arts = VideoWorkingArtifacts(filename="out.mp4", resolved_prompt="p")
+
+        assert image_to_video_stage(make_video_request(backend=backend, image_path="/tmp/ref.png", output_dir=str(tmp_path)), arts) is StageOutcome.success
+
+        assert arts.extend_data == data
+
 
 # ---------------------------------------------------------------------------
 # log_video_stage
@@ -521,7 +559,7 @@ class TestLogVideoStage:
 
         assert outcome is StageOutcome.success
         record.assert_called_once_with(arts)
-        mock_embed.assert_called_once_with(video_path, {"schema": "s", "frame_count": 193, "parts": 2})
+        mock_embed.assert_called_once_with(video_path, {"schema": "s", "frame_count": 193, "parts": 2}, extend_data=None)
 
     def test_a_failed_embed_of_a_record_warns_and_succeeds(self, tmp_path):
         video_path = tmp_path / "out.mp4"
@@ -533,6 +571,16 @@ class TestLogVideoStage:
                 outcome = log_video_stage(req, VideoWorkingArtifacts(video_path=video_path))
 
         assert outcome is StageOutcome.success
+
+    def test_passes_the_data_the_stage_holds_to_the_embed(self, tmp_path):
+        video_path = tmp_path / "out.mp4"
+        video_path.write_bytes(b"fake-video")
+        arts = VideoWorkingArtifacts(video_path=video_path, extend_data=b"tail-bytes")
+
+        with patch("zvisiongenerator.workflows.video_stages.embed_mp4_config") as mock_embed:
+            log_video_stage(make_video_request(), arts)
+
+        assert mock_embed.call_args.kwargs == {"extend_data": b"tail-bytes"}
 
     def test_without_a_record_the_payload_is_built_from_the_request(self, tmp_path):
         video_path = tmp_path / "out.mp4"
@@ -633,6 +681,22 @@ class TestExtendVideoStage:
 
         assert _printed_prompt(capsys) == "She turns to the camera."
         assert req.backend.extend_video.call_args.kwargs["prompt"] == _SENT
+
+    @pytest.mark.parametrize("data", [b"tail-bytes", None])
+    def test_keeps_the_data_box_of_the_segments_video(self, tmp_path, data):
+        req, arts, segment = self._run(tmp_path)
+        _mp4_with_data(segment.video_path, data)
+
+        assert extend_video_stage(req, arts) is StageOutcome.success
+
+        assert arts.extend_data == data
+
+    def test_a_failed_extension_keeps_no_data(self, tmp_path):
+        req, arts, _ = self._run(tmp_path, result=None)
+
+        assert extend_video_stage(req, arts) is StageOutcome.failed
+
+        assert arts.extend_data is None
 
     def test_generation_time_covers_the_backend_call(self, tmp_path):
         req, arts, _ = self._run(tmp_path)

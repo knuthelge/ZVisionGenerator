@@ -16,6 +16,7 @@ from tests._factories import make_extend_source
 
 from zvisiongenerator.core.image_types import ImageGenerationRequest, ImageWorkingArtifacts
 from zvisiongenerator.core.video_types import AudioTrack, ExtendCut, ExtendSource, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
+from zvisiongenerator.utils.extend_data import append_extend_data, read_extend_data
 from zvisiongenerator.utils.ffmpeg import STAGING_FILE_PREFIX, staging_path
 from zvisiongenerator.utils.provenance import (
     IMAGE_CONFIG_SCHEMA,
@@ -38,6 +39,15 @@ from zvisiongenerator.utils.provenance import (
     recorded_settings,
     with_copied_from,
 )
+
+
+# A stand-in MP4: an ``ftyp`` box and an empty ``free`` box.
+_MP4_STUB = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00" + b"\x00\x00\x00\x08free"
+
+
+def _write_stub(path: Path) -> Path:
+    path.write_bytes(_MP4_STUB)
+    return path
 
 
 def _make_image_request(**overrides):
@@ -562,6 +572,46 @@ class TestEmbedMp4Config:
                 embed_mp4_config(video_path, payload)
 
         assert video_path.exists()
+        assert not staging_path(video_path).exists()
+
+    @staticmethod
+    def _copy_without_the_data_box(cmd, **kwargs):
+        """Stand in for ``ffmpeg -c copy``: write the staging file as a fresh MP4 that has no data box."""
+        Path(cmd[-1]).write_bytes(_MP4_STUB)
+        return MagicMock(returncode=0)
+
+    def test_appends_the_data_after_ffmpeg_as_the_last_box(self, tmp_path):
+        video_path = tmp_path / "out.mp4"
+        append_extend_data(_write_stub(video_path), b"old")
+
+        with patch("zvisiongenerator.utils.provenance.subprocess.run", side_effect=self._copy_without_the_data_box):
+            embed_mp4_config(video_path, {"schema": VIDEO_CONFIG_SCHEMA}, extend_data=b"tail-bytes")
+
+        assert read_extend_data(video_path) == b"tail-bytes"
+        assert video_path.read_bytes().startswith(_MP4_STUB)
+        assert not staging_path(video_path).exists()
+
+    def test_without_data_the_file_gets_no_box(self, tmp_path):
+        video_path = _write_stub(tmp_path / "out.mp4")
+
+        with patch("zvisiongenerator.utils.provenance.subprocess.run", side_effect=self._copy_without_the_data_box):
+            embed_mp4_config(video_path, {"schema": VIDEO_CONFIG_SCHEMA})
+
+        assert video_path.read_bytes() == _MP4_STUB
+        assert read_extend_data(video_path) is None
+
+    def test_a_failed_append_removes_the_staging_file_and_keeps_the_original(self, tmp_path):
+        video_path = tmp_path / "out.mp4"
+        original = _write_stub(video_path).read_bytes()
+
+        with (
+            patch("zvisiongenerator.utils.provenance.subprocess.run", side_effect=self._copy_without_the_data_box),
+            patch("zvisiongenerator.utils.provenance.append_extend_data", side_effect=OSError("disk full")),
+            pytest.raises(OSError, match="disk full"),
+        ):
+            embed_mp4_config(video_path, {"schema": VIDEO_CONFIG_SCHEMA}, extend_data=b"tail-bytes")
+
+        assert video_path.read_bytes() == original
         assert not staging_path(video_path).exists()
 
 

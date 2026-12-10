@@ -15,6 +15,7 @@ from zvisiongenerator.core.audio_types import AudioClip, AudioGenerationRequest
 from zvisiongenerator.core.image_types import ImageGenerationRequest, ImageWorkingArtifacts
 from zvisiongenerator.core.video_types import VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.utils.edit_request import parse_extend
+from zvisiongenerator.utils.extend_data import append_extend_data
 from zvisiongenerator.utils.enhance_record import is_idea_record, parse_enhance_record
 from zvisiongenerator.utils.ffmpeg import staging_path
 from zvisiongenerator.utils.paths import collapse_home, display_stem, expand_home
@@ -419,13 +420,15 @@ def mp4_config_args(payload: dict[str, Any]) -> list[str]:
     return [*_MP4_TAG_OPTIONS, *config_args(payload)]
 
 
-def embed_mp4_config(video_path: str | Path, payload: dict[str, Any]) -> None:
+def embed_mp4_config(video_path: str | Path, payload: dict[str, Any], *, extend_data: bytes | None = None) -> None:
     """Embed a config payload as JSON in MP4 container metadata under zvisiongenerator.config.
 
-    Uses ffmpeg to copy streams and attach the metadata key, replacing the original file.
+    Uses ffmpeg to copy streams and attach the metadata key, replacing the original file. ffmpeg drops the data box of
+    a clip, so *extend_data*, when given, is appended to the staging file as its last box before it replaces the original.
 
     Raises:
         subprocess.CalledProcessError: If ffmpeg exits with a non-zero status.
+        ValueError: If *extend_data* does not fit in one box.
     """
     video_path = Path(video_path)
     tmp = staging_path(video_path)
@@ -436,6 +439,8 @@ def embed_mp4_config(video_path: str | Path, payload: dict[str, Any]) -> None:
             check=True,
             capture_output=True,
         )
+        if extend_data is not None:
+            append_extend_data(tmp, extend_data)
         tmp.replace(video_path)
     except BaseException:
         if tmp.exists():

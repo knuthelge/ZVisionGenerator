@@ -14,6 +14,10 @@ latent upscaler and refines them at the full size with the last two forwards of 
 windows of latent frames (the user LoRAs applied, the start and end images held as full-size keyframe rows). One decode
 of the stitched latents gives the video, which is written with the stage-1 sound.
 Extend pins the last 22 frames of a clip, and their sound, at the start of a window and keeps only what follows them.
+Every clip ends with the last 7 latent frames it made (an upscaled clip the full-size and the half-size set), stored in
+the file by ``utils/extend_data``. An Extend pins those latents when its source holds usable ones and encodes nothing;
+otherwise it encodes the tail as before and undoes the tone change of that encode with a colour curve measured on the
+carried frames. The curve, saved with the new latents, is applied unchanged to every later Extend's new frames.
 An audio track is held the same way for every audio row of the clip: the model then makes the picture only, and the
 track's own sound is what the clip is given afterwards.
 
@@ -45,6 +49,7 @@ from zvisiongenerator.backends.cuda.video.h3.sources import resolve_base_files, 
 from zvisiongenerator.backends.cuda.video.runtime import configure_torch_runtime, fit_image
 from zvisiongenerator.backends.cuda.video.token_chunking import chunk_tokens
 from zvisiongenerator.core.video_types import ExtendSegment
+from zvisiongenerator.processing.color_match import apply_color_curves, color_curves
 from zvisiongenerator.utils.audio_resample import resample_audio
 from zvisiongenerator.utils.audio_track import read_track, window_waveform
 from zvisiongenerator.utils.h3_memory import (
@@ -61,9 +66,11 @@ from zvisiongenerator.utils.h3_memory import (
     h3_refine_windows,
     h3_upscale_keeps_transformer,
 )
+from zvisiongenerator.utils.extend_data import append_extend_data
 from zvisiongenerator.utils.h3_converted import read_converted_h3
 from zvisiongenerator.utils.h3_preset import H3Files, H3Preset, job_preset
 from zvisiongenerator.utils.h3_ref2va import load_h3_reference, task_tag
+from zvisiongenerator.utils.h3_tail import H3Tail, pack_h3_tail, usable_h3_tail
 from zvisiongenerator.utils.input_images import open_image_upright
 from zvisiongenerator.utils.lora_size import lora_files_bytes
 from zvisiongenerator.utils.memory_grade import CUDA_RAM_RATIOS, TOO_LARGE, grade
@@ -92,6 +99,7 @@ _RESOLUTION_FOR_UPSCALE = 2 * H3_ROW_PIXELS  # stage 1 runs at half size, which 
 _PHASE = "video"
 _PHASE_STAGE_1 = "video_upscale_stage_1"
 _PHASE_STAGE_2 = "video_upscale_stage_2"
+_MATCH_FRAMES = 17  # the carried frames the colour match measures: the first 17 of the window, before the cross-fade into the new frames
 
 
 @dataclass(frozen=True)
@@ -117,6 +125,10 @@ class _ClipSpec:
         references: The reference images, already prepared; they keep their own size and are never fitted to the canvas.
         anchors: ``"first"`` or ``"last"`` per keyframe.
         tail: The extension tail, ``(22, height, width, 3)`` uint8 at the canvas size.
+        tail_latents: The tail's latents when the source stored them: float32 ``(1, 24, 7, height / 16, width / 16)``, pinned instead of
+            encoding *tail*. ``None`` encodes the tail.
+        half_tail_latents: The same at half size, ``(1, 24, 7, height / 32, width / 32)``, pinned by the upscale's stage 1 in place of
+            the half-size tail's encode. ``None`` encodes it.
         tail_audio: The sound that is held, ``(2, samples)`` float32 at the audio VAE's rate: the sound under the tail, or,
             with *track*, the sound of the whole clip.
         track: Whether *tail_audio* is a user's track that holds every audio row of the clip.
@@ -134,10 +146,17 @@ class _ClipSpec:
     references: tuple[Image.Image, ...] = ()
     anchors: tuple[str, ...] = ()
     tail: np.ndarray | None = None
+    tail_latents: torch.Tensor | None = None
+    half_tail_latents: torch.Tensor | None = None
     tail_audio: np.ndarray | None = None
     track: bool = False
     mode: str | None = None
     on_step: Callable[[dict[str, Any]], None] | None = None
+
+    @property
+    def encodes_tail(self) -> bool:
+        """Whether the tail still has to go through the video VAE's encoder: there is one and no stored latents stand in for it."""
+        return self.tail is not None and self.tail_latents is None
 
     @property
     def held_audio_latents(self) -> int:
@@ -181,10 +200,14 @@ class _Denoised:
 
 @dataclass(frozen=True)
 class _Rendered:
-    """A decoded clip: 8-bit frames and a stereo waveform ``(2, samples)`` at the audio VAE's sample rate."""
+    """A decoded clip: 8-bit frames, a stereo waveform ``(2, samples)`` at the audio VAE's sample rate, and the latents the file stores.
+
+    *tail* holds the clip's last 7 latent frames (``None`` for the review's half-size render, which is never extended).
+    """
 
     frames: list[np.ndarray]
     waveform: torch.Tensor
+    tail: H3Tail | None = None
 
 
 @dataclass
@@ -291,6 +314,27 @@ def _write_video(clip: _Rendered, output_path: Path) -> None:
     encode_video(clip.frames, fps=H3_FPS, output_path=str(output_path), audio=clip.waveform, audio_sample_rate=h3_audio.AUDIO_SAMPLE_RATE)
 
 
+def _latent_tail(latents: torch.Tensor) -> np.ndarray:
+    """Return the last 7 latent frames of the sampler's video *latents* ``(1, 24, frames, h, w)`` as float16 ``(24, 7, h, w)``.
+
+    The sampler's latents are already normalised, which is how the tail is pinned, so they are stored as they are.
+    """
+    return latents[0, :, -conditioning.TAIL_LATENT_FRAMES :].detach().cpu().half().contiguous().numpy()
+
+
+def _pinned(stored: np.ndarray) -> torch.Tensor:
+    """Return stored float16 latents ``(24, 7, h, w)`` as the float32 ``(1, 24, 7, h, w)`` tensor the sampler pins."""
+    import torch
+
+    return torch.from_numpy(stored).float()[None]
+
+
+def _save_tail(path: Path, tail: H3Tail | None, *, frame_count: int) -> None:
+    """Append *tail* to the video at *path* as its extend data; *frame_count* is the frame count of the file that will keep it. ``None`` stores nothing."""
+    if tail is not None:
+        append_extend_data(path, pack_h3_tail(tail, frame_count=frame_count))
+
+
 # ---- Stages: each loads its models, returns CPU results and lets go of the models on return -------------------------------
 
 
@@ -315,11 +359,12 @@ def _encode_visuals(
 ) -> tuple[tuple[torch.Tensor, ...], torch.Tensor | None, tuple[torch.Tensor, ...]]:
     """Return the keyframe latents, the tail latents (``None`` without a tail) and the *references*' latents, encoded by the video VAE's encoder.
 
-    A reference is encoded at its own size, a keyframe at the canvas.
+    A reference is encoded at its own size, a keyframe at the canvas. The tail is encoded only when *spec* holds no stored latents for
+    it (:attr:`_ClipSpec.encodes_tail`); otherwise the stored ones come back as they are.
     """
     encoder = conditioning.load_vae_encoder(model.files.repo_dir / "vae", model.device)
     keyframes = tuple(conditioning.encode_keyframe(encoder, image, spec.width, spec.height) for image in images)
-    tail = conditioning.encode_tail(encoder, spec.tail) if spec.tail is not None else None
+    tail = conditioning.encode_tail(encoder, spec.tail) if spec.encodes_tail else spec.tail_latents
     return keyframes, tail, tuple(conditioning.encode_reference(encoder, image) for image in references)
 
 
@@ -434,8 +479,8 @@ def _generate(model: _H3Model, spec: _ClipSpec, shared: _SharedTransformer | Non
     schedulers = schedule.build_schedulers(model.preset.schedules[spec.forwards], model.files.repo_dir)
     prompt = f"{task_tag(spec.mode or model.mode, spec.track)} {spec.prompt}" if spec.references else spec.prompt
     embeds, token_tags = _staged(_encode_text, model, prompt, images, spec.references, spec.tail, spec.tail_audio is not None)
-    visuals = bool(images or spec.references) or spec.tail is not None
-    keyframes, tail_latents, references = _staged(_encode_visuals, model, spec, images, spec.references) if visuals else ((), None, ())
+    needs_encoder = bool(images or spec.references) or spec.encodes_tail
+    keyframes, tail_latents, references = _staged(_encode_visuals, model, spec, images, spec.references) if needs_encoder else ((), spec.tail_latents, ())
     tail_audio = _staged(_encode_tail_audio, model, spec.tail_audio, spec.held_audio_latents) if spec.tail_audio is not None else None
     held = sampler.Conditioning(keyframes=keyframes, anchors=spec.anchors, tail_latents=tail_latents, tail_audio=tail_audio, references=references)
     video_latents, audio_latents = _staged(_denoise, model, spec, geo, embeds, token_tags, schedulers, held, shared)
@@ -447,7 +492,7 @@ def _render(model: _H3Model, spec: _ClipSpec) -> _Rendered:
     generated = _generate(model, spec)
     frames = _staged(_decode_frames, model, generated.video)
     waveform = _staged(_decode_waveform, model, generated.audio)
-    return _Rendered(frames=frames, waveform=waveform)
+    return _Rendered(frames=frames, waveform=waveform, tail=H3Tail(full=_latent_tail(generated.video)))
 
 
 # ---- Upscale -----------------------------------------------------------------------------------------------------------
@@ -601,7 +646,10 @@ def _render_upscaled(
 
     An Extend window (*spec* has a tail) is made at half size from the tail box-halved 2x2, with the source's sound held. The
     source's full-size tail is encoded once, before stage 1, and held in the first refine window, so the new frames continue
-    the source's own pixels. *review* then sees the half-size window, the carried end included.
+    the source's own pixels. *review* then sees the half-size window, the carried end included. A source that stored its latents
+    has them pinned in place of those encodes: ``spec.half_tail_latents`` in stage 1 and ``spec.tail_latents`` in the refine.
+
+    The result stores the last 7 latent frames of the refined latents and of stage 1, which the review's half-size render does not.
 
     Without *review* the transformer loads once, with the fold keys of both passes, where the stage-1 forwards need it (after
     the text, vision and keyframe encoders have let go, so its CPU side never overlaps theirs), and stays loaded through the
@@ -611,9 +659,17 @@ def _render_upscaled(
     windows = h3_refine_windows(h3_latent_frames(spec.num_frames))
     start = _refine_start(model.preset)
     total = spec.forwards + H3_REFINE_FORWARDS * len(windows)
-    tail_latents = _staged(_encode_visuals, model, spec, ())[1] if spec.tail is not None else None
+    tail_latents = _staged(_encode_visuals, model, spec, ())[1] if spec.encodes_tail else spec.tail_latents
     small_tail = _half_frames(spec.tail) if spec.tail is not None else None
-    small_spec = replace(spec, width=spec.width // 2, height=spec.height // 2, tail=small_tail, on_step=_progress(step_callback, _PHASE_STAGE_1, total=total))
+    small_spec = replace(
+        spec,
+        width=spec.width // 2,
+        height=spec.height // 2,
+        tail=small_tail,
+        tail_latents=spec.half_tail_latents,
+        half_tail_latents=None,
+        on_step=_progress(step_callback, _PHASE_STAGE_1, total=total),
+    )
     shared = _shared_transformer(model, spec, len(windows), start) if review is None and _keeps_transformer(model, spec) else None
     try:
         small = _generate(model, small_spec, shared)
@@ -631,7 +687,7 @@ def _render_upscaled(
         if shared is not None and shared.drop():  # let go of the shared transformer, also when a stage fails or the job is cancelled
             release_memory()
     frames = _staged(_decode_frames, model, refined)
-    return _Rendered(frames=frames, waveform=waveform)
+    return _Rendered(frames=frames, waveform=waveform, tail=H3Tail(full=_latent_tail(refined), half=_latent_tail(small.video)))
 
 
 def _shared_transformer(model: _H3Model, spec: _ClipSpec, windows: int, start: int) -> _SharedTransformer:
@@ -660,12 +716,25 @@ def _check_extend_arguments(model: _H3Model, source: ExtendSource, extend_frames
         raise ValueError(f"MiniMax H3 extends clips whose size is a multiple of {H3_ROW_PIXELS}; the source is {source.width}x{source.height}.")
 
 
-def _write_segment(clip: _Rendered, source: ExtendSource, extend_frames: int, directory: Path, *, audio: bool) -> ExtendSegment:
+def _window_curves(clip: _Rendered, given: np.ndarray, stored: H3Tail | None) -> np.ndarray | None:
+    """Return the colour curves to apply to the window's new frames: the source's stored ones, or else measured.
+
+    A source with stored latents has its own curves, or none, and they are used as they are. Without stored latents the
+    tail was encoded, which shifts the tone, so the curves map the first ``_MATCH_FRAMES`` decoded frames of the window back
+    to the *given* frames of the source they were made from.
+    """
+    if stored is not None:
+        return stored.curves
+    return color_curves(given[:_MATCH_FRAMES], clip.frames[:_MATCH_FRAMES])
+
+
+def _write_segment(clip: _Rendered, source: ExtendSource, extend_frames: int, directory: Path, *, audio: bool, given: np.ndarray, stored: H3Tail | None) -> ExtendSegment:
     """Write the new part of a decoded extension window: its frames to ``segment.mp4`` and, with *audio*, its sound to ``segment.wav``.
 
     The 22 frames of the carried tail, and the sound that covers them, are dropped. The video is encoded with the
     source's size, frame rate and colour tags so that it can be stream-copied onto it. The WAV starts exactly at the new
-    part and runs at the join's sample rate.
+    part and runs at the join's sample rate. The new frames go through the colour curves of :func:`_window_curves` (*given* is the
+    source's tail, *stored* its stored latents). The window's latents, with the curves, are appended to ``segment.mp4`` for the file the part is joined into (``source.frame_count + extend_frames`` frames).
 
     Raises:
         RuntimeError: If the window did not decode to ``22 + extend_frames`` frames.
@@ -675,7 +744,10 @@ def _write_segment(clip: _Rendered, source: ExtendSource, extend_frames: int, di
         raise RuntimeError(f"The extension window decoded to {len(clip.frames)} frames, expected {expected}.")
     video_path = directory / "segment.mp4"
     command = build_segment_command(source.width, source.height, source.fps_text, video_path, color_space=source.color_space, color_primaries=source.color_primaries, color_trc=source.color_trc)
-    write_segment_frames(clip.frames[conditioning.TAIL_FRAMES :], command)
+    curves = _window_curves(clip, given, stored)
+    new_frames = clip.frames[conditioning.TAIL_FRAMES :]
+    write_segment_frames(new_frames if curves is None else (apply_color_curves(frame, curves) for frame in new_frames), command)
+    _save_tail(video_path, None if clip.tail is None else replace(clip.tail, curves=curves), frame_count=source.frame_count + extend_frames)
     if not audio:
         return ExtendSegment(video_path=video_path)
     audio_path = directory / "segment.wav"
@@ -705,7 +777,12 @@ def _extend(
     sees the half-size window.
     With an *audio_track* the window's whole sound is held: the source's sound under the tail, then the track. The model
     makes no sound, so no ``segment.wav`` is written: a workflow stage writes it from the same window waveform.
+
+    A source that stored its latents (``usable_h3_tail``; at both sizes with *upscale*) has them pinned: nothing is encoded and
+    no curve is measured, and the curves it stored, if any, are applied to the new frames. Any other source has its tail encoded and the
+    new frames colour matched (see :func:`_window_curves`). Either way the segment stores the window's latents and the curves.
     """
+    stored = usable_h3_tail(source, upscale=upscale)
     tail = read_source_tail(source, frames=conditioning.TAIL_FRAMES)
     if audio_track is not None:
         tail_audio = window_waveform(source, audio_track, carry_frames=conditioning.TAIL_FRAMES, extend_frames=extend_frames, rate=h3_audio.AUDIO_SAMPLE_RATE)
@@ -720,6 +797,8 @@ def _extend(
         seed=seed,
         forwards=forwards,
         tail=tail,
+        tail_latents=_pinned(stored.full) if stored is not None else None,
+        half_tail_latents=_pinned(stored.half) if stored is not None and stored.half is not None and upscale else None,
         references=tuple(references),
         tail_audio=tail_audio,
         track=audio_track is not None,
@@ -728,7 +807,7 @@ def _extend(
     )
     with _out_of_memory_as_error(source.width, source.height, window):
         clip = _render_upscaled(model, spec, step_callback=step_callback, review=review) if upscale else _render(model, spec)
-    return _write_segment(clip, source, extend_frames, directory, audio=audio_output and source.has_audio)
+    return _write_segment(clip, source, extend_frames, directory, audio=audio_output and source.has_audio, given=tail, stored=stored)
 
 
 def _half_frames(frames: np.ndarray) -> np.ndarray:
@@ -752,12 +831,17 @@ def _render_clip(
     step_callback: Callable[[dict[str, Any]], None] | None,
     review: Callable[[Path], None] | None,
 ) -> None:
-    """Render *spec* in one stage, or at half size plus the latent upscale and refine when *stage1_steps* is set, and write the video to *output_path*."""
+    """Render *spec* in one stage, or at half size plus the latent upscale and refine when *stage1_steps* is set, and write the video to *output_path*.
+
+    The clip's last latent frames are appended to the file (see ``utils/extend_data``) for the Extend that may follow.
+    """
     with _out_of_memory_as_error(spec.width, spec.height, spec.num_frames):
         if stage1_steps is None:
-            _write_video(_render(model, replace(spec, on_step=_progress(step_callback, _PHASE))), output_path)
+            clip = _render(model, replace(spec, on_step=_progress(step_callback, _PHASE)))
         else:
-            _write_video(_render_upscaled(model, spec, step_callback=step_callback, review=review), output_path)
+            clip = _render_upscaled(model, spec, step_callback=step_callback, review=review)
+        _write_video(clip, output_path)
+        _save_tail(output_path, clip.tail, frame_count=len(clip.frames))
 
 
 def _check_system_memory(loras: Sequence[tuple[Path, float]], *, vision: bool = False) -> None:
