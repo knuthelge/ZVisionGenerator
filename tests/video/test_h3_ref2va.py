@@ -7,8 +7,7 @@ import pytest
 import torch
 
 from tests._images import SIDEWAYS_UPRIGHT_SIZE, noise_picture, write_cutout, write_sideways_photo
-from zvisiongenerator.utils.h3_ref2va import h3_text, load_h3_reference, ref2va_sequence, task_tag
-from zvisiongenerator.utils.prompt_compose import CONTINUE_NATURALLY
+from zvisiongenerator.utils.h3_ref2va import load_h3_reference, ref2va_sequence, task_tag
 
 _PATCH = (1, 2, 2)
 _AUDIO_TAG, _VIDEO_TAG = 2, 0
@@ -68,11 +67,6 @@ def test_a_missing_reference_is_refused(tmp_path):
 )
 def test_task_tag_is_the_fixed_string_of_each_mode(mode, audio_track, expected):
     assert task_tag(mode, audio_track) == expected
-
-
-@pytest.mark.parametrize(("prompt", "expected"), [("", CONTINUE_NATURALLY), (" \n\t", CONTINUE_NATURALLY), ("She waves.", "She waves."), (" She waves. ", " She waves. ")])
-def test_h3_text_replaces_only_a_blank_prompt_with_the_fixed_sentence(prompt, expected):
-    assert h3_text(prompt) == expected
 
 
 _TEXT_TAGS = [1, 1, 0, 0, 0, 1, 1, 1]

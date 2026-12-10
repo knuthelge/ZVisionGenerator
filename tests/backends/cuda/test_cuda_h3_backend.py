@@ -34,7 +34,6 @@ from zvisiongenerator.downloads.target import HubFiles  # noqa: E402
 from zvisiongenerator.utils.h3_memory import h3_cuda_system_bytes  # noqa: E402
 from zvisiongenerator.utils.h3_preset import H3Files, H3Preset, H3Schedule, reference_preset  # noqa: E402
 from zvisiongenerator.utils.model_memory import MemoryBudget  # noqa: E402
-from zvisiongenerator.utils.prompt_compose import CONTINUE_NATURALLY  # noqa: E402
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo  # noqa: E402
 
 WIDTH, HEIGHT = 96, 64
@@ -1327,13 +1326,6 @@ class TestReferencesTextToVideo:
     def test_the_prompt_is_the_task_tag_then_the_users_text(self, refs, tmp_path):
         _t2v(_load_refs(refs), tmp_path / "out.mp4", references=[_picture(tmp_path / "a.png")])
         assert refs.last("presentation")["prompt"] == "[reference generation] waves"
-
-    @pytest.mark.parametrize("blank", ["", " \n "])
-    def test_a_blank_prompt_is_presented_as_the_fixed_sentence_with_and_without_references(self, refs, tmp_path, blank):
-        _t2v(_load_refs(refs), tmp_path / "plain.mp4", prompt=blank)
-        assert refs.last("presentation")["prompt"] == CONTINUE_NATURALLY
-        _t2v(_load_refs(refs), tmp_path / "tagged.mp4", prompt=blank, references=[_picture(tmp_path / "a.png")])
-        assert refs.last("presentation")["prompt"] == f"[reference generation] {CONTINUE_NATURALLY}"
 
     def test_the_row_set_has_the_reference_rows(self, refs, tmp_path):
         _t2v(_load_refs(refs), tmp_path / "out.mp4", references=[_picture(tmp_path / "a.png")])

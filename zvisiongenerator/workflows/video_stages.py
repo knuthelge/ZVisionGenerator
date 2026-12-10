@@ -23,7 +23,7 @@ from zvisiongenerator.utils.audio_track import extension_audio, read_track
 from zvisiongenerator.utils.extend_data import read_extend_data
 from zvisiongenerator.utils.ffmpeg import STAGING_FILE_PREFIX, strip_audio
 from zvisiongenerator.utils.provenance import build_video_config_payload, embed_mp4_config
-from zvisiongenerator.utils.prompt_compose import compose_video_prompt, expand_random_choices, strip_quotes_while_original
+from zvisiongenerator.utils.prompt_compose import compose_video_prompt, expand_random_choices, model_text, strip_quotes_while_original
 from zvisiongenerator.utils.video_extend import AUDIO_SAMPLE_RATE, extend_audio_output, extend_join_has_sound
 from zvisiongenerator.utils.video_probe import probe_video
 from zvisiongenerator.utils.video_splice import mux_audio, splice_clips, write_pcm16_wav
@@ -131,7 +131,7 @@ def text_to_video_stage(request: VideoGenerationRequest, artifacts: VideoWorking
     t0 = time.monotonic()
     result = request.backend.text_to_video(
         model=request.model,
-        prompt=artifacts.resolved_prompt or request.prompt,
+        prompt=model_text(artifacts.resolved_prompt or request.prompt),
         width=request.width,
         height=request.height,
         num_frames=request.num_frames,
@@ -165,7 +165,7 @@ def image_to_video_stage(request: VideoGenerationRequest, artifacts: VideoWorkin
     result = request.backend.image_to_video(
         model=request.model,
         image_path=request.image_path,
-        prompt=artifacts.resolved_prompt or request.prompt,
+        prompt=model_text(artifacts.resolved_prompt or request.prompt),
         width=request.width,
         height=request.height,
         num_frames=request.num_frames,
@@ -211,7 +211,7 @@ def extend_video_stage(request: VideoGenerationRequest, artifacts: VideoWorkingA
         segment = extender(
             model=request.model,
             source=extend.source,
-            prompt=prompt,
+            prompt=model_text(prompt),
             extend_frames=extend.frames,
             seed=request.seed,
             steps=request.steps,

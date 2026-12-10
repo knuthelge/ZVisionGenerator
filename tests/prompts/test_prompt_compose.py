@@ -5,10 +5,12 @@ from __future__ import annotations
 import pytest
 
 from zvisiongenerator.utils.prompt_compose import (
+    CONTINUE_NATURALLY,
     compose_video_prompt,
     expand_random_choices,
     flatten_value,
     is_original_prompt,
+    model_text,
     normalize_prompt_text,
     resolve_snippets,
     split_quoted_lines,
@@ -105,6 +107,16 @@ class TestComposeVideoPrompt:
 
     def test_parts_are_stripped_and_joined_by_one_space(self):
         assert compose_video_prompt("  A castle.\n", "\n A knight rides in.  ") == "A castle. A knight rides in."
+
+
+class TestModelText:
+    @pytest.mark.parametrize("prompt", ["", "   ", " \n\t"])
+    def test_a_blank_prompt_becomes_the_fixed_sentence(self, prompt):
+        assert model_text(prompt) == CONTINUE_NATURALLY
+
+    @pytest.mark.parametrize("prompt", ["She waves.", " She waves. "])
+    def test_any_other_prompt_is_unchanged(self, prompt):
+        assert model_text(prompt) is prompt
 
 
 # ── Extend helpers ──────────────────────────────────────────────────────────

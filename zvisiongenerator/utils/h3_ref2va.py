@@ -11,13 +11,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from zvisiongenerator.utils.prompt_compose import CONTINUE_NATURALLY
 
 if TYPE_CHECKING:
     import torch
     from PIL import Image
 
-__all__ = ["Ref2vaSequence", "h3_reference_size", "h3_text", "load_h3_reference", "ref2va_sequence", "task_tag"]
+__all__ = ["Ref2vaSequence", "h3_reference_size", "load_h3_reference", "ref2va_sequence", "task_tag"]
 
 # The short edge a reference is encoded at. The released checkpoint was trained at 2048; 1024 fits the 10 GB budget.
 _REFERENCE_SHORT_EDGE = 1024
@@ -79,15 +78,6 @@ def load_h3_reference(path: str | Path) -> Image.Image:
     image = open_image_upright(path)
     target = h3_reference_size(*image.size)
     return image if image.size == target else image.resize(target, Image.Resampling.LANCZOS)
-
-
-def h3_text(prompt: str) -> str:
-    """Return the text MiniMax H3 is sent for *prompt*: *prompt* itself, or a fixed sentence when it is blank.
-
-    H3 is guidance-distilled with no unconditional branch, so a request needs some text; a part that continues with no
-    scene and no action of its own would otherwise send none and fail. The saved prompt is not changed, only what H3 reads.
-    """
-    return prompt if prompt.strip() else CONTINUE_NATURALLY
 
 
 def task_tag(mode: str, audio_track: bool) -> str:

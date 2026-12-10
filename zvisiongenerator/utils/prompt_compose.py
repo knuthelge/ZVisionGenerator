@@ -9,7 +9,7 @@ from typing import Any
 _SNIPPET_REF_RE = re.compile(r"\$([a-zA-Z_][a-zA-Z0-9_]*)")
 _STANDALONE_REF_RE = re.compile(r"^\s*\$([a-zA-Z_][a-zA-Z0-9_]*)\s*$")
 SEPARATOR = ". "
-# What a continuation is told when it has no direction of its own: the enhancer's user message, and the text MiniMax H3 is sent in place of a blank one.
+# What a continuation is told when it has no direction of its own: the enhancer's user message, and the text a video model is sent in place of a blank one.
 CONTINUE_NATURALLY = "Continue the scene naturally."
 
 
@@ -105,6 +105,15 @@ def expand_random_choices(text: str) -> str:
             text,
         )
     return text.strip()
+
+
+def model_text(prompt: str) -> str:
+    """Return the text a video model is sent for *prompt*: *prompt* itself, or ``CONTINUE_NATURALLY`` when it is blank.
+
+    No video model takes an empty text, and a part that continues with no scene and no action of its own would otherwise
+    send none. Only what the model reads changes; the saved prompt stays what the user typed.
+    """
+    return prompt if prompt.strip() else CONTINUE_NATURALLY
 
 
 def compose_video_prompt(scene: str | None, prompt: str) -> str:
