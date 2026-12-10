@@ -10,7 +10,7 @@ import warnings
 import wave
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 
 import numpy as np
 import pytest
@@ -18,10 +18,15 @@ import pytest
 from tests._factories import make_extend_source, make_probe, mp4_box, stub_mp4
 from tests.video._helpers import make_video_request
 
+from zvisiongenerator.backends.cuda.video.backend import DiffusersVideoBackend
+from zvisiongenerator.backends.cuda.video.h3.backend import H3VideoBackend
+from zvisiongenerator.backends.mac.h3_video import H3MlxVideoBackend
+from zvisiongenerator.backends.mac.video import LtxVideoBackend
 from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment, ExtendSource, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.utils.audio_track import TRACK_UNREADABLE
 from zvisiongenerator.utils.extend_data import append_extend_data
+from zvisiongenerator.utils.prompt_compose import CONTINUE_NATURALLY
 from zvisiongenerator.utils.video_extend import AUDIO_SAMPLE_RATE
 from zvisiongenerator.workflows.video_stages import (
     audio_track_stage,
@@ -929,6 +934,47 @@ class TestStripAudioStageFailure:
                 outcome = strip_audio_stage(req, arts)
         assert outcome is StageOutcome.failed
         assert "no such stream exit 1" in arts.failure_message
+
+
+# ---------------------------------------------------------------------------
+# The text a model is sent when a part has none
+# ---------------------------------------------------------------------------
+
+_VIDEO_BACKENDS = [
+    pytest.param(DiffusersVideoBackend, id="ltx-cuda"),
+    pytest.param(LtxVideoBackend, id="ltx-mac"),
+    pytest.param(H3VideoBackend, id="h3-cuda"),
+    pytest.param(H3MlxVideoBackend, id="h3-mac"),
+]
+
+
+def _send_through_each_stage(backend_class, tmp_path: Path, resolved: str, prompt: str = "") -> list[str]:
+    """Run the three generation stages with *resolved* as the composed text and return the prompt each backend method received."""
+    backend = create_autospec(backend_class, instance=True)
+    backend.text_to_video.return_value = backend.image_to_video.return_value = tmp_path / "clip.mp4"
+    backend.extend_video.return_value = None
+    source = _source(tmp_path)
+    shared = dict(backend=backend, prompt=prompt, output_dir=str(tmp_path))
+    for stage, request in (
+        (text_to_video_stage, make_video_request(**shared)),
+        (image_to_video_stage, make_video_request(image_path="first.png", **shared)),
+        (extend_video_stage, _extend_req(source, **shared)),
+    ):
+        arts = VideoWorkingArtifacts(resolved_prompt=resolved)
+        arts.filename = "clip.mp4"
+        stage(request, arts)
+        assert arts.resolved_prompt == resolved and request.prompt == prompt
+    return [call.kwargs["prompt"] for call in (backend.text_to_video.call_args, backend.image_to_video.call_args, backend.extend_video.call_args)]
+
+
+@pytest.mark.parametrize("backend_class", _VIDEO_BACKENDS)
+class TestBlankTextReachesEveryModel:
+    @pytest.mark.parametrize("blank", ["", "  \n "])
+    def test_a_blank_prompt_is_sent_as_the_fixed_sentence_and_the_stored_text_is_kept(self, backend_class, tmp_path, blank):
+        assert _send_through_each_stage(backend_class, tmp_path, blank, prompt=blank) == [CONTINUE_NATURALLY] * 3
+
+    def test_a_prompt_with_text_is_sent_unchanged(self, backend_class, tmp_path):
+        assert _send_through_each_stage(backend_class, tmp_path, " She waves. ", prompt="She waves.") == [" She waves. "] * 3
 
 
 # ---------------------------------------------------------------------------

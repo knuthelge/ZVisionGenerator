@@ -186,7 +186,7 @@ LTX and MiniMax H3 share one seam, so code asks a family what it can do instead 
 - **Hidden controls.** `web.workspace_contract.hidden_video_controls(capabilities)` lists the controls a model lacks. The Workspace payload carries them beside the frame rule and step options.
 - **Per-family estimates and downloads.** `utils.model_memory` dispatches on `family` to LTX's estimators or `utils/h3_memory`, and `downloads/plans.py` dispatches the plan, so a new family adds a branch to each rather than to every caller.
 
-A family's facts sit at `video_families.<family>` in `model_metadata.yaml`, with per-version overlays under `versions` and the downloads every model of the family shares under `companions`. Its settings (`default_steps`, `default_frames`, `upscale.*`) sit at `video_model_presets.<family>` in `config.yaml`. The macOS H3 preset carries the same `frame_rule` and schedules as CUDA, so both platforms run the same step counts, shifts and clip lengths.
+A family's facts sit at `video_families.<family>` in `model_metadata.yaml`, with per-version overlays under `versions` and the downloads every model of the family shares under `companions`. Its settings (`default_steps`, `default_frames`, `upscale.*`) sit at `video_model_presets.<family>` in `config.yaml`. The macOS H3 preset carries the same schedules as CUDA, and both read the family's `frame_rule`, so both platforms run the same step counts, shifts and clip lengths.
 
 ## MiniMax H3 on CUDA
 

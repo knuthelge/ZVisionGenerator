@@ -10,7 +10,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from zvisiongenerator.core.video_family import FrameRule
 from zvisiongenerator.downloads.declaration import model_targets
 from zvisiongenerator.downloads.target import DownloadTarget, HubFiles
 from zvisiongenerator.utils.h3_converted import PARTITION_REFERENCE
@@ -75,9 +74,9 @@ class H3Preset:
 
 @dataclass(frozen=True)
 class H3MlxPreset:
-    """The macOS (MLX) H3 preset: the transformer and component files, the quantization of the text encoder, the frame rule and the schedules.
+    """The macOS (MLX) H3 preset: the transformer and component files, the quantization of the text encoder and the schedules.
 
-    The frame rule and the schedules are the family's, shared with the CUDA preset, so both platforms run the same step counts, shifts and clip lengths.
+    The schedules are the family's, shared with the CUDA preset, so both platforms run the same step counts and shifts.
     """
 
     transformer: HubFiles
@@ -85,7 +84,6 @@ class H3MlxPreset:
     text_encoder_bits: int
     text_encoder_group_size: int
     text_encoder_layers: int
-    frame_rule: FrameRule
     schedules: dict[int, H3Schedule]
     # The Ref2VA transformer and its turbo LoRA, used by a job with reference images.
     reference_transformer: HubFiles
@@ -147,7 +145,7 @@ def h3_preset(config: dict[str, Any], platform_key: str) -> H3Preset:
 
 
 def h3_mlx_preset() -> H3MlxPreset:
-    """Return the macOS H3 preset: the INT8 transformer, the ``FL2VA`` components of the main repository, the text encoder's 4-bit form, the family's frame rule and its schedules."""
+    """Return the macOS H3 preset: the INT8 transformer, the ``FL2VA`` components of the main repository, the text encoder's 4-bit form and the family's schedules."""
     pairs = model_targets(_MODEL, "darwin")
     block = family_block(_FAMILY, None)
     encoder = block["mlx_text_encoder"]
@@ -157,7 +155,6 @@ def h3_mlx_preset() -> H3MlxPreset:
         text_encoder_bits=encoder["bits"],
         text_encoder_group_size=encoder["group_size"],
         text_encoder_layers=encoder["layers"],
-        frame_rule=FrameRule(**block["frame_rule"]),
         schedules=_schedules(block),
         reference_transformer=_hub_files(_only(pairs, "ref2va", "darwin")),
         reference_lora=_hub_files(_only(pairs, "ref2va_lora", "darwin")),

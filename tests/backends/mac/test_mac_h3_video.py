@@ -40,7 +40,6 @@ from zvisiongenerator.backends.mac.h3_video import (  # noqa: E402
     resolve_mlx_files,
 )
 from zvisiongenerator.core.video_backend import VideoBackend  # noqa: E402
-from zvisiongenerator.core.video_family import FrameRule  # noqa: E402
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment  # noqa: E402
 from zvisiongenerator.utils import h3_tail, hf_snapshot  # noqa: E402
 from zvisiongenerator.downloads.target import HubFiles  # noqa: E402
@@ -65,7 +64,6 @@ PRESET = H3MlxPreset(
     text_encoder_bits=4,
     text_encoder_group_size=64,
     text_encoder_layers=50,
-    frame_rule=FrameRule(17, 5, "up"),
     schedules={4: H3Schedule(4, 6.0, 3.0), 8: H3Schedule(8, 6.0, 3.0)},
     reference_transformer=HubFiles("ref/repo", "rev-ref", ("transformer.safetensors",)),
     reference_lora=HubFiles("ref-lora/repo", "rev-ref-lora", ("turbo.safetensors",)),

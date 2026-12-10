@@ -579,7 +579,6 @@ def _generate(
         ValueError: If images are given to a model loaded for text-to-video, or the preset has no schedule for *steps*.
     """
     schedule = _schedule(model, steps)
-
     import mlx.core as mx
     import numpy as np
 

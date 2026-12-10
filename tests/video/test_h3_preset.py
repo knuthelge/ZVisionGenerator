@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pytest
 
 from tests._factories import metadata_copy, use_model_metadata
-from zvisiongenerator.core.video_family import FrameRule
 from zvisiongenerator.utils.config import load_config, video_family, video_load_options
 from zvisiongenerator.downloads.target import HubFiles
 from zvisiongenerator.utils.h3_preset import H3MlxPreset, H3Preset, H3Schedule, h3_load_options, h3_mlx_load_options, h3_mlx_preset, h3_turbo_lora, job_preset, reference_preset
@@ -267,24 +266,21 @@ class TestMlxPreset:
         assert lora == parse_h3_preset(config, "linux").lora
         assert scale == 0.0625
 
-    def test_the_frame_rule_and_schedules_are_the_ones_the_cuda_preset_and_the_family_use(self, config):
+    def test_the_schedules_are_the_ones_the_cuda_preset_uses(self, config):
         preset = h3_mlx_preset()
 
-        assert preset.frame_rule == video_family(config, "h3").frame_rule == FrameRule(17, 5, "up")
         assert preset.schedules == parse_h3_preset(config, "linux").schedules
         assert preset.schedules == {4: H3Schedule(4, 6.0, 3.0), 8: H3Schedule(8, 6.0, 3.0)}
 
-    def test_a_changed_shift_or_frame_rule_in_the_metadata_reaches_both_presets(self, config, monkeypatch, tmp_path):
+    def test_a_changed_shift_in_the_metadata_reaches_both_presets(self, config, monkeypatch, tmp_path):
         data = metadata_copy()
         data["video_families"]["h3"]["schedules"][4]["video_shift"] = 5.0
-        data["video_families"]["h3"]["frame_rule"] = {"alignment": 17, "offset": 5, "round": "nearest"}
         use_model_metadata(monkeypatch, tmp_path, data)
 
         preset = h3_mlx_preset()
 
         assert preset.schedules[4].video_shift == 5.0
         assert parse_h3_preset(config, "linux").schedules[4].video_shift == 5.0
-        assert preset.frame_rule == FrameRule(17, 5, "nearest")
 
 
 class TestMlxLoadOptions:

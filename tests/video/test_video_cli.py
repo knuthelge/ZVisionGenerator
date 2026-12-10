@@ -1804,7 +1804,7 @@ class TestVideoCliAutoChain:
 
     def test_the_lone_prompt_line_has_a_form_for_two_parts_and_a_range_form_for_more(self):
         def note(count):
-            args = Namespace(video_parts=tuple(ExtendPart(80, 80) for _ in range(count)), idea=False, enhance=None, next_parts=(), prompt="She walks.")
+            args = Namespace(video_parts=tuple(ExtendPart(80, 80) for _ in range(count)), idea=False, enhance=None, next_parts=(), prompt="She walks.", scene=None)
             return video_cli._lone_action_note(args)
 
         two, three, five = note(2), note(3), note(5)
@@ -1812,6 +1812,17 @@ class TestVideoCliAutoChain:
         assert "2-3" in three and "2-5" in five
         assert two != three
         assert note(1) is None
+
+    @pytest.mark.parametrize("count", [2, 3])
+    def test_the_lone_prompt_line_depends_on_whether_the_job_has_a_scene(self, count):
+        def note(scene):
+            args = Namespace(video_parts=(ExtendPart(80, 80),) * count, idea=False, enhance=None, next_parts=(), prompt="She walks.", scene=scene)
+            return video_cli._lone_action_note(args)
+
+        with_scene, without_scene = note("A street."), note(None)
+        assert with_scene is not None and without_scene is not None
+        assert with_scene != without_scene
+        assert note("  ") == without_scene
 
     @pytest.mark.parametrize(
         "extra",
