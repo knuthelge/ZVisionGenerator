@@ -30,7 +30,7 @@ from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.image_review import make_image_review
 from zvisiongenerator.job_controls import announce_repeat, announce_retake, pause_until_resumed, seed_range, unwritten_outcome
 from zvisiongenerator.matte_room import MatteRoom
-from zvisiongenerator.review import ReviewOutcome, review_enabled
+from zvisiongenerator.review import ReviewOutcome, image_review_enabled
 from zvisiongenerator.utils.model_metadata import model_display_name
 from zvisiongenerator.utils import edit_output_stem, generate_filename, format_generation_info
 from zvisiongenerator.utils.alignment import round_to_alignment
@@ -203,7 +203,7 @@ def run_batch(
     # Calculate total iterations for progress tracking
     total_iterations = args.runs * sum(len(prompts) for prompts in prompts_data.values())
     plan.require_runnable(total_iterations)
-    if review_enabled(args) and skip_signal is None:
+    if image_review_enabled(args) and skip_signal is None:
         raise ValueError("A review before upscaling needs a skip_signal to carry the decision.")
     if total_iterations == 0:
         print("No active prompt sets found. Exiting.")
@@ -444,7 +444,7 @@ def run_batch(
                                     completed_iterations=lambda: completed_iterations,
                                     total_iterations=total_iterations,
                                 )
-                                if review_enabled(args)
+                                if image_review_enabled(args)
                                 else None
                             ),
                             step_callback=_make_step_progress_callback(

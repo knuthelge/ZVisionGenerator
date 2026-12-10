@@ -14,7 +14,6 @@ import subprocess
 import tempfile
 import time
 import warnings
-from collections.abc import Callable
 from pathlib import Path
 
 from zvisiongenerator.core.progress_events import failure_with_detail
@@ -28,6 +27,7 @@ from zvisiongenerator.utils.prompt_compose import compose_video_prompt, expand_r
 from zvisiongenerator.utils.video_extend import AUDIO_SAMPLE_RATE, extend_audio_output, extend_join_has_sound
 from zvisiongenerator.utils.video_probe import probe_video
 from zvisiongenerator.utils.video_splice import mux_audio, splice_clips, write_pcm16_wav
+from zvisiongenerator.video_review import timed_review
 from zvisiongenerator.workflows.enhance_stage import apply_planned_enhancement
 
 
@@ -46,26 +46,13 @@ def _upscale_kwargs(request: VideoGenerationRequest, artifacts: VideoWorkingArti
         raise ValueError(msg)
     kwargs: dict[str, object] = {"stage1_steps": request.upscale_steps}
     if request.review is not None:
-        kwargs["review"] = _timed_review(request.review, artifacts)
+        kwargs["review"] = timed_review(request.review, artifacts)
     return kwargs
 
 
 def _reference_kwargs(request: VideoGenerationRequest) -> dict[str, object]:
     """Return the backend keyword argument of the reference images: ``references`` with the paths, or nothing when the request has none."""
     return {"references": request.reference_paths} if request.reference_paths else {}
-
-
-def _timed_review(review: Callable[[Path], None], artifacts: VideoWorkingArtifacts) -> Callable[[Path], None]:
-    """Wrap *review* so the seconds it blocks, also when it raises, are added to ``artifacts.review_wait``."""
-
-    def _timed(path: Path) -> None:
-        started = time.monotonic()
-        try:
-            review(path)
-        finally:
-            artifacts.review_wait += time.monotonic() - started
-
-    return _timed
 
 
 def _print_prompt(request: VideoGenerationRequest) -> None:

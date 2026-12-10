@@ -21,7 +21,10 @@ describe('caption', () => {
     ['a pause between images', job({ runs: 3, status: 'paused', paused: true, itemFinished: true }), { lead: ['Resumes with the next image.'], line: [], wrap: true }],
     ['a pause between takes', job({ workflow: 'speech', media_type: 'audio', runs: 3, status: 'paused', paused: true, itemFinished: true, totalSteps: 0 }), { lead: ['Resumes with the next take.'], line: [], wrap: true }],
     ['a pause between videos', job({ workflow: 'txt2vid', runs: 3, status: 'paused', paused: true, itemFinished: true }), { lead: ['Resumes with the next video.'], line: [], wrap: true }],
-    ['a review', job({ status: 'paused', paused: true, review: { iteration: 1 } }), { lead: ['Approve or discard the small render'], line: [], wrap: true }],
+    ['a review of an image', job({ status: 'paused', paused: true, review: { iteration: 1 } }), { lead: ['Approve or discard the small render'], line: [], wrap: true }],
+    ['a review of a video', job({ workflow: 'txt2vid', status: 'paused', paused: true, review: { iteration: 1 } }), { lead: ['The video is ready'], line: [], wrap: true }],
+    ['a review of an extension', job({ workflow: 'extend', status: 'paused', paused: true, review: { iteration: 1 } }), { lead: ['The extension is ready'], line: [], wrap: true }],
+    ['a review of a part', job({ workflow: 'txt2vid', status: 'paused', paused: true, review: { iteration: 1 }, videoPart: { part: 2, parts: 3, finished: 1 } }), { lead: ['Part 2 of 3 is ready'], line: [], wrap: true }],
   ])('says what happens in %s', (_name, state, expected) => {
     expect(caption(state)).toEqual(expected);
   });

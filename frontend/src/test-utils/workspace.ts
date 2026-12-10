@@ -228,7 +228,7 @@ export function makeContext(overrides: Partial<WorkspaceContext> = {}): Workspac
             'end_image', 'end_image_path', 'end_image_clear',
             'audio_track', 'audio_track_path', 'audio_track_start',
             'ratio', 'size', 'custom_dimensions', 'runs', 'frame_count', 'steps', 'seed', 'audio', 'low_memory',
-            'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'
+            'video_upscale_enabled', 'video_upscale_factor', 'video_review'
           ],
           requires_reference_image: false,
           requires_source_video: false,
@@ -245,7 +245,7 @@ export function makeContext(overrides: Partial<WorkspaceContext> = {}): Workspac
             'end_image', 'end_image_path', 'end_image_clear',
             'audio_track', 'audio_track_path', 'audio_track_start',
             'ratio', 'size', 'custom_dimensions', 'runs', 'frame_count', 'steps', 'seed', 'audio', 'low_memory',
-            'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'
+            'video_upscale_enabled', 'video_upscale_factor', 'video_review'
           ],
           requires_reference_image: true,
           requires_source_video: false,
@@ -254,7 +254,7 @@ export function makeContext(overrides: Partial<WorkspaceContext> = {}): Workspac
         extend: {
           mode: 'video',
           model_kind: 'video',
-          visible_controls: ['workflow', 'model', 'preset', 'loras', 'prompt_source', 'prompt_scene', 'prompt_inline', 'source_video', 'source_video_path', 'source_video_clear', 'extend_length', 'references', 'references_clear', 'audio_track', 'audio_track_path', 'audio_track_start', 'runs', 'steps', 'seed', 'audio', 'low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'],
+          visible_controls: ['workflow', 'model', 'preset', 'loras', 'prompt_source', 'prompt_scene', 'prompt_inline', 'source_video', 'source_video_path', 'source_video_clear', 'extend_length', 'references', 'references_clear', 'audio_track', 'audio_track_path', 'audio_track_start', 'runs', 'steps', 'seed', 'audio', 'low_memory', 'video_upscale_enabled', 'video_upscale_factor', 'video_review'],
           requires_reference_image: false,
           requires_source_video: true,
           clear_fields: ['negative_prompt', 'guidance', 'quantize', 'ratio', 'size', 'width', 'height', 'frames', 'transparent'],

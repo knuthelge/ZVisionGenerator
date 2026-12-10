@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 TAIL_MARGIN_SECONDS = 2.0
 
 # ffmpeg's default YUV to RGB conversion rounds down, which darkens the carried frames a little more with every Extend.
-# Both rounding flags are needed: accurate_rnd alone darkens more than the default.
+# Both flags are needed: accurate_rnd rounds exactly and full_chroma_int interpolates the colour fully, and accurate_rnd alone darkens more than the default.
 _EXACT_RGB = "scale=flags=bicubic+accurate_rnd+full_chroma_int"
 
 

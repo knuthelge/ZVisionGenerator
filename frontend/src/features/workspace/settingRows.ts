@@ -50,7 +50,7 @@ export const SETTING_ROWS = [
   { id: 'audio', keys: ['audio'], chip: 'audio', visible: (caps) => caps.showAudio },
   { id: 'lowMemory', keys: ['lowMemory'], chip: 'audio', visible: (caps) => caps.showLowMemory },
   { id: 'videoUpscale', keys: ['videoUpscaleEnabled', 'videoUpscaleFactor'], chip: 'audio', visible: (caps) => caps.showVideoUpscale },
-  { id: 'videoUpscaleReview', keys: ['videoUpscaleReview'], chip: 'audio', visible: (caps, s) => caps.showVideoUpscaleReview && s.videoUpscaleEnabled },
+  { id: 'videoReview', keys: ['videoReview'], chip: 'audio', visible: (caps) => caps.showVideoReview },
 ] as const satisfies readonly SettingRow[];
 
 export type RowId = (typeof SETTING_ROWS)[number]['id'];

@@ -25,7 +25,7 @@ from zvisiongenerator.web.workspace_contract import (
     workflow_mode,
 )
 
-_UPSCALE_CONTROLS = ["video_upscale_enabled", "video_upscale_factor", "video_upscale_review"]
+_UPSCALE_CONTROLS = ["video_upscale_enabled", "video_upscale_factor"]
 _END_CONTROLS = ["end_image", "end_image_clear", "end_image_path"]
 _TRACK_CONTROLS = ["audio_track", "audio_track_path", "audio_track_start"]
 
@@ -56,7 +56,6 @@ def test_image_and_video_have_their_own_default_workflow() -> None:
         (None, []),
         ("lora", ["loras"]),
         ("upscale", _UPSCALE_CONTROLS),
-        ("upscale_review", ["video_upscale_review"]),
         ("low_memory", ["low_memory"]),
         ("audio", ["audio"]),
         ("end_frame", _END_CONTROLS),
@@ -64,19 +63,19 @@ def test_image_and_video_have_their_own_default_workflow() -> None:
     ],
 )
 def test_hidden_controls_follow_the_missing_capability(missing, hidden):
-    flags = {name: name != missing for name in ("i2v", "end_frame", "extend", "upscale", "upscale_review", "lora", "audio", "low_memory", "audio_track", "audio_track_upscale")}
+    flags = {name: name != missing for name in ("i2v", "end_frame", "extend", "upscale", "lora", "audio", "low_memory", "audio_track", "audio_track_upscale")}
 
     assert hidden_video_controls(VideoCapabilities(**flags)) == hidden
 
 
 def test_several_missing_capabilities_hide_each_control_once():
-    caps = VideoCapabilities(i2v=True, end_frame=False, extend=True, upscale=False, upscale_review=False, lora=True, audio=True, low_memory=False, audio_track=False, audio_track_upscale=False)
+    caps = VideoCapabilities(i2v=True, end_frame=False, extend=True, upscale=False, lora=True, audio=True, low_memory=False, audio_track=False, audio_track_upscale=False)
 
     assert hidden_video_controls(caps) == sorted([*_END_CONTROLS, *_TRACK_CONTROLS, "low_memory", *_UPSCALE_CONTROLS])
 
 
 def test_extend_and_the_other_workflow_flags_hide_no_control():
-    caps = VideoCapabilities(i2v=False, end_frame=True, extend=False, upscale=True, upscale_review=True, lora=True, audio=True, low_memory=True, audio_track=True, audio_track_upscale=False)
+    caps = VideoCapabilities(i2v=False, end_frame=True, extend=False, upscale=True, lora=True, audio=True, low_memory=True, audio_track=True, audio_track_upscale=False)
 
     assert hidden_video_controls(caps) == []
 

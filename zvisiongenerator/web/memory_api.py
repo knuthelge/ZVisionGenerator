@@ -37,10 +37,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from zvisiongenerator.backends import video_family_on_platform
 from zvisiongenerator.core.video_family import VideoFamily
 from zvisiongenerator.utils.audio_memory import audio_verdict
 from zvisiongenerator.utils.audio_preset import AudioPreset
+from zvisiongenerator.utils.config import video_family
 from zvisiongenerator.utils.edit_request import parse_extend
 from zvisiongenerator.utils.image_memory_job import file_megapixels, sized_edit_job, sized_image_job, starts_from_picture
 from zvisiongenerator.utils.lora import parse_lora_arg
@@ -376,7 +376,7 @@ def _chain_spec(web_config: WebUiConfig, family: str, *, new_frames: int | None,
     A job from a prompts file is blocked (``"prompt_file"``) only where its model could otherwise extend, so a model that cannot never reports it.
     """
     app_config = web_config.app_config
-    described = video_family_on_platform(app_config, family)
+    described = video_family(app_config, family)
     reason = unsplittable(app_config, family, extending=new_frames is not None, upscale=upscale, end_image=end_image)
     if described is None or (reason is not None and reason.code != END_IMAGE):
         return None
@@ -418,7 +418,7 @@ def _extension_job(payload: dict[str, Any], model_info: Any, web_config: WebUiCo
 
     app_config = web_config.app_config
     source = load_source_video(payload.get("source"), key="source")
-    described = video_family_on_platform(app_config, model_info.family)
+    described = video_family(app_config, model_info.family)
     extend_frames = json_field(payload, "extend_frames", int, "a positive integer", minimum=1)
     new_frames, _rounded = resolve_extend_frames(frames=extend_frames, seconds=None, fps=source.fps, strict=False, step=extend_step(described))
     window = window_frames(new_frames, described)

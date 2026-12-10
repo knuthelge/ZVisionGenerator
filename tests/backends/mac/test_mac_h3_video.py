@@ -24,7 +24,7 @@ pytest.importorskip("diffusers")
 from safetensors import safe_open  # noqa: E402
 from safetensors.torch import load_file, save_file  # noqa: E402
 
-from tests._factories import make_extend_source  # noqa: E402
+from tests._factories import make_extend_source, stub_mp4  # noqa: E402
 from tests._images import is_bluish, is_reddish, write_cutout, write_sideways_photo  # noqa: E402
 from tests._paths import REPO_ROOT  # noqa: E402
 
@@ -42,7 +42,7 @@ from zvisiongenerator.backends.mac.h3_video import (  # noqa: E402
 from zvisiongenerator.core.video_backend import VideoBackend  # noqa: E402
 from zvisiongenerator.core.video_family import FrameRule  # noqa: E402
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment  # noqa: E402
-from zvisiongenerator.utils import hf_snapshot  # noqa: E402
+from zvisiongenerator.utils import h3_tail, hf_snapshot  # noqa: E402
 from zvisiongenerator.downloads.target import HubFiles  # noqa: E402
 from zvisiongenerator.utils.h3_preset import H3MlxFiles, H3MlxPreset, H3Schedule, reference_preset  # noqa: E402
 from zvisiongenerator.utils.h3_ref2va import task_tag  # noqa: E402
@@ -300,7 +300,7 @@ def _image(path: Path, size: tuple[int, int], color: tuple[int, int, int] = (200
     return str(path)
 
 
-_STUB_MP4 = b"\x00\x00\x00\x08ftyp"
+_STUB_MP4 = stub_mp4()
 
 
 def _stored(path: Path, *, width: int, height: int, frame_count: int) -> H3Tail | None:
@@ -784,7 +784,7 @@ class TestExtendFixes:
             calls.append((np.array(list(given)), np.array(list(decoded))))
             return self.CURVES
 
-        monkeypatch.setattr(h3_video, "color_curves", measure)
+        monkeypatch.setattr(h3_tail, "color_curves", measure)
         return calls
 
     @staticmethod
@@ -1018,7 +1018,7 @@ def _extend(env, tmp_path, written, monkeypatch, *, extend_frames=51, audio_outp
 
 class TestExtend:
     def test_returns_exactly_the_extend_frames_after_the_carried_tail(self, env, written, tmp_path, monkeypatch):
-        monkeypatch.setattr(h3_video, "color_curves", lambda given, decoded: np.tile(np.arange(256, dtype=np.uint8), (3, 1)))  # the identity: the frames stay as made
+        monkeypatch.setattr(h3_tail, "color_curves", lambda given, decoded: np.tile(np.arange(256, dtype=np.uint8), (3, 1)))  # the identity: the frames stay as made
         segment, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
 
         # The window is the 22 carried frames and the 51 new ones; the carried frames are dropped.

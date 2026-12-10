@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import struct
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +18,7 @@ from PIL import Image
 
 torch = pytest.importorskip("torch")
 
-from tests._factories import make_extend_source  # noqa: E402
+from tests._factories import make_extend_source, stub_mp4  # noqa: E402
 from tests._images import is_bluish, is_reddish, write_cutout, write_sideways_photo  # noqa: E402
 
 from zvisiongenerator.backends.cuda.video.h3 import audio as h3_audio  # noqa: E402
@@ -28,7 +27,7 @@ from zvisiongenerator.backends.cuda.video.h3 import conditioning, decode, sample
 from zvisiongenerator.backends.cuda.video.h3.backend import H3VideoBackend  # noqa: E402
 from zvisiongenerator.core.video_backend import VideoBackend  # noqa: E402
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment  # noqa: E402
-from zvisiongenerator.utils import hf_snapshot  # noqa: E402
+from zvisiongenerator.utils import h3_tail, hf_snapshot  # noqa: E402
 from zvisiongenerator.utils.extend_data import append_extend_data, read_extend_data  # noqa: E402
 from zvisiongenerator.utils.h3_tail import H3Tail, pack_h3_tail, unpack_h3_tail  # noqa: E402
 from zvisiongenerator.downloads.target import HubFiles  # noqa: E402
@@ -38,7 +37,7 @@ from zvisiongenerator.utils.model_memory import MemoryBudget  # noqa: E402
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo  # noqa: E402
 
 WIDTH, HEIGHT = 96, 64
-MP4 = struct.pack(">I4s", 16, b"ftyp") + b"isom" + bytes(4)  # the smallest file the extend data can be appended to and read from
+MP4 = stub_mp4()
 FRAMES = 22  # the smallest valid clip, 17 * 1 + 5
 
 PRESET = H3Preset(
@@ -229,7 +228,7 @@ def rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Rig:
         rig.calls.setdefault("color_curves", []).append({"given": np.asarray(given), "decoded": np.asarray(decoded)})  # not an event: the stage order tests stay as they are
         return rig.curves
 
-    monkeypatch.setattr(h3_backend, "color_curves", measure_curves)
+    monkeypatch.setattr(h3_tail, "color_curves", measure_curves)
     return rig
 
 

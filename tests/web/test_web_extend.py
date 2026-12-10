@@ -497,7 +497,6 @@ def test_extend_submission_ignores_size_and_reference_fields(monkeypatch, tmp_pa
 
 def test_an_upscaled_extension_keeps_its_upscale_and_review(monkeypatch, tmp_path, clip):
     submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
-    monkeypatch.setattr(web_server, "supports_video_upscale_review", lambda: True)
 
     response = _post_extend({"source_video": str(clip.path), "prompt": "She walks away.", "upscale": "2", "review": "on"})
 
@@ -517,13 +516,13 @@ def test_an_upscaled_extension_without_review_does_not_pause(monkeypatch, tmp_pa
     assert submitted[0]["args"].review is False
 
 
-def test_a_review_without_upscale_is_dropped_from_an_extension(monkeypatch, tmp_path, clip):
+def test_a_review_without_upscale_is_kept_on_an_extension(monkeypatch, tmp_path, clip):
     submitted = _stub_extend_submission(monkeypatch, tmp_path, clip)
 
     assert _post_extend({"source_video": str(clip.path), "review": "on"}).status_code == 200
 
     args = submitted[0]["args"]
-    assert (args.upscale, args.review) == (None, False)
+    assert (args.upscale, args.review) == (None, True)
 
 
 def test_an_upscaled_extension_of_an_off_grid_source_is_refused_and_not_queued(monkeypatch, tmp_path, clip):
@@ -949,10 +948,11 @@ def test_the_plan_is_the_servers_whatever_parts_the_form_carries(new_clip, monke
     assert [part.frames for part in job["args"].video_parts] == [177, 104, 104, 96]
 
 
-def test_a_too_large_h3_clip_is_made_in_the_servers_plan(new_clip, monkeypatch):
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+def test_a_too_large_h3_clip_is_made_in_the_servers_plan_on_every_platform(new_clip, monkeypatch, platform):
     import zvisiongenerator.backends as backends_module
 
-    monkeypatch.setattr(backends_module.sys, "platform", "linux")  # macOS carries one frame into an H3 extend, so it needs fewer parts
+    monkeypatch.setattr(backends_module.sys, "platform", platform)  # H3 carries the same 22 frames into an extend everywhere
     monkeypatch.setattr(
         video_clip_module,
         "detect_video_model",

@@ -198,7 +198,6 @@ def video_family(config: dict[str, Any], family: str) -> VideoFamily | None:
         carry_frames=facts["carry_frames"],
         default_upscale_steps=_default_upscale_steps(settings.get("upscale"), default_steps, f"{base}.upscale"),
         extend_fps=facts.get("extend_fps"),
-        platform_carry_frames=facts.get("platform_carry_frames", {}),
         max_reference_images=facts.get("max_reference_images", 0),
     )
 

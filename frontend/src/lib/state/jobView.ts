@@ -4,7 +4,7 @@ import { auroraNote, auroraProgress, MUSIC_PHASES, PHASE_DECODE, PHASE_SONG_TOKE
 import { formatClock } from './clock';
 import { downloadParts, partLabel } from './downloadProgress';
 import { phaseSeconds } from './jobPhases';
-import { checked, isIdeaSettings } from './jobSettings';
+import { checked, isIdeaSettings, values } from './jobSettings';
 
 
 /** What the job card says about a job, derived from its state. Every function here is pure. */
@@ -521,24 +521,36 @@ export function reviewVideoUrl(job: ActiveJobState): string | null {
   return jobReviewUrl(job.job_id, job.review?.version ?? 0);
 }
 
-/** Whether the video under review keeps its sound: only when the job was submitted with Audio on. */
+/** Whether the video under review keeps its sound: when the job was submitted with Audio on, or to follow an audio track. */
 export function reviewHasSound(job: ActiveJobState): boolean {
-  return !!job.settings && job.settings.audio !== undefined && checked(job.settings, 'audio');
+  if (!job.settings) return false;
+  if (job.settings.audio !== undefined && checked(job.settings, 'audio')) return true;
+  // A track is a path (a saved job's settings) or an upload (the form's, which a live job mirrors).
+  const settings = job.settings;
+  return ['audio_track_path', 'audio_track_file'].some((key) => values(settings, key).some((name) => name.trim() !== ''));
+}
+
+/** Where a video's review is: `Part 2 of 3`, `Video 2 of 4` or both; empty for one clip, whose review needs no place. */
+function videoReviewLine(job: ActiveJobState): string {
+  const chain = job.videoPart && job.videoPart.parts > 1 ? job.videoPart : null;
+  const { total } = iterations(job);
+  const video = total > 1 ? `Video ${job.review?.iteration ?? iterations(job).index + 1} of ${total}` : null;
+  return [video, chain ? `Part ${chain.part} of ${chain.parts}` : null].filter((part) => part !== null).join(' · ');
 }
 
 /**
- * The line under the render being reviewed: its position in the job, the part of a video made in parts, then the small size and the size it upscales to.
+ * The line under the render being reviewed. An image's: its position in the job, then the small size and the size it upscales to.
+ * A video's: where it is in the batch and in its parts, or nothing for one clip.
  *
  * A size that is not known yet is left out, so the line never shows a guess.
  */
 export function reviewLine(job: ActiveJobState, size: ReviewSize | null): string {
-  const chain = job.videoPart && job.videoPart.parts > 1 ? job.videoPart : null;
+  if (isVideo(job)) return videoReviewLine(job);
   const review = `Review ${job.review?.iteration ?? iterations(job).index + 1} of ${iterations(job).total}`;
-  const position = chain ? `${review} · Part ${chain.part} of ${chain.parts}` : review;
-  if (!size || !(size.width > 0) || !(size.height > 0)) return position;
+  if (!size || !(size.width > 0) || !(size.height > 0)) return review;
   const factor = reviewFactor(job);
   const small = `${size.width}×${size.height}`;
-  return factor ? `${position} · ${small} → ${size.width * factor}×${size.height * factor}` : `${position} · ${small}`;
+  return factor ? `${review} · ${small} → ${size.width * factor}×${size.height * factor}` : `${review} · ${small}`;
 }
 
 /** The browser tab title: the review marker first while a render waits, otherwise the base title. */

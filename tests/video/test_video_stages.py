@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from tests._factories import make_extend_source, make_probe
+from tests._factories import make_extend_source, make_probe, mp4_box, stub_mp4
 from tests.video._helpers import make_video_request
 
 from zvisiongenerator.core.types import StageOutcome
@@ -67,7 +67,7 @@ def _printed_prompt(capsys) -> str:
 
 def _mp4_with_data(path: Path, data: bytes | None) -> Path:
     """Write a stand-in MP4 (an ``ftyp`` box and a ``free`` box), with *data* in a data box at its end when given."""
-    path.write_bytes(b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00" + b"\x00\x00\x00\x08free")
+    path.write_bytes(stub_mp4(mp4_box(b"free")))
     if data is not None:
         append_extend_data(path, data)
     return path

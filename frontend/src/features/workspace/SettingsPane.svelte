@@ -180,14 +180,14 @@
   const upscaleSummary = $derived(
     s.upscaleEnabled ? [`${s.upscaleFactor}×`, upscaleReviewOn ? 'Review' : null].filter(Boolean).join(' · ') : 'Off'
   );
-  const showVideo = $derived(caps.showAudio || caps.showLowMemory || caps.showVideoUpscale);
-  const videoUpscaleReviewOn = $derived(caps.showVideoUpscaleReview && s.videoUpscaleEnabled && s.videoUpscaleReview);
+  const showVideo = $derived(caps.showAudio || caps.showLowMemory || caps.showVideoUpscale || caps.showVideoReview);
+  const videoReviewOn = $derived(caps.showVideoReview && s.videoReview);
   const videoSummary = $derived(
     [
       s.audio && !silentSource && !caps.audioTrackInEffect ? 'Audio' : null,
       caps.showLowMemory && s.lowMemory ? 'Low memory' : null,
       caps.showVideoUpscale && s.videoUpscaleEnabled ? `${s.videoUpscaleFactor}× upscale` : null,
-      videoUpscaleReviewOn ? 'Review' : null,
+      videoReviewOn ? 'Review' : null,
     ]
       .filter(Boolean).join(' · ') || 'Off'
   );
@@ -592,21 +592,21 @@
               <input type="hidden" name="video_upscale_factor" value={String(s.videoUpscaleFactor)}>
             {/if}
           </InspectorRow>
-          {#if s.videoUpscaleEnabled && caps.showVideoUpscaleReview}
-            <InspectorRow sub label="Review" changed={isChanged('videoUpscaleReview')} onreset={() => resetRow('videoUpscaleReview')}>
-              <Toggle
-                id="ws-video-upscale-review"
-                ariaLabel="Review before upscaling"
-                title="Pauses after the small render. Approve to upscale it or Discard to skip it. Sound may change slightly after upscaling."
-                checked={s.videoUpscaleReview}
-                disabled={busy}
-                onchange={(e) => draft.update('videoUpscaleReview', (e.currentTarget as HTMLInputElement).checked)}
-              />
-              {#if s.videoUpscaleReview}
-                <input type="hidden" name="review" value="true">
-              {/if}
-            </InspectorRow>
-          {/if}
+        {/if}
+        {#if caps.showVideoReview}
+          <InspectorRow label="Review" changed={isChanged('videoReview')} onreset={() => resetRow('videoReview')}>
+            <Toggle
+              id="ws-video-review"
+              ariaLabel="Review"
+              title="Pause on each clip or part to approve it, retake it or stop"
+              checked={s.videoReview}
+              disabled={busy}
+              onchange={(e) => draft.update('videoReview', (e.currentTarget as HTMLInputElement).checked)}
+            />
+            {#if s.videoReview}
+              <input type="hidden" name="review" value="true">
+            {/if}
+          </InspectorRow>
         {/if}
       </InspectorSection>
     {/if}

@@ -1909,14 +1909,14 @@ class TestVideoCliAutoChain:
         assert captured["backend"].load_model.call_args.kwargs["also_extend"] is False
 
     def test_a_too_large_new_clip_is_the_plan_the_web_ui_makes(self, monkeypatch, tmp_path, capsys):
-        from zvisiongenerator.backends import video_family_on_platform
+        from zvisiongenerator.utils.config import video_family
         from zvisiongenerator.utils.video_parts import plan_new
 
         captured = self._main(monkeypatch, tmp_path, [*self._CLIP, "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
         assert "Auto chain: 5 parts, each continuing the last." in capsys.readouterr().out
 
         args = captured["args"]
-        family = video_family_on_platform(video_config(), "ltx")
+        family = video_family(video_config(), "ltx")
         assert args.video_parts == plan_new(481, family, lambda frames: frames <= 161, lambda frames: frames <= 121)
         assert [part.frames for part in args.video_parts] == [161, 96, 96, 96, 32]
         assert args.num_frames == 161
@@ -1945,11 +1945,8 @@ class TestVideoCliAutoChain:
         assert all(part.window <= 177 for part in parts)
 
     def test_a_too_large_h3_clip_is_the_plan_the_web_ui_makes_and_loads_one_handle(self, monkeypatch, tmp_path):
-        import zvisiongenerator.backends as backends_module
-        from zvisiongenerator.backends import video_family_on_platform
+        from zvisiongenerator.utils.config import video_family
         from zvisiongenerator.utils.video_parts import plan_new
-
-        monkeypatch.setattr(backends_module.sys, "platform", "linux")  # macOS carries one frame into an H3 extend, so it needs fewer parts
 
         h3_info = make_ltx_info(family="h3", backend="h3", frame_alignment=17)
         judge = _by_mode_judge(clip=158, extend=124)
@@ -1967,7 +1964,7 @@ class TestVideoCliAutoChain:
         )
 
         args = captured["args"]
-        family = video_family_on_platform(_H3_CONFIG, "h3")
+        family = video_family(_H3_CONFIG, "h3")
         assert args.video_parts == plan_new(481, family, lambda frames: frames <= 158, lambda frames: frames <= 124)
         assert len(args.video_parts) == 5 and args.video_parts[0].frames == args.num_frames == 158
         load = captured["backend"].load_model.call_args.kwargs

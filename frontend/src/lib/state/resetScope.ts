@@ -88,7 +88,7 @@ export const FIELD_SCOPE: Record<keyof DraftState, Scope> = {
   postprocessTransparent: 'settings',
   videoUpscaleEnabled: 'settings',
   videoUpscaleFactor: 'settings',
-  videoUpscaleReview: 'settings',
+  videoReview: 'settings',
 
   extendFrames: 'extendSettings',
 

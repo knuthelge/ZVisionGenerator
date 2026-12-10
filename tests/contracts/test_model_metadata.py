@@ -10,6 +10,7 @@ from tests._factories import video_config
 from zvisiongenerator.downloads.declaration import companion_targets, declared_repo_ids, model_targets, role_targets
 from zvisiongenerator.utils.ltx_facts import EULER_ANCESTRAL, LTX_SAMPLERS
 from zvisiongenerator.utils.config import video_family
+from zvisiongenerator.utils.h3_memory import H3_TAIL_FRAMES
 from zvisiongenerator.utils.h3_preset import h3_mlx_preset, h3_preset
 from zvisiongenerator.utils.ideogram4_instant import LINKED_COMPONENTS as INSTANT_LINKED
 from zvisiongenerator.utils.ideogram4_instant import LICENSE_FILES, TRANSFORMER_FORMATS
@@ -101,6 +102,10 @@ def test_every_video_family_describes_itself_with_the_shipped_settings(family: s
     assert described.step_options is None or list(described.step_options) == sorted(set(described.step_options))
     assert described.max_steps is None or described.step_options is None or described.step_options[-1] <= described.max_steps
     assert described.carry_frames >= 1 and described.extend_frame_step >= 1
+
+
+def test_h3_carries_the_frames_the_backends_hold_as_the_extend_tail() -> None:
+    assert video_family(video_config(), "h3").carry_frames == H3_TAIL_FRAMES
 
 
 def test_every_ltx_version_names_a_sampler_the_backend_knows_and_a_valid_image_crf() -> None:

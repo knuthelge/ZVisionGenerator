@@ -6,7 +6,7 @@ import functools
 import importlib
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from zvisiongenerator.core.video_family import VideoCapabilities
@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from zvisiongenerator.core.memory_sampler import MemoryUsage
     from zvisiongenerator.core.prompt_enhancer import PromptEnhancer
     from zvisiongenerator.core.seedvr2 import SeedVR2Upscaler
-    from zvisiongenerator.core.video_family import VideoFamily
     from zvisiongenerator.downloads.target import DownloadTarget
     from zvisiongenerator.downloads.target import HubFiles
     from zvisiongenerator.utils.h3_preset import H3MlxPreset, H3Preset
@@ -57,11 +56,9 @@ __all__ = [
     "supports_video_audio",
     "supports_video_extend",
     "supports_video_file_upscale",
-    "supports_video_upscale_review",
     "video_capabilities",
     "video_download_plan",
     "video_family_available",
-    "video_family_on_platform",
     "video_file_upscale_method",
 ]
 
@@ -208,7 +205,7 @@ def video_capabilities(config: dict[str, Any], family: str) -> VideoCapabilities
     """Return what the family can do on this platform, or ``None`` when the config does not describe the family.
 
     The family's capabilities, overlaid by its ``platform_capabilities`` for this platform, then limited by what this
-    platform's video backend supports (audio, extend and upscale review) and by whether it has a backend for the
+    platform's video backend supports (audio and extend) and by whether it has a backend for the
     family at all (without one nothing is possible).
 
     Raises:
@@ -221,25 +218,8 @@ def video_capabilities(config: dict[str, Any], family: str) -> VideoCapabilities
         return None
     flags = {**asdict(described.capabilities), **described.platform_capabilities.get(sys.platform, {})}
     available = video_family_available(family)
-    limits = {"audio": supports_video_audio(), "extend": supports_video_extend(), "upscale_review": supports_video_upscale_review()}
+    limits = {"audio": supports_video_audio(), "extend": supports_video_extend()}
     return VideoCapabilities(**{name: available and flag and limits.get(name, True) for name, flag in flags.items()})
-
-
-def video_family_on_platform(config: dict[str, Any], family: str) -> "VideoFamily | None":
-    """Return the description of a video family as this platform runs it, or ``None`` when the config does not describe it.
-
-    The family's ``carry_frames`` are replaced by its ``platform_carry_frames`` entry for this platform, so the window an
-    extension generates (and the estimate, rewrite context and request built from it) matches what the backend renders.
-
-    Raises:
-        ValueError: If the family's description is malformed.
-    """
-    from zvisiongenerator.utils.config import video_family
-
-    described = video_family(config, family)
-    if described is None or sys.platform not in described.platform_carry_frames:
-        return described
-    return replace(described, carry_frames=described.platform_carry_frames[sys.platform])
 
 
 # --- SeedVR2 upscaler ---
@@ -473,11 +453,6 @@ def supports_video_audio() -> bool:
 
 def supports_video_extend() -> bool:
     """Return whether this platform's video backend can extend a clip (every registered LTX backend can)."""
-    return sys.platform in _VIDEO_BACKENDS_MAP
-
-
-def supports_video_upscale_review() -> bool:
-    """Return whether this platform's video backend can pause after the half-size render of an upscale (every registered LTX backend can)."""
     return sys.platform in _VIDEO_BACKENDS_MAP
 
 

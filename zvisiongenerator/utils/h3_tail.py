@@ -8,21 +8,26 @@ from __future__ import annotations
 
 import json
 import struct
+from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 from safetensors.numpy import load as _load_tensors
 from safetensors.numpy import save as _save_tensors
 
-from zvisiongenerator.utils.extend_data import read_extend_data
+from zvisiongenerator.processing.color_match import apply_color_curves, color_curves
+from zvisiongenerator.utils.extend_data import append_extend_data, read_extend_data
 from zvisiongenerator.utils.h3_memory import H3_TAIL_LATENT_FRAMES
 
 if TYPE_CHECKING:
     from zvisiongenerator.core.video_types import ExtendSource
 
-__all__ = ["H3Tail", "pack_h3_tail", "unpack_h3_tail", "usable_h3_tail"]
+__all__ = ["MATCH_FRAMES", "H3Tail", "extend_color_curves", "pack_h3_tail", "recolor_frames", "save_h3_tail", "unpack_h3_tail", "usable_h3_tail"]
 
+# The carried frames a colour match measures: the first 17 of the window, before the cross-fade into the new frames.
+MATCH_FRAMES = 17
 _LATENT_CHANNELS = 24
 _FULL_STRIDE = 16
 _HALF_STRIDE = 32
@@ -47,6 +52,12 @@ def pack_h3_tail(tail: H3Tail, *, frame_count: int) -> bytes:
     tensors = {"full": tail.full, "half": tail.half, "curves": tail.curves}
     present = {name: np.ascontiguousarray(array) for name, array in tensors.items() if array is not None}
     return _save_tensors(present, metadata={_FRAME_COUNT_KEY: str(frame_count)})
+
+
+def save_h3_tail(path: Path, tail: H3Tail | None, *, frame_count: int) -> None:
+    """Append *tail* to the video at *path* as its extend data; *frame_count* is the frame count of the file that keeps it. ``None`` stores nothing."""
+    if tail is not None:
+        append_extend_data(path, pack_h3_tail(tail, frame_count=frame_count))
 
 
 def unpack_h3_tail(data: bytes, *, width: int, height: int, frame_count: int) -> H3Tail | None:
@@ -81,6 +92,23 @@ def usable_h3_tail(source: ExtendSource, *, upscale: bool = False) -> H3Tail | N
     if tail is None or (upscale and tail.half is None):
         return None
     return tail
+
+
+def extend_color_curves(stored: H3Tail | None, given: np.ndarray, decoded: np.ndarray) -> np.ndarray | None:
+    """Return the colour curves to apply to the new frames of an Extend window: the source's stored ones, or else measured.
+
+    A source with stored latents (*stored*) has its own curves, or none, and they are used as they are. Without stored
+    latents the tail was encoded, which shifts the tone, so the curves map the first ``MATCH_FRAMES`` *decoded* frames of the
+    window back to the *given* frames of the source they were made from.
+    """
+    if stored is not None:
+        return stored.curves
+    return color_curves(given[:MATCH_FRAMES], decoded[:MATCH_FRAMES])
+
+
+def recolor_frames(frames: Iterable[np.ndarray], curves: np.ndarray | None) -> Iterable[np.ndarray]:
+    """Return *frames* mapped through *curves*, or as they are when there are none."""
+    return frames if curves is None else (apply_color_curves(frame, curves) for frame in frames)
 
 
 def _has_layout(array: np.ndarray | None, dtype: type, shape: tuple[int, ...]) -> bool:

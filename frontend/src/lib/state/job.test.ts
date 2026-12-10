@@ -1492,6 +1492,26 @@ describe('jobStore review before upscaling', () => {
       expect(reviewVideoUrl(jobStore.current!)).not.toBe(first);
     });
 
+    it('keeps the prompt, the opening point and the third button’s text of a video review, from the event and from a snapshot', async () => {
+      const review = { iteration: 1, version: 2, prompt: 'She walks to the door.', start: 3.5, discard_label: 'Keep only parts 1–12' };
+      source().emit('job_paused', { type: 'job_paused', mode: 'video', review });
+      expect(jobStore.current?.review).toEqual({ ...review, attempt: 1 });
+
+      jobStore.clearJob();
+      await jobStore.reconnectActiveJob({ snapshot: {
+        id: 'job-vkeep', job_id: 'job-vkeep', workflow: 'txt2vid', job_type: 'txt2vid', status: 'paused', prompt: 'P', model: 'ltx', runs: 1,
+        created_at: '', event_count: 7, paused: true, review, supported_controls: ['approve', 'retake', 'discard', 'quit'],
+        last_event: { type: 'job_paused', event_id: 7, review },
+      } });
+      expect(jobStore.current?.review).toEqual({ ...review, attempt: 1 });
+      expect(jobStore.current?.message).toBe('Waiting for your review.');
+    });
+
+    it('leaves out the fields a review lacks or sends in the wrong form', () => {
+      source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { iteration: 1, version: 1, prompt: 4, start: 'x', discard_label: null } });
+      expect(jobStore.current?.review).toEqual({ iteration: 1, attempt: 1, version: 1 });
+    });
+
     it('restores a waiting review from a reconnect snapshot, including after the first decision and before job_resumed', async () => {
       jobStore.clearJob();
       await jobStore.reconnectActiveJob({ snapshot: {

@@ -122,7 +122,7 @@ Recents are kept in the app database on the server, not in the browser, so they 
 | **Audio track** | In Video, an audio or video file the clip follows. See [Audio track](#audio-track) | [Follow an audio track](../guides/video.md#audio-track) |
 | **Upscale** | Images only: the factor, **Denoise**, and **Review** before upscaling | [Get a larger image](../guides/images.md#upscale-while-generating) |
 | **Post-processing** | **Sharpen**, **Contrast**, **Saturation** and **Transparent** (images) | [Sharpen and adjust contrast and saturation](../guides/images.md#sharpen-and-adjust-contrast-and-saturation) |
-| **Video** | **Audio**, **Low memory**, and the clip's own **Upscale** with its factor and **Review** | [Add sound or an audio track](../guides/video.md#sound), [Video as it's made](../concepts/upscaling.md#video-upscale) |
+| **Video** | **Audio**, **Low memory**, the clip's own **Upscale** with its factor, and **Review** | [Add sound or an audio track](../guides/video.md#sound), [Video as it's made](../concepts/upscaling.md#video-upscale) |
 
 Groups and rows only show when the model and tab use them.
 
@@ -248,7 +248,7 @@ Keys are in [Keyboard shortcuts](shortcuts.md#workspace); the same controls work
 
 - **Video:** **Skip** and **Cancel** act on the video being made. Nothing is saved for it unless it was on its final step, in which case it is saved first. A video made in parts keeps the parts that finished, with **Skip** as with **Cancel**; see [While it makes parts](../guides/video.md#while-it-makes-parts). On a Mac, MiniMax H3 text to video can't stop in the middle of a clip, so **Skip** and **Cancel** take effect when the clip finishes, and the clip is kept.
 - **While prompts are rewritten:** a job with **Enhance each image when generating** rewrites every prompt before the model loads. **Skip** skips the current rewrite, and that image uses your own prompt. **Cancel** stops the job before the model loads. A job from an idea writes its prompts the same way; see [Writing from an idea](../concepts/prompt-enhancer.md#writing-from-an-idea) for what **Skip** does there.
-- **Review before upscaling:** with [review](../concepts/upscaling.md#review-before-upscaling) on, the job waits for you to **Approve**, **Retake** or **Discard** the small render. A **Review** badge on the **Workspace** button shows it from the other pages.
+- **Review:** with review on, the job waits for you to approve, retake or discard the render. See [Review before upscaling](../concepts/upscaling.md#review-before-upscaling) for an image and [Review a clip](../guides/video.md#review-a-clip) for a video. A **Review** badge on the **Workspace** button shows it from the other pages.
 - **Cancelling a download:** **Cancel** stops a download at once. Finished files are kept and the file in progress starts over next time. A job that only waits for a download started from the [Models](models.md) page is cancelled, and the download keeps going.
 - **Lost connection:** the job keeps running, and the controls come back when the page reconnects. See [Troubleshooting](../reference/troubleshooting.md#web-ui-messages).
 

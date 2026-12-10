@@ -70,8 +70,8 @@ class ExtendInspection:
 def window_frames(extend_frames: int, family: VideoFamily | None = None) -> int:
     """Return the frames generated for an extension: the carried frames plus the new ones (LTX: 25 + 8n), moved to the family's frame rule.
 
-    The sum is already valid when the carried frames fill whole blocks (LTX 25, H3 on CUDA 22); a family that carries a single
-    frame (H3 on macOS) moves it up to the next valid count.
+    The sum is already valid when the carried frames fill whole blocks (LTX 25, H3 22 on every platform); a family whose carry
+    does not is moved up to the next valid count.
 
     Args:
         extend_frames: The new frames.

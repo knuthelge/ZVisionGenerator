@@ -49,7 +49,6 @@ from zvisiongenerator.backends.cuda.video.h3.sources import resolve_base_files, 
 from zvisiongenerator.backends.cuda.video.runtime import configure_torch_runtime, fit_image
 from zvisiongenerator.backends.cuda.video.token_chunking import chunk_tokens
 from zvisiongenerator.core.video_types import ExtendSegment
-from zvisiongenerator.processing.color_match import apply_color_curves, color_curves
 from zvisiongenerator.utils.audio_resample import resample_audio
 from zvisiongenerator.utils.audio_track import read_track, window_waveform
 from zvisiongenerator.utils.h3_memory import (
@@ -68,11 +67,10 @@ from zvisiongenerator.utils.h3_memory import (
     h3_refine_windows,
     h3_upscale_keeps_transformer,
 )
-from zvisiongenerator.utils.extend_data import append_extend_data
 from zvisiongenerator.utils.h3_converted import read_converted_h3
 from zvisiongenerator.utils.h3_preset import H3Files, H3Preset, job_preset
 from zvisiongenerator.utils.h3_ref2va import load_h3_reference, task_tag
-from zvisiongenerator.utils.h3_tail import H3Tail, pack_h3_tail, usable_h3_tail
+from zvisiongenerator.utils.h3_tail import H3Tail, extend_color_curves, recolor_frames, save_h3_tail, usable_h3_tail
 from zvisiongenerator.utils.input_images import open_image_upright
 from zvisiongenerator.utils.lora_size import lora_files_bytes
 from zvisiongenerator.utils.memory_grade import CUDA_RAM_RATIOS, TOO_LARGE, grade
@@ -101,7 +99,6 @@ _RESOLUTION_FOR_UPSCALE = 2 * H3_ROW_PIXELS  # stage 1 runs at half size, which 
 _PHASE = "video"
 _PHASE_STAGE_1 = "video_upscale_stage_1"
 _PHASE_STAGE_2 = "video_upscale_stage_2"
-_MATCH_FRAMES = 17  # the carried frames the colour match measures: the first 17 of the window, before the cross-fade into the new frames
 
 
 @dataclass(frozen=True)
@@ -329,12 +326,6 @@ def _pinned(stored: np.ndarray) -> torch.Tensor:
     import torch
 
     return torch.from_numpy(stored).float()[None]
-
-
-def _save_tail(path: Path, tail: H3Tail | None, *, frame_count: int) -> None:
-    """Append *tail* to the video at *path* as its extend data; *frame_count* is the frame count of the file that will keep it. ``None`` stores nothing."""
-    if tail is not None:
-        append_extend_data(path, pack_h3_tail(tail, frame_count=frame_count))
 
 
 # ---- Stages: each loads its models, returns CPU results and lets go of the models on return -------------------------------
@@ -718,24 +709,12 @@ def _check_extend_arguments(model: _H3Model, source: ExtendSource, extend_frames
         raise ValueError(f"MiniMax H3 extends clips whose size is a multiple of {H3_ROW_PIXELS}; the source is {source.width}x{source.height}.")
 
 
-def _window_curves(clip: _Rendered, given: np.ndarray, stored: H3Tail | None) -> np.ndarray | None:
-    """Return the colour curves to apply to the window's new frames: the source's stored ones, or else measured.
-
-    A source with stored latents has its own curves, or none, and they are used as they are. Without stored latents the
-    tail was encoded, which shifts the tone, so the curves map the first ``_MATCH_FRAMES`` decoded frames of the window back
-    to the *given* frames of the source they were made from.
-    """
-    if stored is not None:
-        return stored.curves
-    return color_curves(given[:_MATCH_FRAMES], clip.frames[:_MATCH_FRAMES])
-
-
 def _write_segment(clip: _Rendered, source: ExtendSource, extend_frames: int, directory: Path, *, audio: bool, given: np.ndarray, stored: H3Tail | None) -> ExtendSegment:
     """Write the new part of a decoded extension window: its frames to ``segment.mp4`` and, with *audio*, its sound to ``segment.wav``.
 
     The 22 frames of the carried tail, and the sound that covers them, are dropped. The video is encoded with the
     source's size, frame rate and colour tags so that it can be stream-copied onto it. The WAV starts exactly at the new
-    part and runs at the join's sample rate. The new frames go through the colour curves of :func:`_window_curves` (*given* is the
+    part and runs at the join's sample rate. The new frames go through the colour curves of :func:`~zvisiongenerator.utils.h3_tail.extend_color_curves` (*given* is the
     source's tail, *stored* its stored latents). The window's latents, with the curves, are appended to ``segment.mp4`` for the file the part is joined into (``source.frame_count + extend_frames`` frames).
 
     Raises:
@@ -746,10 +725,10 @@ def _write_segment(clip: _Rendered, source: ExtendSource, extend_frames: int, di
         raise RuntimeError(f"The extension window decoded to {len(clip.frames)} frames, expected {expected}.")
     video_path = directory / "segment.mp4"
     command = build_segment_command(source.width, source.height, source.fps_text, video_path, color_space=source.color_space, color_primaries=source.color_primaries, color_trc=source.color_trc)
-    curves = _window_curves(clip, given, stored)
+    curves = extend_color_curves(stored, given, clip.frames)
     new_frames = clip.frames[conditioning.TAIL_FRAMES :]
-    write_segment_frames(new_frames if curves is None else (apply_color_curves(frame, curves) for frame in new_frames), command)
-    _save_tail(video_path, None if clip.tail is None else replace(clip.tail, curves=curves), frame_count=source.frame_count + extend_frames)
+    write_segment_frames(recolor_frames(new_frames, curves), command)
+    save_h3_tail(video_path, None if clip.tail is None else replace(clip.tail, curves=curves), frame_count=source.frame_count + extend_frames)
     if not audio:
         return ExtendSegment(video_path=video_path)
     audio_path = directory / "segment.wav"
@@ -782,7 +761,7 @@ def _extend(
 
     A source that stored its latents (``usable_h3_tail``; at both sizes with *upscale*) has them pinned: nothing is encoded and
     no curve is measured, and the curves it stored, if any, are applied to the new frames. Any other source has its tail encoded and the
-    new frames colour matched (see :func:`_window_curves`). Either way the segment stores the window's latents and the curves.
+    new frames colour matched (see :func:`~zvisiongenerator.utils.h3_tail.extend_color_curves`). Either way the segment stores the window's latents and the curves.
     """
     stored = usable_h3_tail(source, upscale=upscale)
     tail = read_source_tail(source, frames=conditioning.TAIL_FRAMES)
@@ -843,7 +822,7 @@ def _render_clip(
         else:
             clip = _render_upscaled(model, spec, step_callback=step_callback, review=review)
         _write_video(clip, output_path)
-        _save_tail(output_path, clip.tail, frame_count=len(clip.frames))
+        save_h3_tail(output_path, clip.tail, frame_count=len(clip.frames))
 
 
 def _check_system_memory(loras: Sequence[tuple[Path, float]], *, vision: bool = False) -> None:

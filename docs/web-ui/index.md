@@ -27,7 +27,7 @@ The **top bar** runs along the top of every page:
 
 - **The project picker**, after the logo, sets the [project](../concepts/projects.md) you work in, or **All files**.
 - **The three tabs**, on the Workspace only, choose what you make. **Audio** is left out on a machine that can't run an audio model.
-- **The pages**: Workspace, Prompts, Gallery, Models and Config. While a job waits for your review before it upscales, the Workspace button carries a **Review** badge on every page. See [Review before upscaling](../concepts/upscaling.md#review-before-upscaling).
+- **The pages**: Workspace, Prompts, Gallery, Models and Config. While a job waits for your review, the Workspace button carries a **Review** badge on every page. See [Review before upscaling](../concepts/upscaling.md#review-before-upscaling) and [Review a clip](../guides/video.md#review-a-clip).
 - **The clock button** opens the [Job log](job-log.md).
 
 | Tab | Makes |

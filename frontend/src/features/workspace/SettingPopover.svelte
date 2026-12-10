@@ -475,9 +475,9 @@
       {/if}
       {#if caps.showVideoUpscale}
         <label class="pop-row">Upscale {s.videoUpscaleFactor}× after the clip<Toggle ariaLabel="Video upscale" checked={s.videoUpscaleEnabled} disabled={busy} onchange={(e) => draft.update('videoUpscaleEnabled', (e.currentTarget as HTMLInputElement).checked)} /></label>
-        {#if caps.showVideoUpscaleReview && s.videoUpscaleEnabled}
-          <label class="pop-row">Review the small render first<Toggle ariaLabel="Review before upscaling" checked={s.videoUpscaleReview} disabled={busy} onchange={(e) => draft.update('videoUpscaleReview', (e.currentTarget as HTMLInputElement).checked)} /></label>
-        {/if}
+      {/if}
+      {#if caps.showVideoReview}
+        <label class="pop-row">Review<Toggle ariaLabel="Review" checked={s.videoReview} disabled={busy} onchange={(e) => draft.update('videoReview', (e.currentTarget as HTMLInputElement).checked)} /></label>
       {/if}
     {:else if key === 'images'}
       <ImagesPopover {context} {images} />

@@ -104,7 +104,7 @@ const DEFAULT_DRAFT: DraftState = {
   upscaleReview: false,
   videoUpscaleEnabled: false,
   videoUpscaleFactor: 2,
-  videoUpscaleReview: false,
+  videoReview: false,
   enhancedPrompt: '',
   enhancedScene: '',
   enhancedNextParts: [],
@@ -402,7 +402,7 @@ export const SETTING_KEYS = [
   'postprocessSharpenEnabled', 'postprocessSharpenAmount', 'postprocessContrastEnabled', 'postprocessContrastAmount',
   'postprocessSaturationEnabled', 'postprocessSaturationAmount', 'postprocessTransparent',
   'upscaleEnabled', 'upscaleFactor', 'upscaleDenoise', 'upscaleSteps', 'upscaleGuidance', 'upscaleSharpen', 'upscaleReview',
-  'audio', 'lowMemory', 'autoChain', 'longestPart', 'videoUpscaleEnabled', 'videoUpscaleFactor', 'videoUpscaleReview', 'audioSeconds',
+  'audio', 'lowMemory', 'autoChain', 'longestPart', 'videoUpscaleEnabled', 'videoUpscaleFactor', 'videoReview', 'audioSeconds',
 ] as const satisfies readonly (keyof DraftState)[];
 
 export type SettingKey = (typeof SETTING_KEYS)[number];
@@ -648,7 +648,6 @@ function _applyCapabilityGates(ctx: WorkspaceContext, state: DraftState, sourceF
     const video = modelDefaults as VideoModelDefaults | null;
     const hidden = new Set(video?.hidden_controls ?? []);
     if (hidden.has('video_upscale_enabled')) nextState.videoUpscaleEnabled = false;
-    if (hidden.has('video_upscale_review')) nextState.videoUpscaleReview = false;
     if (hidden.has('low_memory') && video) nextState.lowMemory = video.low_memory;
     if (video?.step_options?.length) nextState.steps = snapSteps(nextState.steps, video.step_options);
     if (workflow === 'extend' && nextState.extendFrames !== null) nextState.extendFrames = snapExtendFrames(nextState.extendFrames, extendStepFor(ctx, model));

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import struct
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from tests._factories import make_extend_source
+from tests._factories import make_extend_source, mp4_box, stub_mp4
 from zvisiongenerator.utils.extend_data import append_extend_data
-from zvisiongenerator.utils.h3_tail import H3Tail, pack_h3_tail, unpack_h3_tail, usable_h3_tail
+from zvisiongenerator.utils import h3_tail
+from zvisiongenerator.utils.h3_tail import MATCH_FRAMES, H3Tail, extend_color_curves, pack_h3_tail, recolor_frames, unpack_h3_tail, usable_h3_tail
 
 WIDTH, HEIGHT, FRAMES = 512, 256, 49
 
@@ -30,7 +30,7 @@ def _unpack(data: bytes, **overrides) -> H3Tail | None:
 def _clip(tmp_path: Path, tail: H3Tail | None, *, frame_count: int = FRAMES) -> Path:
     """Write a minimal MP4 that carries *tail* (when given) for a clip of *frame_count* frames."""
     path = tmp_path / "clip.mp4"
-    path.write_bytes(struct.pack(">I4s", 12, b"ftyp") + b"isom" + struct.pack(">I4s", 18, b"mdat") + b"d" * 10)
+    path.write_bytes(stub_mp4(mp4_box(b"mdat", b"d" * 10)))
     if tail is not None:
         append_extend_data(path, pack_h3_tail(tail, frame_count=frame_count))
     return path
@@ -131,3 +131,46 @@ def test_upscale_accepts_a_tail_with_the_half(tmp_path):
     source = make_extend_source(path=_clip(tmp_path, _tail(half=True)), width=WIDTH, height=HEIGHT, frame_count=FRAMES)
 
     assert usable_h3_tail(source, upscale=True) is not None
+
+
+class TestExtendColorCurves:
+    CURVES = np.tile(np.arange(255, -1, -1, dtype=np.uint8), (3, 1))  # inverts every level
+
+    def test_a_source_with_stored_latents_uses_its_own_curves_and_measures_nothing(self, monkeypatch):
+        monkeypatch.setattr(h3_tail, "color_curves", lambda *_: pytest.fail("measured"))
+
+        assert extend_color_curves(H3Tail(full=_tail().full, curves=self.CURVES), np.zeros((1, 2, 2, 3), np.uint8), np.zeros((1, 2, 2, 3), np.uint8)) is self.CURVES
+
+    def test_stored_latents_without_curves_mean_no_curves_and_no_measuring(self, monkeypatch):
+        monkeypatch.setattr(h3_tail, "color_curves", lambda *_: pytest.fail("measured"))
+
+        assert extend_color_curves(_tail(), np.zeros((1, 2, 2, 3), np.uint8), np.zeros((1, 2, 2, 3), np.uint8)) is None
+
+    def test_without_stored_latents_the_first_match_frames_are_measured(self, monkeypatch):
+        seen: list[tuple[int, int]] = []
+
+        def measure(given, decoded):
+            seen.append((len(given), len(decoded)))
+            return self.CURVES
+
+        monkeypatch.setattr(h3_tail, "color_curves", measure)
+        given, decoded = np.zeros((22, 2, 2, 3), np.uint8), np.zeros((40, 2, 2, 3), np.uint8)
+
+        assert extend_color_curves(None, given, decoded) is self.CURVES
+        assert seen == [(MATCH_FRAMES, MATCH_FRAMES)]
+
+
+class TestRecolorFrames:
+    def test_no_curves_returns_the_frames_themselves(self):
+        frames = [np.full((2, 2, 3), 9, np.uint8)]
+
+        assert recolor_frames(frames, None) is frames
+
+    def test_curves_map_every_frame_through_them(self):
+        curves = np.tile(np.arange(255, -1, -1, dtype=np.uint8), (3, 1))
+        frames = [np.full((2, 2, 3), 10, np.uint8), np.full((2, 2, 3), 200, np.uint8)]
+
+        out = list(recolor_frames(frames, curves))
+
+        assert [int(frame[0, 0, 0]) for frame in out] == [245, 55]
+        assert all(frame.shape == (2, 2, 3) and frame.dtype == np.uint8 for frame in out)

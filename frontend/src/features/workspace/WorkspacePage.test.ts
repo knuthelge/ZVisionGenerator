@@ -918,21 +918,21 @@ describe('WorkspacePage', () => {
     });
 
     describe('for a video', () => {
-      const videoToggle = () => target.querySelector<HTMLInputElement>('#ws-video-upscale-review');
+      const videoToggle = () => target.querySelector<HTMLInputElement>('#ws-video-review');
       const videoSummary = () => target.querySelector('[data-section="video"] .inspector-summary')?.textContent ?? '';
 
       function withoutVideoReviewControl(): WorkspaceContext {
         const context = makeContext();
         for (const definition of Object.values(context.workflow_contract.definitions)) {
-          definition.visible_controls = definition.visible_controls.filter((id) => id !== 'video_upscale_review');
+          definition.visible_controls = definition.visible_controls.filter((id) => id !== 'video_review');
         }
         return context;
       }
 
       function videoReviewSnapshot(extra: Partial<JobSnapshot> = {}): JobSnapshot {
         return jobSnap('job-vreview', 'paused', {
-          workflow: 'txt2vid', job_type: 'Text to Video', model: 'ltx-8', paused: true, review: { iteration: 2, version: 1 }, runs: 4,
-          supported_controls: ['approve', 'discard', 'quit'], settings: { upscale: '2', audio: ['on', 'false'] },
+          workflow: 'txt2vid', job_type: 'Text to Video', model: 'ltx-8', paused: true, review: { iteration: 2, version: 1, prompt: 'She walks to the door.', start: 3.5, discard_label: 'Discard video' }, runs: 4,
+          supported_controls: ['approve', 'retake', 'discard', 'quit'], settings: { audio: ['on', 'false'] },
           last_event: { type: 'job_paused', event_id: 9, review: { iteration: 2, version: 1 } },
           ...extra,
         });
@@ -943,32 +943,33 @@ describe('WorkspacePage', () => {
         draft.update('model', 'ltx-8');
       });
 
-      it('offers the Review toggle under the factor only while upscale is on, and posts the review field only when it is on', async () => {
+      it('offers the Review toggle with or without upscale, and posts the review field only when it is on', async () => {
         await mountWorkspace(makeContext());
         await settle();
-        expect(videoToggle()).toBeNull();
-
-        draft.update('videoUpscaleEnabled', true);
-        await settle();
         expect(videoToggle()).not.toBeNull();
+        expect(videoToggle()!.checked).toBe(false);
         expect(new FormData(target.querySelector('form')!).has('review')).toBe(false);
 
         videoToggle()!.click();
         await settle();
-        expect(draft.state.videoUpscaleReview).toBe(true);
+        expect(draft.state.videoReview).toBe(true);
         expect(new FormData(target.querySelector('form')!).get('review')).toBe('true');
         expect(videoSummary()).toContain('Review');
 
+        // Upscale on or off changes nothing about it.
+        draft.update('videoUpscaleEnabled', true);
+        await settle();
+        expect(videoToggle()!.checked).toBe(true);
         draft.update('videoUpscaleEnabled', false);
         await settle();
-        expect(videoToggle()).toBeNull();
-        expect(new FormData(target.querySelector('form')!).has('review')).toBe(false);
-        expect(videoSummary()).not.toContain('Review');
+        expect(videoToggle()!.checked).toBe(true);
+        expect(new FormData(target.querySelector('form')!).get('review')).toBe('true');
+        expect(videoSummary()).toContain('Review');
       });
 
       it('hides the Review toggle and posts no review when the contract does not list it', async () => {
         draft.update('videoUpscaleEnabled', true);
-        draft.update('videoUpscaleReview', true);
+        draft.update('videoReview', true);
         await mountWorkspace(withoutVideoReviewControl());
         await settle();
         expect(target.querySelector('#ws-video-upscale')).not.toBeNull();
@@ -998,7 +999,15 @@ describe('WorkspacePage', () => {
         expect(new FormData(target.querySelector('form')!).has('review')).toBe(false);
       });
 
-      it('shows the paused video in the overlay, with Approve and Discard and only Stop on the job card under it', async () => {
+      it('keeps the Review choice with the other draft settings, without an upscale', async () => {
+        await mountWorkspace(makeContext());
+        await settle();
+        videoToggle()!.click();
+        await settle();
+        expect(JSON.parse(localStorage.getItem('ziv-workspace-draft-v1') ?? '{}').videoReview).toBe(true);
+      });
+
+      it('shows the paused video in the overlay, with its three buttons and only Stop on the job card under it', async () => {
         workspaceApiMocks.listJobs.mockResolvedValue({ active_job: videoReviewSnapshot(), queued_jobs: [] });
         await mountWorkspace(makeContext({ active_job: videoReviewSnapshot() }));
 
@@ -1008,13 +1017,57 @@ describe('WorkspacePage', () => {
         expect(video.autoplay).toBe(false);
         expect(video.controls).toBe(true);
         expect(video.muted).toBe(false);
-        expect(region.querySelector('.review-line')?.textContent).toContain('Review 2 of 4');
-        expect(region.querySelector('[data-decision="approve"]')).not.toBeNull();
-        expect(region.querySelector('[data-decision="discard"]')).not.toBeNull();
+        expect(region.querySelector('.review-line')?.textContent).toBe('Video 2 of 4');
+        expect([...region.querySelectorAll('[data-decision]')].map((button) => button.textContent?.trim())).toEqual(['Approve', 'Retake', 'Discard video']);
+        expect(region.querySelector('.review-prompt-text')?.textContent).toBe('She walks to the door.');
         const card = target.querySelector<HTMLElement>('.workspace-preview .job-card')!;
         expect(region.contains(card)).toBe(false);
         expect(card.querySelector('button[data-control="quit"]')).not.toBeNull();
         for (const control of ['pause-resume', 'next', 'repeat']) expect(card.querySelector(`button[data-control="${control}"]`)).toBeNull();
+      });
+
+      it('sends a plain Retake without a body and an edited one with the prompt only', async () => {
+        workspaceApiMocks.listJobs.mockResolvedValue({ active_job: videoReviewSnapshot(), queued_jobs: [] });
+        const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+        vi.stubGlobal('fetch', fetchMock);
+        try {
+          await mountWorkspace(makeContext({ active_job: videoReviewSnapshot() }));
+          pressKey('r');
+          await settle();
+          const retakes = () => fetchMock.mock.calls.filter(([url]) => String(url) === '/jobs/job-vreview/controls/retake');
+          expect(retakes()).toHaveLength(1);
+          expect(retakes()[0]![1]).toMatchObject({ method: 'POST', body: undefined });
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+      it('sends the edited prompt of a retake as JSON', async () => {
+        workspaceApiMocks.listJobs.mockResolvedValue({ active_job: videoReviewSnapshot(), queued_jobs: [] });
+        const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+        vi.stubGlobal('fetch', fetchMock);
+        try {
+          await mountWorkspace(makeContext({ active_job: videoReviewSnapshot() }));
+          target.querySelector<HTMLButtonElement>('.review-prompt')!.click();
+          await settle();
+          const box = document.querySelector<HTMLTextAreaElement>('[role="dialog"][aria-label="Retake"] textarea')!;
+          box.value = 'She stops at the door.';
+          box.dispatchEvent(new Event('input', { bubbles: true }));
+          document.querySelector<HTMLButtonElement>('[data-action="retake"]')!.click();
+          await settle();
+          const call = fetchMock.mock.calls.find(([url]) => String(url) === '/jobs/job-vreview/controls/retake');
+          expect(call?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ prompt: 'She stops at the door.' }), headers: { 'Content-Type': 'application/json' } });
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+      it('keeps the review of a reload with its prompt and the third button’s text', async () => {
+        const snapshot = videoReviewSnapshot({ review: { iteration: 1, version: 3, prompt: 'The kept prompt.', start: 2, discard_label: 'Keep only parts 1–12' } });
+        workspaceApiMocks.listJobs.mockResolvedValue({ active_job: snapshot, queued_jobs: [] });
+        await mountWorkspace(makeContext({ active_job: snapshot }));
+        expect(target.querySelector('.review-prompt-text')?.textContent).toBe('The kept prompt.');
+        expect(target.querySelector('[data-decision="discard"]')?.textContent?.trim()).toBe('Keep only parts 1–12');
       });
     });
   });

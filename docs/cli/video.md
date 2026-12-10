@@ -58,7 +58,7 @@ You get a new file: the clip, followed by what happens next, with sound. The sou
 
 - `--extend-seconds 4` sets the length to add (the default is `2`), and `--extend-frames 96` does the same in frames. The length is rounded to whole steps of 8 frames, or 17 with MiniMax H3.
 - `--extend-from 3.2` continues from 3.2 seconds into the clip instead of its end: the frame there is the last one kept, and what follows it is dropped from the new file. The clip needs at least 25 frames before that point.
-- `--upscale 2` makes the new part at half the clip's size and upscales it to the clip's size, so the file keeps its size. The clip's width and height must then be multiples of 64, which a clip made with `--upscale` always has. `--review` pauses before the upscale, as in [Upscale while generating](#upscale-while-generating).
+- `--upscale 2` makes the new part at half the clip's size and upscales it to the clip's size, so the file keeps its size. The clip's width and height must then be multiples of 64, which a clip made with `--upscale` always has. `--review` pauses before the upscale, as in [Review each clip](#review).
 - The size and length are the source's, so the options that choose them are refused; the list is in the [command reference](reference.md#ziv-video).
 - To carry a track on, extend with the same file: `ziv-video --extend clip.mp4 --audio-file song.mp3`. Without `--audio-start`, the extension starts where the source's sound ended.
 
@@ -102,6 +102,14 @@ With `--auto-chain`, `--enhance` writes the scene and one action per part before
 
 By default the scene is rewritten to say only how things look; `--enhance parts=action` keeps your scene exactly and writes only the actions. If the enhancer can't write a text for every part, the job is made with your own texts and a warning; see [The enhancer could not write a text for each part](../reference/troubleshooting.md#parts-not-written). A job made as one clip is enhanced as before.
 
+## Review each clip (--review) { #review }
+
+```bash
+ziv-video -m ltx-4 --review --prompt "A sailing boat crossing a bay at golden hour"
+```
+
+`--review` needs a terminal. Each clip, extension or part pauses once, before its upscale when `--upscale` is given, and the command prints the clip's path. Press ++y++ to approve it, ++r++ to make it again with a new seed, ++n++ to end the video (the prompt says what is kept, such as `discard video` or `keep only part 1`) or ++q++ to quit the batch. After ++r++ it asks for a new action; Enter keeps the text. It works with `--extend` and `--auto-chain` too. See [Review a clip](../guides/video.md#review-a-clip).
+
 ## Use MiniMax H3 { #minimax-h3 }
 
 ```bash
@@ -130,10 +138,10 @@ ziv-video -m h3 --extend clip.mp4 --reference man.png --extend-seconds 4 --promp
 ## Upscale while generating
 
 ```bash
-ziv-video -m ltx-4 --upscale 2 --review --prompt "A sailing boat crossing a bay at golden hour"
+ziv-video -m ltx-4 --upscale 2 --prompt "A sailing boat crossing a bay at golden hour"
 ```
 
-The clip is rendered at half size, enlarged 2× and refined at full size. Width and height are rounded to 64 pixels so the half-size stage stays on the 32 pixel grid. `--review` pauses after each half-size render: press ++y++ to upscale it, ++r++ to make it again with a new seed, ++n++ to discard it or ++q++ to quit. `--upscale` also works with `--extend` and `--auto-chain`; with `--auto-chain` every part is upscaled and pauses for review. The first use downloads the upsampler on Windows and Linux. See [Upscaling](../concepts/upscaling.md#video-upscale).
+The clip is rendered at half size, enlarged 2× and refined at full size. Width and height are rounded to 64 pixels so the half-size stage stays on the 32 pixel grid. `--upscale` also works with `--extend` and `--auto-chain`; with `--auto-chain` every part is upscaled. The first use downloads the upsampler on Windows and Linux. See [Upscaling](../concepts/upscaling.md#video-upscale).
 
 ## Use a LoRA or save memory
 
@@ -201,7 +209,8 @@ Every flag, with its default and limits, is in the [command reference](reference
 | `--longest-part` | The longest a part may be, in seconds | **Longest part (s)** |
 | `--next-part` | The action of one part after the first, repeated for more parts | **Parts** boxes |
 | `--lora` | LoRAs and their weights | **LoRAs** |
-| `--upscale 2`, `--review` | Upscale while generating, and approve each small render | **Upscale**, **Review** |
+| `--upscale 2` | Upscale while generating | **Upscale** |
+| `--review` | Pause on each clip or part to approve, retake or discard it | **Review** |
 | `--low-memory`, `--no-low-memory` | Free each part of the model once it has run | **Low memory** |
 | `-o` | The output folder | **Output folder** (Config page) |
 | `--format` | Output format; only `mp4` | |

@@ -744,6 +744,70 @@ def test_dummy_job_route_is_not_exposed_by_production_app(monkeypatch):
     assert "/jobs/dummy" not in openapi_response.json()["paths"]
 
 
+class TestControlRoutePrompt:
+    """The control route hands a retake's optional JSON ``prompt`` to the runner and maps its refusals to status codes."""
+
+    @pytest.fixture
+    def calls(self, monkeypatch):
+        recorded: list[tuple[str, str, str | None]] = []
+
+        def _queue(job_id, action, *, prompt=None):
+            recorded.append((job_id, action, prompt))
+            return {"job_id": job_id, "action": action, "status": "queued"}
+
+        monkeypatch.setattr(web_server.web_runner, "queue_job_control", _queue)
+        return recorded
+
+    def test_a_control_without_a_body_carries_no_prompt(self, calls):
+        with TestClient(web_server.app) as client:
+            response = client.post("/jobs/job-1/controls/retake")
+
+        assert response.status_code == 200
+        assert calls == [("job-1", "retake", None)]
+
+    @pytest.mark.parametrize("body", [{}, {"prompt": None}], ids=["empty-object", "null"])
+    def test_a_body_without_text_carries_no_prompt(self, calls, body):
+        with TestClient(web_server.app) as client:
+            response = client.post("/jobs/job-1/controls/retake", json=body)
+
+        assert response.status_code == 200
+        assert calls == [("job-1", "retake", None)]
+
+    def test_a_retake_body_reaches_the_runner(self, calls):
+        with TestClient(web_server.app) as client:
+            response = client.post("/jobs/job-1/controls/retake", json={"prompt": "She turns."})
+
+        assert response.status_code == 200
+        assert calls == [("job-1", "retake", "She turns.")]
+
+    @pytest.mark.parametrize("body", [["text"], "text", {"prompt": 3}, {"prompt": ["a"]}], ids=["list", "string", "number", "list-prompt"])
+    def test_a_body_of_the_wrong_shape_is_refused_before_the_runner(self, calls, body):
+        with TestClient(web_server.app) as client:
+            response = client.post("/jobs/job-1/controls/retake", json=body)
+
+        assert response.status_code == 422
+        assert calls == []
+
+    def test_a_body_that_is_not_json_is_refused_before_the_runner(self, calls):
+        with TestClient(web_server.app) as client:
+            response = client.post("/jobs/job-1/controls/retake", content=b"{not json", headers={"content-type": "application/json"})
+
+        assert response.status_code == 422
+        assert calls == []
+
+    @pytest.mark.parametrize(("error", "status"), [(ValueError("blank"), 422), (web_server.UnsupportedJobControlError("decided"), 409), (KeyError("job-1"), 404)])
+    def test_the_runners_refusals_map_to_status_codes(self, monkeypatch, error, status):
+        def _refuse(job_id, action, *, prompt=None):
+            raise error
+
+        monkeypatch.setattr(web_server.web_runner, "queue_job_control", _refuse)
+        with TestClient(web_server.app) as client:
+            response = client.post("/jobs/job-1/controls/retake", json={"prompt": "x"})
+
+        assert response.status_code == status
+        assert set(response.json()) == {"detail"}
+
+
 def test_cancel_route_returns_terminal_status_for_finished_jobs(monkeypatch):
     """Cancelling a terminal job should report the real terminal state without queuing controls."""
     queued_controls: list[tuple[str, str]] = []
@@ -1322,7 +1386,7 @@ def test_submit_image_job_review_needs_upscale(monkeypatch, tmp_path, form, revi
     assert list(response["supported_controls"]) == controls
 
 
-def _patch_video_submit_dependencies(monkeypatch, *, review_supported: bool, submitted: list[dict[str, object]]) -> None:
+def _patch_video_submit_dependencies(monkeypatch, *, submitted: list[dict[str, object]]) -> None:
     monkeypatch.setattr(video_clip_module, "resolve_model_path", lambda model, **_: model)
     monkeypatch.setattr(
         video_clip_module,
@@ -1331,7 +1395,6 @@ def _patch_video_submit_dependencies(monkeypatch, *, review_supported: bool, sub
     )
     monkeypatch.setattr(video_clip_module, "resolve_video_defaults", lambda *_args: {"steps": 8, "width": 704, "height": 448, "num_frames": 49})
     monkeypatch.setattr(web_server, "require_ffmpeg", lambda: None)
-    monkeypatch.setattr(web_server, "supports_video_upscale_review", lambda: review_supported)
     monkeypatch.setattr(web_server.web_runner, "submit_video_request_job", lambda **kwargs: submitted.append(kwargs) or "job-123")
 
 
@@ -1339,17 +1402,17 @@ def _patch_video_submit_dependencies(monkeypatch, *, review_supported: bool, sub
     ("form", "review", "controls"),
     [
         ({"upscale": "2", "review": "on"}, True, ["next", "pause", "resume", "repeat", "approve", "retake", "discard", "quit"]),
+        ({"review": "on"}, True, ["next", "pause", "resume", "repeat", "approve", "retake", "discard", "quit"]),
         ({"upscale": "2"}, False, ["next", "pause", "resume", "repeat", "quit"]),
-        ({"review": "on"}, False, ["next", "pause", "resume", "repeat", "quit"]),
         ({"upscale": "2", "review": "off"}, False, ["next", "pause", "resume", "repeat", "quit"]),
     ],
 )
-def test_submit_video_job_review_needs_upscale(monkeypatch, tmp_path, form, review, controls):
-    """A video review is carried only with upscale on, and only then do approve, retake and discard become controls."""
+def test_submit_video_job_review_is_independent_of_upscale(monkeypatch, tmp_path, form, review, controls):
+    """A video review is carried with or without an upscale, and only a review makes approve, retake and discard controls."""
     web_config = make_web_config()
     web_config.output_dir = str(tmp_path)
     submitted: list[dict[str, object]] = []
-    _patch_video_submit_dependencies(monkeypatch, review_supported=True, submitted=submitted)
+    _patch_video_submit_dependencies(monkeypatch, submitted=submitted)
 
     response = web_server._submit_video_job({"model": "ltx-8", "prompt": "a lake", **form}, web_config)
 
@@ -1360,7 +1423,6 @@ def test_submit_video_job_review_needs_upscale(monkeypatch, tmp_path, form, revi
 @pytest.mark.parametrize(
     ("capability", "form"),
     [
-        ("upscale_review", {"upscale": "2", "review": "on"}),
         ("i2v", {"image_path": "ref.png"}),
         ("end_frame", {"image_path": "ref.png", "end_image_path": "end.png"}),
     ],
@@ -1373,7 +1435,7 @@ def test_submit_video_job_refuses_what_the_model_family_cannot_do(monkeypatch, t
     data["video_families"]["ltx"]["capabilities"][capability] = False
     use_model_metadata(monkeypatch, tmp_path, data)
     submitted: list[dict[str, object]] = []
-    _patch_video_submit_dependencies(monkeypatch, review_supported=True, submitted=submitted)
+    _patch_video_submit_dependencies(monkeypatch, submitted=submitted)
     monkeypatch.setattr(web_server, "_resolve_reference_image", lambda _form, _output_dir, path_key="image_path": form.get(path_key))
 
     with pytest.raises(ValueError):
@@ -1382,16 +1444,13 @@ def test_submit_video_job_refuses_what_the_model_family_cannot_do(monkeypatch, t
     assert submitted == []
 
 
-@pytest.mark.parametrize("supported", [True, False])
-def test_workspace_contract_hides_the_video_review_control_where_unsupported(monkeypatch, supported):
-    monkeypatch.setattr(web_server, "supports_video_upscale_review", lambda: supported)
+def test_workspace_contract_offers_the_video_review_control_on_every_video_workflow():
     definitions = web_server._build_workflow_contract(audio_config())["definitions"]
 
-    for workflow in ("txt2vid", "img2vid"):
-        assert ("video_upscale_review" in definitions[workflow]["visible_controls"]) is supported
-        assert "video_upscale_enabled" in definitions[workflow]["visible_controls"]
+    for workflow in ("txt2vid", "img2vid", "extend"):
+        assert "video_review" in definitions[workflow]["visible_controls"]
     for workflow in ("txt2img", "img2img"):
-        assert "video_upscale_review" not in definitions[workflow]["visible_controls"]
+        assert "video_review" not in definitions[workflow]["visible_controls"]
         assert "image_upscale_review" in definitions[workflow]["visible_controls"]
 
 
@@ -1823,7 +1882,7 @@ def test_submit_video_job_takes_a_typed_last_frame_path(monkeypatch, tmp_path):
     write_png(first)
     write_png(last)
     submitted: list[dict[str, object]] = []
-    _patch_video_submit_dependencies(monkeypatch, review_supported=True, submitted=submitted)
+    _patch_video_submit_dependencies(monkeypatch, submitted=submitted)
 
     response = web_server._submit_video_job({"workflow": "img2vid", "model": "ltx-8", "prompt": "a lake", "image_path": str(first), "end_image_path": str(last)}, web_config)
 
@@ -1841,7 +1900,7 @@ def test_submit_video_job_saves_an_uploaded_last_frame_and_records_it_in_the_job
     first = tmp_path / "first.png"
     write_png(first)
     submitted: list[dict[str, object]] = []
-    _patch_video_submit_dependencies(monkeypatch, review_supported=True, submitted=submitted)
+    _patch_video_submit_dependencies(monkeypatch, submitted=submitted)
     upload = UploadFile(file=io.BytesIO(first.read_bytes()), filename="last.png")
     form = FormData([("workflow", "img2vid"), ("model", "ltx-8"), ("prompt", "a lake"), ("image_path", str(first)), ("end_image_path", "/not/used.png"), ("end_image_file", upload)])
 
@@ -1859,7 +1918,7 @@ def test_submit_video_job_refuses_a_last_frame_without_a_first_frame(monkeypatch
     web_config.output_dir = str(tmp_path)
     last = tmp_path / "last.png"
     write_png(last)
-    _patch_video_submit_dependencies(monkeypatch, review_supported=True, submitted=[])
+    _patch_video_submit_dependencies(monkeypatch, submitted=[])
 
     with pytest.raises(ValueError):
         web_server._submit_video_job({"workflow": "txt2vid", "model": "ltx-8", "prompt": "a lake", "end_image_path": str(last)}, web_config)
@@ -1909,7 +1968,7 @@ def test_a_video_job_is_recorded_from_its_first_frame_whatever_workflow_was_post
     web_config = make_web_config()
     web_config.output_dir = str(tmp_path / "out")
     submitted: list[dict[str, object]] = []
-    _patch_video_submit_dependencies(monkeypatch, review_supported=True, submitted=submitted)
+    _patch_video_submit_dependencies(monkeypatch, submitted=submitted)
     form = {"model": "ltx-8", "prompt": "a lake"}
     if posted is not None:
         form["workflow"] = posted
@@ -1929,7 +1988,7 @@ def test_image_to_video_without_a_first_frame_is_still_refused(monkeypatch, tmp_
     web_config = make_web_config()
     web_config.output_dir = str(tmp_path)
     submitted: list[dict[str, object]] = []
-    _patch_video_submit_dependencies(monkeypatch, review_supported=True, submitted=submitted)
+    _patch_video_submit_dependencies(monkeypatch, submitted=submitted)
 
     with pytest.raises(ValueError):
         web_server._submit_video_job({"workflow": "img2vid", "model": "ltx-8", "prompt": "a lake"}, web_config)
@@ -2000,22 +2059,21 @@ def test_generate_rejects_sharpen_amounts_outside_the_safe_range(amount):
         web_server._validate_image_args(_make_args(sharpen=amount, image_strength=0.5, quantize=None, runs=1))
 
 
-def test_generate_endpoint_answers_400_for_a_video_review_the_platform_cannot_pause(monkeypatch, tmp_path):
-    """The 400 reaches the HTTP client of POST /api/generate, and nothing is queued."""
+def test_generate_endpoint_accepts_a_video_review_without_an_upscale(monkeypatch, tmp_path):
+    """POST /api/generate queues a video job that asks for a review, with or without an upscale."""
     web_config = make_web_config()
     web_config.output_dir = str(tmp_path)
     monkeypatch.setattr(web_server, "load_web_config", lambda: web_config)
     submitted: list[dict[str, object]] = []
-    _patch_video_submit_dependencies(monkeypatch, review_supported=False, submitted=submitted)
+    _patch_video_submit_dependencies(monkeypatch, submitted=submitted)
 
     with TestClient(web_server.app) as client:
-        refused = client.post("/api/generate", data={"mode": "video", "model": "ltx-8", "prompt": "a lake", "upscale": "2", "review": "true"})
-        ignored = client.post("/api/generate", data={"mode": "video", "model": "ltx-8", "prompt": "a lake", "review": "true"})
+        with_upscale = client.post("/api/generate", data={"mode": "video", "model": "ltx-8", "prompt": "a lake", "upscale": "2", "review": "true"})
+        without = client.post("/api/generate", data={"mode": "video", "model": "ltx-8", "prompt": "a lake", "review": "true"})
 
-    assert refused.status_code == 400
-    assert ignored.status_code == 200
-    assert ignored.json()["supported_controls"] == ["next", "pause", "resume", "repeat", "quit"]
-    assert len(submitted) == 1
+    assert (with_upscale.status_code, without.status_code) == (200, 200)
+    assert without.json()["supported_controls"] == ["next", "pause", "resume", "repeat", "approve", "retake", "discard", "quit"]
+    assert [call["args"].review for call in submitted] == [True, True]
 
 
 # ── Extend: source inspection, picker purpose and submission ────────────────

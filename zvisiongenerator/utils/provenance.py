@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -168,6 +168,8 @@ def chain_config_payload(
     parts: int,
     extend_frames: int | None = None,
     longest_part: float | None = None,
+    next_parts: Sequence[str] | None = None,
+    next_parts_input: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Return the config payload of a chain's file after part *parts*, made from part 1's payload *first*.
 
@@ -176,6 +178,8 @@ def chain_config_payload(
     ``frame_count`` (the file's frames), ``audio_track_end`` (where the sound ends; dropped when unknown, so part 1's end
     never stands for a longer file), ``generation.time`` (the summed part times) and ``parts`` (the parts made so far, from 2 on).
     An Extend chain also takes ``extend_frames`` (the new frames so far). A chain made under a Longest part records it as ``longest_part`` (seconds as set; omitted without one).
+    A part retaken with an edited prompt changes the texts sent to parts 2..N: *next_parts* (and *next_parts_input*, your own text per box, when the
+    payload records one) replace part 1's lists; ``None`` keeps them as *first* has them.
     *first* is not modified: what changes is set on a copy, and
     ``generation`` is replaced rather than updated.
     """
@@ -191,6 +195,10 @@ def chain_config_payload(
         payload["extend_frames"] = extend_frames
     if longest_part is not None:
         payload["longest_part"] = longest_part
+    if next_parts is not None:
+        payload["next_parts"] = list(next_parts)
+    if next_parts_input is not None:
+        payload["next_parts_input"] = list(next_parts_input)
     return payload
 
 

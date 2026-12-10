@@ -435,22 +435,26 @@ describe('review before upscaling', () => {
       expect(headline(video())).toBe('Waiting for your review');
     });
 
-    it('keeps the sound only when the job was submitted with Audio on', () => {
+    it('keeps the sound when the job was submitted with Audio on or follows an audio track', () => {
       expect(reviewHasSound(video())).toBe(true);
       expect(reviewHasSound(video({ settings: { upscale: '2', audio: 'false' } }))).toBe(false);
       expect(reviewHasSound(video({ settings: { upscale: '2' } }))).toBe(false);
       expect(reviewHasSound(video({ settings: undefined }))).toBe(false);
+      expect(reviewHasSound(video({ settings: { audio_track_path: '/tracks/song.mp3' } }))).toBe(true);
+      expect(reviewHasSound(video({ settings: { audio_track_file: 'song.m4a' } }))).toBe(true);
+      expect(reviewHasSound(video({ settings: { audio: 'false', audio_track_path: ' ', audio_track_file: '' } }))).toBe(false);
     });
 
-    it('describes the video by its position and its sizes before and after the upscale', () => {
-      expect(reviewLine(video(), { width: 704, height: 448 })).toBe('Review 3 of 24 · 704×448 → 1408×896');
-    });
-
-    it('names the part of a video made in parts, and not for a one-clip video', () => {
+    it('says where the video is in its batch and in its parts, with no sizes', () => {
+      expect(reviewLine(video(), { width: 704, height: 448 })).toBe('Video 3 of 24');
       const chained = video({ videoPart: { part: 2, parts: 3, finished: 1 } });
-      expect(reviewLine(chained, { width: 704, height: 448 })).toBe('Review 3 of 24 · Part 2 of 3 · 704×448 → 1408×896');
-      expect(reviewLine(chained, null)).toBe('Review 3 of 24 · Part 2 of 3');
-      expect(reviewLine(video({ videoPart: { part: 1, parts: 1, finished: 0 } }), null)).toBe('Review 3 of 24');
+      expect(reviewLine(chained, { width: 704, height: 448 })).toBe('Video 3 of 24 · Part 2 of 3');
+    });
+
+    it('names the part of a single video made in parts, and says nothing for one clip', () => {
+      expect(reviewLine(video({ runs: 1, promptCount: 1, review: { iteration: 1, version: 1 }, videoPart: { part: 2, parts: 3, finished: 1 } }), null)).toBe('Part 2 of 3');
+      expect(reviewLine(video({ runs: 1, promptCount: 1, review: { iteration: 1, version: 1 }, videoPart: { part: 1, parts: 1, finished: 0 } }), null)).toBe('');
+      expect(reviewLine(video({ runs: 1, promptCount: 1, review: { iteration: 1, version: 1 } }), null)).toBe('');
     });
   });
 

@@ -599,17 +599,17 @@ class TestWindowArithmetic:
 
     @pytest.mark.parametrize(("extend", "window"), [(51, 56), (17, 22), (34, 39), (102, 107)])
     def test_a_family_that_carries_one_frame_moves_the_window_to_its_frame_rule(self, extend, window):
-        mac = dataclasses.replace(video_family(load_config(), "h3"), carry_frames=1)
+        single = dataclasses.replace(video_family(load_config(), "h3"), carry_frames=1)
         args = argparse.Namespace(width=704, height=448, fps=24, num_frames=121)
 
-        apply_extend_args(args, _source(), extend, mac)
+        apply_extend_args(args, _source(), extend, single)
 
-        assert window_frames(extend, mac) == args.num_frames == window
+        assert window_frames(extend, single) == args.num_frames == window
 
-    def test_the_rewrite_context_of_a_one_frame_carry_spans_the_window_the_mac_renders(self):
-        mac = dataclasses.replace(video_family(load_config(), "h3"), carry_frames=1)
+    def test_the_rewrite_context_of_a_one_frame_carry_spans_its_window(self):
+        single = dataclasses.replace(video_family(load_config(), "h3"), carry_frames=1)
 
-        context = extend_enhance_context(_source(), 51, no_audio=False, family=mac)
+        context = extend_enhance_context(_source(), 51, no_audio=False, family=single)
 
         assert context.seconds == pytest.approx(56 / 24)
         assert context.new_seconds == pytest.approx(51 / 24)

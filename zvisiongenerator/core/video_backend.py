@@ -73,8 +73,8 @@ class VideoBackend(Protocol):
         - ``stage1_steps``: run the two-stage upscale with this many half-resolution steps.
         - ``review``: ``Callable[[Path], None]``, valid only with ``stage1_steps``. The backend decodes the
           half-resolution result to a temporary video file, calls ``review(path)`` and continues with the upscale
-          when it returns; the file is deleted afterwards. ``review`` may raise to end the generation. A backend
-          that cannot pause after the half-size render raises ``ValueError`` (see ``supports_video_upscale_review``).
+          when it returns; the file is deleted afterwards. ``review`` may raise to end the generation. Without
+          ``stage1_steps`` the backend is never given one; the runner reviews the finished clip itself.
         - ``audio_track``: an ``AudioTrack`` the clip's sound is held to, so the picture follows it. Only a model whose family has
           the ``audio_track`` capability is given one; the backend writes no separate sound, and the workflow puts the track on the clip.
         - H3: ``steps`` must be a step count of the preset's schedules (4 or 8); ``stage1_steps`` is the same count

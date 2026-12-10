@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 
 from zvisiongenerator.core.workflow import GenerationWorkflow
-from zvisiongenerator.review import review_enabled
+from zvisiongenerator.review import image_review_enabled
 from zvisiongenerator.workflows import seedvr2_stages
 from zvisiongenerator.workflows.generation_prompt import conditioning_prompt, generation_negative, generation_prompt
 from zvisiongenerator.workflows.image_stages import (
@@ -48,7 +48,7 @@ def build_workflow(args: argparse.Namespace, *, enhance: bool = False) -> Genera
         stages.append(enhance_prompt_stage)
     stages += [suppress_negative_stage, load_reference_stage, load_references_stage, text_to_image_stage]
     if args.upscale:
-        if review_enabled(args):
+        if image_review_enabled(args):
             stages.append(review_stage)
         stages.append(upscale_stage)
     if args.contrast is not False:

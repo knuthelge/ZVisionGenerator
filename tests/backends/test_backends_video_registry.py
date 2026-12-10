@@ -11,7 +11,7 @@ from tests._factories import load_packaged_config, metadata_copy, use_model_meta
 import zvisiongenerator.backends as backends_module
 from zvisiongenerator.core.video_family import VideoCapabilities
 
-_ALL_ON = {"i2v": True, "end_frame": True, "extend": True, "upscale": True, "upscale_review": True, "lora": True, "audio": True, "low_memory": True, "audio_track": False, "audio_track_upscale": False}
+_ALL_ON = {"i2v": True, "end_frame": True, "extend": True, "upscale": True, "lora": True, "audio": True, "low_memory": True, "audio_track": False, "audio_track_upscale": False}
 
 
 def _config(monkeypatch, tmp_path, **platform_capabilities: dict[str, bool]) -> dict:
@@ -96,12 +96,12 @@ class TestPlatformFlagsReadTheMap:
     def test_supported_platforms_have_every_flag(self, monkeypatch, platform_key):
         monkeypatch.setattr(backends_module.sys, "platform", platform_key)
 
-        assert (backends_module.supports_video_audio(), backends_module.supports_video_extend(), backends_module.supports_video_upscale_review()) == (True, True, True)
+        assert (backends_module.supports_video_audio(), backends_module.supports_video_extend()) == (True, True)
 
     def test_an_unsupported_platform_has_none(self, monkeypatch):
         monkeypatch.setattr(backends_module.sys, "platform", "freebsd")
 
-        assert (backends_module.supports_video_audio(), backends_module.supports_video_extend(), backends_module.supports_video_upscale_review()) == (False, False, False)
+        assert (backends_module.supports_video_audio(), backends_module.supports_video_extend()) == (False, False)
 
     def test_the_flags_follow_the_map(self, monkeypatch):
         monkeypatch.setattr(backends_module, "_VIDEO_BACKENDS_MAP", {"linux": {}})
@@ -157,7 +157,7 @@ class TestVideoCapabilities:
         assert backends_module.video_capabilities(load_packaged_config(), "wan") is None
 
     def test_a_platform_overlay_takes_capabilities_away(self, factories, monkeypatch, tmp_path):
-        config = _config(monkeypatch, tmp_path, darwin={"upscale": False, "upscale_review": False})
+        config = _config(monkeypatch, tmp_path, darwin={"upscale": False})
         monkeypatch.setattr(backends_module, "_VIDEO_BACKENDS_MAP", {**factories[0], "darwin": {**factories[0]["darwin"], "h3": MagicMock()}})
 
         on_linux = backends_module.video_capabilities(config, "h3")
@@ -165,7 +165,7 @@ class TestVideoCapabilities:
         on_darwin = backends_module.video_capabilities(config, "h3")
 
         assert on_linux == VideoCapabilities(**_ALL_ON)
-        assert on_darwin == VideoCapabilities(**{**_ALL_ON, "upscale": False, "upscale_review": False})
+        assert on_darwin == VideoCapabilities(**{**_ALL_ON, "upscale": False})
 
     def test_a_family_without_a_backend_on_the_platform_can_do_nothing(self, factories, monkeypatch, tmp_path):
         monkeypatch.setattr(backends_module.sys, "platform", "darwin")
@@ -175,11 +175,10 @@ class TestVideoCapabilities:
     def test_the_platform_flags_limit_the_family(self, factories, monkeypatch, tmp_path):
         monkeypatch.setattr(backends_module, "supports_video_audio", lambda: False)
         monkeypatch.setattr(backends_module, "supports_video_extend", lambda: False)
-        monkeypatch.setattr(backends_module, "supports_video_upscale_review", lambda: False)
 
         capabilities = backends_module.video_capabilities(_config(monkeypatch, tmp_path), "ltx")
 
-        assert capabilities == VideoCapabilities(**{**_ALL_ON, "audio": False, "extend": False, "upscale_review": False})
+        assert capabilities == VideoCapabilities(**{**_ALL_ON, "audio": False, "extend": False})
 
 
 class TestMacH3Registration:
@@ -196,10 +195,8 @@ class TestMacH3Registration:
         assert backend.name == "h3"
         assert backends_module.video_family_available("h3") is True
 
-    def test_the_shipped_capabilities_on_macos_hide_upscale_and_review(self, monkeypatch):
+    def test_the_shipped_capabilities_on_macos_hide_upscale(self, monkeypatch):
         monkeypatch.setattr(backends_module.sys, "platform", "darwin")
         capabilities = backends_module.video_capabilities(load_packaged_config(), "h3")
 
-        assert capabilities == VideoCapabilities(
-            i2v=True, end_frame=True, extend=True, upscale=False, upscale_review=False, lora=True, audio=True, low_memory=False, audio_track=True, audio_track_upscale=False
-        )
+        assert capabilities == VideoCapabilities(i2v=True, end_frame=True, extend=True, upscale=False, lora=True, audio=True, low_memory=False, audio_track=True, audio_track_upscale=False)

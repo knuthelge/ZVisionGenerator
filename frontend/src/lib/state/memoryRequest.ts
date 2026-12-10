@@ -82,7 +82,7 @@ export interface ClipMemoryControls {
 /** The `upscale` factor (null when off or not shown) and, with Upscale on and Review shown and set, `review`, as both a clip and an extension send them. */
 function upscaleFields(state: DraftState, controls: Pick<ClipMemoryControls, 'upscale' | 'review'>): Pick<MemoryRequest, 'upscale' | 'review'> {
   const upscale = controls.upscale && state.videoUpscaleEnabled ? state.videoUpscaleFactor : null;
-  return { upscale, ...(upscale !== null && controls.review && state.videoUpscaleReview ? { review: true } : {}) };
+  return { upscale, ...(upscale !== null && controls.review && state.videoReview ? { review: true } : {}) };
 }
 
 /** `longest_part` while the Auto chain switch is shown and on and a cap is set, as both a clip and an extension send it. */

@@ -88,7 +88,7 @@ export interface WorkspaceCapabilities {
   showUpscaleGuidance: boolean;
   showUpscaleSharpen: boolean;
   showUpscaleReview: boolean;
-  showVideoUpscaleReview: boolean;
+  showVideoReview: boolean;
   /** The Audio switch and the enhancer's Sound options: off while an audio track is in effect, which is the clip's sound. */
   showAudio: boolean;
   /** The Audio track section: a video workflow on a model that follows a track. */
@@ -201,7 +201,7 @@ export function workspaceCapabilities(context: WorkspaceContext | null, state: D
     showAutoChain: !isImageMode && !isAudio && (context?.workflow_contract.values ?? []).includes('extend') && videoDefaults?.supports_extend !== false && (visible.has('frame_count') || visible.has('extend_length')),
     showVideoUpscale: visible.has('video_upscale_enabled') && upscaleWithTrack,
     showVideoUpscaleFactor: visible.has('video_upscale_factor') && upscaleWithTrack,
-    showVideoUpscaleReview: visible.has('video_upscale_enabled') && visible.has('video_upscale_review') && upscaleWithTrack,
+    showVideoReview: visible.has('video_review'),
   };
 }
 

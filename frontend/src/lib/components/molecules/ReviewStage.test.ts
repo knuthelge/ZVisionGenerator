@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ActiveJobState } from '$lib/types';
 
+import { claimPlayback } from '$lib/state/nowPlaying';
+
 import ReviewStage from './ReviewStage.svelte';
 import { mountComponent } from '../../../test-utils/mount';
 import { reactiveProps } from '../../../test-utils/reactiveProps.svelte';
@@ -215,91 +217,300 @@ describe('ReviewStage', () => {
 
   describe('for a video', () => {
     const video = () => target.querySelector<HTMLVideoElement>('video');
-    const playback = () => target.querySelector<HTMLButtonElement>('button[data-playback]');
-    const size = (element: HTMLVideoElement, width: number, height: number) => {
-      Object.defineProperty(element, 'videoWidth', { configurable: true, value: width });
-      Object.defineProperty(element, 'videoHeight', { configurable: true, value: height });
-      element.dispatchEvent(new Event('resize'));
-      flushSync();
-    };
+    const promptLine = () => target.querySelector<HTMLButtonElement>('button.review-prompt');
+    const status = () => target.querySelector('[role="status"]');
+    const editor = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Retake"]');
+    const editorBox = () => editor()?.querySelector<HTMLTextAreaElement>('textarea') ?? null;
+    const editorRetake = () => editor()?.querySelector<HTMLButtonElement>('[data-action="retake"]') ?? null;
+    const reviewing = (overrides: Partial<ActiveJobState> = {}) => videoJob({
+      review: { iteration: 2, version: 1, prompt: 'She walks to the door.', start: 3.5, discard_label: 'Discard video' },
+      settings: { audio: ['on', 'false'] }, ...overrides,
+    });
+    const settle = async () => { await Promise.resolve(); await Promise.resolve(); flushSync(); };
+    const type = (box: HTMLTextAreaElement, text: string) => { box.value = text; box.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
 
-    it('loads the render from the review route, paused on its first frame', () => {
-      render(videoJob());
+    it('loads the clip from the review route, paused, with the native controls and no Play button', () => {
+      render(reviewing());
       expect(video()?.getAttribute('src')).toBe('/jobs/job-review/review?v=1');
       expect(video()?.autoplay).toBe(false);
       expect(video()?.paused).toBe(true);
+      expect(video()?.controls).toBe(true);
+      expect(video()?.getAttribute('aria-label')).toBe('The clip to review');
+      expect(target.querySelector('button[data-playback]')).toBeNull();
       expect(image()).toBeNull();
     });
 
-    it('keeps the native controls and the sound when Audio is on', () => {
-      render(videoJob());
+    it.each([
+      ['Audio on', { audio: ['on', 'false'] }, false],
+      ['Audio off', { audio: 'false' }, true],
+      ['no Audio setting', {}, true],
+      ['an audio track', { audio_track_path: '/tracks/song.mp3' }, false],
+    ])('mutes the clip only without sound, with %s, and keeps its controls', (_name, settings, muted) => {
+      render(reviewing({ settings }));
+      expect(video()?.muted).toBe(muted);
       expect(video()?.controls).toBe(true);
-      expect(video()?.muted).toBe(false);
-      expect(playback()).toBeNull();
+    });
+
+    it('opens one second before the new footage, and never before the start', async () => {
+      render(reviewing());
+      video()!.dispatchEvent(new Event('loadedmetadata'));
+      expect(video()!.currentTime).toBe(2.5);
+      await component!.unmount();
+      render(reviewing({ review: { iteration: 1, version: 1, prompt: 'x', start: 0.4, discard_label: 'Discard video' } }));
+      video()!.dispatchEvent(new Event('loadedmetadata'));
+      expect(video()!.currentTime).toBe(0);
+    });
+
+    it('stops a part playing in the preview when the clip plays', () => {
+      const other = document.createElement('video');
+      const pause = vi.spyOn(other, 'pause').mockImplementation(() => {});
+      claimPlayback(other);
+      render(reviewing());
+      video()!.dispatchEvent(new Event('play'));
+      expect(pause).toHaveBeenCalled();
     });
 
     it.each([
-      ['Audio off', { audio: 'false' }],
-      ['no Audio setting', {}],
-    ])('mutes the video and swaps the native controls for play and pause with %s', (_name, extra) => {
+      ['one clip', {}, 'Ready for review', true],
+      ['a part of a video made in parts', { videoPart: { part: 2, parts: 3, finished: 1 } }, 'Part 2 of 3', false],
+      ['a video of a batch', { runs: 4 }, 'Video 2 of 4', false],
+      ['a part of a video of a batch', { runs: 4, videoPart: { part: 2, parts: 3, finished: 1 } }, 'Video 2 of 4 · Part 2 of 3', false],
+    ])('says where %s is, or only that it is ready', (_name, overrides, text, hidden) => {
+      render(reviewing({ runs: 1, promptCount: 1, ...overrides }));
+      expect(status()?.textContent).toBe(text);
+      expect(status()?.classList.contains('sr-only')).toBe(hidden);
+    });
+
+    it('names the part in the dialog label', async () => {
+      render(reviewing({ videoPart: { part: 2, parts: 3, finished: 1 } }));
+      expect(target.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Review, part 2 of 3');
+      await component!.unmount();
+      render(reviewing());
+      expect(target.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Review');
+    });
+
+    it('has three text-only buttons, the third named by the server, with their keys', () => {
+      render(reviewing({ review: { iteration: 2, version: 1, prompt: 'p', start: 0, discard_label: 'Keep only parts 1–12' } }));
+      const buttons = [...target.querySelectorAll<HTMLButtonElement>('[data-decision]')];
+      expect(buttons.map((element) => [element.dataset.decision, element.textContent?.trim(), element.title, element.getAttribute('aria-keyshortcuts')])).toEqual([
+        ['approve', 'Approve', 'Approve (Y)', 'Y'],
+        ['retake', 'Retake', 'Retake (R)', 'R'],
+        ['discard', 'Keep only parts 1–12', 'Keep only parts 1–12 (N)', 'N'],
+      ]);
+      for (const element of buttons) {
+        expect(element.querySelector('svg, kbd')).toBeNull();
+        expect(element.hasAttribute('aria-label')).toBe(false);
+      }
+    });
+
+    it('decides with the buttons and with Y and N', () => {
+      render(reviewing());
+      press('y');
+      expect(onapprove).toHaveBeenCalledWith('job-review');
+      expect(button('discard')!.disabled).toBe(true);
+      expect(target.querySelector('.ui-action-bar')?.getAttribute('aria-busy')).toBe('true');
+      expect(promptLine()!.disabled).toBe(true);
+    });
+
+    it('retakes with the button and with R without a body, and nothing opens', async () => {
+      render(reviewing());
+      button('retake')!.click();
+      expect(onretake.mock.calls).toEqual([['job-review']]);
+      expect(editor()).toBeNull();
+      await component!.unmount();
+      onretake.mockClear();
+      render(reviewing());
+      press('r');
+      expect(onretake.mock.calls).toEqual([['job-review']]);
+    });
+
+    it('leaves the prompt line out when the job offers no Retake, and a decision out when not offered', () => {
+      render(reviewing({ supported_controls: ['approve', 'discard', 'quit'] }));
+      expect(promptLine()).toBeNull();
+      expect(button('retake')).toBeNull();
+      expect(button('approve')).not.toBeNull();
+    });
+
+    it('shows the prompt with the word Edit, and a placeholder when the prompt is blank', async () => {
+      render(reviewing());
+      expect(promptLine()!.querySelector('.review-prompt-text')?.textContent).toBe('She walks to the door.');
+      expect(promptLine()!.textContent).toContain('Edit');
+      expect(promptLine()!.getAttribute('aria-haspopup')).toBe('dialog');
+      await component!.unmount();
+      render(reviewing({ review: { iteration: 2, version: 1, prompt: '  ', start: 0, discard_label: 'Discard video' } }));
+      expect(promptLine()!.querySelector('.review-prompt-text')?.textContent).toBe('What happens');
+    });
+
+    it('opens the editor on the prompt line with the clip’s own text, and a plain Retake there sends no body', async () => {
+      render(reviewing());
+      promptLine()!.click();
+      await settle();
+      expect(editor()).not.toBeNull();
+      expect(editorBox()!.value).toBe('She walks to the door.');
+      expect(editorBox()!.getAttribute('aria-label')).toBe('Prompt');
+      editorRetake()!.click();
+      await settle();
+      expect(onretake.mock.calls).toEqual([['job-review']]);
+    });
+
+    it('sends the edited prompt, and only the prompt, with Retake in the editor', async () => {
+      render(reviewing());
+      promptLine()!.click();
+      await settle();
+      type(editorBox()!, 'She stops and turns.');
+      editorRetake()!.click();
+      await settle();
+      expect(onretake.mock.calls).toEqual([['job-review', { prompt: 'She stops and turns.' }]]);
+      expect(editor()).toBeNull();
+      expect(button('retake')!.disabled).toBe(true);
+    });
+
+    it('retakes with Ctrl+Enter in the editor', async () => {
+      render(reviewing());
+      promptLine()!.click();
+      await settle();
+      type(editorBox()!, 'Edited');
+      const event = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
+      editorBox()!.dispatchEvent(event);
+      await settle();
+      expect(event.defaultPrevented).toBe(true);
+      expect(onretake.mock.calls).toEqual([['job-review', { prompt: 'Edited' }]]);
+    });
+
+    it('sends nothing on Cancel, and the edit is gone the next time it opens', async () => {
+      render(reviewing());
+      promptLine()!.click();
+      await settle();
+      type(editorBox()!, 'Edited');
+      editor()!.querySelector<HTMLButtonElement>('.ui-btn:not(.ui-btn-primary):not(.modal-close)')!.click();
+      await settle();
+      expect(editor()).toBeNull();
+      expect(onretake).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(promptLine());
+      promptLine()!.click();
+      await settle();
+      expect(editorBox()!.value).toBe('She walks to the door.');
+    });
+
+    it('closes the editor with Esc and the Close button', async () => {
+      render(reviewing());
+      promptLine()!.click();
+      await settle();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await settle();
+      expect(editor()).toBeNull();
+      promptLine()!.click();
+      await settle();
+      editor()!.querySelector<HTMLButtonElement>('.modal-close')!.click();
+      await settle();
+      expect(editor()).toBeNull();
+      expect(onretake).not.toHaveBeenCalled();
+    });
+
+    it('decides nothing when y, r or n is typed in the editor, or pressed while it is open', async () => {
+      render(reviewing());
+      promptLine()!.click();
+      await settle();
+      for (const key of ['y', 'r', 'n', 'Y']) press(key, editorBox()!);
+      for (const key of ['y', 'r', 'n']) press(key);
+      expect(onapprove).not.toHaveBeenCalled();
+      expect(onretake).not.toHaveBeenCalled();
+      expect(ondiscard).not.toHaveBeenCalled();
+    });
+
+    it('keeps the editor open with the text and the reason when the server refuses the retake', async () => {
+      onretake.mockRejectedValueOnce(new Error('The prompt can’t be blank.'));
+      render(reviewing());
+      promptLine()!.click();
+      await settle();
+      type(editorBox()!, ' ');
+      editorRetake()!.click();
+      await settle();
+      expect(editor()).not.toBeNull();
+      expect(editorBox()!.value).toBe(' ');
+      expect(editor()!.querySelector('[role="alert"]')?.textContent).toContain('The decision didn’t go through. The prompt can’t be blank.');
+      expect(editorRetake()!.disabled).toBe(false);
+      // The review screen under it does not repeat the refusal.
+      expect(target.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('shows a refusal of a button above the prompt line, and enables the buttons again', async () => {
+      onapprove.mockRejectedValueOnce(new Error('A decision was already made.'));
+      render(reviewing());
+      button('approve')!.click();
+      await settle();
+      expect(target.querySelector('[role="alert"]')?.textContent).toContain('The decision didn’t go through. A decision was already made.');
+      expect(button('approve')!.disabled).toBe(false);
+      expect(promptLine()!.disabled).toBe(false);
+    });
+
+    it('closes the editor when the review changes under it', async () => {
+      const props = reactiveProps({ job: reviewing(), onapprove, onretake, ondiscard });
+      component = mountComponent(ReviewStage, props);
+      target = component.target;
+      promptLine()!.click();
+      await settle();
+      expect(editor()).not.toBeNull();
+      props.job = reviewing({ review: { iteration: 2, version: 2, prompt: 'Next part.', start: 5, discard_label: 'Keep only part 1' } });
+      await settle();
+      expect(editor()).toBeNull();
+      expect(button('discard')!.textContent?.trim()).toBe('Keep only part 1');
+    });
+
+    it('disables the prompt line and the buttons while the connection is down', () => {
+      render(reviewing({ connection: 'reconnecting' }));
+      expect(promptLine()!.disabled).toBe(true);
+      expect(button('retake')!.disabled).toBe(true);
+      press('r');
+      expect(onretake).not.toHaveBeenCalled();
+    });
+
+    it('focuses the review itself, not Approve, so Enter and Space cannot approve an unwatched clip', () => {
+      vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+      (document.activeElement as HTMLElement | null)?.blur();
+      render(reviewing());
+      expect(document.activeElement).toBe(target.querySelector('.review-stage'));
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      press(' ', document.body);
+      expect(onapprove).not.toHaveBeenCalled();
+    });
+
+    it('plays and pauses the clip with Space when no control has focus, and leaves Space to a focused button', () => {
       const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
       const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
       try {
-        render(videoJob({ settings: { upscale: '2', ...extra } }));
-        expect(video()?.muted).toBe(true);
-        expect(video()?.controls).toBe(false);
-        expect(playback()?.textContent).toContain('Play');
-
-        playback()!.click();
+        render(reviewing());
+        expect(press(' ', document.body).defaultPrevented).toBe(true);
         expect(play).toHaveBeenCalledTimes(1);
         Object.defineProperty(video()!, 'paused', { configurable: true, value: false });
-        video()!.dispatchEvent(new Event('play'));
-        flushSync();
-        expect(playback()?.textContent).toContain('Pause');
-        playback()!.click();
-        expect(pause).toHaveBeenCalledTimes(1);
+        press(' ', document.body);
+        expect(pause).toHaveBeenCalled();
+        play.mockClear();
+        expect(press(' ', button('approve')!).defaultPrevented).toBe(false);
+        expect(play).not.toHaveBeenCalled();
       } finally {
         play.mockRestore();
         pause.mockRestore();
       }
     });
 
-    it('reads the video size from the loaded video and doubles it for the upscaled size', () => {
-      render(videoJob());
-      size(video()!, 704, 448);
-      expect(target.querySelector('.review-line')?.textContent).toContain('704×448 → 1408×896');
-    });
-
-    it('shows the size of the next video, not the last one, once it is reviewed', () => {
-      const props = reactiveProps({ job: videoJob(), onapprove, onretake, ondiscard });
-      component = mountComponent(ReviewStage, props);
-      target = component.target;
-      size(video()!, 704, 448);
-      props.job = videoJob({ review: { iteration: 3, version: 2 } });
-      flushSync();
-      expect(video()?.getAttribute('src')).toBe('/jobs/job-review/review?v=2');
-      expect(target.querySelector('.review-line')?.textContent).not.toContain('704×448');
-    });
-
-    it('approves and discards a video with the buttons and with Y and N, and says video', () => {
-      render(videoJob());
-      expect(button('approve')!.title).toContain('video');
-      press('y');
-      expect(onapprove).toHaveBeenCalledWith('job-review');
-      expect(button('discard')!.disabled).toBe(true);
-    });
-
-    it('says a discard keeps the finished parts from part 2 on, and saves nothing in part 1', () => {
-      render(videoJob({ videoPart: { part: 2, parts: 3, finished: 1 } }));
-      expect(button('discard')!.title).toBe('End the video here; keeps the parts that finished (N)');
-      render(videoJob({ videoPart: { part: 1, parts: 3, finished: 0 } }));
-      expect(button('discard')!.title).toBe('Skip this video: no upscale, nothing saved (N)');
+    it('leaves Space alone behind a dialog', async () => {
+      const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+      try {
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        press(' ', document.body);
+        expect(play).not.toHaveBeenCalled();
+      } finally {
+        play.mockRestore();
+      }
     });
 
     it('stops the player and drops its source when the review closes, so the browser stops buffering', () => {
       const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause');
       const load = vi.spyOn(HTMLMediaElement.prototype, 'load');
-      render(videoJob());
+      render(reviewing());
       const player = video()!;
       expect(player.getAttribute('src')).toBe('/jobs/job-review/review?v=1');
       flushSync(() => void component!.unmount());
@@ -308,15 +519,14 @@ describe('ReviewStage', () => {
       expect(load).toHaveBeenCalled();
     });
 
-    it('keeps the decision buttons usable when the video cannot load', () => {
-      render(videoJob());
+    it('says the clip can’t be shown, and keeps the buttons usable', () => {
+      render(reviewing());
       video()!.dispatchEvent(new Event('error'));
       flushSync();
       expect(video()).toBeNull();
-      expect(target.textContent).toContain('not available to show');
+      expect(target.querySelector('.ui-help')?.textContent).toBe('This clip can’t be shown.');
       button('discard')!.click();
       expect(ondiscard).toHaveBeenCalledWith('job-review');
     });
-
   });
 });

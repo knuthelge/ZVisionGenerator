@@ -486,7 +486,7 @@ describe('Auto chain, a setting each kind keeps for itself', () => {
 
   it('skips Upscale for a model that hides it (H3 on macOS)', () => {
     const hidden = makeExtendModelsContext();
-    hidden.video_model_defaults!.h3 = { ...hidden.video_model_defaults!.h3, hidden_controls: ['video_upscale_enabled', 'video_upscale_factor', 'video_upscale_review'] };
+    hidden.video_model_defaults!.h3 = { ...hidden.video_model_defaults!.h3, hidden_controls: ['video_upscale_enabled', 'video_upscale_factor', 'video_review'] };
     draft.hydrateFromContext(hidden, null);
     draft.setTab('video');
     draft.onTabChange(hidden);
