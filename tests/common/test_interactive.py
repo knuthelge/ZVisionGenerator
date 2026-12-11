@@ -493,7 +493,7 @@ class TestSkipSignalReviewEdges:
 
 
 class TestSkipSignalRetakePrompt:
-    """A retake can carry an edited prompt, kept with the decision under the same latch."""
+    """A decision can carry a text (a retake's prompt, an approve's next part), kept with it under the same latch."""
 
     def test_a_retake_prompt_is_taken_once_with_the_decision(self):
         from zvisiongenerator.utils.interactive import SkipSignal
@@ -503,8 +503,8 @@ class TestSkipSignalRetakePrompt:
         signal.set_review_decision("retake", prompt="She turns.")
 
         assert signal.wait_for_review() == "retake"
-        assert signal.take_retake_prompt() == "She turns."
-        assert signal.take_retake_prompt() is None
+        assert signal.take_prompt() == "She turns."
+        assert signal.take_prompt() is None
 
     def test_a_plain_retake_keeps_the_text(self):
         from zvisiongenerator.utils.interactive import SkipSignal
@@ -514,7 +514,7 @@ class TestSkipSignalRetakePrompt:
         signal.set_review_decision("retake")
 
         assert signal.wait_for_review() == "retake"
-        assert signal.take_retake_prompt() is None
+        assert signal.take_prompt() is None
 
     def test_the_first_decision_wins_and_a_later_retake_prompt_is_not_kept(self):
         from zvisiongenerator.utils.interactive import SkipSignal
@@ -525,7 +525,7 @@ class TestSkipSignalRetakePrompt:
         signal.set_review_decision("retake", prompt="Too late.")
 
         assert signal.wait_for_review() == "approve"
-        assert signal.take_retake_prompt() is None
+        assert signal.take_prompt() is None
 
     def test_a_retake_prompt_after_the_review_closed_is_not_kept(self):
         from zvisiongenerator.utils.interactive import SkipSignal
@@ -536,7 +536,7 @@ class TestSkipSignalRetakePrompt:
         signal.wait_for_review()
         signal.set_review_decision("retake", prompt="Too late.")
 
-        assert signal.take_retake_prompt() is None
+        assert signal.take_prompt() is None
 
     def test_begin_review_clears_a_prompt_nobody_took(self):
         from zvisiongenerator.utils.interactive import SkipSignal
@@ -547,7 +547,7 @@ class TestSkipSignalRetakePrompt:
         signal.wait_for_review()
         signal.begin_review()
 
-        assert signal.take_retake_prompt() is None
+        assert signal.take_prompt() is None
 
     def test_quit_during_the_wait_returns_quit_and_no_prompt(self):
         from zvisiongenerator.utils.interactive import SkipSignal
@@ -557,7 +557,85 @@ class TestSkipSignalRetakePrompt:
         signal.queue_action("quit")
 
         assert signal.wait_for_review() == "quit"
-        assert signal.take_retake_prompt() is None
+        assert signal.take_prompt() is None
+
+    def test_an_approve_carries_its_text_like_a_retake(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("approve", prompt="She turns.")
+
+        assert signal.wait_for_review() == "approve"
+        assert signal.take_prompt() == "She turns."
+        assert signal.take_prompt() is None
+
+    def test_a_blank_text_is_kept_as_blank_and_not_as_none(self):
+        from zvisiongenerator.utils.interactive import SkipSignal
+
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("approve", prompt="")
+
+        signal.wait_for_review()
+        assert signal.take_prompt() == ""
+
+
+class TestSkipSignalEditNextKey:
+    """The ``e`` key approves and asks for the next part's text, only in a review that has a next part."""
+
+    @staticmethod
+    def _signal(**options):
+        from zvisiongenerator.utils.interactive import SkipSignal
+        from zvisiongenerator.utils.live_line import LiveLine
+
+        signal = SkipSignal(live_line=MagicMock(spec=LiveLine))
+        signal.begin_review(**options)
+        signal._reviewing = True
+        return signal
+
+    def test_e_decides_approve_edit_when_the_review_edits_the_next_part(self):
+        signal = self._signal(edits_next=True)
+
+        signal._on_key("e")
+
+        assert signal._review_decision == "approve_edit"
+        assert signal.wait_for_review() == "approve_edit"
+
+    def test_the_capital_key_does_the_same(self):
+        signal = self._signal(edits_next=True)
+
+        signal._on_key("E")
+
+        assert signal._review_decision == "approve_edit"
+
+    def test_e_is_ignored_in_a_review_without_a_next_part(self):
+        signal = self._signal()
+
+        assert signal._on_key("e") is False
+        assert signal._review_decision is None
+        signal._live_line.message.assert_not_called()
+
+    def test_e_hands_the_terminal_over_when_the_review_asks_for_a_prompt(self):
+        assert self._signal(edits_next=True, asks_prompt=True)._on_key("e") is True
+
+    def test_e_keeps_the_listener_reading_when_the_review_asks_for_no_prompt(self):
+        assert self._signal(edits_next=True)._on_key("e") is False
+
+    def test_e_after_the_decision_is_made_decides_nothing(self):
+        signal = self._signal(edits_next=True, asks_prompt=True)
+        signal.set_review_decision("discard")
+
+        assert signal._on_key("e") is False
+        assert signal._review_decision == "discard"
+
+    def test_the_next_review_without_the_flag_ignores_e_again(self):
+        signal = self._signal(edits_next=True)
+        signal.begin_review()
+
+        signal._on_key("e")
+
+        assert signal._review_decision is None
 
 
 class TestSkipSignalReviewMessages:

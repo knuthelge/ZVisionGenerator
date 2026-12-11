@@ -44,8 +44,9 @@ class SkipSignal:
         self._review_decision: str | None = None
         self._review_open = True
         self._review_event = threading.Event()
-        self._retake_prompt: str | None = None
+        self._decision_prompt: str | None = None
         self._asks_prompt = False
+        self._edits_next = False
         self._stdin_handed_over = False
         self._approved_message = self._DEFAULT_APPROVED_MESSAGE
         self._declined_message = self._DEFAULT_DECLINED_MESSAGE
@@ -129,8 +130,9 @@ class SkipSignal:
 
         Args:
             decision: The decision.
-            prompt: The edited prompt of a retake, kept for :meth:`take_retake_prompt` with the decision; ``None`` keeps the text.
-                Whether it is usable (not blank, only with a retake) is up to the caller.
+            prompt: The text that comes with the decision, kept for :meth:`take_prompt`: a retake's edited prompt or an approve's
+                text for the next part; ``None`` keeps the text. Which decision may carry text, and whether it may be blank, is up
+                to the caller.
 
         Raises:
             ValueError: If *decision* is not ``"approve"``, ``"retake"`` or ``"discard"``.
@@ -141,17 +143,24 @@ class SkipSignal:
             if not self._review_open or self._review_decision is not None:
                 return
             self._review_decision = decision
-            self._retake_prompt = prompt
+            self._decision_prompt = prompt
         self._review_event.set()
 
-    def take_retake_prompt(self) -> str | None:
-        """Return the edited prompt that came with a retake and forget it; ``None`` keeps the text."""
+    def take_prompt(self) -> str | None:
+        """Return the text that came with the decision and forget it; ``None`` keeps the text."""
         with self._lock:
-            prompt = self._retake_prompt
-            self._retake_prompt = None
+            prompt = self._decision_prompt
+            self._decision_prompt = None
             return prompt
 
-    def begin_review(self, *, approved: str = _DEFAULT_APPROVED_MESSAGE, declined: str = _DEFAULT_DECLINED_MESSAGE, asks_prompt: bool = False) -> None:
+    def begin_review(
+        self,
+        *,
+        approved: str = _DEFAULT_APPROVED_MESSAGE,
+        declined: str = _DEFAULT_DECLINED_MESSAGE,
+        asks_prompt: bool = False,
+        edits_next: bool = False,
+    ) -> None:
         """Open the review to decisions; call it before announcing the review, so an answer to the announcement is kept.
 
         A review closes when :meth:`wait_for_review` ends, so a decision arriving after that cannot decide the next one.
@@ -162,16 +171,21 @@ class SkipSignal:
             asks_prompt: Whether the caller asks for a new prompt with :meth:`read_line` after a retake. The ``r`` key then
                 hands the terminal over: the key listener reads nothing more, so nothing typed after ``r`` can act as a key,
                 and :meth:`read_line` must follow (it starts the listener again).
+            edits_next: Whether the ``e`` key approves and lets the caller ask for the next part's text. It hands the terminal
+                over like ``r`` when *asks_prompt* is set; without *edits_next* the key is ignored.
         """
         with self._lock:
             self._review_open = True
-            self._retake_prompt = None
+            self._decision_prompt = None
             self._approved_message = approved
             self._declined_message = declined
             self._asks_prompt = asks_prompt
+            self._edits_next = edits_next
 
     def wait_for_review(self) -> str:
-        """Block until the review is decided and return ``"approve"``, ``"retake"``, ``"discard"``, ``"skip"`` or ``"quit"``.
+        """Block until the review is decided and return ``"approve"``, ``"approve_edit"``, ``"retake"``, ``"discard"``, ``"skip"`` or ``"quit"``.
+
+        ``"approve_edit"`` is the ``e`` key and comes only after :meth:`begin_review` with ``edits_next``.
 
         A Quit or Skip (Next) queued before the review returns at once and stays queued for the runner to consume (a
         decision already made wins over a Skip); a Skip ends the review without an upscale. A queued Pause or Repeat stays queued and takes effect after the
@@ -214,6 +228,11 @@ class SkipSignal:
             self._review_decision = "discard"
             self._review_event.set()
             return self._declined_message
+        if ch == "e" and self._edits_next:
+            self._review_decision = "approve_edit"
+            self._stdin_handed_over = self._asks_prompt
+            self._review_event.set()
+            return "✔  [e] approved — edit the next part."
         if ch == "r":
             self._review_decision = "retake"
             self._stdin_handed_over = self._asks_prompt

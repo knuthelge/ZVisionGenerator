@@ -108,7 +108,7 @@ By default the scene is rewritten to say only how things look; `--enhance parts=
 ziv-video -m ltx-4 --review --prompt "A sailing boat crossing a bay at golden hour"
 ```
 
-`--review` needs a terminal. Each clip, extension or part pauses once, before its upscale when `--upscale` is given, and the command prints the clip's path. Press ++y++ to approve it, ++r++ to make it again with a new seed, ++n++ to end the video (the prompt says what is kept, such as `discard video` or `keep only part 1`) or ++q++ to quit the batch. After ++r++ it asks for a new action; Enter keeps the text. It works with `--extend` and `--auto-chain` too. See [Review a clip](../guides/video.md#review-a-clip).
+`--review` needs a terminal. Each clip, extension or part pauses once, before its upscale when `--upscale` is given, and the command prints the clip's path. Press ++y++ to approve it, ++r++ to make it again with a new seed, ++n++ to end the video (the prompt says what is kept, such as `discard video` or `keep only part 1`) or ++q++ to quit the batch. After ++r++ it asks for a new action; Enter keeps the text. In a video made in parts, ++e++ is offered on every part but the last: it approves the clip and asks for the next part's text, and Enter keeps it. It works with `--extend` and `--auto-chain` too. See [Review a clip](../guides/video.md#review-a-clip).
 
 ## Use MiniMax H3 { #minimax-h3 }
 

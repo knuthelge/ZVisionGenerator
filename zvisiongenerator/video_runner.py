@@ -37,7 +37,7 @@ from zvisiongenerator.utils.video_extend import load_extend_source
 from zvisiongenerator.utils.video_model_detect import VideoModelInfo
 from zvisiongenerator.utils.prompt_compose import expand_random_choices
 from zvisiongenerator.utils.video_parts import ExtendPart, clean_part_lines, is_new_chain, part_seed, part_texts
-from zvisiongenerator.video_review import VideoCancelled, VideoDiscarded, VideoRetaken, VideoSkipped, discard_label, make_video_review, review_start, timed_review
+from zvisiongenerator.video_review import NextPart, VideoCancelled, VideoDiscarded, VideoRetaken, VideoSkipped, discard_label, make_video_review, review_start, timed_review
 from zvisiongenerator.workflows import build_video_workflow
 
 logger = logging.getLogger(__name__)
@@ -336,7 +336,7 @@ def run_video_batch(
                         if with_review
                         else None
                     )
-                    if review_factory is not None:
+                    if review_factory is not None and not chained:
                         review = review_factory(
                             prompt=_sent_action(request),
                             start=review_start(extend, num_frames=request.num_frames, upscale=bool(request.upscale)),
@@ -615,9 +615,11 @@ def _run_parts(
         completed_iterations: Finished iterations, for the pause events.
         total_iterations: Iterations in the batch.
         longest_part: The Longest part in seconds the parts were planned under, recorded in the video; ``None`` without one.
-        review: Builds the review of a later part (``make_video_review`` with the iteration's own arguments); ``None`` for a job
-            without Review. Part 1's own is ``request.review``. Without an upscale the runner calls each part's review after the
-            part succeeds and before it becomes the newest part; with one the backend calls it.
+        review: Builds the review of a part (``make_video_review`` with the iteration's own arguments); ``None`` for a job
+            without Review. It builds every part's review, part 1's included, each with the next part's text when there is one;
+            part 1's is set on its request, so the backend finds it as it does every later part's. Without an upscale the runner
+            calls each part's review after the part succeeds and before it becomes the newest part; with one the backend calls it.
+            The text a part is approved with for the next part replaces that part's text only, and the saved record holds it.
 
     Returns:
         The outcome and the last request that ran (the end of the audio track range).
@@ -634,7 +636,18 @@ def _run_parts(
     folder = _make_hidden_folder(save_dir)
     newest: Path | None = None
     try:
-        first_request = replace(request, output_dir=str(folder), filename=f"part-1{suffix}")
+        first_next = NextPart(texts[0])
+        first_review = (
+            None
+            if review is None
+            else review(
+                prompt=_sent_action(request),
+                start=review_start(request.extend, num_frames=request.num_frames, upscale=bool(request.upscale)),
+                discard_label=discard_label(1, extends),
+                next_part=first_next,
+            )
+        )
+        first_request = replace(request, output_dir=str(folder), filename=f"part-1{suffix}", review=first_review)
         print(_part_line(1, count, parts[0], request.seed, extends=extends))
         with _part_errors(1, count):
             outcome = _run_workflow_with_progress(
@@ -646,6 +659,7 @@ def _run_parts(
         if by_runner:
             with _part_errors(1, count):
                 timed_review(first_request.review, artifacts)(Path(artifacts.video_path))
+        edited = _apply_next_edit(first_next, texts, inputs, 0)
         newest = Path(artifacts.video_path)
         first = build_video_config_payload(first_request, artifacts)
         spent = artifacts.generation_time
@@ -658,6 +672,7 @@ def _run_parts(
             action = expand_random_choices(texts[index - 2])
             take = 1
             while True:
+                next_part = NextPart(texts[index - 1]) if index < count else None
                 _between_parts(skip, progress_callback=progress_callback, part=index, count=count, completed_iterations=completed_iterations, total_iterations=total_iterations)
                 part_artifacts = VideoWorkingArtifacts()
                 try:
@@ -694,6 +709,7 @@ def _run_parts(
                                 prompt=action,
                                 start=review_start(last.extend, num_frames=last.num_frames, upscale=bool(last.upscale)),
                                 discard_label=discard_label(index, extends),
+                                next_part=next_part,
                             )
                         )
                         last = replace(last, record=record, review=part_review)
@@ -723,6 +739,7 @@ def _run_parts(
                 artifacts.generation_time = spent
                 _label_failure(artifacts, index, count, outcome)
                 return outcome, last
+            edited = _apply_next_edit(next_part, texts, inputs, index - 1) or edited
             newest = folder / last.filename
             spent += part_artifacts.generation_time
             done += part.frames
@@ -734,6 +751,20 @@ def _run_parts(
             _save_newest(newest, artifacts, request, save_dir=save_dir, suffix=suffix)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def _apply_next_edit(next_part: NextPart | None, texts: list[str], inputs: list[str] | None, slot: int) -> bool:
+    """Put the text a part was approved with for the next part at *slot* of *texts* (and of *inputs*); return whether there was one.
+
+    The review leaves the text in *next_part* because a backend calls the review in the middle of its workflow and ignores what
+    it returns.
+    """
+    if next_part is None or next_part.edited is None:
+        return False
+    texts[slot] = next_part.edited
+    if inputs is not None:
+        inputs[slot] = next_part.edited
+    return True
 
 
 def _make_hidden_folder(save_dir: Path) -> Path:

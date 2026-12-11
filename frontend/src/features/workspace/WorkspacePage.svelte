@@ -2642,6 +2642,11 @@
   .workspace-layout.tall { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 46%; }
   .workspace-layout.tall > :global(.workspace-left) { order: 2; min-height: 0; border-top: 1px solid var(--color-border-subtle); }
   .workspace-layout.tall > .workspace-preview { order: 1; }
+  /* While the review's editor is open, the review takes the workspace's height: the phone's settings strip and composer, and the
+     portrait tablet's Compose and Settings panes, step aside. Cancel or a decision brings them back. */
+  .compact-workspace:has(:global(.review-editor)) > .compact-controls { display: none; }
+  .workspace-layout.tall:has(:global(.review-editor)) { grid-template-rows: minmax(0, 1fr) 0; }
+  .workspace-layout.tall:has(:global(.review-editor)) > :global(.workspace-left) { display: none; }
   /* Keep toasts centred on the preview, clear of the sidebar's Generate button. */
   @media (min-width: 640px) {
     :global(:root:has(.workspace-layout)) { --toast-inset-left: 360px; }

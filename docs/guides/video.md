@@ -264,7 +264,7 @@ What happens depends on which boxes hold text:
 
 ### What the file records
 
-The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. **Reuse settings** turns **Auto chain** on, sets **Longest part** as the video was made (empty when it had none), sets **Upscale** as it was made, and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene and then **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings). A later part you retook used a seed of its own, so the recorded seed doesn't make the video again. A part retaken with an edited action is recorded with it.
+The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. **Reuse settings** turns **Auto chain** on, sets **Longest part** as the video was made (empty when it had none), sets **Upscale** as it was made, and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene and then **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings). A later part you retook used a seed of its own, so the recorded seed doesn't make the video again. A part retaken with an edited action, or edited at an approval, is recorded with its edited text, so **Reuse settings** shows it.
 
 ## Review a clip { #review-a-clip }
 
@@ -272,8 +272,8 @@ Turn on **Review** (`--review`) to look at each clip before it goes on. It is in
 
 Every clip, extension or part pauses once: before its upscale when **Upscale** is on, otherwise when it is finished.
 
-- **Approve** (++y++) carries on, to the upscale, the next part or the saved video.
-- **Retake** (++r++) makes the clip or part again with a new seed. To change what happens, press the prompt line, edit the action and press **Retake**. The parts after a retaken part continue from the new one.
+- **Approve** (++y++) carries on, to the upscale, the next part or the saved video. In a video made in parts, the **▾** beside it has **Approve and edit next part…** (++e++): an editor opens under the clip, filled in with the next part's text (the enhancer's rewrite when it wrote it, with any `{a|b}` choices kept and drawn when that part starts). Edit it and press **Approve and continue**; the next part uses your text as it is, and only that part changes. A blank text carries on from the clip. The clip stays playable while you edit.
+- **Retake** (++r++) makes the clip or part again with a new seed. To change what happens, press the prompt line, edit the action in the editor under the clip and press **Retake**. The parts after a retaken part continue from the new one.
 - The third button (++n++) ends the video and says what is kept: **Discard video**, **Discard extension** (the clip you extended stays as it was), **Keep only part 1**, **Keep only parts 1–2** and so on. A batch carries on with its next video.
 
 ## Make an HDR copy { #hdr }

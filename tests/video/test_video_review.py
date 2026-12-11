@@ -21,7 +21,7 @@ from zvisiongenerator import video_runner
 from zvisiongenerator.core.video_types import ExtendCut, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
 from zvisiongenerator.utils.extend_data import append_extend_data, read_extend_data
 from zvisiongenerator.utils.interactive import SkipSignal
-from zvisiongenerator.video_review import VideoCancelled, VideoDiscarded, VideoRetaken, VideoSkipped, discard_label, make_video_review, review_start
+from zvisiongenerator.video_review import NextPart, VideoCancelled, VideoDiscarded, VideoRetaken, VideoSkipped, discard_label, make_video_review, review_start
 from zvisiongenerator.video_runner import run_video_batch
 from zvisiongenerator.workflows import video_stages
 from zvisiongenerator.workflows.video_stages import image_to_video_stage, text_to_video_stage
@@ -728,7 +728,7 @@ class TestReviewStart:
         assert review_start(extend, num_frames=49, upscale=True) == pytest.approx(25 / 24, abs=1e-3)
 
 
-def _review(skip, *, callback=None, upscale=False, prompt="walks away", start=2.5, label="Discard video"):
+def _review(skip, *, callback=None, upscale=False, prompt="walks away", start=2.5, label="Discard video", next_part=None):
     return make_video_review(
         skip,
         progress_callback=callback,
@@ -740,13 +740,14 @@ def _review(skip, *, callback=None, upscale=False, prompt="walks away", start=2.
         start=start,
         discard_label=label,
         upscale=upscale,
+        next_part=next_part,
     )
 
 
 def _signal(decision: str, *, prompt: str | None = None) -> MagicMock:
     skip = MagicMock()
     skip.wait_for_review.return_value = decision
-    skip.take_retake_prompt.return_value = prompt
+    skip.take_prompt.return_value = prompt
     return skip
 
 
@@ -779,7 +780,7 @@ class TestMakeVideoReview:
         with stops:
             _review(skip, callback=lambda event: None)(Path("clip.mp4"))
 
-        skip.take_retake_prompt.assert_not_called()
+        skip.take_prompt.assert_not_called()
 
     def test_a_retake_of_a_web_job_hands_on_its_edit_stripped_and_never_asks_in_a_terminal(self):
         skip = _signal("retake", prompt="  a new prompt  ")
@@ -808,7 +809,107 @@ class TestMakeVideoReview:
         assert plain["declined"] != other_label["declined"]
         assert plain["approved"] == other_label["approved"] != upscaled["approved"]
 
+    # -- the next part -----------------------------------------------------------
+
+    def test_the_pause_offers_the_next_parts_text_only_when_there_is_a_next_part(self):
+        with_next, without = [], []
+
+        _review(_signal("approve"), callback=with_next.append, next_part=NextPart("She turns {left|right}."))(Path("part-1.mp4"))
+        _review(_signal("approve"), callback=without.append)(Path("part-3.mp4"))
+
+        assert next(e for e in with_next if e["type"] == "job_paused")["review"]["next_prompt"] == "She turns {left|right}."
+        assert "next_prompt" not in next(e for e in without if e["type"] == "job_paused")["review"]
+
+    def test_a_blank_next_text_is_still_offered(self):
+        events: list[dict] = []
+
+        _review(_signal("approve"), callback=events.append, next_part=NextPart(""))(Path("part-1.mp4"))
+
+        assert next(e for e in events if e["type"] == "job_paused")["review"]["next_prompt"] == ""
+
+    @pytest.mark.parametrize(("sent", "expected"), [("  She turns.  ", "She turns."), ("", ""), ("   ", ""), (None, None)])
+    def test_a_web_approve_leaves_the_stripped_text_for_the_next_part(self, sent, expected):
+        holder = NextPart("She walks.")
+
+        _review(_signal("approve", prompt=sent), callback=lambda event: None, next_part=holder)(Path("part-1.mp4"))
+
+        assert holder.edited == expected
+
+    def test_a_web_approve_without_a_next_part_reads_nothing(self):
+        skip = _signal("approve", prompt="late edit")
+
+        _review(skip, callback=lambda event: None)(Path("clip.mp4"))
+
+        skip.take_prompt.assert_not_called()
+
+    @pytest.mark.parametrize("decision", ["discard", "skip", "quit"])
+    def test_a_decision_that_is_not_an_approve_leaves_the_next_part_alone(self, decision):
+        holder = NextPart("She walks.")
+        skip = _signal(decision, prompt="late edit")
+
+        with pytest.raises(_STOPS[decision]):
+            _review(skip, callback=lambda event: None, next_part=holder)(Path("part-1.mp4"))
+
+        assert holder.edited is None
+        skip.take_prompt.assert_not_called()
+
+    def test_a_retake_with_a_next_part_still_hands_on_its_own_prompt(self):
+        holder = NextPart("She walks.")
+
+        with pytest.raises(VideoRetaken) as caught:
+            _review(_signal("retake", prompt="  She jumps. "), callback=lambda event: None, next_part=holder)(Path("part-2.mp4"))
+
+        assert caught.value.prompt == "She jumps."
+        assert holder.edited is None
+
     # -- the terminal ----------------------------------------------------------
+
+    @pytest.mark.parametrize("next_part", [NextPart("She walks."), None], ids=["with-next-part", "without"])
+    def test_a_terminal_review_lets_e_edit_the_next_part_only_when_there_is_one(self, capsys, next_part):
+        skip = _signal("approve")
+
+        _review(skip, next_part=next_part)(Path("clip.mp4"))
+
+        assert skip.begin_review.call_args.kwargs.get("edits_next", False) is (next_part is not None)
+        assert ("[e]" in capsys.readouterr().out) is (next_part is not None)
+
+    def test_a_web_review_never_asks_for_the_e_key(self):
+        skip = _signal("approve")
+
+        _review(skip, callback=lambda event: None, next_part=NextPart("She walks."))(Path("clip.mp4"))
+
+        assert skip.begin_review.call_args.kwargs.get("edits_next", False) is False
+
+    @pytest.mark.parametrize(("answer", "expected"), [("", None), ("   ", None), ("  New  ", "New")])
+    def test_a_terminal_e_shows_the_next_text_and_reads_the_new_one_with_read_line(self, capsys, answer, expected):
+        skip = _signal("approve_edit")
+        skip.read_line.return_value = answer
+        holder = NextPart("She walks.")
+
+        _review(skip, next_part=holder)(Path("clip.mp4"))
+
+        assert holder.edited == expected
+        skip.read_line.assert_called_once()
+        assert "She walks." in capsys.readouterr().out
+        skip.take_prompt.assert_not_called()
+
+    def test_a_terminal_e_reaches_read_line_even_when_showing_the_text_fails(self, monkeypatch):
+        # The e key has stopped the key listener and only read_line starts it again, so it must run whatever happens before it.
+        skip = _signal("approve_edit")
+        skip.read_line.return_value = ""
+        real_print = print
+
+        def _print(*args, **kwargs):
+            if str(args[0]).startswith("Next part:"):
+                raise UnicodeEncodeError("ascii", "é", 0, 1, "not encodable")
+            real_print(*args, **kwargs)
+
+        monkeypatch.setattr("builtins.print", _print)
+
+        with pytest.raises(UnicodeEncodeError):
+            _review(skip, next_part=NextPart("She walks."))(Path("clip.mp4"))
+
+        skip.read_line.assert_called_once()
 
     @pytest.mark.parametrize("upscale", [False, True])
     def test_a_terminal_review_prints_the_path_of_the_clip(self, capsys, upscale):
@@ -836,7 +937,7 @@ class TestMakeVideoReview:
         assert caught.value.prompt == expected
         skip.read_line.assert_called_once_with("New prompt (Enter keeps it): ")
         assert "She walks away." in capsys.readouterr().out
-        skip.take_retake_prompt.assert_not_called()
+        skip.take_prompt.assert_not_called()
 
     @pytest.mark.parametrize("decision", ["approve", "discard", "skip", "quit"])
     def test_a_terminal_review_asks_nothing_unless_it_is_retaken(self, decision):

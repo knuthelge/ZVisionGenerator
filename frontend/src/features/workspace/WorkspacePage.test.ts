@@ -1050,13 +1050,35 @@ describe('WorkspacePage', () => {
           await mountWorkspace(makeContext({ active_job: videoReviewSnapshot() }));
           target.querySelector<HTMLButtonElement>('.review-prompt')!.click();
           await settle();
-          const box = document.querySelector<HTMLTextAreaElement>('[role="dialog"][aria-label="Retake"] textarea')!;
+          const box = document.querySelector<HTMLTextAreaElement>('.review-editor textarea')!;
           box.value = 'She stops at the door.';
           box.dispatchEvent(new Event('input', { bubbles: true }));
-          document.querySelector<HTMLButtonElement>('[data-action="retake"]')!.click();
+          document.querySelector<HTMLButtonElement>('button[data-action="retake"]')!.click();
           await settle();
           const call = fetchMock.mock.calls.find(([url]) => String(url) === '/jobs/job-vreview/controls/retake');
           expect(call?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ prompt: 'She stops at the door.' }), headers: { 'Content-Type': 'application/json' } });
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+      it('sends the edited next part with an approve as JSON, and a plain Approve without a body', async () => {
+        const snapshot = videoReviewSnapshot({ review: { iteration: 1, version: 1, prompt: 'She walks to the door.', start: 0, discard_label: 'Discard video', next_prompt: 'She opens it.' } });
+        workspaceApiMocks.listJobs.mockResolvedValue({ active_job: snapshot, queued_jobs: [] });
+        const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+        vi.stubGlobal('fetch', fetchMock);
+        try {
+          await mountWorkspace(makeContext({ active_job: snapshot }));
+          pressKey('e');
+          await settle();
+          const box = document.querySelector<HTMLTextAreaElement>('.review-editor textarea')!;
+          expect(box.value).toBe('She opens it.');
+          box.value = '';
+          box.dispatchEvent(new Event('input', { bubbles: true }));
+          document.querySelector<HTMLButtonElement>('button[data-action="approve-next"]')!.click();
+          await settle();
+          const call = fetchMock.mock.calls.find(([url]) => String(url) === '/jobs/job-vreview/controls/approve');
+          expect(call?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ next_prompt: '' }), headers: { 'Content-Type': 'application/json' } });
         } finally {
           vi.unstubAllGlobals();
         }

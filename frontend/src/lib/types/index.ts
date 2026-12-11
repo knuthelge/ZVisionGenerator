@@ -1654,6 +1654,8 @@ export interface JobReview {
   start?: number;
   /** A video's: the exact text of the third button, which names what it keeps. */
   discard_label?: string;
+  /** A video part's: the text the next part would be sent; present, possibly empty, only when there is a next part. Approve can replace it. */
+  next_prompt?: string;
 }
 
 /** What a job uses an input as: the picture or clip it works on (`source`), the first (`start`) or last (`end`) frame of a video, or a `reference`. */

@@ -2099,6 +2099,235 @@ def test_an_edit_replaces_the_prompt_and_the_rewrite_and_keeps_the_scene_as_sent
     assert _video_runner._sent_action(request) == "A woman walks." and _video_runner._sent_action(edited) == "She x."
 
 
+class TestVideoChainNextPartEdit:
+    """A part approved with a text for the next part sends that part the text; the video's other parts and the saved record follow it."""
+
+    PARTS = TestVideoChains.PARTS
+    TEXTS = ("She turns.", "She leaves.")
+
+    _run = TestVideoChains._run
+    _source_at = staticmethod(TestVideoChains._source_at)
+
+    @staticmethod
+    def _review_like_a_backend(number, request, artifacts):
+        request.review(Path(f"small-{number}.mp4"))
+
+    @pytest.fixture(params=["runner", "backend"])
+    def reviewed(self, request, tmp_path):
+        """Return ``run(answers, **kwargs)``: a reviewed chain whose review the runner calls or, with an upscale, the backend does.
+
+        The nth pause is answered ``answers[n]``: a decision or ``(decision, text)``. It returns ``(runs, events, failure, pauses)``,
+        the pauses being the ``review`` payloads. ``on_pause(event, skip_signal)`` runs before each answer.
+        """
+
+        def _run(answers, *, on_pause=None, **kwargs):
+            skip_signal = SkipSignal()
+            pending = iter(answers)
+            pauses: list[dict] = []
+
+            def _decide(event, _folder):
+                if event["type"] != "job_paused" or "review" not in event:
+                    return
+                pauses.append(event["review"])
+                if on_pause is not None:
+                    on_pause(event, skip_signal)
+                answer = next(pending)
+                decision, text = (answer, None) if isinstance(answer, str) else answer
+                skip_signal.set_review_decision(decision, prompt=text)
+
+            if request.param == "backend":
+                kwargs.update(upscale=2, upscale_steps=6, script_new=self._review_like_a_backend, script_extend=self._review_like_a_backend)
+            kwargs.setdefault("next_parts", self.TEXTS)
+            runs, events, failure, _ = self._run(tmp_path, review=True, skip_signal=skip_signal, on_event=_decide, **kwargs)
+            return runs, events, failure, pauses
+
+        return _run
+
+    @staticmethod
+    def _record(runs):
+        return runs[-1][1].record(VideoWorkingArtifacts())
+
+    # -- the review offers the next part's text ------------------------------------
+
+    def test_each_review_offers_the_text_the_next_part_would_be_sent_and_the_last_offers_none(self, reviewed):
+        _, _, failure, pauses = reviewed(["approve"] * 3)
+
+        assert failure is None
+        assert [p.get("next_prompt") for p in pauses] == [self.TEXTS[0], self.TEXTS[1], None]
+        assert "next_prompt" not in pauses[2]
+
+    def test_every_part_has_its_review_on_its_request_part_one_included(self, reviewed):
+        runs, *_ = reviewed(["approve"] * 3)
+
+        assert all(request.review is not None for _, request in runs)
+
+    def test_an_enhanced_chain_offers_the_written_text_not_the_typed_one(self, reviewed):
+        _, _, _, pauses = reviewed(["approve"] * 3, next_parts=("typed 2", "typed 3"), plan_transform=TestVideoChains._enhanced)
+
+        assert [p.get("next_prompt") for p in pauses] == ["written 2", "", None]
+
+    def test_a_next_text_keeps_its_choices_undrawn(self, reviewed):
+        _, _, _, pauses = reviewed(["approve"] * 3, next_parts=("She turns {left|right}.", "She leaves."))
+
+        assert pauses[0]["next_prompt"] == "She turns {left|right}."
+
+    def test_a_single_clip_offers_no_next_text(self, tmp_path):
+        events: list[dict] = []
+        skip_signal = SkipSignal()
+
+        def _approve(event):
+            events.append(event)
+            if event["type"] == "job_paused" and "review" in event:
+                skip_signal.set_review_decision("approve")
+
+        args = _make_video_args(output=str(tmp_path), steps=8, review=True)
+        prompts = {"default": [("a sunset", None)]}
+        plan = _make_plan(prompts, args)
+        run_video_batch(
+            _make_mock_video_backend(), MagicMock(), make_ltx_info(), _ChainWorkflow("new", [], tmp_path), prompts, {}, args, progress_callback=_approve, plan=plan, skip_signal=skip_signal
+        )
+
+        (paused,) = [e for e in events if e["type"] == "job_paused"]
+        assert "next_prompt" not in paused["review"]
+
+    # -- an approved text replaces the next part's text -----------------------------
+
+    def test_an_approved_text_is_what_the_next_part_sends_with_its_choices_drawn_when_it_starts(self, reviewed):
+        with patch.object(_video_runner, "expand_random_choices", side_effect=lambda text: f"<{text}>"):
+            runs, _, failure, pauses = reviewed([("approve", "She turns {left|right}."), "approve", "approve"])
+
+        assert failure is None
+        _, two, three = (request for _, request in runs)
+        assert two.resolved_prompt == "<She turns {left|right}.>"
+        assert three.resolved_prompt == "<She leaves.>"  # the part after it keeps its own text
+        assert pauses[1]["prompt"] == "<She turns {left|right}.>"  # its own review shows the text it was sent
+        assert pauses[1]["next_prompt"] == self.TEXTS[1]
+
+    def test_a_blank_text_sends_the_next_part_the_scene_alone(self, reviewed):
+        runs, _, failure, _ = reviewed([("approve", ""), "approve", "approve"], scene="A street at night.")
+
+        assert failure is None
+        _, two, three = (request for _, request in runs)
+        assert two.resolved_prompt == "" and two.sent_scene == "A street at night."
+        assert three.resolved_prompt == self.TEXTS[1]
+
+    def test_the_text_of_the_last_part_is_replaced_by_the_review_before_it(self, reviewed):
+        runs, _, _, pauses = reviewed(["approve", ("approve", "She runs."), "approve"])
+
+        assert [request.resolved_prompt for _, request in runs][1:] == [self.TEXTS[0], "She runs."]
+        assert pauses[2]["prompt"] == "She runs."
+
+    def test_the_saved_record_holds_the_approved_text_in_its_slot(self, reviewed):
+        runs, *_ = reviewed([("approve", "She runs."), "approve", "approve"], next_parts_input=("in one", "in two"))
+
+        record = self._record(runs)
+        assert (record["next_parts"], record["next_parts_input"]) == (["She runs.", self.TEXTS[1]], ["She runs.", "in two"])
+
+    def test_without_your_own_texts_the_record_holds_only_the_edited_ones(self, reviewed):
+        runs, *_ = reviewed([("approve", "She runs."), "approve", "approve"])
+
+        record = self._record(runs)
+        assert record["next_parts"] == ["She runs.", self.TEXTS[1]] and "next_parts_input" not in record
+
+    def test_an_enhanced_chain_sends_and_records_the_edited_text_in_place_of_the_written_one(self, reviewed):
+        runs, _, failure, pauses = reviewed(
+            [("approve", "My own words."), "approve", "approve"], next_parts=("typed 2", "typed 3"), next_parts_input=("typed 2", "typed 3"), plan_transform=TestVideoChains._enhanced
+        )
+
+        assert failure is None
+        _, two, three = (request for _, request in runs)
+        assert (two.resolved_prompt, three.resolved_prompt) == ("My own words.", "")  # the part after it keeps its written (blank) text
+        assert pauses[1]["prompt"] == "My own words."
+        record = self._record(runs)
+        # Trailing blank texts are not recorded; your own text of the part after it stays as you typed it.
+        assert (record["next_parts"], record["next_parts_input"]) == (["My own words."], ["My own words.", "typed 3"])
+
+    def test_an_enhanced_idea_chain_records_the_edited_text_and_no_texts_of_its_own(self, reviewed):
+        runs, *_ = reviewed([("approve", "My own words."), "approve", "approve"], next_parts=(), plan_transform=TestVideoChains._enhanced)
+
+        record = self._record(runs)
+        assert record["next_parts"][0] == "My own words." and "next_parts_input" not in record
+
+    def test_an_approve_without_a_text_changes_nothing_and_leaves_the_record_unedited(self, reviewed):
+        runs, _, failure, _ = reviewed(["approve"] * 3)
+
+        assert failure is None
+        assert [request.resolved_prompt for _, request in runs][1:] == list(self.TEXTS)
+        assert self._record(runs)["next_parts"] == list(self.TEXTS)
+
+    def test_a_plain_retake_of_the_edited_part_keeps_the_text_and_the_draw(self, reviewed):
+        with patch.object(_video_runner, "expand_random_choices", side_effect=lambda text: f"<{text}>") as draw:
+            runs, _, failure, _ = reviewed([("approve", "She {a|b}."), "retake", "approve", "approve"])
+
+        assert failure is None
+        _, two, two_again, three = (request for _, request in runs)
+        assert two.resolved_prompt == two_again.resolved_prompt == "<She {a|b}.>"
+        assert three.resolved_prompt == "<She leaves.>"
+        assert draw.call_count == 2
+
+    def test_an_edited_retake_of_the_edited_part_replaces_the_text_again(self, reviewed):
+        runs, *_ = reviewed([("approve", "She runs."), ("retake", "She jumps."), "approve", "approve"])
+
+        _, two, two_again, three = (request for _, request in runs)
+        assert (two.resolved_prompt, two_again.resolved_prompt, three.resolved_prompt) == ("She runs.", "She jumps.", self.TEXTS[1])
+        assert self._record(runs)["next_parts"] == ["She jumps.", self.TEXTS[1]]
+
+    def test_a_retake_of_part_one_makes_it_again_and_the_text_is_taken_from_the_approved_take(self, reviewed):
+        runs, _, failure, pauses = reviewed(["retake", ("approve", "She runs."), "approve", "approve"])
+
+        assert failure is None
+        _, _, two, three = (request for _, request in runs)
+        assert (two.resolved_prompt, three.resolved_prompt) == ("She runs.", self.TEXTS[1])
+        assert [p.get("next_prompt") for p in pauses] == [self.TEXTS[0], self.TEXTS[0], self.TEXTS[1], None]
+
+    def test_a_repeat_after_the_video_starts_again_from_the_texts_as_submitted(self, reviewed):
+        def _repeat_after_the_last_part(event, skip_signal):
+            if "next_prompt" not in event["review"] and not getattr(_repeat_after_the_last_part, "done", False):
+                _repeat_after_the_last_part.done = True
+                skip_signal.queue_action("repeat")
+
+        answers = [("approve", "She runs."), "approve", "approve", "approve", "approve", "approve"]
+        runs, events, failure, pauses = reviewed(answers, on_pause=_repeat_after_the_last_part)
+
+        assert failure is None and len(runs) == 6
+        assert [p.get("next_prompt") for p in pauses[3:]] == [self.TEXTS[0], self.TEXTS[1], None]
+        assert [request.resolved_prompt for _, request in runs][4:] == list(self.TEXTS)
+        assert self._record(runs)["next_parts"] == list(self.TEXTS)
+
+    # -- failures and stops --------------------------------------------------------
+
+    @pytest.mark.filterwarnings("ignore::UserWarning")
+    def test_an_edit_is_not_applied_when_the_part_it_came_with_fails_afterwards(self, tmp_path):
+        skip_signal = SkipSignal()
+
+        def _approve_then_fail(number, request, artifacts):
+            request.review(Path("small-1.mp4"))
+            artifacts.failure_message = "upscale failed"
+            return StageOutcome.failed
+
+        def _decide(event, _folder):
+            if event["type"] == "job_paused" and "review" in event:
+                skip_signal.set_review_decision("approve", prompt="She runs.")
+
+        runs, _, failure, _ = self._run(tmp_path, review=True, upscale=2, upscale_steps=6, skip_signal=skip_signal, on_event=_decide, next_parts=self.TEXTS, script_new=_approve_then_fail)
+
+        assert failure is not None and "upscale failed" in failure
+        assert len(runs) == 1
+
+    @pytest.mark.parametrize("stop", ["quit", "skip"])
+    def test_a_stop_queued_with_an_approved_text_ends_the_video_before_the_next_part(self, tmp_path, stop):
+        skip_signal = SkipSignal()
+
+        def _decide(event, _folder):
+            if event["type"] == "job_paused" and "review" in event:
+                skip_signal.set_review_decision("approve", prompt="She runs.")
+                skip_signal.queue_action(stop)
+
+        runs, *_ = self._run(tmp_path, review=True, skip_signal=skip_signal, on_event=_decide, next_parts=self.TEXTS)
+
+        assert len(runs) == 1
+
+
 class TestPartErrors:
     """``_part_errors`` names the part in an ordinary error and leaves the control exceptions of a run untouched."""
 

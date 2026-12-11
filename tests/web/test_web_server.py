@@ -745,14 +745,14 @@ def test_dummy_job_route_is_not_exposed_by_production_app(monkeypatch):
 
 
 class TestControlRoutePrompt:
-    """The control route hands a retake's optional JSON ``prompt`` to the runner and maps its refusals to status codes."""
+    """The control route hands the optional JSON ``prompt`` (a retake's) and ``next_prompt`` (an approve's) to the runner and maps its refusals to status codes."""
 
     @pytest.fixture
     def calls(self, monkeypatch):
-        recorded: list[tuple[str, str, str | None]] = []
+        recorded: list[tuple[str, str, str | None, str | None]] = []
 
-        def _queue(job_id, action, *, prompt=None):
-            recorded.append((job_id, action, prompt))
+        def _queue(job_id, action, *, prompt=None, next_prompt=None):
+            recorded.append((job_id, action, prompt, next_prompt))
             return {"job_id": job_id, "action": action, "status": "queued"}
 
         monkeypatch.setattr(web_server.web_runner, "queue_job_control", _queue)
@@ -763,7 +763,7 @@ class TestControlRoutePrompt:
             response = client.post("/jobs/job-1/controls/retake")
 
         assert response.status_code == 200
-        assert calls == [("job-1", "retake", None)]
+        assert calls == [("job-1", "retake", None, None)]
 
     @pytest.mark.parametrize("body", [{}, {"prompt": None}], ids=["empty-object", "null"])
     def test_a_body_without_text_carries_no_prompt(self, calls, body):
@@ -771,14 +771,37 @@ class TestControlRoutePrompt:
             response = client.post("/jobs/job-1/controls/retake", json=body)
 
         assert response.status_code == 200
-        assert calls == [("job-1", "retake", None)]
+        assert calls == [("job-1", "retake", None, None)]
 
     def test_a_retake_body_reaches_the_runner(self, calls):
         with TestClient(web_server.app) as client:
             response = client.post("/jobs/job-1/controls/retake", json={"prompt": "She turns."})
 
         assert response.status_code == 200
-        assert calls == [("job-1", "retake", "She turns.")]
+        assert calls == [("job-1", "retake", "She turns.", None)]
+
+    @pytest.mark.parametrize("text", ["She turns.", ""], ids=["text", "blank"])
+    def test_an_approve_body_with_a_next_prompt_reaches_the_runner_blank_included(self, calls, text):
+        with TestClient(web_server.app) as client:
+            response = client.post("/jobs/job-1/controls/approve", json={"next_prompt": text})
+
+        assert response.status_code == 200
+        assert calls == [("job-1", "approve", None, text)]
+
+    def test_a_null_next_prompt_carries_none(self, calls):
+        with TestClient(web_server.app) as client:
+            response = client.post("/jobs/job-1/controls/approve", json={"next_prompt": None})
+
+        assert response.status_code == 200
+        assert calls == [("job-1", "approve", None, None)]
+
+    @pytest.mark.parametrize("body", [{"next_prompt": 3}, {"next_prompt": ["a"]}, {"next_prompt": True}], ids=["number", "list", "bool"])
+    def test_a_next_prompt_that_is_not_text_is_refused_before_the_runner(self, calls, body):
+        with TestClient(web_server.app) as client:
+            response = client.post("/jobs/job-1/controls/approve", json=body)
+
+        assert response.status_code == 422
+        assert calls == []
 
     @pytest.mark.parametrize("body", [["text"], "text", {"prompt": 3}, {"prompt": ["a"]}], ids=["list", "string", "number", "list-prompt"])
     def test_a_body_of_the_wrong_shape_is_refused_before_the_runner(self, calls, body):
@@ -797,7 +820,7 @@ class TestControlRoutePrompt:
 
     @pytest.mark.parametrize(("error", "status"), [(ValueError("blank"), 422), (web_server.UnsupportedJobControlError("decided"), 409), (KeyError("job-1"), 404)])
     def test_the_runners_refusals_map_to_status_codes(self, monkeypatch, error, status):
-        def _refuse(job_id, action, *, prompt=None):
+        def _refuse(job_id, action, *, prompt=None, next_prompt=None):
             raise error
 
         monkeypatch.setattr(web_server.web_runner, "queue_job_control", _refuse)
