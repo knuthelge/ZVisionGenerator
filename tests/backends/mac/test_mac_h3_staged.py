@@ -153,6 +153,7 @@ class _TextEncoder(_Component):
 
     def _hidden_states(self, input_ids: Any, position_ids: Any, inputs_embeds: Any, visual_pos_masks: Any, deepstack_visual_embeds: list) -> Any:
         self.rig.hidden_ids = np.array(input_ids)[0]
+        self.rig.table_at_layers = self.language.embed_tokens
         self.rig.hidden_inputs = (np.array(inputs_embeds.astype(mx.float32)), np.array(visual_pos_masks), [np.array(item.astype(mx.float32)) for item in deepstack_visual_embeds])
         return inputs_embeds + 1
 
@@ -387,6 +388,11 @@ class TestPromptRows:
         assert embeds[0, :, 0].tolist() == [0, 5, 5, 5, 0, 0]
         assert mask[0].tolist() == [False, True, True, True, False, False]
         assert [float(item[0, 0]) for item in deepstack] == [6, 7]
+
+    def test_the_embedding_table_is_released_before_the_layers_run(self, rig):
+        _generate(rig)
+
+        assert rig.table_at_layers is None
 
     def test_a_vision_row_count_that_misses_the_image_positions_is_an_error(self, rig, monkeypatch):
         monkeypatch.setattr(h3_staged, "_vision_rows", lambda *args: (np.zeros((2, 4), dtype=np.float32), []))

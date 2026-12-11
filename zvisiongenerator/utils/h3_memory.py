@@ -95,12 +95,20 @@ _MLX_QUADRATIC_SECONDS_PER_ROW2 = (1 - _MLX_LINEAR_SHARE) * _MLX_FORWARD_SECONDS
 # (the preset's ``ffn_chunk_tokens``), see below.
 _CUDA_MODES = ("t2v", "i2v", "extend")
 _CUDA_REFERENCE_ROWS = 15_499  # 864x480 at 124 frames
-_CUDA_TEXT_ENCODER_BYTES = int(2.10 * GIB)  # the 4-bit text encoder while the prompt is encoded
-_CUDA_VISION_BYTES = int(1.11 * GIB)  # ... plus its vision tower when keyframes are encoded
-# The text encoder's turn with references: its figure above plus this per token of the pictures it is shown, as the least-squares line through four measured peaks (3,280 tokens 6.45 GiB; 3,600 tokens 6.73; 4,124 tokens 7.26; 2,298 tokens 5.56), each within 0.07 GiB.
-# The tokens are those of the text block that carry an image: each reference's merged 2x2 patches and framing, and an Extend's tail block. measured at 2 references: h3-5s-refs, the refine runs of 2 references at 1920x1088 with and without a tail, and an Extend at 1280x704
-# with two square references; not measured at 1 reference (the same per-token term) or with a keyframe (its tokens are not counted).
-_CUDA_VISION_BYTES_PER_TOKEN = int(1.02 * 1024**2)
+# The text encoder runs in two phases that never overlap. The decoder layers (4-bit, in system memory) stream through the GPU one at a time over
+# the whole sequence, with the token embeddings kept in system memory; the vision tower is on the GPU only while it encodes the pictures, before the
+# layers run, and leaves it with its output. The GPU figure of a prompt with no pictures is the layers' phase alone.
+_CUDA_TEXT_ENCODER_BYTES = int(0.62 * GIB)  # the layers' phase of a short prompt; measured 0.61
+# With pictures the peak is the tower's phase: a fixed part (the tower's bfloat16 weights, about 1.1 GiB, and what the encoder keeps on the GPU) plus a term per token of
+# the pictures it reads. The line runs through three measured peaks (880 tokens 1.66 GiB, 3,728 tokens 2.24, 5,592 tokens 2.62) and reads 0.01 to 0.02 GiB above each. The
+# layers' phase with the same pictures stayed under these peaks at every measured size (up to 5,624 rows), so the estimate takes the tower's. The tokens are those of the picture
+# blocks: a keyframe's merged 2x2 patches, each reference's and its framing, and an Extend's tail block. The tower reads an Extend's tail after the references and its peak is the
+# references', so summing the two reads 0.19 GiB above the measured Extend.
+# measured on a 10 GB card with the encoder alone in a fresh process at a 1280x704 canvas: text only (25 rows), a keyframe (903 rows), two references (3,759), three (5,624) and two
+# references with a tail (4,678). Whole jobs at 864x480, 1280x704 and 1920x1088 read 1.88 GiB (2 references) and 2.26 (3 references) over the encode stage, 0.36 GiB under the encoder alone
+# at the same tokens. not measured with one reference, more than three, or a keyframe at another canvas (the same per-token term).
+_CUDA_VISION_BYTES = int(1.50 * GIB)
+_CUDA_VISION_BYTES_PER_TOKEN = 212 * 1024
 # The streamed transformer's allocated peak (the figure the CUDA offset the verdict adds is on top of) is one line over the sequence rows, with the feed-forward chunked: 2.05 GiB at the reference rows and 89.2 KiB per further row.
 # The text front end (the context embedder and the token refiner, about 1.4 GiB of bfloat16) runs once before the forwards and is let go of, and the forward lets go of the video and audio embeddings once they are packed and attends on quantized,
 # in-place rotated queries, keys and values, so none of those is on the GPU beside the blocks' activations. The line is the least-squares line through the six transformer-stage peaks of 19,272 to 52,872 rows (the stage-1 denoise of a 2-reference
@@ -335,18 +343,20 @@ def _cuda_rows(width: int, height: int, frames: int, mode: str, references: Sequ
 
 
 def _cuda_vision_tokens(width: int, height: int, mode: str, references: Sequence[tuple[int, int]]) -> int:
-    """Return the tokens of the text block the text encoder's vision tower reads: each reference's merged patches and framing, and an Extend's tail block at the ``width x height`` canvas."""
+    """Return the tokens the text encoder's vision tower reads: an image-to-video clip's keyframe at the ``width x height`` canvas, each reference's merged patches and framing, and an Extend's tail block at the canvas."""
     factor = H3_VISION_PATCH * H3_VISION_MERGE
-    tokens = sum((ref_width // factor) * (ref_height // factor) + _REFERENCE_FRAMING_TOKENS for ref_width, ref_height in references)
+    tokens = _cell_rows(width, height) if mode == "i2v" else 0
+    tokens += sum((ref_width // factor) * (ref_height // factor) + _REFERENCE_FRAMING_TOKENS for ref_width, ref_height in references)
     if mode == "extend" and references:
         tokens += _cell_rows(width, height) + _TAIL_FRAMING_TOKENS
     return tokens
 
 
 def _cuda_text_encoder_bytes(width: int, height: int, mode: str, references: Sequence[tuple[int, int]]) -> float:
-    """Return the GPU peak of the text encoder at the ``width x height`` canvas stage 1 works at: its figure, its vision tower when it reads pictures, and the tokens of those pictures."""
-    vision = _CUDA_VISION_BYTES if _cuda_vision(mode, references) else 0
-    return _CUDA_TEXT_ENCODER_BYTES + vision + _CUDA_VISION_BYTES_PER_TOKEN * _cuda_vision_tokens(width, height, mode, references)
+    """Return the GPU peak of the text encoder at the ``width x height`` canvas stage 1 works at: with pictures the vision tower's phase (its fixed part and the tokens of the pictures), else the decoder layers' phase."""
+    if not _cuda_vision(mode, references):
+        return _CUDA_TEXT_ENCODER_BYTES
+    return _CUDA_VISION_BYTES + _CUDA_VISION_BYTES_PER_TOKEN * _cuda_vision_tokens(width, height, mode, references)
 
 
 def _cuda_vision(mode: str, references: Sequence[tuple[int, int]]) -> bool:
@@ -408,8 +418,8 @@ def estimate_h3_cuda_clip_memory(
 ) -> CudaMemoryEstimate:
     """Estimate the peak GPU and system memory of an H3 clip on a CUDA machine, before the CUDA offset the verdict adds.
 
-    The stages never overlap, so the GPU peak is the largest of the text encoder (with its vision tower for a
-    keyframe), the streamed transformer at the sequence's rows (user LoRAs add 0.27 times their size), the video
+    The stages never overlap, so the GPU peak is the largest of the text encoder (its vision tower's phase when it reads a
+    keyframe or references), the streamed transformer at the sequence's rows (user LoRAs add 0.27 times their size), the video
     decode at the output size, and, when upscaling, the latent upscaler and the transformer again for the refine. An upscaled clip (an
     ``"extend"`` window too) renders stage 1 at half size; the refine works in windows of at most
     73 frames at the full size, so its rows are those of the largest window. An extension's carried tail is shown to the text

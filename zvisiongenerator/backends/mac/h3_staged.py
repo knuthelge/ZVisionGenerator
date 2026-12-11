@@ -28,6 +28,7 @@ frames, sampled at 2 fps, as timestamped vision blocks, and the prompt last. The
 
 from __future__ import annotations
 
+import gc
 import json
 import math
 import time
@@ -388,6 +389,11 @@ def _prompt_rows(
         raise ValueError(f"The request has {len(positions)} vision positions but the vision tower produced {len(vision_rows)} rows.")
     inputs_embeds = encoder.language.embed_tokens(input_ids)
     inputs_embeds[0, mx.array(positions, dtype=mx.uint32)] = mx.array(vision_rows).astype(inputs_embeds.dtype)
+    # The layers never read the embedding table again (the fork's forward takes the embeddings as given, and the rope index reads only the ids and grids), so free it before they run.
+    mx.eval(inputs_embeds)
+    encoder.language.embed_tokens = None
+    gc.collect()
+    mx.clear_cache()
     position_ids, _ = LanguageModel.get_rope_index(
         encoder,
         input_ids,
