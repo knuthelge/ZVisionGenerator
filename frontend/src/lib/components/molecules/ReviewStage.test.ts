@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ActiveJobState } from '$lib/types';
 
+const layoutMock = vi.hoisted(() => ({ compact: false, short: false, narrow: false, tall: false, coarse: false, mode: 'wide' }));
+
+vi.mock('$lib/state/layoutMode.svelte', () => ({ layout: layoutMock }));
+
 import { claimPlayback } from '$lib/state/nowPlaying';
 
 import ReviewStage from './ReviewStage.svelte';
@@ -17,6 +21,8 @@ describe('ReviewStage', () => {
   let ondiscard: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    layoutMock.coarse = false;
+    layoutMock.compact = false;
     onapprove = vi.fn();
     onretake = vi.fn();
     ondiscard = vi.fn();
@@ -219,12 +225,21 @@ describe('ReviewStage', () => {
     const video = () => target.querySelector<HTMLVideoElement>('video');
     const promptLine = () => target.querySelector<HTMLButtonElement>('button.review-prompt');
     const status = () => target.querySelector('[role="status"]');
-    const editor = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Retake"]');
+    const editor = () => target.querySelector<HTMLElement>('.review-editor');
     const editorBox = () => editor()?.querySelector<HTMLTextAreaElement>('textarea') ?? null;
-    const editorRetake = () => editor()?.querySelector<HTMLButtonElement>('[data-action="retake"]') ?? null;
+    const editorTitle = () => editor()?.querySelector<HTMLElement>('.review-editor-title') ?? null;
+    const editorSubmit = () => editor()?.querySelector<HTMLButtonElement>('.review-editor-submit') ?? null;
+    const editorCancel = () => editor()?.querySelector<HTMLButtonElement>('.review-editor-cancel') ?? null;
+    const chevron = () => target.querySelector<HTMLButtonElement>('.review-approve-more');
+    const menuItem = () => document.querySelector<HTMLElement>('[role="menuitem"][data-action="approve-edit-next"]');
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     const reviewing = (overrides: Partial<ActiveJobState> = {}) => videoJob({
       review: { iteration: 2, version: 1, prompt: 'She walks to the door.', start: 3.5, discard_label: 'Discard video' },
       settings: { audio: ['on', 'false'] }, ...overrides,
+    });
+    const withNext = (next: string | null = 'She opens it.', overrides: Partial<ActiveJobState> = {}) => reviewing({
+      review: { iteration: 2, version: 1, prompt: 'She walks to the door.', start: 3.5, discard_label: 'Keep only parts 1–2', ...(next === null ? {} : { next_prompt: next }) },
+      videoPart: { part: 2, parts: 3, finished: 1 }, ...overrides,
     });
     const settle = async () => { await Promise.resolve(); await Promise.resolve(); flushSync(); };
     const type = (box: HTMLTextAreaElement, text: string) => { box.value = text; box.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
@@ -370,126 +385,433 @@ describe('ReviewStage', () => {
       render(reviewing());
       expect(promptLine()!.querySelector('.review-prompt-text')?.textContent).toBe('She walks to the door.');
       expect(promptLine()!.textContent).toContain('Edit');
-      expect(promptLine()!.getAttribute('aria-haspopup')).toBe('dialog');
       await component!.unmount();
       render(reviewing({ review: { iteration: 2, version: 1, prompt: '  ', start: 0, discard_label: 'Discard video' } }));
       expect(promptLine()!.querySelector('.review-prompt-text')?.textContent).toBe('What happens');
     });
 
-    it('opens the editor on the prompt line with the clip’s own text, and a plain Retake there sends no body', async () => {
+    it('points the prompt line at the editor it opens, without calling it a dialog', async () => {
       render(reviewing());
+      expect(promptLine()!.hasAttribute('aria-haspopup')).toBe(false);
+      expect(promptLine()!.getAttribute('aria-expanded')).toBe('false');
+      expect(promptLine()!.getAttribute('aria-controls')).toBe('review-editor');
       promptLine()!.click();
       await settle();
-      expect(editor()).not.toBeNull();
-      expect(editorBox()!.value).toBe('She walks to the door.');
-      expect(editorBox()!.getAttribute('aria-label')).toBe('Prompt');
-      editorRetake()!.click();
-      await settle();
-      expect(onretake.mock.calls).toEqual([['job-review']]);
+      expect(editor()!.id).toBe('review-editor');
     });
 
-    it('sends the edited prompt, and only the prompt, with Retake in the editor', async () => {
-      render(reviewing());
-      promptLine()!.click();
-      await settle();
-      type(editorBox()!, 'She stops and turns.');
-      editorRetake()!.click();
-      await settle();
-      expect(onretake.mock.calls).toEqual([['job-review', { prompt: 'She stops and turns.' }]]);
-      expect(editor()).toBeNull();
-      expect(button('retake')!.disabled).toBe(true);
+    describe('the inline editor', () => {
+      it('opens on the prompt line under the clip, with the clip’s own text and no body for a plain Retake', async () => {
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        expect(editor()).not.toBeNull();
+        expect(editorTitle()!.textContent).toBe('Retake');
+        expect(editor()!.getAttribute('aria-labelledby')).toBe(editorTitle()!.id);
+        expect(editorBox()!.value).toBe('She walks to the door.');
+        expect(editorBox()!.getAttribute('aria-label')).toBe('Prompt');
+        expect(editorSubmit()!.dataset.action).toBe('retake');
+        expect(editorSubmit()!.textContent?.trim()).toBe('Retake');
+        editorSubmit()!.click();
+        await settle();
+        expect(onretake.mock.calls).toEqual([['job-review']]);
+      });
+
+      it('leaves the clip playable: not modal, the clip keeps its controls, and the decision buttons give way', async () => {
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        expect(document.querySelector('[aria-modal="true"]')).toBeNull();
+        expect(target.querySelector('[role="dialog"]')!.getAttribute('aria-modal')).not.toBe('true');
+        expect(video()?.controls).toBe(true);
+        expect(promptLine()).toBeNull();
+        expect(button('approve')).toBeNull();
+        expect(button('retake')).toBeNull();
+        expect(button('discard')).toBeNull();
+      });
+
+      it('sends the edited prompt, and only the prompt, with Retake in the editor, and stays busy until the review goes', async () => {
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        type(editorBox()!, 'She stops and turns.');
+        editorSubmit()!.click();
+        await settle();
+        expect(onretake.mock.calls).toEqual([['job-review', { prompt: 'She stops and turns.' }]]);
+        // The editor stays, read-only, so the decision buttons do not flash back before the next review.
+        expect(editor()).not.toBeNull();
+        expect(editor()!.getAttribute('aria-busy')).toBe('true');
+        expect(editorBox()!.readOnly).toBe(true);
+        expect(editorSubmit()!.disabled).toBe(true);
+        expect(editorCancel()!.disabled).toBe(true);
+        expect(button('retake')).toBeNull();
+      });
+
+      it('retakes with Ctrl+Enter in the editor, and once', async () => {
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        type(editorBox()!, 'Edited');
+        const event = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
+        editorBox()!.dispatchEvent(event);
+        await settle();
+        expect(event.defaultPrevented).toBe(true);
+        expect(onretake.mock.calls).toEqual([['job-review', { prompt: 'Edited' }]]);
+        editorBox()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+        await settle();
+        expect(onretake).toHaveBeenCalledTimes(1);
+      });
+
+      it('sends nothing on Cancel, puts focus back on the prompt line, and the edit is gone the next time it opens', async () => {
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        type(editorBox()!, 'Edited');
+        editorCancel()!.click();
+        await settle();
+        expect(editor()).toBeNull();
+        expect(onretake).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(promptLine());
+        promptLine()!.click();
+        await settle();
+        expect(editorBox()!.value).toBe('She walks to the door.');
+      });
+
+      it('closes with Esc without reaching the page, so Stop is not armed', async () => {
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        editorBox()!.dispatchEvent(event);
+        await settle();
+        expect(event.defaultPrevented).toBe(true);
+        expect(editor()).toBeNull();
+        expect(document.activeElement).toBe(promptLine());
+        expect(onretake).not.toHaveBeenCalled();
+        // With the editor gone, Esc is the page's again.
+        const second = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        document.dispatchEvent(second);
+        expect(second.defaultPrevented).toBe(false);
+      });
+
+      it.each(['y', 'r', 'n', 'e', 'Y'])('decides and opens nothing with %s, from the box, its buttons, the heading or the page', async (key) => {
+        render(withNext());
+        promptLine()!.click();
+        await settle();
+        for (const from of [editorBox()!, editorSubmit()!, editorCancel()!, editorTitle()!, document.body]) press(key, from);
+        expect(onapprove).not.toHaveBeenCalled();
+        expect(onretake).not.toHaveBeenCalled();
+        expect(ondiscard).not.toHaveBeenCalled();
+        expect(editorTitle()!.textContent).toBe('Retake');
+      });
+
+      it('plays and pauses the clip with Space when nothing has focus, and types Space in the box', async () => {
+        const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+        try {
+          render(reviewing());
+          promptLine()!.click();
+          await settle();
+          expect(press(' ', editorBox()!).defaultPrevented).toBe(false);
+          expect(play).not.toHaveBeenCalled();
+          expect(press(' ', editorTitle()!).defaultPrevented).toBe(true);
+          expect(play).toHaveBeenCalledTimes(1);
+        } finally {
+          play.mockRestore();
+        }
+      });
+
+      it('keeps the editor open with the text and the reason when the server refuses the retake, and does not repeat it on the screen', async () => {
+        onretake.mockRejectedValueOnce(new Error('The prompt can’t be blank.'));
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        type(editorBox()!, ' ');
+        editorSubmit()!.click();
+        await settle();
+        expect(editor()).not.toBeNull();
+        expect(editorBox()!.value).toBe(' ');
+        expect(editor()!.querySelector('[role="alert"]')?.textContent).toContain('The decision didn’t go through. The prompt can’t be blank.');
+        expect(editorSubmit()!.disabled).toBe(false);
+        expect(editorBox()!.readOnly).toBe(false);
+        expect(target.querySelectorAll('[role="alert"]')).toHaveLength(1);
+      });
+
+      it('forgets a refusal when the editor is cancelled', async () => {
+        onretake.mockRejectedValueOnce(new Error('Not now.'));
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        editorSubmit()!.click();
+        await settle();
+        expect(editor()!.textContent).toContain('Not now.');
+        editorCancel()!.click();
+        await settle();
+        expect(target.querySelector('[role="alert"]')).toBeNull();
+        promptLine()!.click();
+        await settle();
+        expect(editor()!.querySelector('[role="alert"]')).toBeNull();
+      });
+
+      it('lets the box and Cancel work, but not the submit, while the connection is down', async () => {
+        const props = reactiveProps({ job: reviewing(), onapprove, onretake, ondiscard });
+        component = mountComponent(ReviewStage, props);
+        target = component.target;
+        promptLine()!.click();
+        await settle();
+        props.job = reviewing({ connection: 'reconnecting' });
+        await settle();
+        expect(editor()).not.toBeNull();
+        expect(editorSubmit()!.disabled).toBe(true);
+        expect(editorBox()!.readOnly).toBe(false);
+        expect(editorCancel()!.disabled).toBe(false);
+        editorBox()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+        expect(onretake).not.toHaveBeenCalled();
+      });
+
+      it('closes when the review changes under it', async () => {
+        const props = reactiveProps({ job: reviewing(), onapprove, onretake, ondiscard });
+        component = mountComponent(ReviewStage, props);
+        target = component.target;
+        promptLine()!.click();
+        await settle();
+        expect(editor()).not.toBeNull();
+        props.job = reviewing({ review: { iteration: 2, version: 2, prompt: 'Next part.', start: 5, discard_label: 'Keep only part 1' } });
+        await settle();
+        expect(editor()).toBeNull();
+        expect(button('discard')!.textContent?.trim()).toBe('Keep only part 1');
+      });
+
+      it('starts in the box with the caret at the end on a mouse screen, and on the heading on a touch screen', async () => {
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        await frame();
+        expect(document.activeElement).toBe(editorBox());
+        expect(editorBox()!.selectionStart).toBe('She walks to the door.'.length);
+        await component!.unmount();
+
+        layoutMock.coarse = true;
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        await frame();
+        expect(document.activeElement).toBe(editorTitle());
+        expect(editorTitle()!.getAttribute('tabindex')).toBe('-1');
+      });
+
+      it('puts the keyboard away when the clip is tapped while the box has it, and keeps the text', async () => {
+        render(reviewing());
+        promptLine()!.click();
+        await settle();
+        await frame();
+        type(editorBox()!, 'Draft');
+        expect(document.activeElement).toBe(editorBox());
+        target.querySelector('.review-media')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        expect(document.activeElement).not.toBe(editorBox());
+        expect(editorBox()!.value).toBe('Draft');
+        expect(editor()).not.toBeNull();
+      });
     });
 
-    it('retakes with Ctrl+Enter in the editor', async () => {
-      render(reviewing());
-      promptLine()!.click();
-      await settle();
-      type(editorBox()!, 'Edited');
-      const event = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
-      editorBox()!.dispatchEvent(event);
-      await settle();
-      expect(event.defaultPrevented).toBe(true);
-      expect(onretake.mock.calls).toEqual([['job-review', { prompt: 'Edited' }]]);
-    });
+    describe('Approve and edit the next part', () => {
+      it('shows the split only when the review has a next part, even an empty one', async () => {
+        render(withNext('She opens it.'));
+        expect(chevron()).not.toBeNull();
+        expect(chevron()!.getAttribute('aria-label')).toBe('More ways to approve');
+        expect(chevron()!.getAttribute('aria-haspopup')).toBe('menu');
+        expect(chevron()!.getAttribute('aria-expanded')).toBe('false');
+        expect(button('approve')!.getAttribute('aria-keyshortcuts')).toBe('Y');
+        await component!.unmount();
+        render(withNext(''));
+        expect(chevron()).not.toBeNull();
+        await component!.unmount();
+        render(withNext(null));
+        expect(chevron()).toBeNull();
+        expect(button('approve')).not.toBeNull();
+      });
 
-    it('sends nothing on Cancel, and the edit is gone the next time it opens', async () => {
-      render(reviewing());
-      promptLine()!.click();
-      await settle();
-      type(editorBox()!, 'Edited');
-      editor()!.querySelector<HTMLButtonElement>('.ui-btn:not(.ui-btn-primary):not(.modal-close)')!.click();
-      await settle();
-      expect(editor()).toBeNull();
-      expect(onretake).not.toHaveBeenCalled();
-      expect(document.activeElement).toBe(promptLine());
-      promptLine()!.click();
-      await settle();
-      expect(editorBox()!.value).toBe('She walks to the door.');
-    });
+      it('leaves Approve plain for an image’s review', () => {
+        render(makeJob({ review: { iteration: 1, next_prompt: 'x' } }));
+        expect(chevron()).toBeNull();
+      });
 
-    it('closes the editor with Esc and the Close button', async () => {
-      render(reviewing());
-      promptLine()!.click();
-      await settle();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      await settle();
-      expect(editor()).toBeNull();
-      promptLine()!.click();
-      await settle();
-      editor()!.querySelector<HTMLButtonElement>('.modal-close')!.click();
-      await settle();
-      expect(editor()).toBeNull();
-      expect(onretake).not.toHaveBeenCalled();
-    });
+      it('approves with the main half without a body, and waits as a whole', () => {
+        render(withNext());
+        button('approve')!.click();
+        flushSync();
+        expect(onapprove.mock.calls).toEqual([['job-review']]);
+        expect(chevron()!.disabled).toBe(true);
+      });
 
-    it('decides nothing when y, r or n is typed in the editor, or pressed while it is open', async () => {
-      render(reviewing());
-      promptLine()!.click();
-      await settle();
-      for (const key of ['y', 'r', 'n', 'Y']) press(key, editorBox()!);
-      for (const key of ['y', 'r', 'n']) press(key);
-      expect(onapprove).not.toHaveBeenCalled();
-      expect(onretake).not.toHaveBeenCalled();
-      expect(ondiscard).not.toHaveBeenCalled();
-    });
+      it('opens the editor from the chevron’s menu, prefilled with the next part’s text', async () => {
+        render(withNext('She opens it.'));
+        chevron()!.click();
+        await settle();
+        expect(menuItem()?.textContent).toContain('Approve and edit next part…');
+        expect(chevron()!.getAttribute('aria-expanded')).toBe('true');
+        menuItem()!.click();
+        await settle();
+        expect(editor()).not.toBeNull();
+        expect(editorTitle()!.textContent).toBe('Part 3 of 3');
+        expect(editorBox()!.value).toBe('She opens it.');
+        expect(editorBox()!.getAttribute('aria-label')).toBe('Prompt of part 3');
+        expect(editorBox()!.getAttribute('placeholder')).toBe('Leave empty to carry on from this clip');
+        expect(editorSubmit()!.dataset.action).toBe('approve-next');
+        expect(editorSubmit()!.textContent?.trim()).toBe('Approve and continue');
+        expect(chevron()).toBeNull();
+        expect(onapprove).not.toHaveBeenCalled();
+      });
 
-    it('keeps the editor open with the text and the reason when the server refuses the retake', async () => {
-      onretake.mockRejectedValueOnce(new Error('The prompt can’t be blank.'));
-      render(reviewing());
-      promptLine()!.click();
-      await settle();
-      type(editorBox()!, ' ');
-      editorRetake()!.click();
-      await settle();
-      expect(editor()).not.toBeNull();
-      expect(editorBox()!.value).toBe(' ');
-      expect(editor()!.querySelector('[role="alert"]')?.textContent).toContain('The decision didn’t go through. The prompt can’t be blank.');
-      expect(editorRetake()!.disabled).toBe(false);
-      // The review screen under it does not repeat the refusal.
-      expect(target.querySelector('[role="alert"]')).toBeNull();
-    });
+      it('opens the editor with E, empty when the next part has no text yet, and not again while it is open', async () => {
+        render(withNext(''));
+        const event = press('e');
+        expect(event.defaultPrevented).toBe(true);
+        await settle();
+        expect(editorTitle()!.textContent).toBe('Part 3 of 3');
+        expect(editorBox()!.value).toBe('');
+        expect(press('E', document.body).defaultPrevented).toBe(false);
+      });
 
-    it('shows a refusal of a button above the prompt line, and enables the buttons again', async () => {
-      onapprove.mockRejectedValueOnce(new Error('A decision was already made.'));
-      render(reviewing());
-      button('approve')!.click();
-      await settle();
-      expect(target.querySelector('[role="alert"]')?.textContent).toContain('The decision didn’t go through. A decision was already made.');
-      expect(button('approve')!.disabled).toBe(false);
-      expect(promptLine()!.disabled).toBe(false);
-    });
+      it('opens once for a held E', async () => {
+        render(withNext());
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', repeat: true, bubbles: true, cancelable: true }));
+        flushSync();
+        expect(editor()).toBeNull();
+      });
 
-    it('closes the editor when the review changes under it', async () => {
-      const props = reactiveProps({ job: reviewing(), onapprove, onretake, ondiscard });
-      component = mountComponent(ReviewStage, props);
-      target = component.target;
-      promptLine()!.click();
-      await settle();
-      expect(editor()).not.toBeNull();
-      props.job = reviewing({ review: { iteration: 2, version: 2, prompt: 'Next part.', start: 5, discard_label: 'Keep only part 1' } });
-      await settle();
-      expect(editor()).toBeNull();
-      expect(button('discard')!.textContent?.trim()).toBe('Keep only part 1');
+      it('ignores E without a next part, in a field or a menu, with a modifier, and while busy or offline', async () => {
+        render(withNext(null));
+        expect(press('e').defaultPrevented).toBe(false);
+        expect(editor()).toBeNull();
+        await component!.unmount();
+
+        render(withNext());
+        const field = document.createElement('textarea');
+        document.body.appendChild(field);
+        press('e', field);
+        document.body.insertAdjacentHTML('beforeend', '<div role="menu"><button role="menuitem" id="other-menu-item">x</button></div>');
+        press('e', document.getElementById('other-menu-item')!);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', ctrlKey: true, bubbles: true, cancelable: true }));
+        flushSync();
+        expect(editor()).toBeNull();
+        button('approve')!.click();
+        flushSync();
+        press('e');
+        expect(editor()).toBeNull();
+        await component!.unmount();
+
+        render(withNext('x', { connection: 'reconnecting' }));
+        press('e');
+        expect(editor()).toBeNull();
+      });
+
+      it('sends the edited text of the next part with the approve, and only that', async () => {
+        render(withNext());
+        press('e');
+        await settle();
+        type(editorBox()!, 'She waits.');
+        editorSubmit()!.click();
+        await settle();
+        expect(onapprove.mock.calls).toEqual([['job-review', { next_prompt: 'She waits.' }]]);
+        expect(onretake).not.toHaveBeenCalled();
+        expect(editor()!.getAttribute('aria-busy')).toBe('true');
+      });
+
+      it('sends a blank next part as an empty text, so the part carries on from the clip', async () => {
+        render(withNext());
+        press('e');
+        await settle();
+        type(editorBox()!, '');
+        editorSubmit()!.click();
+        await settle();
+        expect(onapprove.mock.calls).toEqual([['job-review', { next_prompt: '' }]]);
+      });
+
+      it('approves plainly when the text is left as it was, with Ctrl+Enter too', async () => {
+        render(withNext());
+        press('e');
+        await settle();
+        editorBox()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+        await settle();
+        expect(onapprove.mock.calls).toEqual([['job-review']]);
+      });
+
+      it('keeps the editor open with the text and the reason when the approve is refused', async () => {
+        onapprove.mockRejectedValueOnce(new Error('A decision was already made.'));
+        render(withNext());
+        press('e');
+        await settle();
+        type(editorBox()!, 'She waits.');
+        editorSubmit()!.click();
+        await settle();
+        expect(editorBox()!.value).toBe('She waits.');
+        expect(editor()!.querySelector('[role="alert"]')?.textContent).toContain('A decision was already made.');
+        expect(editorSubmit()!.disabled).toBe(false);
+      });
+
+      it('puts focus on the chevron after Cancel and after Esc, however the editor was opened', async () => {
+        render(withNext());
+        press('e');
+        await settle();
+        editorCancel()!.click();
+        await settle();
+        expect(editor()).toBeNull();
+        expect(document.activeElement).toBe(chevron());
+        expect(onapprove).not.toHaveBeenCalled();
+
+        chevron()!.click();
+        await settle();
+        menuItem()!.click();
+        await settle();
+        editorBox()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await settle();
+        expect(editor()).toBeNull();
+        expect(document.activeElement).toBe(chevron());
+      });
+
+      it('starts in the box for E on a touch screen, and on the heading for the menu', async () => {
+        layoutMock.coarse = true;
+        render(withNext());
+        press('e');
+        await settle();
+        await frame();
+        expect(document.activeElement).toBe(editorBox());
+        editorCancel()!.click();
+        await settle();
+        chevron()!.click();
+        await settle();
+        menuItem()!.click();
+        await settle();
+        await frame();
+        expect(document.activeElement).toBe(editorTitle());
+      });
+
+      it('closes when the next part arrives, and opens on the new part’s text', async () => {
+        const props = reactiveProps({ job: withNext('She opens it.'), onapprove, onretake, ondiscard });
+        component = mountComponent(ReviewStage, props);
+        target = component.target;
+        press('e');
+        await settle();
+        expect(editor()).not.toBeNull();
+        props.job = withNext('Then she leaves.', { review: { iteration: 2, version: 2, prompt: 'She opens it.', start: 5, discard_label: 'Keep only parts 1–3', next_prompt: 'Then she leaves.' }, videoPart: { part: 3, parts: 4, finished: 2 } });
+        await settle();
+        expect(editor()).toBeNull();
+        press('e');
+        await settle();
+        expect(editorTitle()!.textContent).toBe('Part 4 of 4');
+        expect(editorBox()!.value).toBe('Then she leaves.');
+      });
+
+      it('keeps Retake’s editor on the clip’s own prompt on a review with a next part', async () => {
+        render(withNext());
+        promptLine()!.click();
+        await settle();
+        expect(editorTitle()!.textContent).toBe('Retake');
+        expect(editorBox()!.value).toBe('She walks to the door.');
+        editorCancel()!.click();
+        await settle();
+        expect(document.activeElement).toBe(promptLine());
+      });
     });
 
     it('disables the prompt line and the buttons while the connection is down', () => {
@@ -529,12 +851,11 @@ describe('ReviewStage', () => {
       }
     });
 
-    it('leaves Space alone behind a dialog', async () => {
+    it('leaves Space alone behind a dialog', () => {
       const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
       try {
         render(reviewing());
-        promptLine()!.click();
-        await settle();
+        document.body.insertAdjacentHTML('beforeend', '<div role="dialog" aria-modal="true"></div>');
         press(' ', document.body);
         expect(play).not.toHaveBeenCalled();
       } finally {

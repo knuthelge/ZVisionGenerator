@@ -177,7 +177,7 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         "--review",
         action="store_true",
         default=False,
-        help="Pause once after each clip, extension or part, before its upscale when --upscale is given: press y to keep it, r to make it again with a new seed, n to discard it or q to quit. Needs a terminal.",
+        help="Pause once after each clip, extension or part, before its upscale when --upscale is given: press y to keep it, e to keep it and edit the next part's text (a video made in parts, except after its last part), r to make it again with a new seed, n to end the video and keep its earlier parts (a single clip or the first part is discarded instead) or q to quit. Needs a terminal.",
     )
     parser.add_argument("--audio", action=argparse.BooleanOptionalAction, default=True, help="Include audio in output (default: enabled).")
     parser.add_argument(

@@ -3,19 +3,27 @@
   import { errorText } from '$lib/api/client';
   import { Button, Icon } from '$lib/components/atoms';
   import { acceptsPageShortcut, hasOpenModal, inMenu, isPlainKey, isTyping, isUnfocusedTarget } from '$lib/keyboard';
+  import { layout } from '$lib/state/layoutMode.svelte';
   import { claimPlayback, releasePlayback } from '$lib/state/nowPlaying';
   import { isVideo, itemNoun, reviewDecisions, reviewHasSound, reviewLine, reviewVideoUrl, type ReviewSize } from '$lib/state/jobView';
   import type { ActiveJobState } from '$lib/types';
   import ActionBar from './ActionBar.svelte';
+  import ActionMenu, { type ActionMenuEntry } from './ActionMenu.svelte';
   import Alert from './Alert.svelte';
-  import RetakeDialog from './RetakeDialog.svelte';
+  import ReviewEditor from './ReviewEditor.svelte';
 
   type Decision = 'approve' | 'retake' | 'discard';
-  /** The edited prompt of a retake; a decision without one sends no body. */
-  type DecisionBody = { prompt: string };
+  /** The edited prompt of a retake, or the edited text of the next part with an approve; a decision without one sends no body. */
+  type DecisionBody = { prompt: string } | { next_prompt: string };
   type DecisionCallback = (jobId: string, body?: DecisionBody) => void | Promise<unknown>;
   /** Where a decision was made: the screen's buttons and keys, or the editor of the prompt. */
   type DecisionSource = 'screen' | 'editor';
+  /** What the editor is for: the clip's own prompt (Retake) or the next part's text (Approve and continue). */
+  type EditorKind = 'retake' | 'next';
+  /** The control that opened the editor, which gets focus back when it closes. */
+  type Opener = 'prompt-line' | 'approve-menu';
+
+  const EDITOR_ID = 'review-editor';
 
   interface Props {
     /** The job whose render waits for a decision. */
@@ -38,14 +46,22 @@
   const sound = $derived(reviewHasSound(job));
   const prompt = $derived(job.review?.prompt ?? '');
   const discardLabel = $derived(job.review?.discard_label ?? 'Discard');
+  // Present, even empty, only when the video has a next part: Approve can then send it edited.
+  const nextPrompt = $derived(video ? job.review?.next_prompt : undefined);
+  const hasNext = $derived(nextPrompt !== undefined && decisions.includes('approve'));
+  const nextNumber = $derived(job.videoPart ? job.videoPart.part + 1 : null);
+  const nextHeading = $derived(job.videoPart && nextNumber ? `Part ${nextNumber} of ${job.videoPart.parts}` : 'Next part');
 
   let naturalWidth = $state(0);
   let naturalHeight = $state(0);
   let videoElement = $state<HTMLVideoElement | null>(null);
   let root = $state<HTMLElement | null>(null);
-  let promptButton = $state<HTMLButtonElement | null>(null);
+  let chevron = $state<HTMLButtonElement | null>(null);
   let failedUrl = $state<string | null>(null);
-  let editing = $state(false);
+  let editing = $state<EditorKind | null>(null);
+  let opener = $state<Opener | null>(null);
+  let editorFocus = $state<'box' | 'heading'>('box');
+  let menuOpen = $state(false);
   // The decision sent and the reason the server refused one; both belong to the review they were made for. Each
   // review has its own iteration and attempt (a repeat after a discard or a retake is another attempt of the same iteration)
   // and, when it has a preview, its own preview version.
@@ -91,15 +107,46 @@
     else videoElement.pause();
   }
 
-  /** Close the editor, dropping what was typed; focus goes back to the prompt line. */
-  function closeEditor(): void {
-    editing = false;
-    void tick().then(() => promptButton?.focus());
+  const approveMenuItems = $derived<ActionMenuEntry[]>([
+    { kind: 'item', id: 'approve-edit-next', label: 'Approve and edit next part…', hint: layout.coarse ? undefined : 'E', onselect: () => openNext(false) }
+  ]);
+
+  /** Open the editor on the clip's own prompt. A touch screen starts on the heading, so the keyboard stays down until the box is tapped. */
+  function openRetake(): void {
+    if (busy || offline || editing) return;
+    opener = 'prompt-line';
+    editorFocus = layout.coarse ? 'heading' : 'box';
+    editing = 'retake';
   }
 
-  async function retakeEdited(text: string | null): Promise<void> {
-    const sent = await decide('retake', text === null ? undefined : { prompt: text }, 'editor');
-    if (sent) editing = false;
+  /** Open the editor on the next part's text; a key puts the caret in the box on any device. */
+  function openNext(fromKey: boolean): void {
+    if (!hasNext || busy || offline || editing) return;
+    opener = 'approve-menu';
+    editorFocus = fromKey || !layout.coarse ? 'box' : 'heading';
+    editing = 'next';
+  }
+
+  /** Close the editor, dropping what was typed; focus goes back to the control that opened it, as it is drawn again. */
+  async function closeEditor(): Promise<void> {
+    const from = opener;
+    editing = null;
+    opener = null;
+    rejected = null;
+    await tick();
+    const again = from === 'prompt-line' ? root?.querySelector<HTMLElement>('.review-prompt') : from === 'approve-menu' ? root?.querySelector<HTMLElement>('.review-approve-more') : null;
+    (again ?? root)?.focus();
+  }
+
+  async function submitEdited(text: string | null): Promise<void> {
+    if (editing === 'retake') await decide('retake', text === null ? undefined : { prompt: text }, 'editor');
+    else await decide('approve', text === null ? undefined : { next_prompt: text }, 'editor');
+  }
+
+  /** A tap on the clip puts the keyboard away, so the clip grows back; the tap itself still lands. */
+  function releaseKeyboard(): void {
+    const active = document.activeElement;
+    if (editing && active instanceof HTMLTextAreaElement && root?.contains(active)) active.blur();
   }
 
   // A review that changes under an open editor (decided on another device, or the next part) takes the editor with it.
@@ -107,7 +154,11 @@
     void iteration;
     void attempt;
     void version;
-    untrack(() => { editing = false; });
+    untrack(() => {
+      editing = null;
+      opener = null;
+      menuOpen = false;
+    });
   });
 
   // An image's review puts focus on Approve, so Enter decides. A video's puts it on the review itself: Approve keeps the
@@ -156,7 +207,14 @@
         if (!event.repeat) togglePlayback();
         return;
       }
-      if (!acceptsPageShortcut(event)) return;
+      // While the editor is open no decision key decides, wherever focus is: the heading, its buttons or the page.
+      if (!acceptsPageShortcut(event) || editing) return;
+      if (event.key.toLowerCase() === 'e') {
+        if (!hasNext || busy || offline) return;
+        event.preventDefault();
+        if (!event.repeat) openNext(true);
+        return;
+      }
       const action = KEYS[event.key.toLowerCase()];
       if (!action || !decisions.includes(action)) return;
       event.preventDefault();
@@ -187,53 +245,107 @@
     tabindex="-1"
     data-review={`${iteration}-${attempt}-${version}`}
   >
-    <div class="review-media">
-      {#if shownUrl}
-        <video
-          bind:this={videoElement}
-          src={shownUrl}
-          aria-label="The clip to review"
-          preload="auto"
-          playsinline
-          controls
-          muted={!sound}
-          onloadstart={() => { openedAtJoin = false; }}
-          onloadedmetadata={openAtJoin}
-          oncanplay={openAtJoin}
-          onseeked={() => { openedAtJoin = true; }}
-          onplay={(event) => { openAtJoin(event); claimPlayback(event.currentTarget); }}
-          onerror={(event) => { failedUrl = event.currentTarget.getAttribute('src'); }}
-        ></video>
-      {:else}
-        <p class="ui-help">This clip can’t be shown.</p>
-      {/if}
-    </div>
-    <div class="review-side">
-      <p class="review-line" class:sr-only={!line} role="status">{line || 'Ready for review'}</p>
-      {#if refusal?.source === 'screen'}<Alert tone="error" live>The decision didn’t go through. {refusal.reason}</Alert>{/if}
-      <div class="review-foot">
-        {#if decisions.includes('retake')}
-          <button type="button" class="review-prompt" class:blank={prompt.trim() === ''} bind:this={promptButton} aria-haspopup="dialog" disabled={busy || offline} onclick={() => { editing = true; }}>
-            <span class="review-prompt-text">{prompt.trim() === '' ? 'What happens' : prompt}</span>
-            <span class="review-prompt-edit">Edit</span><span class="sr-only"> the prompt</span>
-          </button>
+    <div class="review-body" class:editing={editing !== null}>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="review-media" onpointerdown={releaseKeyboard}>
+        {#if shownUrl}
+          <video
+            bind:this={videoElement}
+            src={shownUrl}
+            aria-label="The clip to review"
+            preload="auto"
+            playsinline
+            controls
+            muted={!sound}
+            onloadstart={() => { openedAtJoin = false; }}
+            onloadedmetadata={openAtJoin}
+            oncanplay={openAtJoin}
+            onseeked={() => { openedAtJoin = true; }}
+            onplay={(event) => { openAtJoin(event); claimPlayback(event.currentTarget); }}
+            onerror={(event) => { failedUrl = event.currentTarget.getAttribute('src'); }}
+          ></video>
+        {:else}
+          <p class="ui-help">This clip can’t be shown.</p>
         {/if}
-        <ActionBar class="review-actions" busy={busy || offline}>
-          {#if decisions.includes('approve')}
-            <Button variant="primary" data-decision="approve" disabled={busy || offline} title="Approve (Y)" aria-keyshortcuts="Y" onclick={() => void decide('approve')}>Approve</Button>
+      </div>
+      <div class="review-side">
+        <p class="review-line" class:sr-only={!line} role="status">{line || 'Ready for review'}</p>
+        {#if !editing && refusal?.source === 'screen'}<Alert tone="error" live>The decision didn’t go through. {refusal.reason}</Alert>{/if}
+        <div class="review-foot" class:editing={editing !== null}>
+          {#if editing === 'retake'}
+            <ReviewEditor
+              id={EDITOR_ID}
+              heading="Retake"
+              boxLabel="Prompt"
+              placeholder="What happens"
+              submitLabel="Retake"
+              action="retake"
+              text={prompt}
+              focus={editorFocus}
+              sending={busy}
+              {offline}
+              refusal={refusal?.source === 'editor' ? refusal.reason : null}
+              onsubmit={(text) => void submitEdited(text)}
+              onclose={() => void closeEditor()}
+            />
+          {:else if editing === 'next'}
+            <ReviewEditor
+              id={EDITOR_ID}
+              heading={nextHeading}
+              boxLabel={nextNumber ? `Prompt of part ${nextNumber}` : 'Prompt of the next part'}
+              placeholder="Leave empty to carry on from this clip"
+              submitLabel="Approve and continue"
+              action="approve-next"
+              text={nextPrompt ?? ''}
+              focus={editorFocus}
+              sending={busy}
+              {offline}
+              refusal={refusal?.source === 'editor' ? refusal.reason : null}
+              onsubmit={(text) => void submitEdited(text)}
+              onclose={() => void closeEditor()}
+            />
+          {:else}
+            {#if decisions.includes('retake')}
+              <button type="button" class="review-prompt" class:blank={prompt.trim() === ''} aria-expanded="false" aria-controls={EDITOR_ID} disabled={busy || offline} onclick={openRetake}>
+                <span class="review-prompt-text">{prompt.trim() === '' ? 'What happens' : prompt}</span>
+                <span class="review-prompt-edit">Edit</span><span class="sr-only"> the prompt</span>
+              </button>
+            {/if}
+            <ActionBar class="review-actions" busy={busy || offline}>
+              {#if decisions.includes('approve')}
+                {#if hasNext}
+                  <span class="review-approve-split">
+                    <Button variant="primary" data-decision="approve" disabled={busy || offline} title="Approve (Y)" aria-keyshortcuts="Y" onclick={() => void decide('approve')}>Approve</Button>
+                    <button
+                      bind:this={chevron}
+                      type="button"
+                      class="ui-btn ui-btn-primary review-approve-more"
+                      aria-label="More ways to approve"
+                      title="More ways to approve"
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      disabled={busy || offline}
+                      onclick={() => { menuOpen = true; }}
+                    ><Icon name="chevdown" size={14} /></button>
+                  </span>
+                {:else}
+                  <Button variant="primary" data-decision="approve" disabled={busy || offline} title="Approve (Y)" aria-keyshortcuts="Y" onclick={() => void decide('approve')}>Approve</Button>
+                {/if}
+              {/if}
+              {#if decisions.includes('retake')}
+                <Button data-decision="retake" disabled={busy || offline} title="Retake (R)" aria-keyshortcuts="R" onclick={() => void decide('retake')}>Retake</Button>
+              {/if}
+              {#if decisions.includes('discard')}
+                <Button data-decision="discard" disabled={busy || offline} title={`${discardLabel} (N)`} aria-keyshortcuts="N" onclick={() => void decide('discard')}>{discardLabel}</Button>
+              {/if}
+            </ActionBar>
           {/if}
-          {#if decisions.includes('retake')}
-            <Button data-decision="retake" disabled={busy || offline} title="Retake (R)" aria-keyshortcuts="R" onclick={() => void decide('retake')}>Retake</Button>
-          {/if}
-          {#if decisions.includes('discard')}
-            <Button data-decision="discard" disabled={busy || offline} title={`${discardLabel} (N)`} aria-keyshortcuts="N" onclick={() => void decide('discard')}>{discardLabel}</Button>
-          {/if}
-        </ActionBar>
+        </div>
       </div>
     </div>
   </div>
-  {#if editing}
-    <RetakeDialog {prompt} busy={busy || offline} refusal={refusal?.source === 'editor' ? refusal.reason : null} onretake={(text) => void retakeEdited(text)} onclose={closeEditor} />
+  {#if hasNext}
+    <ActionMenu open={menuOpen} anchor={chevron} label="Approve" align="end" side="above" items={approveMenuItems} onclose={() => { menuOpen = false; }} />
   {/if}
 {:else}
   <div bind:this={root} class="review-stage" role="dialog" aria-modal="false" aria-label="Review" data-review={`${iteration}-${attempt}-${version}`}>
@@ -275,14 +387,19 @@
 <style>
   .review-stage { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 0; padding: 16px; }
   .review-stage:focus { outline: none; }
-  .review-media { display: flex; flex: 1; align-items: center; justify-content: center; width: 100%; min-height: 0; }
+  .review-media { display: flex; flex: 1 1 0; align-items: center; justify-content: center; width: 100%; min-height: 0; }
   .review-media img, .review-media video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--radius-md); }
   .review-line { flex: none; font-size: var(--text-ui); color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
   .review-stage :global(.review-actions) { flex: none; flex-wrap: wrap; justify-content: center; }
 
-  /* A video's review: the prompt line and the three buttons sit right of Blob (72 px; 48 on a phone), on one row where they fit. */
+  /* A video's review: the root is the size container (the editor's short layout asks how tall the review is, which a viewport query cannot say
+     on iOS with the keyboard up), and .review-body carries the layout. The prompt line and the three buttons sit right of Blob
+     (--blob-room: 72 px, 48 on a phone, plus a gap), on one row where they fit. */
+  .review-stage.video { --blob-room: 76px; display: block; padding: 0; container: review-stage / size; }
+  .review-body { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 0; padding: 16px; }
   .review-side { display: contents; }
-  .review-foot { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 8px; width: 100%; min-height: 68px; padding-left: 76px; }
+  .review-foot { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 8px; width: 100%; min-height: 68px; padding-left: var(--blob-room); }
+  .review-foot.editing { display: block; min-height: 0; }
   .review-prompt {
     display: flex; flex: 1 1 200px; align-items: center; gap: 12px; min-width: 0; height: var(--spacing-bar); padding: 0 12px;
     border: 0; border-radius: var(--radius-md); background: var(--color-bg-fill); color: var(--color-text-secondary);
@@ -302,16 +419,35 @@
   }
   .video :global(.review-actions) { flex: none; flex-wrap: nowrap; margin-inline: auto; }
   .video :global(.review-actions .ui-btn) { white-space: nowrap; }
+
+  /* Approve as a split: the chevron's overlay-coloured gap is the divider. */
+  .review-approve-split { display: flex; flex: none; gap: 1px; }
+  .video :global(.review-approve-split > [data-decision='approve']) { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+  .video :global(.review-actions .review-approve-more) { width: 32px; padding: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+  @media (pointer: coarse) { .video :global(.review-actions .review-approve-more) { width: 44px; } }
+
   @media (max-width: 639px), (max-height: 499px) {
+    .review-stage.video { --blob-room: 52px; }
     .review-foot { min-height: 0; padding-left: 0; }
     .review-prompt { flex-basis: 100%; }
     .video :global(.review-actions) { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
-    .video :global([data-decision='discard']) { grid-column: 1 / -1; margin-left: 52px; }
+    .video :global([data-decision='discard']) { grid-column: 1 / -1; margin-left: var(--blob-room); }
+    .review-approve-split { min-width: 0; }
+    .video :global(.review-approve-split > [data-decision='approve']) { flex: 1; min-width: 0; }
+    .review-body.editing .review-line { display: none; }
   }
   @media (max-height: 499px) {
-    .review-stage.video { flex-direction: row; gap: 12px; padding: 8px; }
-    .video .review-media { flex: 1; width: auto; height: 100%; margin-left: 52px; }
-    .video .review-side { display: flex; flex: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 272px; }
+    .review-body { flex-direction: row; gap: 12px; padding: 8px; }
+    .review-media { flex: 1; width: auto; height: 100%; margin-left: var(--blob-room); }
+    .review-side { display: flex; flex: none; flex-direction: column; align-items: center; justify-content: safe center; gap: 8px; width: 272px; max-height: 100%; overflow-y: auto; }
     .video :global([data-decision='discard']) { margin-left: 0; }
+  }
+  /* A short review (an iPad with the keyboard docked, a short window): the editor takes the phone's column beside the clip. */
+  @container review-stage (max-height: 400px) and (min-width: 560px) {
+    .review-body.editing { flex-direction: row; gap: 12px; padding: 8px; }
+    .review-body.editing .review-media { flex: 1; width: auto; height: 100%; margin-left: var(--blob-room); }
+    .review-body.editing .review-side { display: flex; flex: none; flex-direction: column; justify-content: safe center; gap: 8px; width: 272px; height: 100%; overflow-y: auto; }
+    .review-body.editing .review-line { display: none; }
+    .review-body.editing .review-foot { padding-left: 0; }
   }
 </style>

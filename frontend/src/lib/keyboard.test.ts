@@ -92,6 +92,10 @@ describe('keyboard', () => {
       expect(entriesOf('Prompts').some((entry) => entry.keys.includes('⌘/Ctrl+Z'))).toBe(true);
     });
 
+    it('lists E for approving with an edit of the next part, under Workspace', () => {
+      expect(entriesOf('Workspace').some((entry) => entry.keys.includes('E') && entry.label.includes('next part'))).toBe(true);
+    });
+
     it('lists the Gallery shortcuts', () => {
       expect(entriesOf('Gallery').length).toBeGreaterThan(0);
     });

@@ -140,6 +140,7 @@ export const APP_SHORTCUTS: readonly ShortcutGroup[] = [
       { keys: ['Y'], label: 'Approve (during a review)' },
       { keys: ['R'], label: 'Retake (during a review)' },
       { keys: ['N'], label: 'Discard (during a review)' },
+      { keys: ['E'], label: 'Approve and edit the next part (during a video review)' },
     ],
   },
   {

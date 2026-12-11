@@ -1507,6 +1507,32 @@ describe('jobStore review before upscaling', () => {
       expect(jobStore.current?.message).toBe('Waiting for your review.');
     });
 
+    it('keeps the next part’s text of a review, empty or not, from the event and from a snapshot, and leaves it out when absent or not text', async () => {
+      const review = { iteration: 1, version: 2, prompt: 'She walks to the door.', start: 3.5, discard_label: 'Keep only parts 1–12' };
+      source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { ...review, next_prompt: 'She opens it.' } });
+      expect(jobStore.current?.review?.next_prompt).toBe('She opens it.');
+      source().emit('job_resumed', { type: 'job_resumed' });
+      source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { ...review, version: 3, next_prompt: '' } });
+      expect(jobStore.current?.review?.next_prompt).toBe('');
+      source().emit('job_resumed', { type: 'job_resumed' });
+      source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { ...review, version: 4, next_prompt: 5 } });
+      expect(jobStore.current?.review?.next_prompt).toBeUndefined();
+      source().emit('job_resumed', { type: 'job_resumed' });
+      source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { ...review, version: 5 } });
+      expect(jobStore.current?.review?.next_prompt).toBeUndefined();
+
+      for (const next_prompt of ['Then she leaves.', '']) {
+        jobStore.clearJob();
+        const snapshotReview = { ...review, next_prompt };
+        await jobStore.reconnectActiveJob({ snapshot: {
+          id: 'job-vnext', job_id: 'job-vnext', workflow: 'txt2vid', job_type: 'txt2vid', status: 'paused', prompt: 'P', model: 'ltx', runs: 1,
+          created_at: '', event_count: 7, paused: true, review: snapshotReview, supported_controls: ['approve', 'retake', 'discard', 'quit'],
+          last_event: { type: 'job_paused', event_id: 7, review: snapshotReview },
+        } });
+        expect(jobStore.current?.review?.next_prompt).toBe(next_prompt);
+      }
+    });
+
     it('leaves out the fields a review lacks or sends in the wrong form', () => {
       source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { iteration: 1, version: 1, prompt: 4, start: 'x', discard_label: null } });
       expect(jobStore.current?.review).toEqual({ iteration: 1, attempt: 1, version: 1 });

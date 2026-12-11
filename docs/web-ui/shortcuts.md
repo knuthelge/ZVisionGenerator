@@ -33,6 +33,7 @@ Every key the Web UI answers to is in the tables below, grouped by where it work
 | ++n++ | Skip to the next image or video; during a review, discard the render (a video's third button) |
 | ++r++ | Repeat the current image or video; during a review, retake it with a new seed |
 | ++y++ | Approve the render (during a review) |
+| ++e++ | Approve and edit the next part (during a review of a video made in parts) |
 | ++space++ | Play or pause the clip (during a video review) |
 
 ### The Continue from bar

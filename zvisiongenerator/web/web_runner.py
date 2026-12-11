@@ -773,18 +773,21 @@ class WebRunner:
         """Return the active generation job (running, paused, or next in line), if one exists."""
         return self.list_jobs()["active_job"]
 
-    def queue_job_control(self, job_id: str, action: str, *, prompt: str | None = None) -> dict[str, Any]:
+    def queue_job_control(self, job_id: str, action: str, *, prompt: str | None = None, next_prompt: str | None = None) -> dict[str, Any]:
         """Queue a supported control action for an active job; quitting a queued job removes it.
 
         Args:
             job_id: The job.
             action: The control.
             prompt: The edited prompt of a retake of a video review; ``None`` keeps the text.
+            next_prompt: The text to send the next part, with an approve of a video review that has a next part; blank is allowed
+                (the part gets the scene alone); ``None`` keeps the text.
 
         Raises:
             KeyError: If the job is unknown.
             UnsupportedJobControlError: If the job cannot take the control now.
-            ValueError: If *prompt* is blank, or comes with anything but a retake of a video review. The review stays open.
+            ValueError: If *prompt* is blank, or comes with anything but a retake of a video review, or *next_prompt* comes with
+                anything but an approve of a video review that has a next part. The review stays open.
         """
         normalized = action.strip().lower()
         if prompt is not None:
@@ -792,6 +795,8 @@ class WebRunner:
                 raise ValueError("The retake prompt cannot be blank.")
             if normalized != "retake":
                 raise ValueError("Only a retake carries a prompt.")
+        if next_prompt is not None and normalized != "approve":
+            raise ValueError("Only an approve carries the text of the next part.")
         if normalized == "quit" and self.cancel_queued(job_id):
             return {"job_id": job_id, "action": normalized, "status": "cancelled"}
         record = self._get_job(job_id)
@@ -809,11 +814,13 @@ class WebRunner:
                 # until job_resumed, so a snapshot taken in between still shows the render instead of a plain pause.
                 if prompt is not None and record.job_type != "video":
                     raise ValueError("Only the review of a video carries a retake prompt.")
+                if next_prompt is not None and (record.job_type != "video" or record.review.get("next_prompt") is None):
+                    raise ValueError("This review has no next part to edit.")
                 record.review_decided = True
                 if normalized == "quit":
                     record.control_signal.queue_action("quit")
                 else:
-                    record.control_signal.set_review_decision(normalized, prompt=prompt)
+                    record.control_signal.set_review_decision(normalized, prompt=prompt if normalized == "retake" else next_prompt)
             elif normalized in REVIEW_DECISION_CONTROLS:
                 if record.review is not None:
                     raise UnsupportedJobControlError("This review has already been decided.")
