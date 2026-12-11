@@ -1384,7 +1384,7 @@ class TestVideoCliH3:
         assert not any("reference" in message.lower() for message in captured["warnings"])
 
     def test_more_references_than_the_model_takes_are_refused_before_the_model_loads(self, monkeypatch, tmp_path):
-        refs = self._references(tmp_path, 3)
+        refs = self._references(tmp_path, 10)
         backend = MagicMock()
 
         with pytest.raises(SystemExit, match="2"):

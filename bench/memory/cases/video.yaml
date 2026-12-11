@@ -2,8 +2,8 @@
 #
 # A case names a `model` and a `size` of `video_sizes` (its `ratio` defaults to 16:9); `frames` overrides the preset's frame count, `low_memory: false`
 # keeps LTX's transformer on the GPU and `upscale: 2` renders at half size and enlarges. `only` limits a case to one platform (cuda or mac).
-# `width` and `height` (with no `size`) set the clip's own size; `references: N` adds N synthetic reference pictures (MiniMax H3 takes up to 2), at the size
-# of the `reference` entry below, which the prompt must name as <Picture 1>, <Picture 2>. `lora: true` runs the case with the LoRA file that `run --lora PATH` (or the ZIV_BENCH_LORA variable) names, and records its size; the case is skipped
+# `width` and `height` (with no `size`) set the clip's own size; `references: N` adds N synthetic reference pictures (MiniMax H3 takes up to 9), at the size
+# of the `reference` entry below, which the prompt must name as <Picture 1>, <Picture 2> and so on. `lora: true` runs the case with the LoRA file that `run --lora PATH` (or the ZIV_BENCH_LORA variable) names, and records its size; the case is skipped
 # without one. The file must suit the family you run. These are a start: add a case for each size and mode the estimate has a term for.
 #
 # `start_image: true` starts the clip from a synthetic picture of its own size (image-to-video). `extend_source` names an entry of `sources` below and

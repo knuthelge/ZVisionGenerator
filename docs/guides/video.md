@@ -89,9 +89,9 @@ A moment in a video you already have can be the first or last frame of a new cli
 
 ## Keep a person or place in a clip { #references }
 
-MiniMax H3 takes up to two [references](images.md#references) in **Images** on **Video**: a person, an object or a place the clip keeps. LTX takes none; with an LTX model, make the first frame with FLUX.2 Klein and references, then use it as the **First frame** (in the viewer, **Use as** → **First frame**). For a longer or bigger change, make a second image the same way and use it as the **Last frame**. On H3 too, the best start is a Klein still as the **First frame** plus the portrait as a reference.
+MiniMax H3 takes up to nine [references](images.md#references) in **Images** on **Video**: a person, an object or a place the clip keeps. LTX takes none; with an LTX model, make the first frame with FLUX.2 Klein and references, then use it as the **First frame** (in the viewer, **Use as** → **First frame**). For a longer or bigger change, make a second image the same way and use it as the **Last frame**. On H3 too, the best start is a Klein still as the **First frame** plus the portrait as a reference.
 
-1. Choose **MiniMax H3** and add the pictures as **References**. They are labelled `<Picture 1>` and `<Picture 2>`.
+1. Choose **MiniMax H3** and add the pictures as **References**. They are labelled `<Picture 1>`, `<Picture 2>` and so on.
 2. Name them in **Action** as the labels show, for example: *The man from `<Picture 1>` walks into the kitchen.*
 3. Press **Generate**.
 

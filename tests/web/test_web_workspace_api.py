@@ -47,7 +47,7 @@ def test_video_bootstrap_defaults_include_detected_family(monkeypatch, detected,
     assert workspace_api_module._build_video_bootstrap_defaults("ltx-8", web_config)["family"] == expected
 
 
-@pytest.mark.parametrize(("family", "cap"), [("h3", 2), ("ltx", 0), ("unknown", 0)])
+@pytest.mark.parametrize(("family", "cap"), [("h3", 9), ("ltx", 0), ("unknown", 0)])
 def test_video_bootstrap_defaults_carry_the_reference_cap_of_the_family(monkeypatch, family, cap):
     """The Workspace shows reference rows by this cap; a family the config does not describe takes none."""
     web_config = make_web_config()

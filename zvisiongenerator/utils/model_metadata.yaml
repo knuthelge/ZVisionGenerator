@@ -264,7 +264,7 @@ video_families:
     text_encoder_layers: 50 # the 50 layers of the Qwen3-VL text encoder the model reads
     lora_scale: 0.0625 # the turbo LoRA's scale replaces alpha/rank and is never multiplied by it
     reference_lora_scale: 1.0 # the reference LoRA (v1.2) has alpha equal to its rank, so its own strength is 1.0
-    max_reference_images: 2 # the Ref2VA model takes up to two reference images
+    max_reference_images: 9 # the Ref2VA model documents up to nine reference images
     # macOS: the text encoder is converted once to this 4-bit form and kept next to the model as <name>@mlx-te4.
     mlx_text_encoder: { bits: 4, group_size: 64, layers: 50 }
     companions:
