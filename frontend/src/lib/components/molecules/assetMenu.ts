@@ -52,7 +52,7 @@ export interface PanelOptions {
   openMove?: () => void;
   /**
    * The frame a paused video is on: Extend then reads `Extend from 3.2 s` (or is refused with the reason when the frame is
-   * too early), and the frame's own choices, First frame and Last frame, join the panel. No point, no frame choices.
+   * too early), and the frame's own choices, First frame, Last frame and Reference, join the panel. No point, no frame choices.
    */
   point?: FramePoint | null;
   /** Opens the viewer; View is in the head when it is given. */

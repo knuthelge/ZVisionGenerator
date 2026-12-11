@@ -774,13 +774,16 @@
   });
   const useAs = $derived(useAsState(context, draft.state));
 
+  /** Send a picture to the Workspace as the next reference. A route's params replace the reference list, so it waits for the Workspace and joins it there. */
+  function sendReference(path: string): void {
+    requestReference(path);
+    router.navigate('workspace');
+  }
+
   function useAsReference(asset: GalleryAsset, target: ReferenceTarget): void {
     if (!asset.file_path) return;
-    // A route's params replace the reference list, so a reference waits for the Workspace and joins it there.
-    if (target === 'reference') {
-      requestReference(asset.file_path);
-      router.navigate('workspace');
-    } else router.navigate('workspace', referenceParams(asset, target));
+    if (target === 'reference') sendReference(asset.file_path);
+    else router.navigate('workspace', referenceParams(asset, target));
   }
 
   // The speech take being saved as a voice: the dialog stays on this page, over the viewer when it is open.
@@ -807,11 +810,7 @@
   function useFrame(asset: GalleryAsset, point: FramePoint, target: FrameTarget): void {
     if (!asset.file_path || useAs[target]?.disabled) return;
     if (target === 'reference') {
-      // As for an image, the reference waits for the Workspace and joins its list there.
-      void runFrameGrab(asset, point, target, (saved) => {
-        requestReference(saved.path);
-        router.navigate('workspace');
-      });
+      void runFrameGrab(asset, point, target, (saved) => sendReference(saved.path));
       return;
     }
     void runFrameGrab(asset, point, target, (saved) => {

@@ -82,11 +82,12 @@ With a last frame, the enhancer writes the change that leads from one image to t
 
 ### Use a frame of a video { #a-frame-of-a-video }
 
-A moment in a video you already have can be the first or last frame of a new clip, or a [reference](#references). Pause the video in the viewer or the Workspace preview, click its time and choose **First frame**, **Last frame** or **Reference**; see [Use a paused frame](../web-ui/gallery.md#use-a-paused-frame). The frame is read at the video's full size, and **Video** opens with it in that slot.
+A moment in a video you already have can be the first or last frame of a new clip, or a reference. Pause the video in the viewer or the Workspace preview, click its time and choose **First frame**, **Last frame** or **Reference**; see [Use a paused frame](../web-ui/gallery.md#use-a-paused-frame). The frame is read at the video's full size.
 
+- **First frame** and **Last frame** open **Video** with the frame in that slot.
 - **First frame** also puts the clip's scene in **Scene** and empties **Action**. A clip with no recorded scene leaves your text alone.
 - **Last frame** touches no text, and a frame already in the other slot stays, even one from another video.
-- **Reference** joins the references of the open **Video** tab when its model takes them (MiniMax H3), and otherwise the Image tab's. No text changes.
+- **Reference** joins the Video tab's [references](#references) when **Video** is open on a model that takes them (MiniMax H3), and otherwise the Image tab's [references](images.md#references). No text changes.
 
 ## Keep a person or place in a clip { #references }
 

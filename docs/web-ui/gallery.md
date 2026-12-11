@@ -85,7 +85,7 @@ Video and audio play in the viewer, in the Workspace preview and in the file bro
 
 Pause a video partway through to pick a frame. The time at the left of the controls becomes a menu button, such as **3.2 s / 5.0 s ⌃**, in the viewer and in the Workspace preview (where the **⋯** panel offers the same choices).
 
-![A paused video with its time as a menu button and the frame menu open: Extend from 3.2 s, First frame and Last frame](../assets/screenshots/viewer-frame-menu.webp)
+![A paused video with its time as a menu button and the frame menu open: Extend from 3.2 s, First frame, Last frame and Reference](../assets/screenshots/viewer-frame-menu.webp)
 
 **Extend from 3.2 s** opens **Video** on its Extend kind with the clip as the source and the point at that frame. **First frame** and **Last frame** put the frame into **Video** as that image. **Reference** adds it as the next reference, as [Use as](#use-as) does for an image.
 

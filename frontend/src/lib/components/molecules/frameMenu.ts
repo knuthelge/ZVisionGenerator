@@ -42,7 +42,7 @@ export function extendEntry(asset: GalleryAsset, point: FramePoint | null, onext
 /**
  * Build the First frame, Last frame and Reference rows of a paused frame.
  *
- * A target the model can't use keeps its row, disabled with the model's hint. The Reference row's note adds which slot it fills. While a frame is being extracted for the
+ * A target the model can't use keeps its row, disabled with the model's hint. An enabled row's note adds the model's hint: for Reference, the slot it fills. While a frame is being extracted for the
  * clip, every row is disabled and only the running one reads as busy.
  */
 export function frameEntries(asset: GalleryAsset, point: FramePoint, onuseframe: NonNullable<AssetActionHandlers['onuseframe']>, useAs: UseAsState = {}): ActionMenuItem[] {
