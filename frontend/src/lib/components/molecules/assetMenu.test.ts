@@ -311,7 +311,7 @@ describe('assetPanel', () => {
       expect(atEnd).toBe(whole);
       expect(sectionIds(panel)).toEqual(['use-as', 'frames', 'upscale']);
       expect(panel.sections[1].label).toContain('3.0');
-      expect(ids(panel.sections[1].items)).toEqual(['frame-first', 'frame-last']);
+      expect(ids(panel.sections[1].items)).toEqual(['frame-first', 'frame-last', 'frame-reference']);
     });
 
     it('has no frame section without a frame or a handler, and plain Extend', () => {
@@ -324,11 +324,12 @@ describe('assetPanel', () => {
       const on = everything();
       const frame = point();
       const panel = assetPanel(video(), on, { point: frame });
-      for (const id of ['extend', 'frame-first', 'frame-last']) itemIn(panel, id)?.onselect?.();
+      for (const id of ['extend', 'frame-first', 'frame-last', 'frame-reference']) itemIn(panel, id)?.onselect?.();
 
       expect(on.onextend).toHaveBeenCalledWith(expect.objectContaining({ id: 'out/c.mp4' }), frame);
       expect(on.onuseframe).toHaveBeenNthCalledWith(1, expect.anything(), frame, 'video');
       expect(on.onuseframe).toHaveBeenNthCalledWith(2, expect.anything(), frame, 'last');
+      expect(on.onuseframe).toHaveBeenNthCalledWith(3, expect.anything(), frame, 'reference');
       itemIn(assetPanel(video(), on), 'extend')?.onselect?.();
       expect(on.onextend.mock.calls.at(-1)).toHaveLength(1);
     });

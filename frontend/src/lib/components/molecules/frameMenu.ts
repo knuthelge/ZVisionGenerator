@@ -8,9 +8,10 @@ import type { ActionMenuItem } from './ActionMenu.svelte';
 /** What the row of the frame that is being extracted reads. */
 export const FRAME_BUSY_LABEL = 'Extracting the frame…';
 
-const FRAME_ROWS: ReadonlyArray<{ target: FrameTarget; id: string; label: string; note: string; icon: 'frame-first' | 'frame-last' }> = [
+const FRAME_ROWS: ReadonlyArray<{ target: FrameTarget; id: string; label: string; note: string; icon: 'frame-first' | 'frame-last' | 'image-plus' }> = [
   { target: 'video', id: 'frame-first', label: 'First frame', note: 'Start a new clip on this frame', icon: 'frame-first' },
   { target: 'last', id: 'frame-last', label: 'Last frame', note: 'End a new clip on this frame', icon: 'frame-last' },
+  { target: 'reference', id: 'frame-reference', label: 'Reference', note: 'Add this frame as a reference', icon: 'image-plus' },
 ];
 
 /**
@@ -39,9 +40,9 @@ export function extendEntry(asset: GalleryAsset, point: FramePoint | null, onext
 }
 
 /**
- * Build the First frame and Last frame rows of a paused frame.
+ * Build the First frame, Last frame and Reference rows of a paused frame.
  *
- * A target the model can't use keeps its row, disabled with the model's hint. While a frame is being extracted for the
+ * A target the model can't use keeps its row, disabled with the model's hint. The Reference row's note adds which slot it fills. While a frame is being extracted for the
  * clip, every row is disabled and only the running one reads as busy.
  */
 export function frameEntries(asset: GalleryAsset, point: FramePoint, onuseframe: NonNullable<AssetActionHandlers['onuseframe']>, useAs: UseAsState = {}): ActionMenuItem[] {
@@ -55,7 +56,7 @@ export function frameEntries(asset: GalleryAsset, point: FramePoint, onuseframe:
       id,
       label: busy ? FRAME_BUSY_LABEL : label,
       icon,
-      description: reason ? undefined : note,
+      description: reason ? undefined : state?.hint ? `${note} · ${state.hint}` : note,
       hint: reason,
       title: reason,
       disabled: reason !== undefined || running !== null,
@@ -66,7 +67,7 @@ export function frameEntries(asset: GalleryAsset, point: FramePoint, onuseframe:
 }
 
 /**
- * Build the rows of the menu a paused frame's time chip opens: Extend, then the first frame and the last frame.
+ * Build the rows of the menu a paused frame's time chip opens: Extend, then the first frame, the last frame and the reference.
  *
  * A handler that is absent leaves its rows out; a video not on the host has no frame rows.
  */

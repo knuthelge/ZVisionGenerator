@@ -803,9 +803,17 @@
     addToast(`${asset.filename} is now the source video`, 'success');
   }
 
-  /** The paused frame of a video becomes the Video tab's first or last frame: it is extracted, then the Workspace opens with it in the slot. */
+  /** The paused frame of a video becomes the Video tab's first or last frame, or the next reference: it is extracted, then the Workspace opens with it in place. */
   function useFrame(asset: GalleryAsset, point: FramePoint, target: FrameTarget): void {
     if (!asset.file_path || useAs[target]?.disabled) return;
+    if (target === 'reference') {
+      // As for an image, the reference waits for the Workspace and joins its list there.
+      void runFrameGrab(asset, point, target, (saved) => {
+        requestReference(saved.path);
+        router.navigate('workspace');
+      });
+      return;
+    }
     void runFrameGrab(asset, point, target, (saved) => {
       const notice = frameSetNotice(target, point, draft.state, heldUploads);
       router.navigate('workspace', frameParams(asset, saved.path, target));

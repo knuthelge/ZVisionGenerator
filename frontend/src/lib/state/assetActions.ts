@@ -15,8 +15,11 @@ export type ReferenceTarget = 'image' | 'reference' | 'video' | 'last';
 /** The targets that fill a single slot of a tab; a reference joins the list instead. */
 export type SlotTarget = Exclude<ReferenceTarget, 'reference'>;
 
-/** Where a paused video frame goes: the Video tab's first frame, or its last frame. */
-export type FrameTarget = Extract<SlotTarget, 'video' | 'last'>;
+/** Where a paused video frame goes: the Video tab's first frame, its last frame, or one more reference. */
+export type FrameTarget = Extract<ReferenceTarget, 'video' | 'last' | 'reference'>;
+
+/** The frame targets that fill a slot of the Video tab. */
+export type FrameSlotTarget = Exclude<FrameTarget, 'reference'>;
 
 /** Where an audio take goes: the Video tab's audio track, the Speech tab's voice, or the library of saved voices. */
 export type AudioUseTarget = 'audio_track' | 'voice' | 'save_voice';
@@ -42,7 +45,7 @@ export interface AssetActionHandlers {
   onreference?: (asset: GalleryAsset, target: ReferenceTarget) => void;
   /** Extend a video; with a point, from that frame of it. */
   onextend?: (asset: GalleryAsset, point?: FramePoint) => void;
-  /** A paused video frame becomes the Video tab's first or last frame. */
+  /** A paused video frame becomes the Video tab's first or last frame, or the next reference. */
   onuseframe?: (asset: GalleryAsset, point: FramePoint, target: FrameTarget) => void;
   /** An image becomes the image to edit on the Image tab's Edit kind. */
   onedit?: (asset: GalleryAsset) => void;
@@ -364,7 +367,7 @@ export function extendParams(asset: GalleryAsset, point?: FramePoint | null): Re
   return params;
 }
 
-/** Return whether a paused frame of a video can be used as a first or last frame: it is a file on the host and a frame is selected. */
+/** Return whether a paused frame of a video can be used as a first or last frame or a reference: it is a file on the host and a frame is selected. */
 export function canUseFrame(asset: GalleryAsset, point: FramePoint | null | undefined): boolean {
   return asset.media_type === 'video' && Boolean(asset.file_path) && point != null;
 }
@@ -375,7 +378,7 @@ export function canUseFrame(asset: GalleryAsset, point: FramePoint | null | unde
  * A first frame carries the clip's recorded Scene, which empties the Action as a Reuse does; a clip with none recorded
  * leaves the text alone, and never a file name. A last frame carries no text. `use_as` names the slot, as for `referenceParams`.
  */
-export function frameParams(asset: GalleryAsset, path: string, target: FrameTarget): Record<string, string> {
+export function frameParams(asset: GalleryAsset, path: string, target: FrameSlotTarget): Record<string, string> {
   if (target === 'last') return { workflow: REFERENCE_WORKFLOWS.last, end_image_path: path, use_as: 'last' };
   const params: Record<string, string> = { workflow: REFERENCE_WORKFLOWS.video, image_path: path, use_as: 'start' };
   if (asset.scene) params.scene = asset.scene;
@@ -394,7 +397,7 @@ export function stillEndingOn(state: Pick<DraftState, 'endImagePath' | 'endImage
  * a last frame beside a first frame needs no words. *state* is the draft before the frame goes in.
  */
 export function frameSetNotice(
-  target: FrameTarget,
+  target: FrameSlotTarget,
   point: Pick<FramePoint, 'seconds'>,
   state: Pick<DraftState, 'endImagePath' | 'endImageUpload' | 'firstFramePath' | 'firstFrameUpload'>,
   held: { lastFrame: File | null }

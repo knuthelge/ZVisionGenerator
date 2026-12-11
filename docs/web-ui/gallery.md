@@ -87,7 +87,7 @@ Pause a video partway through to pick a frame. The time at the left of the contr
 
 ![A paused video with its time as a menu button and the frame menu open: Extend from 3.2 s, First frame and Last frame](../assets/screenshots/viewer-frame-menu.webp)
 
-**Extend from 3.2 s** opens **Video** on its Extend kind with the clip as the source and the point at that frame. **First frame** and **Last frame** put the frame into **Video** as that image.
+**Extend from 3.2 s** opens **Video** on its Extend kind with the clip as the source and the point at that frame. **First frame** and **Last frame** put the frame into **Video** as that image. **Reference** adds it as the next reference, as [Use as](#use-as) does for an image.
 
 - A video at its start or playing is not a selection: **Extend** continues from the end of the clip.
 - A video stopped at its end offers its last frame.

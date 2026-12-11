@@ -128,7 +128,7 @@ describe('AssetViewer, a paused frame', () => {
     const selection = point !== null;
     const reads = !point || point.atEnd ? 'Extend the clip' : `Extend from ${(point.frame / FACTS.fps).toFixed(1)} s`;
 
-    it(selection ? 'shows the menu button and, opened, the menu\'s three rows' : 'shows no menu button', async () => {
+    it(selection ? 'shows the menu button and, opened, the menu\'s four rows' : 'shows no menu button', async () => {
       await open();
       stand(api);
 
@@ -139,12 +139,13 @@ describe('AssetViewer, a paused frame', () => {
       expect(menuButton()).not.toBeNull();
       menuButton()!.click();
       flushSync();
-      expect(Array.from(menu()!.querySelectorAll('[data-action]')).map((row) => row.getAttribute('data-action'))).toEqual(['extend', 'frame-first', 'frame-last']);
+      expect(Array.from(menu()!.querySelectorAll('[data-action]')).map((row) => row.getAttribute('data-action'))).toEqual(['extend', 'frame-first', 'frame-last', 'frame-reference']);
       expect(menuRow('extend')!.textContent).toContain(reads);
       expect(menuRow('extend')!.getAttribute('aria-disabled')).toBe(point.tooShort ? 'true' : null);
       expect(menuRow('extend')!.textContent?.includes(EXTEND_SHORT_REASON)).toBe(point.tooShort);
       expect(menuRow('frame-first')!.getAttribute('aria-disabled')).toBeNull();
       expect(menuRow('frame-last')!.getAttribute('aria-disabled')).toBeNull();
+      expect(menuRow('frame-reference')!.getAttribute('aria-disabled')).toBeNull();
     });
 
     it('runs the menu\'s Extend row from the frame, and refuses it when the frame is too early', async () => {

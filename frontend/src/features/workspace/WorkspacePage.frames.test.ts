@@ -21,7 +21,7 @@ import WorkspacePage from './WorkspacePage.svelte';
 import { chooseInBrowser, listingWith, placesFor } from '../../test-utils/pathBrowser';
 import { lastEventSource } from '../../test-utils/eventSource';
 import { makeAudioAsset, makeSpeechAsset } from '../../test-utils/audio';
-import { EMPTY_AUDIO_MATRIX, makeAsset, makeContext, makeGalleryPage, makeImageDefaults } from '../../test-utils/workspace';
+import { EMPTY_AUDIO_MATRIX, makeAsset, makeContext, makeGalleryPage, makeImageDefaults, makeVideoDefaults } from '../../test-utils/workspace';
 import { addFiles, answerConfirm, createHost, fakeDebounceTimers, field, holdInspection, mockClipboard, mountWorkspacePage, openEnhanceRun, resetWorkspaceTest, runEnhance, settle, type, waitDebounce } from '../../test-utils/workspaceHarness';
 import { browseApiMocks, enhanceApiMocks, extendApiMocks, galleryApiMocks, layoutProbe, presetApiMocks, workspaceApiMocks } from '../../test-utils/workspaceMocks';
 
@@ -145,10 +145,11 @@ const clip = (overrides: Partial<GalleryAsset> = {}): GalleryAsset =>
     file_path: SOURCE, scene: 'A woman on a rainy street.', prompt: 'She looks up.', extend: { available: true, reason: null }, ...overrides,
   });
 
-async function mountWithClip(asset: GalleryAsset): Promise<void> {
+async function mountWithClip(asset: GalleryAsset, shape: (context: WorkspaceContext) => void = () => undefined): Promise<void> {
   galleryApiMocks.getGallery.mockResolvedValue(makeGalleryPage([asset]));
   const context = makeContext({ history_assets: [asset] });
   context.workflow_contract.values = [...context.workflow_contract.values, 'extend'];
+  shape(context);
   workspaceApiMocks.getWorkspaceCoreContext.mockResolvedValue(context);
   draft.update('workflow', 'txt2vid');
   app = await mountWorkspacePage(context, target);
@@ -177,7 +178,7 @@ function press(key: string): void {
 }
 
 /** Open the paused frame's menu from its button and run one of its rows. */
-async function choose(row: 'extend' | 'frame-first' | 'frame-last'): Promise<HTMLElement> {
+async function choose(row: 'extend' | 'frame-first' | 'frame-last' | 'frame-reference'): Promise<HTMLElement> {
   viewer()!.querySelector<HTMLButtonElement>('[data-testid="frame-menu"]')!.click();
   flushSync();
   const action = document.querySelector<HTMLElement>(`[role="menu"] [data-action="${row}"]`)!;
@@ -310,6 +311,49 @@ describe('a paused video frame in the Workspace', () => {
 
     expect(draft.state.endImagePath).toBe(SAVED.path);
     expect(viewer()).toBeNull();
+  });
+
+  describe('as a reference', () => {
+    /** "zit" takes 3 references on the Image tab. */
+    const imageReferences = (context: WorkspaceContext): void => {
+      context.image_model_defaults = { ...context.image_model_defaults, zit: makeImageDefaults({ max_reference_images: 3 }) };
+      for (const workflow of ['txt2img', 'img2img'] as const) context.workflow_contract.definitions[workflow].visible_controls.push('references', 'references_clear');
+    };
+    /** "h3" takes 2 references on the Video tab as well. */
+    const videoReferences = (context: WorkspaceContext): void => {
+      imageReferences(context);
+      context.video_models = [{ id: 'h3', label: 'H3', type: 'video' }];
+      context.video_model_defaults = { h3: makeVideoDefaults({ max_reference_images: 2 }) };
+      context.current_video_model = 'h3';
+      for (const workflow of ['txt2vid', 'img2vid', 'extend'] as const) context.workflow_contract.definitions[workflow].visible_controls.push('references', 'references_clear');
+    };
+
+    it('adds the extracted frame to the Image tab\'s references when the video model takes none, and closes the viewer', async () => {
+      const asset = clip();
+      await mountWithClip(asset, imageReferences);
+      draft.patch({ scene: 'my scene', prompt: 'my action' });
+      await pausedOn(asset, 72);
+
+      await choose('frame-reference');
+
+      expect(frameApi.grabFrame).toHaveBeenCalledWith(SOURCE, expect.closeTo(3.0208, 3));
+      expect(draft.state).toMatchObject({ workflow: 'txt2img', referenceImagePaths: [SAVED.path] });
+      expect(toasts).toMatchObject([{ message: 'Added as image 1', type: 'success' }]);
+      expect(viewer()).toBeNull();
+    });
+
+    it('adds the extracted frame to the Video tab\'s own list and stays there with a model that takes references', async () => {
+      const asset = clip();
+      draft.update('model', 'h3');
+      await mountWithClip(asset, videoReferences);
+      draft.patch({ scene: 'my scene', prompt: 'my action', videoReferencePaths: ['/in/v1.png'] });
+      await pausedOn(asset, 72);
+
+      await choose('frame-reference');
+
+      expect(draft.state).toMatchObject({ workflow: 'txt2vid', scene: 'my scene', prompt: 'my action', videoReferencePaths: ['/in/v1.png', SAVED.path], referenceImagePaths: [] });
+      expect(toasts).toMatchObject([{ message: 'Added as <Picture 2>', type: 'success' }]);
+    });
   });
 
   it('flashes the slot a frame arrived in', async () => {

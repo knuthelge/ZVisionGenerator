@@ -1155,12 +1155,19 @@
   }
 
   /**
-   * Make the paused frame of a video the Video tab's first or last frame: the frame is extracted as a PNG, then fills the slot
-   * like any Use as. The other frame stays. A first frame says so when a last frame stays, and a frame set with no other frame
+   * Make the paused frame of a video the Video tab's first or last frame, or the next reference: the frame is extracted as a PNG,
+   * then fills the slot or joins the reference list like any Use as. The other frame stays. A first frame says so when a last frame stays, and a frame set with no other frame
    * says where it came from. The viewer closes only if it is still showing that video when the extraction ends.
    */
   function useFrame(asset: GalleryAsset, point: FramePoint, target: FrameTarget): void {
     if (!asset.file_path || useAs[target]?.disabled) return;
+    if (target === 'reference') {
+      void runFrameGrab(asset, point, target, (saved) => {
+        addReference(saved.path);
+        if (lightboxOpen && viewerAssetId === asset.id) closeLightbox();
+      });
+      return;
+    }
     void runFrameGrab(asset, point, target, async (saved) => {
       const notice = frameSetNotice(target, point, draft.state, heldUploads);
       const params = frameParams(asset, saved.path, target);

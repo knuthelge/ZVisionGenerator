@@ -130,7 +130,7 @@ describe('AssetTile, the stage video', () => {
     menuButton()!.click();
     flushSync();
 
-    expect(Array.from(document.querySelectorAll('[role="menu"] [data-action]')).map((row) => row.getAttribute('data-action'))).toEqual(['extend', 'frame-first', 'frame-last']);
+    expect(Array.from(document.querySelectorAll('[role="menu"] [data-action]')).map((row) => row.getAttribute('data-action'))).toEqual(['extend', 'frame-first', 'frame-last', 'frame-reference']);
     expect(menuRow('extend')?.textContent).toContain('Extend from 3.0 s');
     menuRow('extend')!.click();
     menuRow('frame-first')!.click();

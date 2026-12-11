@@ -27,16 +27,22 @@ beforeEach(() => {
 });
 
 describe('frameMenuEntries', () => {
-  it('builds Extend, First frame and Last frame with their notes', async () => {
+  it('builds Extend, First frame, Last frame and Reference with their notes', async () => {
     mocks.browseInfo.mockResolvedValue({ fps: 24, frames: 144, start: 0 });
     videoFacts.ensure('/outputs/out/c.mp4');
     await vi.waitFor(() => expect(videoFacts.lengthOf('/outputs/out/c.mp4')).toBe(6));
 
     const rows = frameMenuEntries(clip(), point(), handlers());
 
-    expect(rows.map((row) => [row.id, row.label])).toEqual([['extend', 'Extend from 3.0 s'], ['frame-first', 'First frame'], ['frame-last', 'Last frame']]);
-    expect(rows.map((row) => row.description)).toEqual(['Keeps 3.0 s of 6.0 s, drops what came after', 'Start a new clip on this frame', 'End a new clip on this frame']);
+    expect(rows.map((row) => [row.id, row.label])).toEqual([['extend', 'Extend from 3.0 s'], ['frame-first', 'First frame'], ['frame-last', 'Last frame'], ['frame-reference', 'Reference']]);
+    expect(rows.map((row) => row.description)).toEqual(['Keeps 3.0 s of 6.0 s, drops what came after', 'Start a new clip on this frame', 'End a new clip on this frame', 'Add this frame as a reference']);
     expect(rows.every((row) => row.hint === undefined && row.disabled === false && row.busy !== true)).toBe(true);
+  });
+
+  it('adds which slot a reference fills to its note', () => {
+    const rows = frameMenuEntries(clip(), point(), handlers(), { reference: { disabled: false, hint: 'as image 2' } });
+
+    expect(rows.find((row) => row.id === 'frame-reference')?.description).toBe('Add this frame as a reference · as image 2');
   });
 
   it('leaves the length out of Extend\'s note until the video\'s facts are known', () => {
@@ -52,11 +58,11 @@ describe('frameMenuEntries', () => {
   });
 
   it('keeps the rows it can not use, disabled, with their reasons', () => {
-    const useAs = { video: { disabled: true, hint: 'LTX can\'t start from an image' }, last: { disabled: true } };
+    const useAs = { video: { disabled: true, hint: 'LTX can\'t start from an image' }, last: { disabled: true }, reference: { disabled: true, hint: 'all 4 in use' } };
     const rows = frameMenuEntries(clip(), point({ tooShort: true }), handlers(), useAs);
 
-    expect(rows.map((row) => row.hint)).toEqual([EXTEND_SHORT_REASON, 'LTX can\'t start from an image', 'Last frame is not available']);
-    expect(rows.map((row) => row.disabled)).toEqual([true, true, true]);
+    expect(rows.map((row) => row.hint)).toEqual([EXTEND_SHORT_REASON, 'LTX can\'t start from an image', 'Last frame is not available', 'all 4 in use']);
+    expect(rows.map((row) => row.disabled)).toEqual([true, true, true, true]);
     expect(rows.every((row) => row.description === undefined)).toBe(true);
   });
 
@@ -71,7 +77,7 @@ describe('frameMenuEntries', () => {
 
     const rows = frameMenuEntries(clip(), point(), handlers());
 
-    expect(rows.map((row) => [row.id, row.disabled, row.busy ?? false])).toEqual([['extend', false, false], ['frame-first', true, false], ['frame-last', true, true]]);
+    expect(rows.map((row) => [row.id, row.disabled, row.busy ?? false])).toEqual([['extend', false, false], ['frame-first', true, false], ['frame-last', true, true], ['frame-reference', true, false]]);
     expect(rows[2].label).toBe(FRAME_BUSY_LABEL);
     expect(rows[1].label).toBe('First frame');
     expect(mocks.busyFor).toHaveBeenCalledWith('out/c.mp4');
@@ -79,9 +85,9 @@ describe('frameMenuEntries', () => {
 
   it('leaves out the rows whose handler is absent or whose file is not on the host', () => {
     expect(frameMenuEntries(clip(), point(), { onextend: vi.fn() }).map((row) => row.id)).toEqual(['extend']);
-    expect(frameMenuEntries(clip(), point(), { onuseframe: vi.fn() }).map((row) => row.id)).toEqual(['frame-first', 'frame-last']);
+    expect(frameMenuEntries(clip(), point(), { onuseframe: vi.fn() }).map((row) => row.id)).toEqual(['frame-first', 'frame-last', 'frame-reference']);
     expect(frameMenuEntries(clip({ file_path: undefined }), point(), handlers()).map((row) => row.id)).toEqual(['extend']);
-    expect(frameMenuEntries(clip({ extend: undefined }), point(), handlers()).map((row) => row.id)).toEqual(['frame-first', 'frame-last']);
+    expect(frameMenuEntries(clip({ extend: undefined }), point(), handlers()).map((row) => row.id)).toEqual(['frame-first', 'frame-last', 'frame-reference']);
   });
 
   it('runs the handlers with the frame', () => {
@@ -91,7 +97,7 @@ describe('frameMenuEntries', () => {
     frameMenuEntries(clip(), frame, on).forEach((row) => row.onselect?.());
 
     expect(on.onextend).toHaveBeenCalledWith(expect.objectContaining({ id: 'out/c.mp4' }), frame);
-    expect(on.onuseframe.mock.calls.map((call) => call[2])).toEqual(['video', 'last']);
+    expect(on.onuseframe.mock.calls.map((call) => call[2])).toEqual(['video', 'last', 'reference']);
   });
 });
 
@@ -119,7 +125,7 @@ describe('the time chip\'s menu and the stage\'s file panel', () => {
     const chip = frameMenuEntries(clip(), frame, on, useAs);
     const stage = frameRows(assetPanel(clip(), on, { useAs, point: frame }));
 
-    expect(chip).toHaveLength(3);
+    expect(chip).toHaveLength(4);
     expect(view(stage)).toEqual(view(chip));
     expect(reasons(stage, 'title')).toEqual(reasons(chip, 'hint'));
   });

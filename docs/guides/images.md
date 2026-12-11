@@ -61,7 +61,7 @@ Only FLUX.2 Klein 4B and 9B (`klein4b`, `klein9b`) take references. Pick one of 
 1. Add each image to **References**. A row's position is its number: the first is "image 1", the second "image 2".
 2. Name them in your prompt, in order, and say which image supplies what: "the woman from image 1 wearing the backpack from image 2, on a rainy street". The [prompt enhancer](../concepts/prompt-enhancer.md#what-the-enhancer-knows-about-the-job) looks at the images and keeps these phrases.
 
-To add an image you made, use **Use as** → **Reference** in the viewer.
+To add an image you made, use **Use as** → **Reference** in the viewer. To use a moment of a video, pause it there, click its time and choose **Reference**.
 
 - **What works:** a person, an object, a place and a style, alone or together. A style works best next to one other reference; with four references it tends to be ignored.
 - **Size:** each reference keeps its own aspect ratio and is scaled to at most about 1 megapixel, and is prepared as a start image is. The result has the size you chose.
