@@ -181,8 +181,10 @@ def wanted_tensor(name: str, layers: int = TEXT_ENCODER_LAYERS, vision: bool = T
 def load_text_encoder(config_dir: Path, shards: Sequence[Path], device: Any, *, layers: int = TEXT_ENCODER_LAYERS, vision: bool = True) -> Any:
     """Build the cut Qwen3-VL from the NF4 *shards* and return it ready for :func:`encode`.
 
-    The decoder layers stay in system memory and stream to *device* as they run; the embeddings, rotary buffers and
-    vision tower live on *device*. The linears of the decoder layers are NF4 (``Linear4bit``); everything else is bfloat16.
+    The decoder layers stay in system memory and stream to *device* as they run. The token embeddings and the vision
+    tower stay in system memory too: the embedding lookup runs there and only the gathered rows go to *device*, and
+    :func:`encode` moves the vision tower to *device* only while it encodes the keyframes. The rotary buffers and norms
+    live on *device*. The linears of the decoder layers are NF4 (``Linear4bit``); everything else is bfloat16.
 
     Args:
         config_dir: The directory holding the checkpoint's ``config.json``.
@@ -206,12 +208,18 @@ def load_text_encoder(config_dir: Path, shards: Sequence[Path], device: Any, *, 
     _check_nf4_placed(linears)
     model.eval()
     stream_blocks(model.language_model.layers, device)
-    move_outside(model, model.language_model.layers, device)
+    embeddings = model.language_model.embed_tokens
+    move_outside(model, model.language_model.layers, device, keep=[embeddings, *([model.visual] if model.visual is not None else [])])
+    _gather_on_cpu(embeddings, device)
     return model
 
 
 def encode(model: Any, presentation: Presentation, device: Any) -> torch.Tensor:
     """Return the ``[1, N, hidden]`` hidden state after the last decoder layer of *model* for *presentation* (the conditioning).
+
+    The keyframes go through the vision tower first, which then leaves *device* before the decoder layers run; the
+    language model receives the tower's output instead of the pixels. Only the last hidden state is requested, which with
+    the ``Identity`` final norm is the raw output of the last layer.
 
     Raises:
         ValueError: If the presentation has images but *model* was loaded without its vision tower.
@@ -222,10 +230,41 @@ def encode(model: Any, presentation: Presentation, device: Any) -> torch.Tensor:
         raise ValueError("The presentation has keyframes but the text encoder was loaded without its vision tower.")
     ids = torch.tensor([presentation.token_ids], dtype=torch.long, device=device)
     types = torch.tensor([presentation.mm_token_type_ids], dtype=torch.long, device=device)
-    vision = {name: value.to(device, model.dtype) if name.startswith("pixel_") else value.to(device) for name, value in presentation.vision_inputs.items()}
     with torch.no_grad():
-        output = model(input_ids=ids, attention_mask=torch.ones_like(ids), mm_token_type_ids=types, use_cache=False, output_hidden_states=True, **vision)
-    return output.hidden_states[-1]
+        vision = _encode_vision(model, presentation.vision_inputs, device)
+        output = model(input_ids=ids, attention_mask=torch.ones_like(ids), mm_token_type_ids=types, use_cache=False, **vision)
+    return output.last_hidden_state
+
+
+def _encode_vision(model: Any, inputs: Mapping[str, torch.Tensor], device: Any) -> dict[str, Any]:
+    """Return the keyword arguments that hand *inputs*' keyframes to *model* as vision-tower output, or none for a text-only prompt.
+
+    The vision tower is on *device* only for this call; the pixels on *device* are freed when it returns. The grids stay
+    in the arguments, the language model reads them for its rotary positions.
+    """
+    import torch
+
+    if not inputs:
+        return {}
+    towers = {"image": ("pixel_values", "image_grid_thw", model.get_image_features), "video": ("pixel_values_videos", "video_grid_thw", model.get_video_features)}
+    grids = {name: value.to(device) for name, value in inputs.items() if name.endswith("_grid_thw")}
+    outputs: dict[str, Any] = {}
+    model.visual.to(device)
+    try:
+        for kind, (pixels, grid, run) in towers.items():
+            if pixels in inputs:
+                outputs[kind] = run(inputs[pixels].to(device, model.dtype), grids[grid], return_dict=True)
+    finally:
+        model.visual.to("cpu")
+        if torch.device(device).type == "cuda":
+            torch.cuda.empty_cache()
+    return {"mm_encoder_outputs": outputs, **grids}
+
+
+def _gather_on_cpu(embedding: Any, device: Any) -> None:
+    """Make *embedding* look rows up on the CPU, where its weight stays, and return them on *device*."""
+    embedding.register_forward_pre_hook(lambda _module, args: (args[0].to("cpu"), *args[1:]))
+    embedding.register_forward_hook(lambda _module, _args, output: output.to(device))
 
 
 def _check_coverage(model: Any, shards: Collection[Path]) -> None:

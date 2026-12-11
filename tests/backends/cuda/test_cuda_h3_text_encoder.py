@@ -182,6 +182,123 @@ def test_the_tap_is_the_raw_output_of_the_last_kept_layer(tiny):
     assert not torch.allclose(encode(stock, presentation, "cpu"), result)
 
 
+def _old_encode(model, presentation):
+    """Return what ``encode`` returned before the memory savings: every hidden state requested, the last one taken, pixels given to the model."""
+    ids = torch.tensor([presentation.token_ids])
+    types = torch.tensor([presentation.mm_token_type_ids])
+    vision = {name: value.to(model.dtype) if name.startswith("pixel_") else value for name, value in presentation.vision_inputs.items()}
+    with torch.no_grad():
+        return model(input_ids=ids, attention_mask=torch.ones_like(ids), mm_token_type_ids=types, use_cache=False, output_hidden_states=True, **vision).hidden_states[-1]
+
+
+def _presentations(tiny):
+    """Return text-only, one-picture, three-picture and continuation (pictures plus video tail) presentations of the same prompt."""
+    tokenizer, processor = tiny.root / "tokenizer", tiny.root / "processor"
+    return {
+        "text": tokenize_presentation(_PROMPT, tokenizer, processor, []),
+        "one picture": tokenize_presentation(_PROMPT, tokenizer, processor, _keyframes(1)),
+        "three pictures": tokenize_presentation(_PROMPT, tokenizer, processor, [*_keyframes(2), _keyframes(1)[0]]),
+        "pictures and tail": tokenize_continuation(_PROMPT, tokenizer, processor, _keyframes(2), _tail(), True),
+    }
+
+
+@pytest.mark.parametrize("name", ["text", "one picture", "three pictures", "pictures and tail"])
+def test_encode_is_bit_identical_to_requesting_every_hidden_state(tiny, name):
+    model = _cut_model(tiny)
+    presentation = _presentations(tiny)[name]
+
+    assert torch.equal(encode(model, presentation, "cpu"), _old_encode(model, presentation))
+
+
+def test_the_model_takes_the_vision_tower_output_in_place_of_pixels():
+    import inspect
+
+    from transformers import Qwen3VLModel
+
+    # encode relies on this interface of transformers' Qwen3VLModel; re-check it after every upgrade
+    assert "mm_encoder_outputs" in inspect.signature(Qwen3VLModel.forward).parameters
+    assert callable(Qwen3VLModel.get_image_features) and callable(Qwen3VLModel.get_video_features)
+
+
+def test_encode_asks_the_model_for_no_hidden_states(tiny):
+    model = _cut_model(tiny)
+    calls, outputs = [], []
+    model.register_forward_pre_hook(lambda _module, _args, kwargs: calls.append(kwargs), with_kwargs=True)
+    model.register_forward_hook(lambda _module, _args, output: outputs.append(output))
+
+    encode(model, _presentations(tiny)["one picture"], "cpu")
+
+    assert not calls[0].get("output_hidden_states")
+    assert outputs[0].hidden_states is None
+
+
+def test_encode_runs_the_vision_tower_before_the_layers_and_takes_it_off_the_device_first(tiny):
+    model = _cut_model(tiny)
+    events = []
+    visual_to = model.visual.to
+    model.visual.to = lambda target, *args, **kwargs: (events.append(f"visual to {target}"), visual_to(target, *args, **kwargs))[1]
+    model.visual.register_forward_hook(lambda *_args: events.append("tower"))
+    model.language_model.layers[0].register_forward_pre_hook(lambda *_args: events.append("layer 0"))
+
+    encode(model, _presentations(tiny)["pictures and tail"], "cpu")
+
+    # on, the picture tower, the video tower, off, and only then the first decoder layer
+    assert events == ["visual to cpu", "tower", "tower", "visual to cpu", "layer 0"]
+
+
+def test_the_vision_tower_leaves_the_device_even_when_it_fails(tiny):
+    model = _cut_model(tiny)
+    moves = []
+    visual_to = model.visual.to
+    model.visual.to = lambda target, *args, **kwargs: (moves.append(str(target)), visual_to(target, *args, **kwargs))[1]
+    model.get_image_features = lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("out of memory"))
+
+    with pytest.raises(RuntimeError, match="out of memory"):
+        encode(model, _presentations(tiny)["one picture"], "cpu")
+
+    assert moves == ["cpu", "cpu"]  # on, then off again
+
+
+def test_encoding_again_gives_the_same_conditioning(tiny):
+    model = _cut_model(tiny)
+    presentations = _presentations(tiny)
+    first = encode(model, presentations["pictures and tail"], "cpu")
+
+    encode(model, presentations["text"], "cpu")
+    encode(model, presentations["one picture"], "cpu")
+    again = encode(model, presentations["pictures and tail"], "cpu")
+
+    assert torch.equal(first, again)
+
+
+def test_encode_is_bit_identical_in_bfloat16_too(tiny):
+    model = _cut_model(tiny).to(torch.bfloat16)
+    presentation = _presentations(tiny)["pictures and tail"]
+
+    assert torch.equal(encode(model, presentation, "cpu"), _old_encode(model, presentation))
+
+
+def test_encode_does_not_touch_the_vision_tower_for_a_text_prompt(tiny):
+    model = _cut_model(tiny)
+    calls = []
+    model.visual.to = lambda *args, **kwargs: calls.append(args)
+
+    encode(model, _presentations(tiny)["text"], "cpu")
+
+    assert calls == []
+
+
+def test_the_embedding_lookup_runs_where_the_weights_are_and_hands_over_to_the_device():
+    embedding = torch.nn.Embedding(10, 4)
+    text_encoder._gather_on_cpu(embedding, "meta")
+
+    rows = embedding(torch.tensor([[1, 2, 3]]))
+
+    assert embedding.weight.device.type == "cpu"
+    assert rows.device.type == "meta"
+    assert rows.shape == (1, 3, 4)
+
+
 def test_encode_refuses_keyframes_without_a_vision_tower(tiny):
     presentation = tokenize_presentation(_PROMPT, tiny.root / "tokenizer", tiny.root / "processor", _keyframes(1))
 
@@ -329,7 +446,7 @@ def streaming_spies(monkeypatch):
     """Replace the block streaming (it pins memory, which needs a GPU) with recorders; return their call lists."""
     streamed, moved = [], []
     monkeypatch.setattr(text_encoder, "stream_blocks", lambda blocks, device: streamed.append((list(blocks), device)))
-    monkeypatch.setattr(text_encoder, "move_outside", lambda model, blocks, device: moved.append((model, blocks, device)))
+    monkeypatch.setattr(text_encoder, "move_outside", lambda model, blocks, device, keep=(): moved.append((model, blocks, device, list(keep))))
     return types.SimpleNamespace(streamed=streamed, moved=moved)
 
 
@@ -362,10 +479,20 @@ def test_load_streams_the_layers_and_keeps_the_rest_on_the_device(tiny, packed_t
     ((blocks, streamed_device),) = streaming_spies.streamed
     assert blocks == list(model.language_model.layers)
     assert streamed_device == "cuda:7"
-    ((moved_model, moved_blocks, moved_device),) = streaming_spies.moved
+    ((moved_model, moved_blocks, moved_device, kept),) = streaming_spies.moved
     assert moved_model is model
     assert moved_blocks is model.language_model.layers
     assert moved_device == "cuda:7"
+    assert kept == [model.language_model.embed_tokens, model.visual]  # both stay in system memory
+
+
+def test_load_without_the_vision_tower_keeps_only_the_embeddings_in_system_memory(tiny, packed_tensors, tmp_path, streaming_spies):
+    paths = _write_shards(packed_tensors, tmp_path / "shards")
+
+    model = load_text_encoder(tiny.root / "config", paths, "cuda:7", layers=50, vision=False)
+
+    ((_model, _blocks, _device, kept),) = streaming_spies.moved
+    assert kept == [model.language_model.embed_tokens]
 
 
 def test_a_loaded_nf4_encoder_encodes_text_and_keyframes(tiny, packed_tensors, tmp_path, streaming_spies):
