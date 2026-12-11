@@ -127,13 +127,16 @@ class TestReferences:
         assert typed == str(Path(first).resolve())
         assert response["context"]["settings"]["reference_path"] == [saved, typed]
 
-    def test_three_references_are_refused(self, tmp_path, submitted):
-        refs = [_image(tmp_path, f"r{index}.png") for index in range(3)]
+    def test_nine_references_are_accepted_and_a_tenth_is_refused(self, tmp_path, submitted):
+        refs = [_image(tmp_path, f"r{index}.png") for index in range(10)]
 
-        with pytest.raises(ValueError):
+        self._post(tmp_path, *refs[:9])
+        assert len(submitted[0]["request"].reference_paths) == 9
+
+        with pytest.raises(ValueError, match="at most 9 reference images, got 10"):
             self._post(tmp_path, *refs)
 
-        assert submitted == []
+        assert len(submitted) == 1
 
     def test_a_model_without_references_refuses_them(self, tmp_path, submitted):
         with pytest.raises(ValueError):

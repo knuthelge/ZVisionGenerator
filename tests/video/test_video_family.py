@@ -194,7 +194,7 @@ def test_the_packaged_h3_family_is_described_literally():
         carry_frames=22,
         default_upscale_steps=8,
         extend_fps=24,
-        max_reference_images=2,
+        max_reference_images=9,
     )
 
 

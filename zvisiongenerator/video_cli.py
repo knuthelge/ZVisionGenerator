@@ -157,7 +157,7 @@ def _build_video_parser(*, prog: str = "ziv-video") -> argparse.ArgumentParser:
         type=parse_reference_paths,
         default=[],
         metavar="PATH[,PATH...]",
-        help="Comma-separated reference images (up to 2 on MiniMax H3). Name them in your prompt as <Picture 1>, <Picture 2>. Works with --image and --extend.",
+        help="Comma-separated reference images (up to 9 on MiniMax H3). Name them in your prompt as <Picture 1>, <Picture 2> and so on. Works with --image and --extend.",
     )
     parser.add_argument("--ratio", type=str, default=None, help="Aspect ratio for generated video (e.g. 16:9, 9:16, 1:1).")
     parser.add_argument("-s", "--size", type=str, default=None, help="Resolution scale (e.g. s, m, l). Default from config.")

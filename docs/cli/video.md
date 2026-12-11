@@ -133,7 +133,7 @@ ziv-video -m h3 --reference man.png --prompt "The man from <Picture 1> walks int
 ziv-video -m h3 --extend clip.mp4 --reference man.png --extend-seconds 4 --prompt "The man from <Picture 1> turns to the window."
 ```
 
-`--reference` takes one or two images, comma-separated, named `<Picture 1>` and `<Picture 2>` in `--prompt` in the order you list them. Pass it again on every `--extend`. See [Keep a person or place in a clip](../guides/video.md#references).
+`--reference` takes up to nine images, comma-separated, named `<Picture 1>`, `<Picture 2>` and so on in `--prompt` in the order you list them. Pass it again on every `--extend`. See [Keep a person or place in a clip](../guides/video.md#references).
 
 ## Upscale while generating
 

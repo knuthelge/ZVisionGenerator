@@ -159,7 +159,7 @@ The **Images** section holds every image the run uses: in **Image**, the start i
 
 Models that take [references](../guides/images.md#references) offer up to four. A row's position is its number in the prompt: *Reference 1* is "image 1". Removing a row renumbers the rest. **Use as** → **Reference** in the [Gallery or viewer](gallery.md#use-as) adds an image as the next number and keeps the prompt.
 
-On **Video**, MiniMax H3 offers up to two, in a list of its own, labelled `<Picture 1>` and `<Picture 2>`. A hint under the list shows how to name them in the prompt. **Use as** → **Reference** adds to that list and shows *Added as `<Picture N>`*. The **Images** chip shows *N references*. See [Keep a person or place in a clip](../guides/video.md#references).
+On **Video**, MiniMax H3 offers up to nine, in a list of its own, labelled `<Picture 1>`, `<Picture 2>` and so on. A hint under the list shows how to name them in the prompt. **Use as** → **Reference** adds to that list and shows *Added as `<Picture N>`*. The **Images** chip shows *N references*. See [Keep a person or place in a clip](../guides/video.md#references).
 
 ### Source video
 

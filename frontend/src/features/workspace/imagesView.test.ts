@@ -316,6 +316,15 @@ describe('imagesView reference lists', () => {
     expect(references?.rows.map((row) => row.path)).toEqual(['/in/1.png', '/in/2.png']);
   });
 
+  it('lists nine rows on a model that takes nine, with no room for a tenth', () => {
+    const paths = Array.from({ length: 9 }, (_, index) => `/in/${index + 1}.png`);
+    const references = view('txt2vid', { videoReferencePaths: [...paths, '/in/10.png'] }, { caps: { maxReferences: 9 } }).references;
+
+    expect(references?.rows.map((row) => row.path)).toEqual(paths);
+    expect([references?.max, references?.hasRoom]).toEqual([9, false]);
+    expect(view('txt2vid', { videoReferencePaths: paths.slice(0, 8) }, { caps: { maxReferences: 9 } }).references?.hasRoom).toBe(true);
+  });
+
   it('hides the list on a model without references, in Extend too', () => {
     const none = { maxReferences: 0, showRefImage: false, takesLastFrame: false };
 
