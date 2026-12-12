@@ -335,6 +335,12 @@ describe('jobSettingsPrefill', () => {
     expect(jobSettingsPrefill({ mode: 'video', workflow: 'extend', source_video: '/clips/walk.mp4', scene: 'A street.' }).params).not.toHaveProperty('extend_from');
   });
 
+  it('records the cut point an extension was enhanced for, so the restored text is current', () => {
+    const job = { mode: 'video', workflow: 'extend', source_video: '/clips/walk.mp4', extend_frames: '48', scene: 'A street.', prompt: 'She waves slowly.', prompt_input: 'She waves.' };
+    expect(jobSettingsPrefill({ ...job, extend_from: '3.5' }).patch.enhancedFrom).toMatchObject({ sourceVideoPath: '/clips/walk.mp4', extendFrom: 3.5 });
+    expect(jobSettingsPrefill(job).patch.enhancedFrom).toMatchObject({ extendFrom: null });
+  });
+
   it('restores an extension from its source, length and text', () => {
     const { params, patch } = jobSettingsPrefill({
       mode: 'video', workflow: 'extend', model: 'ltx', prompt_source: 'inline', source_video: '/clips/walk.mp4', extend_frames: '48',

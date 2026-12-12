@@ -54,6 +54,7 @@ function state(overrides: Partial<DraftState> = {}): DraftState {
     autoChain: false,
     enhancedFrom: null,
     enhanceSettings: null,
+    extendFrom: null,
     ...overrides,
   } as DraftState;
 }
@@ -295,9 +296,10 @@ describe('images sent with an enhancement', () => {
     expect(enhanceImages(enhanceContext(state({ workflow: 'img2img' })), sent)).toEqual({ image: '/in/a.png', end: null, references: [] });
   });
 
-  it('sends none for an extension', () => {
+  it('sends the counted references of an extension and no start or last image', () => {
     const extending = state({ workflow: 'extend', extendSourcePath: '/in/c.mp4', extendFrames: 48 });
-    expect(enhanceImages(enhanceContext(extending, true, true, false, 2), sent)).toBeUndefined();
+    expect(enhanceImages(enhanceContext(extending, true, true, false, 1), sent)).toEqual({ image: null, end: null, references: [{ path: '/in/r1.png' }] });
+    expect(enhanceImages(enhanceContext(extending, true, true, false, 0), sent)).toBeUndefined();
   });
 
   it('sends none without images', () => {
@@ -522,6 +524,13 @@ describe('extend', () => {
     expect(hasAudio(extending({ audio: false }))).toBe(false);
   });
 
+  it('sends the point an extension continues from only when one is set', () => {
+    expect(enhanceContext(extending({ extendFrom: 3.5 }))).toMatchObject({ extend_from: 3.5 });
+    expect(enhanceContext(extending({ extendFrom: 0 }))).toMatchObject({ extend_from: 0 });
+    expect(enhanceContext(extending({ extendFrom: null }))).not.toHaveProperty('extend_from');
+    expect(enhanceContext(state({ workflow: 'txt2vid', extendFrom: 3.5 }))).not.toHaveProperty('extend_from');
+  });
+
   it('adds no source facts to the context of other workflows', () => {
     expect(enhanceContext(state({ workflow: 'txt2vid' }))).not.toHaveProperty('source_video');
   });
@@ -537,7 +546,7 @@ describe('extend', () => {
 
     it('records the source and length the Enhanced text was made for', () => {
       expect(enhancedSourceFor(extending({ prompt: 'She waves.', scene: 'A street.' }))).toEqual({
-        prompt: 'She waves.', scene: 'A street.', mode: 'video', sourceVideoPath: '/clips/walk.mp4', extendFrames: 48,
+        prompt: 'She waves.', scene: 'A street.', mode: 'video', sourceVideoPath: '/clips/walk.mp4', extendFrames: 48, extendFrom: null,
       });
       expect(enhancedSourceFor(state({ workflow: 'txt2vid', prompt: 'p' }))).toEqual({ prompt: 'p', scene: '', mode: 'video' });
       expect(enhancedSourceFor(state({ workflow: 'txt2img', prompt: 'p', scene: 'ignored' }))).toEqual({ prompt: 'p', scene: '', mode: 'image' });
@@ -547,11 +556,21 @@ describe('extend', () => {
       ['the source and length are the same', {}, false],
       ['the source changes', { extendSourcePath: '/clips/other.mp4' }, true],
       ['the length changes', { extendFrames: 56 }, true],
+      ['the cut point moves', { extendFrom: 3.5 }, true],
       ['the workflow is another video workflow, whose text stays apart from Extend\'s', { workflow: 'txt2vid' as const }, false],
     ])('is out of date only when %s', (_name, overrides, stale) => {
       const reason = enhancedStaleReason({ ...enhanced(), ...overrides });
       if (stale) expect(reason).not.toBeNull();
       else expect(reason).toBeNull();
+    });
+
+    it('is out of date when the cut point moves after Enhance, and again current when it moves back', () => {
+      const cut = extending({ prompt: 'She waves.', extendFrom: 3.5 });
+      const made = { ...cut, enhancedPrompt: 'She waves slowly.', enhancedFrom: enhancedSourceFor(cut) };
+      expect(enhancedStaleReason(made)).toBeNull();
+      expect(enhancedStaleReason({ ...made, extendFrom: 4 })).not.toBeNull();
+      expect(enhancedStaleReason({ ...made, extendFrom: null })).not.toBeNull();
+      expect(enhancedStaleReason({ ...made, extendFrom: 3.5 })).toBeNull();
     });
 
     it('is out of date when text made for another video workflow is used to extend', () => {

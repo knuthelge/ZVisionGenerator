@@ -111,6 +111,18 @@ class TestNotesBlock:
         block = notes_block(EnhanceContext(notes=_NOTES), mode="video")
         assert block.splitlines() == [f"The first frame shows: {_FRAME}", f"The last frame shows: {_LAST}", "Which picture is which:", f"<Reference 1>: {_DOG}", f"<Reference 2>: {_ROOM}"]
 
+    def test_a_video_extension_starts_with_where_the_clip_ends(self):
+        notes = ImageNotes(clip_end=_FRAME, references=(_DOG,))
+        block = notes_block(EnhanceContext(extends=True, references=1, notes=notes), mode="video")
+        assert block.splitlines() == [f"The clip so far ends on: {_FRAME}", "Which picture is which:", f"<Reference 1>: {_DOG}"]
+        assert notes_block(EnhanceContext(notes=ImageNotes(clip_end=_FRAME, start=_LAST)), mode="video").splitlines()[0] == f"The clip so far ends on: {_FRAME}"
+
+    def test_a_blank_clip_end_has_no_line(self):
+        assert notes_block(EnhanceContext(notes=ImageNotes(clip_end="  ", start=_FRAME)), mode="video") == f"The first frame shows: {_FRAME}"
+
+    def test_an_image_job_never_shows_the_clip_end(self):
+        assert notes_block(EnhanceContext(notes=ImageNotes(clip_end=_FRAME)), mode="image") == ""
+
     def test_an_empty_note_has_no_line_and_the_numbers_stay(self):
         block = notes_block(EnhanceContext(notes=ImageNotes(references=("", _ROOM))), mode="image")
         assert block.splitlines() == ["Which picture is which:", f"<Reference 2>: {_ROOM}"]
@@ -149,6 +161,9 @@ class TestNotesBlock:
     def test_notes_text_joins_every_note(self):
         assert notes_text(EnhanceContext(notes=_NOTES)) == "\n".join((_FRAME, _LAST, _DOG, _ROOM))
         assert notes_text(EnhanceContext()) == ""
+
+    def test_notes_text_includes_the_clip_end(self):
+        assert notes_text(EnhanceContext(notes=ImageNotes(clip_end=_FRAME, references=(_DOG,)))) == "\n".join((_FRAME, _DOG))
 
     def test_described_references_are_the_one_based_numbers_with_a_note(self):
         assert described_references(EnhanceContext(notes=ImageNotes(references=("", _ROOM, "  ", _DOG)))) == (2, 4)
@@ -222,14 +237,50 @@ class TestWritersReadTheNotes:
         assert seen in noted and unseen not in noted
 
 
-class TestExtendBuildersNeverShowNotes:
-    def test_the_extend_messages_ignore_notes(self):
-        context = EnhanceContext(extends=True, previous="He walked.", references=1, notes=ImageNotes(references=(_DOG,)))
+class TestExtendBuildersUseTheNotes:
+    _END = "The man stands at the open door."
+
+    @staticmethod
+    def _writers(context: EnhanceContext, *, scene: str = "A street."):
         plan = part_plan("same", 30, hi_cap=60, clamped=False)
-        pair = build_pair_messages("A street.", "he runs", EnhanceSettings(), plan=plan_pair_length(2, 3, "same", ceiling=300), context=context)
-        action = build_extend_messages("A street.", "he runs", EnhanceSettings(), plan=plan, context=context)
-        for messages in (pair, action):
-            assert "Which picture is which" not in messages[1]["content"]
+        pair_plan = plan_pair_length(2, 3, "same", ceiling=300)
+        return {
+            "pair": build_pair_messages(scene, "he runs", EnhanceSettings(), plan=pair_plan, context=context),
+            "pair without scene": build_pair_messages("", "he runs", EnhanceSettings(), plan=pair_plan, context=context),
+            "action only": build_extend_messages(scene, "he runs", EnhanceSettings(), plan=plan, context=context),
+        }
+
+    @pytest.mark.parametrize("references", [0, 2])
+    def test_without_notes_the_user_messages_are_the_prompt_with_its_reference_tokens(self, references):
+        context = EnhanceContext(extends=True, previous="He walked.", references=references)
+        writers = self._writers(context)
+        action = to_reference_tokens("he runs", video=True)
+        assert writers["pair"][1]["content"] == f"Scene: A street.\nWhat happens next: {action}"
+        assert writers["pair without scene"][1]["content"] == action
+        assert writers["action only"][1]["content"] == action
+
+    def test_the_clip_end_note_leads_every_extend_user_message(self):
+        context = EnhanceContext(extends=True, previous="He walked.", notes=ImageNotes(clip_end=self._END))
+        for name, messages in self._writers(context).items():
+            assert messages[1]["content"].startswith(f"The clip so far ends on: {self._END}"), name
+            assert messages[1]["content"].endswith("he runs"), name
+
+    def test_a_described_reference_reaches_every_extend_user_message_with_its_closing_line(self):
+        context = EnhanceContext(extends=True, previous="He walked.", references=1, notes=ImageNotes(references=(_DOG,)))
+        for name, messages in self._writers(context).items():
+            user = messages[1]["content"]
+            assert user.startswith(notes_block(context, mode="video")), name
+            assert _DOG in user and user.endswith(reference_closing((1,))), name
+
+    @pytest.mark.parametrize("described", [True, False])
+    def test_the_extend_system_message_has_the_references_rule_seen_when_a_reference_is_described(self, described):
+        notes = ImageNotes(references=(_DOG, "")) if described else ImageNotes(clip_end=self._END)
+        context = EnhanceContext(extends=True, previous="He walked.", references=2, notes=notes)
+        expected = references_rule(2, video=True, text="prompt", seen=described)
+        other = references_rule(2, video=True, text="prompt", seen=not described)
+        for name, messages in self._writers(context).items():
+            assert f"- {expected}" in messages[0]["content"], name
+            assert other not in messages[0]["content"], name
 
 
 class TestReferencesRule:

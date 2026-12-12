@@ -15,11 +15,12 @@ from tests._licences import use_licences
 
 from zvisiongenerator.backends.prompt_enhancer_session import PromptEnhancerSession
 from zvisiongenerator.core.job_plan import EnhancerUsed, EnhanceStatus
-from zvisiongenerator.core.video_types import AudioTrack, ExtendSource
+from zvisiongenerator.core.video_types import AudioTrack, ExtendCut, ExtendSource
 from zvisiongenerator.downloads import DownloadTarget
 from zvisiongenerator.utils.config import load_config, video_family
 from zvisiongenerator.utils.video_parts import ExtendPart
 from zvisiongenerator.preflight import _iteration_context, _job_context, plan_iterations, run_preflight
+from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, CLIP_END_ROLE
 from zvisiongenerator.utils.interactive import SkipSignal
 from zvisiongenerator.utils.licences import NOTICE_HEADER
 from zvisiongenerator.utils.prompt_enhance import EnhanceSettings, entry_scene, resolve_enhance_ceiling
@@ -1410,10 +1411,74 @@ class TestImageNotes:
         assert _phases(events) == ["downloading"]
         assert all(_SHOWS not in prompt for prompt in enhancer.prompts)
 
-    def test_extend_never_describes(self):
-        enhancer = _SeeingEnhancer([], texts=[_PAIR_TEXT])
-        source = make_extend_source(scene="A woman on a street at night.")
-        args = _args(extend_source=source, extend_frames=48, width=source.width, height=source.height, num_frames=73, no_audio=False, image_path="/none/first.png", end_image_path="/none/last.png")
-        _run({"a": [("she walks away", None)]}, enhancer=enhancer, args=args, mode="video", read_image=_read)
+
+def _read_frame(frame):
+    """Stand in for the frame reader: the 'image' is the video's path and the frame index."""
+    return f"{frame.path}@{frame.frame}"
+
+
+def _unread_frame(frame):
+    raise AssertionError(f"read_frame called for {frame}")
+
+
+class TestExtendImageNotes:
+    """An extension is described by the frame it continues from, and by its references."""
+
+    _SCENE = "A woman on a street at night."
+    _ACTION_TEXT = "She turns and walks slowly down the wet pavement, her umbrella tilting against the rain."
+
+    def _args(self, **overrides):
+        source = make_extend_source(scene=self._SCENE)
+        values = dict(extend_source=source, extend_frames=48, width=source.width, height=source.height, num_frames=73, no_audio=False, fps=24)
+        values.update(overrides)
+        return _args(**values)
+
+    def _run_extend(self, enhancer, args, **kwargs):
+        kwargs.setdefault("read_frame", _read_frame)
+        return _run({"a": [("she walks away", None)]}, enhancer=enhancer, args=args, mode="video", read_image=_read, scene=self._SCENE, **kwargs)
+
+    def test_describes_the_clip_end_and_the_references_not_the_start_or_last_image(self):
+        enhancer = _SeeingEnhancer([], texts=[f"{self._ACTION_TEXT} <Reference 1>"])
+        args = self._args(reference_paths=("/none/a.png",), image_path="/none/first.png", end_image_path="/none/last.png")
+        plan, *_ = self._run_extend(enhancer, args)
+        assert enhancer.described == ["/videos/clip.mp4@48", "/none/a.png"]
+        assert plan.iterations[0].enhance_status is EnhanceStatus.ENHANCED
+
+    def test_every_prompt_carries_the_clip_end_note(self):
+        enhancer = _SeeingEnhancer([], texts=[self._ACTION_TEXT] * 2)
+        self._run_extend(enhancer, self._args(runs=2))
+        assert len(enhancer.prompts) == 2
+        assert all("The clip so far ends on: Note on /videos/clip.mp4@48." in prompt for prompt in enhancer.prompts)
+
+    def test_a_cut_describes_its_last_kept_frame(self):
+        enhancer = _SeeingEnhancer([], texts=[self._ACTION_TEXT])
+        source = make_extend_source(scene=self._SCENE)
+        cut = ExtendCut(keep_frames=30, seconds=29 / 24, original=source.path)
+        self._run_extend(enhancer, self._args(extend_source=source, extend_cut=cut))
+        assert enhancer.described == ["/videos/clip.mp4@29"]
+
+    def test_a_blind_enhancer_warns_once_and_reads_no_frame(self):
+        enhancer = _FakeEnhancer([], texts=[self._ACTION_TEXT])
+        with pytest.warns(UserWarning, match=re.escape(CANT_SEE_MESSAGE)) as caught:
+            plan, *_ = self._run_extend(enhancer, self._args(runs=2), read_frame=_unread_frame)
+        assert len([w for w in caught if CANT_SEE_MESSAGE in str(w.message)]) == 1
+        assert [it.enhance_status for it in plan.iterations] == [EnhanceStatus.ENHANCED] * 2
+
+    def test_a_frame_that_cant_be_read_warns_and_the_job_is_still_written(self):
+        enhancer = _SeeingEnhancer([], texts=[self._ACTION_TEXT])
+
+        def failing(frame):
+            raise RuntimeError("ffmpeg failed")
+
+        with pytest.warns(UserWarning, match=re.escape(CLIP_END_ROLE)) as caught:
+            plan, *_ = self._run_extend(enhancer, self._args(), read_frame=failing)
+        assert len([w for w in caught if CLIP_END_ROLE in str(w.message)]) == 1
+        assert plan.iterations[0].enhance_status is EnhanceStatus.ENHANCED
+        assert all("The clip so far ends on" not in prompt for prompt in enhancer.prompts)
+
+    def test_a_new_video_in_parts_describes_nothing_new(self):
+        enhancer = _SeeingEnhancer([])
+        args = _args(runs=1, fps=24, video_parts=(ExtendPart(121, 121), ExtendPart(96, 121)), next_parts=("two",))
+        with patch("zvisiongenerator.preflight.enhance_parts", return_value=PartsResult(scene="a look-only scene.", actions=("one.1", "two.1"))):
+            _run({"v": [("one", None)]}, enhancer=enhancer, mode="video", args=args, scene="A snowy field.", read_image=_read, read_frame=_unread_frame)
         assert enhancer.described == []
-        assert all(_SHOWS not in prompt for prompt in enhancer.prompts)

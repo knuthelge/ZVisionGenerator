@@ -195,9 +195,10 @@ export function jobSettingsPrefill(settings: JobSettings, rememberedParts?: Enha
   if (isVideo && workflow === 'extend') {
     const source = first(settings, 'source_video') ?? null;
     const frames = numberOrNull(first(settings, 'extend_frames'));
+    const point = numberOrNull(first(settings, 'extend_from'));
     patch.extendPrefill = { path: source ?? '', scene: '', prompt: '' };
-    // The Enhanced pair was made for this source and length, so it is current (as loadFromUrl records for a Reuse).
-    if (patch.enhancedFrom) patch.enhancedFrom = { ...patch.enhancedFrom, sourceVideoPath: source, extendFrames: frames === null ? null : snapExtendFrames(frames, extendStep) };
+    // The Enhanced pair was made for this source, length and cut point, so it is current (as loadFromUrl records for a Reuse).
+    if (patch.enhancedFrom) patch.enhancedFrom = { ...patch.enhancedFrom, sourceVideoPath: source, extendFrames: frames === null ? null : snapExtendFrames(frames, extendStep), extendFrom: point };
   }
   if (jsonPrompt !== undefined) patch.jsonPrompt = jsonPrompt;
   if (promptSource === 'file') {

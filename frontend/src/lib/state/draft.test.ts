@@ -1456,7 +1456,7 @@ describe('extend', () => {
         workflow: 'extend', source_video: SOURCE, extend_frames: '48', scene: 'A street.', prompt: 'She waves.', enhanced_scene: 'A wet street.', enhanced_prompt: 'She waves slowly.',
       }, extendContext());
       expect(draft.state).toMatchObject({ enhancedScene: 'A wet street.', enhancedPrompt: 'She waves slowly.' });
-      expect(draft.state.enhancedFrom).toEqual({ prompt: 'She waves.', scene: 'A street.', mode: 'video', sourceVideoPath: SOURCE, extendFrames: 48 });
+      expect(draft.state.enhancedFrom).toEqual({ prompt: 'She waves.', scene: 'A street.', mode: 'video', sourceVideoPath: SOURCE, extendFrames: 48, extendFrom: null });
     });
 
     it('leaves the extend fields alone for other workflows', () => {

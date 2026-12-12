@@ -71,10 +71,11 @@ With audio off, and for images, no sounds are described. In a silent video, quot
 
 The enhancer knows the frame's shape, the clip length, whether there is a start or last image, and any [references](../guides/images.md#references).
 
-It also looks at the images. With a start image or first frame, a last frame or references, it looks at each image once, before it writes, and writes the prompt with what it saw. This takes a few seconds per image, and the status reads *Looking at the images*. It applies to **Enhance** and **Idea**, in the Web UI and on the command line, and to the Workspace **Enhance** button. In the Web UI the button and the jobs you start share what the enhancer saw, so an image you haven't changed is not looked at again. A job without images looks at nothing, and neither does a video that extends a clip.
+It also looks at the images. With a start image or first frame, a last frame or references, and when you extend a clip, it looks at each image once, before it writes, and writes the prompt with what it saw. This takes a few seconds per image, and the status reads *Looking at the images*. It applies to **Enhance** and **Idea**, in the Web UI and on the command line, and to the Workspace **Enhance** button. In the Web UI the button and the jobs you start share what the enhancer saw, so an image you haven't changed is not looked at again. A job without images looks at nothing.
 
 - **A start image** gets a full description of the finished picture: what stays, with the changes you ask for.
 - **A first frame** is where the clip starts, so the scene matches it and the action carries what moves and changes. With a **last frame**, the clip ends there, and the action says how it gets from one to the other.
+- **The frame a clip continues from** is described when you extend a clip: the clip's last frame, or the frame you extend from. The new action starts from what is on screen, so you only write what happens next. With MiniMax H3, it also looks at the references you give an extension.
 - **References** are given a plain name, such as "woman" or "street", and the enhancer writes "image 1" (`<Picture 1>` in a video prompt) right after its own word for each one. It doesn't describe how a referenced person or thing looks, because the model takes that from the picture. So with a picture of a woman, "she dances" is enough, and with a woman and a street, "she dances in this street" works.
 - **Picture numbers you write are kept.** Phrases such as "image 1" stay as you wrote them. If a rewrite drops one, the enhancer tries once more, then uses the rewrite and warns you.
 - **What it can't tell, you still say.** The enhancer sees a picture, not what should happen next, so name the action or the change you want in your own words.
@@ -90,7 +91,7 @@ The default depends on the workflow, and on whether a first frame is set. The ch
 
 - **Video without a first frame** rewrites both, splitting what you wrote: setting, look and camera setup go to the scene, events in order to the action.
 - **Video with a first frame** rewrites the action only when you gave a scene (what the image shows), so it isn't restyled. With a blank scene it writes a short scene too.
-- **Extend** rewrites the action only when the clip has a scene, so a chain of extensions keeps its look. It uses the previous clip's prompt as context, so it doesn't repeat its actions or lines.
+- **Extend** rewrites the action only when the clip has a scene, so a chain of extensions keeps its look. It uses the previous clip's prompt and the frame it continues from as context, so it doesn't repeat its actions or lines.
 
 Action only needs a scene: with a blank one, both parts are written, and the scene options have no effect with Action only. If the enhancer doesn't return both parts, its rewrite is used as the action and a warning says so.
 

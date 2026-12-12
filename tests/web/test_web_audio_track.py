@@ -70,8 +70,8 @@ def test_an_image_upload_is_still_checked_as_an_image(tmp_path):
 
 
 def test_an_effective_track_leaves_no_generated_sound_in_the_enhance_context():
-    with_audio = web_server._enhance_context_from_body({"audio": True}, mode="video")
-    with_track = web_server._enhance_context_from_body({"audio": True, "audio_track": True}, mode="video")
+    with_audio, _ = web_server._enhance_context_from_body({"audio": True}, mode="video")
+    with_track, _ = web_server._enhance_context_from_body({"audio": True, "audio_track": True}, mode="video")
 
     assert with_audio.audio is True
     assert with_track.audio is False

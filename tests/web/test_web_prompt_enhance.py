@@ -24,10 +24,11 @@ from zvisiongenerator.core.image_types import ImageGenerationRequest
 from zvisiongenerator.core.video_types import VideoGenerationRequest
 from zvisiongenerator.utils.image_model_detect import ImageModelInfo
 from zvisiongenerator.utils.audio_writers import FITTED_NOTHING_TO_ADD_NOTE, LYRICS_UNCHANGED_MESSAGE, NOTHING_TO_ADD_MESSAGE, SECTIONS_CHANGED_MESSAGE
-from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, NOTE_FRAME, NOTE_REFERENCE, NoteSources, describe_sources
+from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, CLIP_END_ROLE, NOTE_FRAME, NOTE_REFERENCE, ClipFrame, NoteSources, describe_sources
 from zvisiongenerator.utils.prompt_enhance import QUOTES_CHANGED_WARNING, EnhanceContext, EnhanceSettings
 from zvisiongenerator.utils.prompt_enhance_video import split_scene_action
 from zvisiongenerator.utils.prompt_parts import PARTS_FAILED_MESSAGE, PartsResult
+from zvisiongenerator.utils import video_frame as video_frame_module
 from zvisiongenerator.utils.video_extend import ExtendInspection, ExtendProblem
 from zvisiongenerator.web import audio_models as audio_models_module
 from zvisiongenerator.web import extend_api as extend_api_module
@@ -536,20 +537,20 @@ class TestEnhanceImages:
             response = client.post("/api/prompt/enhance", data=data, files={"image_file": ("a.png", _png_bytes(), "image/png")})
         assert response.status_code == 422
 
-    def test_an_extend_context_has_no_sources(self, tmp_path):
+    def test_an_extend_context_reads_its_references_only(self, tmp_path):
         def refuse(*_args, **_kwargs):
-            raise AssertionError("an extension reads no image")
+            raise AssertionError("an extension's flags read no start or last image")
 
         sources, unread = read_enhance_sources(
             {},
             output_dir=str(tmp_path),
             mode="video",
-            context=EnhanceContext(extends=True, reference_image=True, references=2, end_image=True),
+            context=EnhanceContext(extends=True, references=2),
             resolve_image=refuse,
-            reference_rows=["a", "b"],
-            resolve_reference=refuse,
+            reference_rows=["a", "b", "c"],
+            resolve_reference=lambda row, _output_dir: f"/{row}",
         )
-        assert sources.empty and unread == ()
+        assert (sources.start, sources.end, sources.references, sources.clip_end, unread) == (None, None, ("/a", "/b"), None, ())
 
     def test_only_the_slots_the_context_flags_are_read(self, tmp_path):
         calls: list[str] = []
@@ -1737,7 +1738,7 @@ class TestExtendEnhance:
 
         texts = [frame for frame in frames if frame["type"] == "text"]
         assert texts and all(frame["scene"] == "" and frame["prompt"] == frame["text"] for frame in texts)
-        assert _without_model(frames[-1]) == {"type": "done", "scene": "", "prompt": "She opens a black umbrella and steps away from the light.", "clamped": False}
+        assert _without_model(frames[-1]) == {"type": "done", "scene": "", "prompt": "She opens a black umbrella and steps away from the light.", "clamped": False, "warning": CANT_SEE_MESSAGE}
         system, user = enhancer.messages[0][0]["content"], enhancer.messages[0][1]["content"]
         assert _SOURCE_SCENE in system and _SOURCE_ACTION in system
         assert user == "She opens an umbrella."
@@ -1752,6 +1753,123 @@ class TestExtendEnhance:
         assert response.status_code == 422
         assert "Source video not found" in response.json()["detail"]
         assert session.acquired == []
+
+    def test_the_clip_end_is_the_last_frame_or_the_frame_at_the_cut(self, clip):
+        last = web_server._validate_enhance_body(_extend_body(clip))["clip_end"]
+        cut = web_server._validate_enhance_body(_extend_body(clip, context={"source_video": str(clip.path), "extend_frames": 48, "extend_from": 1.0}))["clip_end"]
+        whole = web_server._validate_enhance_body(_extend_body(clip, context={"source_video": str(clip.path), "extend_frames": 48, "extend_from": 99}))["clip_end"]
+
+        assert last == ClipFrame(str(clip.path.resolve()), 96)
+        assert cut == ClipFrame(str(clip.path.resolve()), 24)
+        assert whole == last
+
+    def test_a_request_that_is_not_an_extension_has_no_clip_end(self):
+        job = web_server._validate_enhance_body({"mode": "image", "prompt": "a fox", "settings": {"style": "photo"}})
+
+        assert job["clip_end"] is None
+
+    @pytest.mark.parametrize(
+        ("extend_from", "message"),
+        [(0.1, "at least"), (-1, "0 or more"), ("1", "context.extend_from must be a number."), (True, "context.extend_from must be a number.")],
+    )
+    def test_an_extend_from_that_is_not_allowed_is_refused_as_generate_refuses_it(self, clip, extend_from, message):
+        body = _extend_body(clip, context={"source_video": str(clip.path), "extend_frames": 48, "extend_from": extend_from})
+
+        with pytest.raises(ValueError, match=message):
+            web_server._validate_enhance_body(body)
+
+    def test_the_route_refuses_a_bad_extend_from_with_a_422(self, monkeypatch, no_active_job, clip):
+        session = _FakeSession(_FakeEnhancer([]))
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: session)
+
+        with TestClient(web_server.app) as client:
+            response = client.post("/api/prompt/enhance", json=_extend_body(clip, context={"source_video": str(clip.path), "extend_from": -2}))
+
+        assert response.status_code == 422 and "0 or more" in response.json()["detail"]
+        assert session.acquired == []
+
+    def test_a_json_extension_describes_the_frame_it_continues_from(self, monkeypatch, enhance_site, clip):
+        enhancer = _SeeingEnhancer(["She opens a black umbrella."], notes=["A woman under a streetlight."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        read: list[tuple[str, int]] = []
+        monkeypatch.setattr(video_frame_module, "extract_frame_png_at", lambda path, frame, **_: read.append((str(path), frame)) or _png_bytes())
+
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", json=_extend_body(clip, context={"source_video": str(clip.path), "extend_frames": 48, "extend_from": 1.0})))
+
+        assert _phases(frames) == ["loading", "describing", "generating"]
+        assert "warning" not in frames[-1]
+        assert read == [(str(clip.path.resolve()), 24)]
+        assert len(enhancer.described) == 1
+        assert any("A woman under a streetlight." in message["content"] for message in enhancer.messages[0])
+
+    def test_the_sources_of_an_extension_carry_the_clip_end_for_json_and_multipart(self, monkeypatch, enhance_site, clip):
+        job = web_server._validate_enhance_body(_extend_body(clip, context={"source_video": str(clip.path), "extend_frames": 48, "references": 2}))
+        expected = ClipFrame(str(clip.path.resolve()), 96)
+
+        assert web_server._enhance_sources(None, job) == (NoteSources(clip_end=expected), ())
+        form = object()
+        monkeypatch.setattr(web_server, "_form_values", lambda _form, _key: ["r1", "r2", "r3"])
+        monkeypatch.setattr(web_server, "_resolve_reference_row", lambda row, _output_dir: f"/{row}")
+        sources, unread = web_server._enhance_sources(form, job)
+        assert (sources.references, sources.clip_end, sources.start, sources.end, unread) == (("/r1", "/r2"), expected, None, None, ())
+
+    def test_a_multipart_extension_describes_the_frame_and_both_references(self, monkeypatch, enhance_site, clip):
+        enhancer = _SeeingEnhancer(["The man <Reference 1> hands a leash to the dog <Reference 2> and walks away."], notes=["A woman under a streetlight.", "A man.", "A dog."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        monkeypatch.setattr(video_frame_module, "extract_frame_png_at", lambda *_args, **_kwargs: _png_bytes())
+        request = json.dumps(_extend_body(clip, context={"source_video": str(clip.path), "extend_frames": 48, "references": 2}))
+        files = [("reference", (f"r{n}.png", _png_bytes(color), "image/png")) for n, color in enumerate(("red", "blue", "green"))]
+
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", data={"request": request}, files=files))
+
+        assert frames[-1]["type"] == "done", frames[-1]
+        assert "warning" not in frames[-1]
+        assert len(enhancer.described) == 3
+        content = " ".join(message["content"] for message in enhancer.messages[0])
+        assert content.index("A woman under a streetlight.") < content.index("A man.") < content.index("A dog.")
+
+    def test_a_blind_enhancer_reads_no_frame_and_warns(self, monkeypatch, enhance_site, clip):
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(_FakeEnhancer(["She opens a black umbrella."])))
+        monkeypatch.setattr(video_frame_module, "extract_frame_png_at", lambda *_args, **_kwargs: pytest.fail("a blind enhancer reads no frame"))
+
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", json=_extend_body(clip)))
+
+        assert _phases(frames) == ["loading", "generating"]
+        assert frames[-1]["warning"] == CANT_SEE_MESSAGE
+
+    def test_a_frame_that_cannot_be_read_still_enhances_and_names_the_end_of_the_clip(self, monkeypatch, enhance_site, clip):
+        enhancer = _SeeingEnhancer(["She opens a black umbrella."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+
+        def unreadable(*_args, **_kwargs):
+            raise RuntimeError("ffmpeg returned no frame")
+
+        monkeypatch.setattr(video_frame_module, "extract_frame_png_at", unreadable)
+
+        with TestClient(web_server.app) as client:
+            frames = _frames(client.post("/api/prompt/enhance", json=_extend_body(clip)))
+
+        assert frames[-1]["type"] == "done"
+        assert CLIP_END_ROLE in frames[-1]["warning"]
+        assert enhancer.described == []
+
+    def test_the_enhance_button_and_the_job_that_follows_describe_the_frame_once(self, monkeypatch, enhance_site, clip):
+        enhancer = _SeeingEnhancer(["She opens a black umbrella."], notes=["A woman under a streetlight."])
+        monkeypatch.setattr(web_server, "get_prompt_enhancer_session", lambda: _FakeSession(enhancer))
+        monkeypatch.setattr(video_frame_module, "extract_frame_png_at", lambda *_args, **_kwargs: _png_bytes())
+        with TestClient(web_server.app) as client:
+            assert _frames(client.post("/api/prompt/enhance", json=_extend_body(clip)))[-1]["type"] == "done"
+
+        sources = NoteSources(clip_end=ClipFrame(str(clip.path.resolve()), 96))
+        job = web_server._validate_enhance_body(_extend_body(clip))
+        memory = web_server.web_runner._note_memory(job["repo"], job["revision"])
+        outcome = describe_sources(enhancer, sources, mode="video", read_frame=lambda _frame: pytest.fail("the job describes the frame again"), memory=memory)
+
+        assert outcome.notes.clip_end == "A woman under a streetlight." and outcome.failures == ()
+        assert len(enhancer.described) == 1
 
 
 # ── /api/prompt/enhance: a video made in parts ──────────────────────────────

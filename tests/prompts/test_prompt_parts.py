@@ -15,6 +15,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     EnhanceSettings,
     ImageNotes,
     plan_length,
+    references_rule,
     with_notes,
 )
 from zvisiongenerator.utils.prompt_enhance_video import PAIR_REPLY_FORMAT, PARTS_FALLBACK_WARNING, SCENE_ROLE_RULE, plan_pair_length, previous_rule
@@ -329,6 +330,22 @@ class TestEnhanceMessages:
         context = EnhanceContext(extends=True, previous="She waves goodbye.")
         assert previous_rule(context) in _system(self._source(), context=context)
         assert "She waves goodbye." not in _system(self._source())
+
+    @pytest.mark.parametrize("described", [True, False])
+    def test_an_extension_with_references_has_the_references_rule(self, described):
+        notes = ImageNotes(references=("A terrier with a red bow tie.", "")) if described else ImageNotes()
+        context = EnhanceContext(extends=True, previous="She waves goodbye.", references=2, notes=notes)
+        system = _system(self._source(), context=context)
+        assert f"- {references_rule(2, video=True, text='prompt', seen=described)}" in system
+        assert references_rule(2, video=True, text="prompt", seen=not described) not in system
+
+    def test_an_extension_user_message_leads_with_the_clip_end_note(self):
+        context = EnhanceContext(extends=True, previous="She waves goodbye.", notes=ImageNotes(clip_end="She stands at the door."))
+        assert _messages(self._source(), context=context)[1]["content"].startswith("The clip so far ends on: She stands at the door.")
+
+    def test_a_job_that_does_not_extend_keeps_the_references_rule(self):
+        context = EnhanceContext(references=2)
+        assert f"- {references_rule(2, video=True, text='prompt', seen=False)}" in _system(self._source(), context=context)
 
     def test_the_message_has_no_camera_slot_and_no_one_clip_format(self):
         system = _system(self._source())

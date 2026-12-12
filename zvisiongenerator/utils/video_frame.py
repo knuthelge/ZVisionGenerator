@@ -19,6 +19,7 @@ __all__ = [
     "FRAME_TIMEOUT",
     "FrameTarget",
     "extract_frame_png",
+    "extract_frame_png_at",
     "extract_last_frame_png",
     "frame_color_filter",
     "frame_file_name",
@@ -152,6 +153,17 @@ def extract_frame_png(path: Path, probe: VideoProbe, seek: float, *, edge: int |
     if not png:
         raise RuntimeError("ffmpeg returned no frame")
     return png
+
+
+def extract_frame_png_at(path: Path, frame: int, *, timeout: float = FRAME_TIMEOUT) -> bytes:
+    """Return the PNG of frame *frame* (counted from 0) of a clip at its full size, found by a time seek, without writing a file.
+
+    Raises:
+        RuntimeError: If ffprobe or ffmpeg fails, runs past *timeout* or prints no frame.
+        ValueError: If the clip has no video stream, or its video stream has no size.
+    """
+    probe = probe_for_frames(path, timeout=timeout)
+    return extract_frame_png(path, probe, frame_seek_seconds(frame, start=probe.stream_offset, fps=probe.fps), timeout=timeout)
 
 
 def extract_last_frame_png(path: Path, probe: VideoProbe, *, edge: int | None = None, timeout: float = FRAME_TIMEOUT) -> bytes:

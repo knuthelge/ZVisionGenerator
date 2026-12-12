@@ -867,6 +867,7 @@ export const draft = {
       if (enhanced && prefill.enhancedFrom && workflow === 'extend') {
         prefill.enhancedFrom.sourceVideoPath = prefill.extendSourcePath !== undefined ? prefill.extendSourcePath : _draft.extendSourcePath;
         prefill.enhancedFrom.extendFrames = prefill.extendFrames !== undefined ? prefill.extendFrames : _draft.extendFrames;
+        prefill.enhancedFrom.extendFrom = prefill.extendFrom !== undefined ? prefill.extendFrom : _draft.extendFrom;
       }
       // Text the URL carried is settled for this source: a later inspection of it must not replace it.
       // That holds for blank text too (a Reuse that recorded none keeps both boxes blank), but only when the URL named the

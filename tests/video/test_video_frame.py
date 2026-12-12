@@ -14,8 +14,10 @@ from tests._factories import make_probe
 from tests._fake_media import completed
 from tests._paths import FIXTURES
 from zvisiongenerator.utils import video_frame
+from zvisiongenerator.utils.video_point import frame_seek_seconds
 from zvisiongenerator.utils.video_frame import (
     extract_frame_png,
+    extract_frame_png_at,
     frame_color_filter,
     extract_last_frame_png,
     frame_file_name,
@@ -221,6 +223,34 @@ def test_a_frame_whose_time_is_a_tie_is_named_as_it_is_labelled(ffmpeg, tmp_path
     saved = save_video_frame(tmp_path / "fox.mp4", 30 / 24 + 0.01, tmp_path)
 
     assert saved.name == "fox_1.3s.png"
+
+
+# ── Reading one frame by its index ───────────────────────────────────────────
+
+
+def test_a_frame_by_index_is_read_at_the_time_of_that_frame(ffmpeg):
+    assert extract_frame_png_at(Path("/videos/fox.mp4"), 48) == PNG
+
+    command = ffmpeg.call_args.args[0]
+    assert command[command.index("-ss") + 1] == f"{frame_seek_seconds(48, start=0.0, fps=25.0):.6f}"
+    assert command[command.index("-i") + 1] == "/videos/fox.mp4"
+    assert ffmpeg.call_args.kwargs["timeout"] == video_frame.FRAME_TIMEOUT
+
+
+def test_a_frame_by_index_follows_the_streams_start_offset(ffmpeg):
+    video_frame.ffprobe_json.return_value = _probe_json(start_time="0.080000")
+    extract_frame_png_at(Path("fox.mp4"), 0)
+
+    command = ffmpeg.call_args.args[0]
+    assert float(command[command.index("-ss") + 1]) == pytest.approx(frame_seek_seconds(0, start=0.08, fps=25.0))
+    assert float(command[command.index("-ss") + 1]) != pytest.approx(frame_seek_seconds(0, start=0.0, fps=25.0))
+
+
+def test_a_frame_by_index_of_a_clip_ffmpeg_prints_nothing_for_is_an_error(ffmpeg):
+    ffmpeg.return_value = completed(b"")
+
+    with pytest.raises(RuntimeError, match="no frame"):
+        extract_frame_png_at(Path("fox.mp4"), 3)
 
 
 # ── Saving ───────────────────────────────────────────────────────────────────

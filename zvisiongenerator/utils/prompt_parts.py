@@ -326,7 +326,7 @@ def _enhance_rules(source: PartsInput, reading: Reading, numbers: tuple[int, ...
         perception_rule("video", context),
         *context_rules(
             "video",
-            replace(context, references=0 if context.extends else context.references, seconds=None),
+            replace(context, seconds=None),
             pace=settings.pace,
             text="prompt",
             form=FORM_ACTION if keep else FORM_PARTS,

@@ -634,6 +634,8 @@ export interface EnhanceContext {
   source_video?: string | null;
   /** Extend only: the new frames, a multiple of the video model's extend step. */
   extend_frames?: number | null;
+  /** Extend only: the time in the source the extension continues from, in seconds; absent means from the end. */
+  extend_from?: number;
   /** Extend only: the selected video model, whose family sets the extend step; absent or null means the LTX step. */
   model?: string | null;
   /** While the job is made in parts: each part's length in seconds (two or more). The rewrite then writes one text per part; absent for a clip. */
@@ -879,6 +881,8 @@ export interface EnhancedSource {
   sourceVideoPath?: string | null;
   /** Extend only: the new frames it was produced for. */
   extendFrames?: number | null;
+  /** Extend only: the point in the source it continues from, in seconds (null for the end); a different point makes it out of date. */
+  extendFrom?: number | null;
   /** How the rewrite was made; Generate sends it so the asset records it. Missing for typed-in or older Enhanced text. */
   record?: EnhanceRecord;
   /** A video made in parts: your later boxes (from Part 2) it was produced from. */

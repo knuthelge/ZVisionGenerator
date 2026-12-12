@@ -488,13 +488,14 @@ class EnhanceSettings:
 class ImageNotes:
     """What the enhancer saw in the job's images: a short description of each, written once per job and only read by the writers.
 
-    ``start`` is the start image (a video's first frame), ``end`` the last frame, and ``references[n - 1]`` reference ``n``.
-    ``""`` means not described. The notes are working text: they are never recorded.
+    ``start`` is the start image (a video's first frame), ``end`` the last frame, ``clip_end`` the frame a clip extension
+    continues from, and ``references[n - 1]`` reference ``n``. ``""`` means not described. The notes are working text: they are never recorded.
     """
 
     start: str = ""
     end: str = ""
     references: tuple[str, ...] = ()
+    clip_end: str = ""
 
     @property
     def has_start(self) -> bool:
@@ -1266,7 +1267,7 @@ UNSEEN_FIRST_LAST_FRAME_RULE = "The clip starts at the first frame and ends at t
 
 
 def has_pictures(context: EnhanceContext) -> bool:
-    """Return whether the job supplies pictures the writer works from: a start image or first frame, a last frame or references (a clip extension supplies none)."""
+    """Return whether the job supplies pictures the writer works from: a start image or first frame, a last frame or references (a clip extension continues from its clip rather than from these, so it has none)."""
     return not context.extends and (context.reference_image or context.end_image or context.references > 0)
 
 
@@ -1420,12 +1421,13 @@ def note_rules(note: str, *, both_parts: bool = False) -> list[str]:
 def notes_block(context: EnhanceContext, *, mode: str) -> str:
     """Return the notes of a writer's user message, or ``""`` without notes.
 
-    The lines are ``The start picture shows: ...`` (image mode) or ``The first frame shows: ...`` and ``The last frame shows: ...`` (video only),
-    then ``Which picture is which:`` with one ``<Reference N>: ...`` line per described reference.
+    The lines are ``The start picture shows: ...`` (image mode) or, for a video, ``The clip so far ends on: ...`` (a clip extension),
+    ``The first frame shows: ...`` and ``The last frame shows: ...``, then ``Which picture is which:`` with one ``<Reference N>: ...`` line per described reference.
     """
     video = mode == "video"
     notes = context.notes
-    lines = [(f"The {'first frame' if video else 'start picture'} shows", notes.start)]
+    lines = [("The clip so far ends on", notes.clip_end)] if video else []
+    lines.append((f"The {'first frame' if video else 'start picture'} shows", notes.start))
     if video:
         lines.append(("The last frame shows", notes.end))
     shown = [f"{label}: {' '.join(note.split())}" for label, note in lines if note.strip()]
@@ -1452,7 +1454,7 @@ def with_notes(user: str, context: EnhanceContext, *, mode: str) -> str:
 def notes_text(context: EnhanceContext) -> str:
     """Return every note of *context* joined by new lines (what the writers may quote from), or ``""`` without notes."""
     notes = context.notes
-    return "\n".join(note for note in (notes.start, notes.end, *notes.references) if note.strip())
+    return "\n".join(note for note in (notes.clip_end, notes.start, notes.end, *notes.references) if note.strip())
 
 
 def system_message(intro: str, rules: list[str], closing: str) -> str:

@@ -21,7 +21,16 @@ from zvisiongenerator.core.progress_events import ProgressCallback, emit_progres
 from zvisiongenerator.downloads.plans import enhancer_plan
 from zvisiongenerator.job_controls import pause_until_resumed, seed_range
 from zvisiongenerator.licence_cli import print_licence_notice
-from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, NoteMemory, describe_sources, job_note_sources, load_note_image, unseen_message
+from zvisiongenerator.utils.image_notes import (
+    CANT_SEE_MESSAGE,
+    ClipFrame,
+    NoteMemory,
+    describe_sources,
+    job_note_sources,
+    load_note_frame,
+    load_note_image,
+    unseen_message,
+)
 from zvisiongenerator.utils.prompt_compose import expand_random_choices, is_original_prompt
 from zvisiongenerator.utils.paths import join_huggingface_revision
 from zvisiongenerator.utils.enhance_record import enhancer_tier
@@ -135,6 +144,7 @@ def run_preflight(
     release_memory: Callable[[], None] | None = None,
     ensure_downloads: Callable[[str, str | None], bool] | None = None,
     read_image: Callable[[str], Image.Image] = load_note_image,
+    read_frame: Callable[[ClipFrame], Image.Image] = load_note_frame,
     note_memory: Callable[[str, str | None], NoteMemory] | None = None,
 ) -> JobPlan:
     """Plan every iteration and rewrite its prompt before the generation model loads.
@@ -144,10 +154,10 @@ def run_preflight(
         config: Loaded config dict (seed bounds, enhancer model and options, word ceilings).
         args: Job arguments; reads ``runs``, ``seed``, ``no_enhance``, ``enhance``,
             ``enhance_model`` and ``json_prompt_enabled``, and for the rewrite context ``width``,
-            ``height``, ``ratio``, ``num_frames``, ``fps``, ``no_audio`` and ``image_path``, and for the images the enhancer looks at ``end_image_path``, ``reference_paths`` and ``extend_source``.
+            ``height``, ``ratio``, ``num_frames``, ``fps``, ``no_audio`` and ``image_path``, and for the images the enhancer looks at ``end_image_path``, ``reference_paths``, ``extend_source`` and ``extend_cut``.
             When the loaded enhancer can see images, each of those images is described once before the first rewrite and the notes
             are given to every iteration; an enhancer that can't see them, or an image that can't be described, gives one warning
-            and the prompts are written without it. A video that extends a clip is not described.
+            and the prompts are written without it. A video that extends a clip has the frame it continues from described (the last frame of the clip, or of the part kept at a cut) together with its references; its start and last images are not used.
             ``idea`` makes *prompts_data* hold the idea (one entry); each iteration then gets its own prompt
             written from it, one after the other, and one that cannot be written is marked failed and never made.
             A trigger word of a LoRA in ``lora_paths`` that the idea holds is put back at the start of every written prompt that lacks it.
@@ -171,6 +181,7 @@ def run_preflight(
             ``None`` (the CLI) prints the enhancer tier's licence notice when its files are missing, then loads straight
             away and reports a first-use download as the ``downloading`` load phase.
         read_image: Return the image at a path for the enhancer to describe; tests pass a stub.
+        read_frame: Return a frame of a video (the end of the clip an extension continues) for the enhancer to describe; tests pass a stub.
         note_memory: Called with the enhancer ``(repo, revision)`` and returns the store of notes an image seen before is
             described from, and new notes are added to (the Web UI shares it with its Enhance button); ``None`` (the CLI)
             describes every image of every job.
@@ -255,7 +266,9 @@ def run_preflight(
         if prompt_enhancer_session.runs_on_cpu(enhancer):
             _on_phase("cpu")
         if not note_sources.empty:
-            context = _with_image_notes(enhancer, note_sources, context, mode=mode, read_image=read_image, memory=note_memory(*reference) if note_memory else None, on_phase=_on_phase)
+            context = _with_image_notes(
+                enhancer, note_sources, context, mode=mode, read_image=read_image, read_frame=read_frame, memory=note_memory(*reference) if note_memory else None, on_phase=_on_phase
+            )
         rewrite = _bind_rewrite(context)
         if control is not None:
             print(f"Commands: [n] skip {'prompt' if idea else 'rewrite'}  [q] quit  [p] pause\n")
@@ -348,6 +361,7 @@ def _with_image_notes(
     *,
     mode: str,
     read_image: Callable[[str], Image.Image],
+    read_frame: Callable[[ClipFrame], Image.Image],
     memory: NoteMemory | None,
     on_phase: Callable[[str], None],
 ) -> EnhanceContext:
@@ -360,7 +374,7 @@ def _with_image_notes(
         warnings.warn(CANT_SEE_MESSAGE, stacklevel=3)
         return context
     on_phase("describing")
-    outcome = describe_sources(enhancer, sources, mode=mode, read_image=read_image, memory=memory)
+    outcome = describe_sources(enhancer, sources, mode=mode, read_image=read_image, read_frame=read_frame, memory=memory)
     message = unseen_message(outcome)
     if message is not None:
         warnings.warn(message, stacklevel=3)

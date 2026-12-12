@@ -228,9 +228,9 @@ def build_pair_messages(scene: str, prompt: str, settings: EnhanceSettings, *, p
         PAIR_REPLY_FORMAT,
     )
     if context.extends and scene.strip():
-        user = reference_text(f"Scene: {scene.strip()}\nWhat happens next: {_extend_user_message(prompt, context)}", context.references, video=True)
+        user = with_notes(f"Scene: {scene.strip()}\nWhat happens next: {_extend_user_message(prompt, context)}", context, mode="video")
     elif context.extends:
-        user = reference_text(_extend_user_message(prompt, context), context.references, video=True)
+        user = with_notes(_extend_user_message(prompt, context), context, mode="video")
     else:
         user = with_notes(f"Scene: {scene.strip() or '(none)'}\nPrompt: {prompt.strip() or '(none)'}", context, mode="video")
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -283,7 +283,7 @@ def _extend_rules(context: EnhanceContext, *, pace: str = "keep") -> list[str]:
     else:
         rules.append("Write the next action in time order.")
     if context.references > 0:
-        rules.append(references_rule(context.references, video=True, text="prompt", seen=False))
+        rules.append(references_rule(context.references, video=True, text="prompt", seen=bool(described_references(context))))
     return rules
 
 
@@ -345,7 +345,7 @@ def build_extend_messages(scene: str, prompt: str, settings: EnhanceSettings, *,
     if previous is not None:
         preamble.append(previous)
     quotes = _action_quotes(prompt, context)
-    user = reference_text(_extend_user_message(prompt, context), context.references, video=True)
+    user = with_notes(_extend_user_message(prompt, context), context, mode="video")
     return _action_only_messages(preamble, _extend_rules(context, pace=settings.pace), settings, plan, context, user, quotes=quotes)
 
 

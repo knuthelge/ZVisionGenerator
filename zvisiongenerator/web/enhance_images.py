@@ -19,8 +19,8 @@ NOTE_CACHE_SIZE = 32
 class NoteCache:
     """A bounded cache of image notes, so pressing Enhance again, or a job that follows, does not describe the same images again.
 
-    A note is keyed by the enhancer model, the kind of note (a frame or a reference), the image's path and its modification
-    time. An upload is saved under a content-hashed name, so the same upload maps to the same path. The oldest entry
+    A note is keyed by the enhancer model, the kind of note (a reference, or a frame, whose kind carries its index so the
+    frames of one video do not share a note), the image's path and its modification time. An upload is saved under a content-hashed name, so the same upload maps to the same path. The oldest entry
     is dropped past ``size`` entries. :meth:`view` gives the cache the shape :func:`describe_sources` takes.
     """
 
@@ -85,7 +85,8 @@ def read_enhance_sources(
     """Return the images of an enhance request that the writers get notes on, as host paths, and the roles of the images that could not be read.
 
     Only the slots the context's flags use are read: the start image for ``reference_image``, the last frame for
-    ``end_image`` and the first ``references`` reference rows. A clip extension has none. The resolvers are Generate's, so an
+    ``end_image`` and the first ``references`` reference rows. A clip extension's flags give its references only; the frame it
+    continues from is not in the form, the caller reads it from the job. The resolvers are Generate's, so an
     upload is saved once under a content-hashed name and a path is checked the same way. A slot whose resolver raises
     ``ValueError`` (a path that is not an image on the host, an upload that is not a readable image) is left out, and its role
     is returned so the rewrite still runs and says which image it did not look at. A failed reference keeps its place
@@ -100,8 +101,6 @@ def read_enhance_sources(
         reference_rows: The values of the form's repeated reference field, in row order.
         resolve_reference: Return the path of one reference row, or None for a blank row (which has no number).
     """
-    if context.extends:
-        return NoteSources(), ()
     failed: list[str] = []
 
     def frame(path_key: str, role: str) -> str | None:

@@ -56,7 +56,7 @@ For video, *Compose* has a **Scene** box above the **Action** box. A **Negative 
 
 **Generate** sends, for each part of the prompt, the [prompt enhancer](../concepts/prompt-enhancer.md)'s **Enhanced** text when there is any, and your own text otherwise. A video has one header and one stepper for its Scene, Action and later parts together.
 
-- A **⚠** on the **Enhanced** tab means the Enhanced text is out of date, because your text or the model changed since it was written. It is still sent until you scratch it or enhance again.
+- A **⚠** on the **Enhanced** tab means the Enhanced text is out of date, because your text, the model or the job's settings changed since it was written. It is still sent until you scratch it or enhance again.
 - **✕** after the tab scratches the Enhanced text, so **Generate** sends your text again, and **‹** brings it back.
 - `‹ 2 of 3 ›` steps through the last five versions. **Generate** sends the version shown, and typing edits that version. Versions are kept in the browser, not on the server.
 

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from zvisiongenerator.backends import supports_video_audio, supports_video_extend, video_family_on_platform
 from zvisiongenerator.core.video_types import ExtendSource
+from zvisiongenerator.utils.image_notes import ClipFrame, clip_end_of
 from zvisiongenerator.utils.model_metadata import alias_map
 from zvisiongenerator.utils.config import load_config
 from zvisiongenerator.utils.ffmpeg import require_ffmpeg
@@ -27,6 +28,7 @@ from zvisiongenerator.utils.video_extend import (
     with_family_problems,
     window_frames,
 )
+from zvisiongenerator.utils.video_cut import extend_cut_point
 from zvisiongenerator.utils.video_model_detect import detect_video_model
 from zvisiongenerator.web.config import WebUiConfig, preferred_option
 from zvisiongenerator.web.gallery import output_source_folder
@@ -204,25 +206,28 @@ def _model_family(model: str | None) -> VideoFamily | None:
     return video_family_on_platform(config, resolved[1]) if resolved is not None else None
 
 
-def extend_context_from_body(raw: dict[str, Any], prompt: str) -> EnhanceContext:
-    """Build the rewrite context of an extension from the source clip's own file and the request's length and audio.
+def extend_context_from_body(raw: dict[str, Any], prompt: str) -> tuple[EnhanceContext, ClipFrame]:
+    """Build the rewrite context of an extension and the frame it continues from, from the source clip's own file and the request's length and audio.
 
     The optional ``context.model`` names the video model, whose family sets the step the length is a multiple of and the frames the window carries.
     The optional ``context.references`` is the number of reference images the job carries.
+    The frame is the clip's last one, or with ``context.extend_from`` the last frame kept at that time; the cut is the one Generate makes, so an ``extend_from`` it refuses is refused here with the same message.
 
     Raises:
-        ValueError: If extending is unavailable, the source cannot be used or the length is invalid.
+        ValueError: If extending is unavailable, the source cannot be used, the length is invalid or ``context.extend_from`` is not a number or not an allowed cut.
     """
     if not supports_video_extend():
         raise ValueError(EXTEND_UNAVAILABLE_MESSAGE)
     source = load_source_video(raw["source_video"], key="context.source_video")
     extend_frames = json_field(raw, "extend_frames", int, "an integer", name="context.extend_frames")
     seconds = json_field(raw, "extend_seconds", (int, float), "a number", name="context.extend_seconds")
+    cut_seconds = json_field(raw, "extend_from", (int, float), "a number", name="context.extend_from")
     model = json_field(raw, "model", str, "a string", name="context.model")
     references = json_field(raw, "references", int, "a non-negative whole number", name="context.references", minimum=0) or 0
     family = _model_family(model)
     require_extend_family(source, family)
     frames = requested_extend_frames(extend_frames, None if seconds is None else float(seconds), source.fps, step=extend_step(family))
-    return extend_enhance_context(
+    context = extend_enhance_context(
         source, frames, no_audio=not (raw.get("audio") is True and supports_video_audio()), prompt=prompt, family=family, track=raw.get("audio_track") is True, references=references
     )
+    return context, clip_end_of(source, None if cut_seconds is None else extend_cut_point(source, float(cut_seconds)))

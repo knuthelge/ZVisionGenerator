@@ -68,7 +68,7 @@
     /** Called when a run ended in an error, so the box can show your own text again instead of an empty Enhanced tab. */
     onfail?: () => void;
     /**
-     * The images the draft would send, so the enhancer looks at them; sent only for a job that has them (never for an extension).
+     * The images the draft would send, so the enhancer looks at them; sent only for a job that has them (an extension sends its references; the server reads the frame it continues from).
      * A last frame tells the rewrite not to invent a different ending, and the number of reference rows (uploads included) makes it keep the prompt's "image 1", "image 2" (`<Picture 1>`, `<Picture 2>` in Video).
      */
     images?: SentImages;

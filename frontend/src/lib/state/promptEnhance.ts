@@ -195,8 +195,8 @@ export function ideaSettingsPayload(settings: EnhanceSettings, mode: WorkflowMod
 /**
  * The job facts an on-demand enhancement needs: frame shape, clip length, audio, reference image, references and last frame.
  *
- * An extension names its source, new frames and video model instead, and carries the reference count like any video job; the server reads the source's size, frame rate and recorded text,
- * and the model's family sets the step the new frames are a multiple of.
+ * An extension names its source, new frames, the point it continues from (when not the end) and video model instead, and carries the reference count like any video job;
+ * the server reads the source's size, frame rate, recorded text and the frame the extension continues from, and the model's family sets the step the new frames are a multiple of.
  *
  * @param sourceHasAudio Extend only: whether the source has audio, when known.
  * @param endImage Whether the clip also ends on a last-frame image (chosen, or uploaded and pending).
@@ -229,6 +229,7 @@ export function enhanceContext(
       references,
       source_video: state.extendSourcePath,
       extend_frames: partFrames ?? state.extendFrames,
+      ...(state.extendFrom !== null ? { extend_from: state.extendFrom } : {}),
       model: state.model || null,
       ...parts,
     };
@@ -252,10 +253,11 @@ export function enhanceContext(
 
 /**
  * The images an on-demand enhancement sends for *context*: the start image only when the job has one, the last frame only when the clip ends on one,
- * and the first rows the context counts as references. None for an extension (its images are not at hand when the prompt is written) and when nothing is left to send.
+ * and the first rows the context counts as references. An extension sends its references only (the server reads the frame it continues from out of the source).
+ * None when nothing is left to send.
  */
 export function enhanceImages(context: EnhanceContext, images: SentImages | undefined): SentImages | undefined {
-  if (!images || context.source_video) return undefined;
+  if (!images) return undefined;
   const sent: SentImages = {
     image: context.reference_image ? images.image : null,
     end: context.end_image ? images.end : null,
@@ -291,6 +293,7 @@ export function enhancedSourceFor(state: DraftState, parts: number | null = null
   if (state.workflow === 'extend') {
     source.sourceVideoPath = state.extendSourcePath;
     source.extendFrames = state.extendFrames;
+    source.extendFrom = state.extendFrom;
   }
   return source;
 }
@@ -349,7 +352,7 @@ export function submittedPrompt(state: DraftState): string {
 
 /**
  * Why the Enhanced text is out of date, in a sentence ("Your Action changed since this was written."), or null while it is not: it was produced from
- * a different scene, prompt, workflow mode or, for an extension, source or length than the current one. With *Enhance each image* on no Enhanced text is
+ * a different scene, prompt, workflow mode or, for an extension, source, length or point it continues from than the current one. With *Enhance each image* on no Enhanced text is
  * sent (Generate sends your text and the job enhances it), so nothing is out of date.
  *
  * @param parts The part count the plan reads now, or null for a clip. A text written for a number of parts is out of date when the number differs.
@@ -368,7 +371,7 @@ export function enhancedStaleReason(state: DraftState, parts: number | null = nu
   if (source.parts !== undefined && source.parts !== parts) return 'The number of parts changed since this was written.';
   // The source and length belong to Extend, whose Enhanced text stays in Extend.
   if (state.workflow !== 'extend') return null;
-  const extension = (source.sourceVideoPath ?? null) !== state.extendSourcePath || (source.extendFrames ?? null) !== state.extendFrames;
+  const extension = (source.sourceVideoPath ?? null) !== state.extendSourcePath || (source.extendFrames ?? null) !== state.extendFrames || (source.extendFrom ?? null) !== state.extendFrom;
   return extension ? 'The extension changed since this was written.' : null;
 }
 

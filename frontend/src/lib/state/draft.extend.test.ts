@@ -147,7 +147,7 @@ describe('Extend, apart from New video', () => {
     setUpNewVideo();
     openKind('video', 'extend', ctx);
     draft.setExtendSourcePath('/clips/walk.mp4');
-    draft.patch({ extendFrames: 48, prompt: 'She waves.', enhancedPrompt: 'She waves slowly.', enhancedFrom: { prompt: 'She waves.', scene: '', mode: 'video', sourceVideoPath: '/clips/walk.mp4', extendFrames: 48 } });
+    draft.patch({ extendFrames: 48, prompt: 'She waves.', enhancedPrompt: 'She waves slowly.', enhancedFrom: { prompt: 'She waves.', scene: '', mode: 'video', sourceVideoPath: '/clips/walk.mp4', extendFrames: 48, extendFrom: null } });
     expect(enhancedStaleReason(draft.state)).toBeNull();
 
     openKind('video', 'new', ctx);

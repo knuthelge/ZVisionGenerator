@@ -363,7 +363,7 @@ class TestExtendEnhanceContext:
         monkeypatch.setattr(extend_api_module, "load_source_video", lambda *_args, **_kwargs: make_extend_source())
 
     def test_the_named_model_sets_the_step(self):
-        context = extend_api_module.extend_context_from_body({"source_video": "clip.mp4", "extend_frames": 34, "model": "h3"}, "")
+        context = extend_api_module.extend_context_from_body({"source_video": "clip.mp4", "extend_frames": 34, "model": "h3"}, "")[0]
 
         assert context.extends is True
         assert context.new_seconds == pytest.approx(34 / 24, abs=0.01)
@@ -375,13 +375,13 @@ class TestExtendEnhanceContext:
         with pytest.raises(ValueError, match="24 fps clips only"):
             extend_api_module.extend_context_from_body(body, "")
 
-        assert extend_api_module.extend_context_from_body({**body, "extend_frames": 16, "model": "ltx-8"}, "").extends is True
+        assert extend_api_module.extend_context_from_body({**body, "extend_frames": 16, "model": "ltx-8"}, "")[0].extends is True
 
     @pytest.mark.parametrize(("model", "extend_frames", "window"), [("h3", 17, 39), ("ltx-8", 16, 41)])
     def test_the_window_carries_the_frames_of_the_models_family(self, model, extend_frames, window):
         body = {"source_video": "clip.mp4", "extend_frames": extend_frames, **({} if model is None else {"model": model})}
 
-        context = extend_api_module.extend_context_from_body(body, "")
+        context, _clip_end = extend_api_module.extend_context_from_body(body, "")
 
         assert context.seconds == pytest.approx(window / 24, abs=0.01)
 
@@ -393,7 +393,7 @@ class TestExtendEnhanceContext:
         monkeypatch.setattr(web_config_module, "discover_video_inventory", _scanned)
         monkeypatch.setattr(web_config_module, "list_loras", _scanned)
 
-        context = extend_api_module.extend_context_from_body({"source_video": "clip.mp4", "extend_frames": 34, "model": "h3"}, "")
+        context = extend_api_module.extend_context_from_body({"source_video": "clip.mp4", "extend_frames": 34, "model": "h3"}, "")[0]
 
         assert context.extends is True
 
@@ -402,7 +402,7 @@ class TestExtendEnhanceContext:
             extend_api_module.extend_context_from_body({"source_video": "clip.mp4", "extend_frames": 16, "model": "h3"}, "")
 
     def test_without_a_model_the_ltx_step_applies(self):
-        assert extend_api_module.extend_context_from_body({"source_video": "clip.mp4", "extend_frames": 16}, "").new_seconds == pytest.approx(16 / 24, abs=0.01)
+        assert extend_api_module.extend_context_from_body({"source_video": "clip.mp4", "extend_frames": 16}, "")[0].new_seconds == pytest.approx(16 / 24, abs=0.01)
         with pytest.raises(ValueError, match="multiple of 8"):
             extend_api_module.extend_context_from_body({"source_video": "clip.mp4", "extend_frames": 17}, "")
 

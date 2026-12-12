@@ -94,7 +94,7 @@ from zvisiongenerator.utils.prompt_enhance import (
     settings_from_mapping,
     validate_settings,
 )
-from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, NoteSources, NotesOutcome, describe_sources, unseen_message
+from zvisiongenerator.utils.image_notes import CANT_SEE_MESSAGE, ClipFrame, NoteSources, NotesOutcome, describe_sources, unseen_message
 from zvisiongenerator.utils.prompt_enhance_caption import enhance_caption
 from zvisiongenerator.utils.prompt_enhance_video import EnhancePairResult, enhance_video_prompt, split_scene_action
 from zvisiongenerator.utils.prompts import enhance_by_set as group_enhance_by_set
@@ -660,6 +660,7 @@ async def enhance_prompt_endpoint(request: Request) -> StreamingResponse:
     The body is JSON, or a form (``multipart/form-data``) when the draft has images: a ``request`` field with that JSON plus the image fields
     Generate takes (``image_file`` / ``image_path``, ``end_image_file`` / ``end_image_path`` and a repeated ``reference``). The
     enhancer looks at those images first (status ``describing``) and the ``done`` frame's ``warning`` says when it could not.
+    For an extension the server also reads the frame it continues from (``context.extend_from``, else the clip's end) out of the source clip.
     """
     form = None
     if request.headers.get("content-type", "").startswith(("multipart/form-data", "application/x-www-form-urlencoded")):
@@ -760,13 +761,15 @@ def _claim_quantize_slot() -> Iterator[None]:
 def _enhance_sources(form: Any, job: dict[str, Any]) -> tuple[NoteSources, tuple[str, ...]]:
     """Return the images the enhancer looks at and the roles of those it could not read.
 
-    The images are those a multipart request carries for the job's context; JSON, audio and an extension have none.
+    The images are those a multipart request carries for the job's context, so JSON and audio requests have none. An
+    extension also has the frame it continues from, which the server reads out of the source clip (``job["clip_end"]``).
     """
     context = job.get("context")
+    clip_end = job.get("clip_end")
     if form is None or context is None:
-        return NoteSources(), ()
+        return NoteSources(clip_end=clip_end), ()
     output_dir = _resolve_output_dir(load_web_config().output_dir)
-    return read_enhance_sources(
+    sources, unread = read_enhance_sources(
         form,
         output_dir=output_dir,
         mode=job["mode"],
@@ -775,6 +778,7 @@ def _enhance_sources(form: Any, job: dict[str, Any]) -> tuple[NoteSources, tuple
         reference_rows=_form_values(form, REFERENCE_FIELD),
         resolve_reference=_resolve_reference_row,
     )
+    return replace(sources, clip_end=clip_end), unread
 
 
 def _validate_enhance_body(body: Any) -> dict[str, Any]:
@@ -798,7 +802,7 @@ def _validate_enhance_body(body: Any) -> dict[str, Any]:
             raise ValueError("Enter a scene or a prompt to enhance.")
     elif not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Enter a prompt to enhance.")
-    context = _enhance_context_from_body(body.get("context"), mode=mode, prompt=prompt)
+    context, clip_end = _enhance_context_from_body(body.get("context"), mode=mode, prompt=prompt)
     part_seconds = _part_seconds_from_body(body.get("context"), mode=mode)
     next_parts = _next_parts_from_body(body.get("next_parts"), part_seconds)
     # Extending a clip may start from nothing: the enhancer then continues the scene naturally.
@@ -823,6 +827,7 @@ def _validate_enhance_body(body: Any) -> dict[str, Any]:
         "caption": caption,
         "settings": settings,
         "context": context,
+        "clip_end": clip_end,
         "part_seconds": part_seconds,
         "next_parts": next_parts,
         "ceiling": max_words,
@@ -888,17 +893,18 @@ def _body_choice(body: dict[str, Any], key: str, allowed: tuple[str, ...]) -> st
     return value
 
 
-def _enhance_context_from_body(raw: Any, *, mode: str, prompt: str = "") -> EnhanceContext:
-    """Validate the enhance request's job facts (frame size or ratio, frames, fps, audio, audio track, start image, references).
+def _enhance_context_from_body(raw: Any, *, mode: str, prompt: str = "") -> tuple[EnhanceContext, ClipFrame | None]:
+    """Validate the enhance request's job facts (frame size or ratio, frames, fps, audio, audio track, start image, references) and return them with the frame an extension continues from.
 
-    A video request with ``context.source_video`` extends that clip: the server reads the clip's size, frame rate,
-    recorded prompt and recorded scene itself, so only the source, the new length and the audio setting come from the client.
+    A video request with ``context.source_video`` extends that clip: the server reads the clip's size, frame rate and
+    recorded prompt itself; the scene is the request's. The source, the new length and the audio setting come from the client.
+    The frame is the clip's end (see :func:`~zvisiongenerator.web.extend_api.extend_context_from_body`); any other request has ``None``.
 
     Args:
         prompt: The user's prompt template, compared with a legacy source's recorded prompt.
     """
     if raw is None:
-        return EnhanceContext()
+        return EnhanceContext(), None
     if not isinstance(raw, dict):
         raise ValueError("context must be a JSON object.")
     if mode == "video" and raw.get("source_video") is not None:
@@ -918,7 +924,7 @@ def _enhance_context_from_body(raw: Any, *, mode: str, prompt: str = "") -> Enha
     references = raw.get("references", 0)
     if isinstance(references, bool) or not isinstance(references, int) or references < 0:
         raise ValueError("context.references must be a non-negative whole number.")
-    return enhance_context(
+    context = enhance_context(
         mode=mode,
         width=_positive("width"),
         height=_positive("height"),
@@ -931,6 +937,7 @@ def _enhance_context_from_body(raw: Any, *, mode: str, prompt: str = "") -> Enha
         references=references,
         end_image=raw.get("end_image") is True,
     )
+    return context, None
 
 
 def _run_enhancement(job: dict[str, Any], frames: queue.Queue[dict[str, Any]], cancelled: threading.Event, reservation: object | None = None) -> None:
