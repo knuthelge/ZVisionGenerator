@@ -1660,6 +1660,8 @@ export interface JobReview {
   discard_label?: string;
   /** A video part's: the text the next part would be sent; present, possibly empty, only when there is a next part. Approve can replace it. */
   next_prompt?: string;
+  /** A video's: the scene the clip or part was sent with, which later parts get too; present, possibly empty, for a video. Retake and Approve and edit next part can change it. */
+  scene?: string;
 }
 
 /** What a job uses an input as: the picture or clip it works on (`source`), the first (`start`) or last (`end`) frame of a video, or a `reference`. */

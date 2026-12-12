@@ -130,6 +130,22 @@ def test_inspect_route_reports_the_facts_recorded_prompts_and_defaults_of_a_good
     assert payload == {**fixture, "path": str(clip.path.resolve())}
 
 
+def test_inspect_route_prefills_the_scene_a_chain_ended_on(clip):
+    clip.config = {**clip.config, "parts": 3, "next_parts": ["She turns.", "She leaves."], "next_scenes": [_EXTEND_SCENE, "A harbour at dawn."]}
+
+    payload = _inspect({"path": str(clip.path)}).json()
+
+    assert (payload["scene"], payload["prompt"]) == ("A harbour at dawn.", "She leaves.")
+
+
+def test_inspect_route_prefills_no_scene_when_the_last_one_was_blanked(clip):
+    clip.config = {**clip.config, "parts": 2, "next_parts": ["She turns."], "next_scenes": [""]}
+
+    payload = _inspect({"path": str(clip.path)}).json()
+
+    assert payload["scene"] is None and payload["prompt"] == "She turns."
+
+
 def test_inspect_route_shows_the_displayed_size_of_a_rotated_source(clip):
     clip.probe = {"coded_width": 512, "coded_height": 256, "width": 256, "height": 512, "rotation": 90}
 

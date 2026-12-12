@@ -6,6 +6,7 @@ import contextlib
 import os
 import sys
 import threading
+from dataclasses import dataclass
 
 from zvisiongenerator.utils.live_line import LiveLine, shared_line
 
@@ -13,6 +14,19 @@ from zvisiongenerator.utils.live_line import LiveLine, shared_line
 def stdin_is_interactive() -> bool:
     """Return whether stdin is a terminal that can deliver key presses."""
     return hasattr(sys.stdin, "isatty") and sys.stdin.isatty()
+
+
+@dataclass(frozen=True)
+class DecisionTexts:
+    """The texts that came with a review decision; ``None`` keeps a text.
+
+    Attributes:
+        prompt: A retake's edited action, or an approve's text for the next part.
+        scene: The scene for the part under review (a retake) or the next part (an approve) and every later part.
+    """
+
+    prompt: str | None = None
+    scene: str | None = None
 
 
 class SkipSignal:
@@ -44,7 +58,7 @@ class SkipSignal:
         self._review_decision: str | None = None
         self._review_open = True
         self._review_event = threading.Event()
-        self._decision_prompt: str | None = None
+        self._decision_texts = DecisionTexts()
         self._asks_prompt = False
         self._edits_next = False
         self._stdin_handed_over = False
@@ -125,14 +139,15 @@ class SkipSignal:
         with self._lock:
             self._waiting_for_resume = False
 
-    def set_review_decision(self, decision: str, *, prompt: str | None = None) -> None:
+    def set_review_decision(self, decision: str, *, prompt: str | None = None, scene: str | None = None) -> None:
         """Record the decision of a review (``"approve"``, ``"retake"`` or ``"discard"``) and wake the waiter; the first decision wins.
 
         Args:
             decision: The decision.
-            prompt: The text that comes with the decision, kept for :meth:`take_prompt`: a retake's edited prompt or an approve's
+            prompt: The text that comes with the decision, kept for :meth:`take_texts`: a retake's edited prompt or an approve's
                 text for the next part; ``None`` keeps the text. Which decision may carry text, and whether it may be blank, is up
                 to the caller.
+            scene: The scene that comes with a retake or an approve, kept for :meth:`take_texts` like *prompt*; ``None`` keeps it.
 
         Raises:
             ValueError: If *decision* is not ``"approve"``, ``"retake"`` or ``"discard"``.
@@ -143,15 +158,15 @@ class SkipSignal:
             if not self._review_open or self._review_decision is not None:
                 return
             self._review_decision = decision
-            self._decision_prompt = prompt
+            self._decision_texts = DecisionTexts(prompt, scene)
         self._review_event.set()
 
-    def take_prompt(self) -> str | None:
-        """Return the text that came with the decision and forget it; ``None`` keeps the text."""
+    def take_texts(self) -> DecisionTexts:
+        """Return the texts that came with the decision and forget them; a text that was not given is ``None``."""
         with self._lock:
-            prompt = self._decision_prompt
-            self._decision_prompt = None
-            return prompt
+            texts = self._decision_texts
+            self._decision_texts = DecisionTexts()
+            return texts
 
     def begin_review(
         self,
@@ -168,15 +183,15 @@ class SkipSignal:
         Args:
             approved: The message shown when the ``y`` key approves.
             declined: The message shown when the ``n`` key declines.
-            asks_prompt: Whether the caller asks for a new prompt with :meth:`read_line` after a retake. The ``r`` key then
+            asks_prompt: Whether the caller asks for a new prompt with :meth:`read_lines` after a retake. The ``r`` key then
                 hands the terminal over: the key listener reads nothing more, so nothing typed after ``r`` can act as a key,
-                and :meth:`read_line` must follow (it starts the listener again).
-            edits_next: Whether the ``e`` key approves and lets the caller ask for the next part's text with :meth:`read_line`.
+                and :meth:`read_lines` must follow (it starts the listener again).
+            edits_next: Whether the ``e`` key approves and lets the caller ask for the next part's text with :meth:`read_lines`.
                 The key hands the terminal over like ``r``, so the caller must ask; without *edits_next* the key is ignored.
         """
         with self._lock:
             self._review_open = True
-            self._decision_prompt = None
+            self._decision_texts = DecisionTexts()
             self._approved_message = approved
             self._declined_message = declined
             self._asks_prompt = asks_prompt
@@ -280,16 +295,20 @@ class SkipSignal:
         return None
 
     def read_line(self, text: str) -> str:
-        """Ask a question in the terminal and return the answer; ``""`` on Enter alone and on Ctrl-D.
+        """Ask a question in the terminal and return the answer; ``""`` on Enter alone and on Ctrl-D (see :meth:`read_lines`)."""
+        return self.read_lines(text)[0]
 
-        The key listener is stopped for the question and started again after it, with any queued action kept. After a retake
-        in a review begun with ``asks_prompt`` the listener has already stopped reading, in the thread that saw the ``r``, so
-        text typed straight after it waits in the terminal and is part of the answer, never a key. Arrow keys edit the answer
-        where the platform has ``readline``. After an error or Ctrl-C the listener stays stopped and the terminal in its
-        normal mode.
+    def read_lines(self, *questions: str) -> tuple[str, ...]:
+        """Ask the questions in the terminal, in order, and return the answers; ``""`` for an answer of Enter alone and for Ctrl-D.
+
+        The key listener is stopped once for all the questions and started again after the last, with any queued action kept, so
+        nothing typed between the questions can act as a key. After a retake in a review begun with ``asks_prompt`` the listener
+        has already stopped reading, in the thread that saw the ``r``, so text typed straight after it waits in the terminal and is
+        part of the first answer, never a key. Arrow keys edit the answer where the platform has ``readline``. After an error or
+        Ctrl-C the listener stays stopped and the terminal in its normal mode.
 
         Args:
-            text: The question, printed on a fresh row.
+            *questions: The questions, each printed on a fresh row.
         """
         with contextlib.suppress(ImportError):
             import readline  # noqa: F401 - makes input() edit the line, so arrow keys do not end up in the answer
@@ -297,14 +316,16 @@ class SkipSignal:
         was_listening = self._running
         self._stop_listener()
         self._live_line.end()
-        try:
-            answer = input(text)
-        except EOFError:
-            answer = ""
-            print(file=sys.stdout)  # Ctrl-D leaves the cursor on the question's row
+        answers: list[str] = []
+        for text in questions:
+            try:
+                answers.append(input(text))
+            except EOFError:
+                answers.append("")
+                print(file=sys.stdout)  # Ctrl-D leaves the cursor on the question's row
         if was_listening:
             self._start_listener()
-        return answer
+        return tuple(answers)
 
     def _stop_listener(self) -> None:
         """Stop the key listener, wait for its thread and restore the terminal."""

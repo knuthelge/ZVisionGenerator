@@ -1533,6 +1533,26 @@ describe('jobStore review before upscaling', () => {
       }
     });
 
+    it('keeps the scene of a video review, empty or not, from the event and from a snapshot, and leaves it out when absent or not text', async () => {
+      const review = { iteration: 1, version: 2, prompt: 'She walks to the door.' };
+      for (const [index, [sent, kept]] of ([['A red fox.', 'A red fox.'], ['', ''], [5, undefined], [undefined, undefined]] as const).entries()) {
+        source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { ...review, version: index + 2, scene: sent } });
+        expect(jobStore.current?.review?.scene).toBe(kept);
+        source().emit('job_resumed', { type: 'job_resumed' });
+      }
+
+      for (const scene of ['A red fox.', '']) {
+        jobStore.clearJob();
+        const snapshotReview = { ...review, scene };
+        await jobStore.reconnectActiveJob({ snapshot: {
+          id: 'job-vscene', job_id: 'job-vscene', workflow: 'txt2vid', job_type: 'txt2vid', status: 'paused', prompt: 'P', model: 'ltx', runs: 1,
+          created_at: '', event_count: 7, paused: true, review: snapshotReview, supported_controls: ['approve', 'retake', 'discard', 'quit'],
+          last_event: { type: 'job_paused', event_id: 7, review: snapshotReview },
+        } });
+        expect(jobStore.current?.review?.scene).toBe(scene);
+      }
+    });
+
     it('leaves out the fields a review lacks or sends in the wrong form', () => {
       source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { iteration: 1, version: 1, prompt: 4, start: 'x', discard_label: null } });
       expect(jobStore.current?.review).toEqual({ iteration: 1, attempt: 1, version: 1 });

@@ -152,7 +152,7 @@ Extend can also continue from a moment inside the clip instead of from its end. 
 
 ### Scene and action when extending
 
-- **Scene** is kept from the source, and you can edit it. **Use the clip's scene** puts the recorded one back.
+- **Scene** is kept from the source, and you can edit it. **Use the clip's scene** puts the recorded one back. For a video whose scene changed at a review, that is the scene it ended on.
 - **Action** starts empty: write only what happens next. An empty action continues naturally. **Use the clip's prompt** puts the source's own action there.
 - With the enhancer on, it writes only the action by default, using the previous clip's action as context without repeating it, so a chain of extensions keeps the same look. For a clip made in parts, that is its last part's action.
 
@@ -266,7 +266,7 @@ What happens depends on which boxes hold text:
 
 ### What the file records
 
-The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. **Reuse settings** turns **Auto chain** on, sets **Longest part** as the video was made (empty when it had none), sets **Upscale** as it was made, and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene and then **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings). A later part you retook used a seed of its own, so the recorded seed doesn't make the video again. A part retaken with an edited action, or edited at an approval, is recorded with its edited text, so **Reuse settings** shows it.
+The file records the whole video, its Scene and each part's action in order, whether you typed them or the enhancer wrote them. A scene changed at a review is recorded from the part where it changed. **Reuse settings** turns **Auto chain** on, sets **Longest part** as the video was made (empty when it had none), sets **Upscale** as it was made, and brings the Scene back, with Part 1 in the **Action** box and the rest in the later boxes, and **Details** lists the Scene, **Scene from part *k*** where a review changed it, and **Part 1** to **Part *N***; see [Reuse settings](../web-ui/gallery.md#reuse-settings). A later part you retook used a seed of its own, so the recorded seed doesn't make the video again. A part retaken with an edited action, or edited at an approval, is recorded with its edited text, so **Reuse settings** shows it.
 
 ## Review a clip { #review-a-clip }
 
@@ -274,8 +274,9 @@ Turn on **Review** (`--review`) to look at each clip before it goes on. It is in
 
 Every clip, extension or part pauses once: before its upscale when **Upscale** is on, otherwise when it is finished.
 
-- **Approve** (++y++) carries on, to the upscale, the next part or the saved video. In a video made in parts, the **▾** beside it has **Approve and edit next part…** (++e++): an editor opens under the clip, filled in with the next part's text (the enhancer's text when it wrote it). Edit it and press **Approve and continue**; the next part uses your text as it is, and only that part changes. A blank text carries on from the clip.
+- **Approve** (++y++) carries on, to the upscale, the next part or the saved video. In a video made in parts, the **▾** beside it has **Approve and edit next part…** (++e++): an editor opens under the clip, filled in with the next part's text (the enhancer's text when it wrote it). Edit it and press **Approve and continue**; the next part uses your text as it is, and only that part's action changes. A blank text carries on from the clip.
 - **Retake** (++r++) makes the clip or part again with a new seed. To change what happens, press the prompt line, edit the action in the editor under the clip and press **Retake**. The parts after a retaken part continue from the new one.
+- **Scene** is a line in the editor of a retake and of **Approve and edit next part…**. Press **Edit** to change it: the new scene is used from that part on after a retake and from the next part on after **Approve and edit next part…**, and the box says which parts. It shows the scene the model gets, the enhancer's when it wrote it. A blank scene sends the action alone, and **Undo changes** puts it back.
 - The third button (++n++) ends the video and says what is kept: **Discard video**, **Discard extension** (the clip you extended stays as it was), **Keep only part 1**, **Keep only parts 1–2** and so on. A batch carries on with its next video.
 
 ## Make an HDR copy { #hdr }

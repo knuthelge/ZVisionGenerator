@@ -502,6 +502,13 @@ export function reviewDecisions(job: ActiveJobState): ('approve' | 'retake' | 'd
   return (['approve', 'retake', 'discard'] as const).filter((action) => supports(job, action));
 }
 
+/** Which parts a scene edit reaches: "Parts 14–16", "Part 16", or '' for a single clip. A retake changes its own part and every later one; an approval, the later ones only. */
+export function reviewSceneScope(kind: 'retake' | 'next', videoPart: { part: number; parts: number } | null | undefined): string {
+  if (!videoPart || videoPart.parts <= 1) return '';
+  const first = kind === 'retake' ? videoPart.part : videoPart.part + 1;
+  return first >= videoPart.parts ? `Part ${videoPart.parts}` : `Parts ${first}–${videoPart.parts}`;
+}
+
 /** Pixel size of a render, as shown in the review line. */
 export interface ReviewSize {
   width: number;

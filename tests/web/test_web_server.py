@@ -745,14 +745,14 @@ def test_dummy_job_route_is_not_exposed_by_production_app(monkeypatch):
 
 
 class TestControlRoutePrompt:
-    """The control route hands the optional JSON ``prompt`` (a retake's) and ``next_prompt`` (an approve's) to the runner and maps its refusals to status codes."""
+    """The control route hands the optional JSON ``prompt`` (a retake's), ``next_prompt`` (an approve's) and ``scene`` to the runner and maps its refusals to status codes."""
 
     @pytest.fixture
     def calls(self, monkeypatch):
-        recorded: list[tuple[str, str, str | None, str | None]] = []
+        recorded: list[tuple[str, str, str | None, str | None, str | None]] = []
 
-        def _queue(job_id, action, *, prompt=None, next_prompt=None):
-            recorded.append((job_id, action, prompt, next_prompt))
+        def _queue(job_id, action, *, prompt=None, next_prompt=None, scene=None):
+            recorded.append((job_id, action, prompt, next_prompt, scene))
             return {"job_id": job_id, "action": action, "status": "queued"}
 
         monkeypatch.setattr(web_server.web_runner, "queue_job_control", _queue)
@@ -763,7 +763,7 @@ class TestControlRoutePrompt:
             response = client.post("/jobs/job-1/controls/retake")
 
         assert response.status_code == 200
-        assert calls == [("job-1", "retake", None, None)]
+        assert calls == [("job-1", "retake", None, None, None)]
 
     @pytest.mark.parametrize("body", [{}, {"prompt": None}], ids=["empty-object", "null"])
     def test_a_body_without_text_carries_no_prompt(self, calls, body):
@@ -771,14 +771,14 @@ class TestControlRoutePrompt:
             response = client.post("/jobs/job-1/controls/retake", json=body)
 
         assert response.status_code == 200
-        assert calls == [("job-1", "retake", None, None)]
+        assert calls == [("job-1", "retake", None, None, None)]
 
     def test_a_retake_body_reaches_the_runner(self, calls):
         with TestClient(web_server.app) as client:
             response = client.post("/jobs/job-1/controls/retake", json={"prompt": "She turns."})
 
         assert response.status_code == 200
-        assert calls == [("job-1", "retake", "She turns.", None)]
+        assert calls == [("job-1", "retake", "She turns.", None, None)]
 
     @pytest.mark.parametrize("text", ["She turns.", ""], ids=["text", "blank"])
     def test_an_approve_body_with_a_next_prompt_reaches_the_runner_blank_included(self, calls, text):
@@ -786,14 +786,14 @@ class TestControlRoutePrompt:
             response = client.post("/jobs/job-1/controls/approve", json={"next_prompt": text})
 
         assert response.status_code == 200
-        assert calls == [("job-1", "approve", None, text)]
+        assert calls == [("job-1", "approve", None, text, None)]
 
     def test_a_null_next_prompt_carries_none(self, calls):
         with TestClient(web_server.app) as client:
             response = client.post("/jobs/job-1/controls/approve", json={"next_prompt": None})
 
         assert response.status_code == 200
-        assert calls == [("job-1", "approve", None, None)]
+        assert calls == [("job-1", "approve", None, None, None)]
 
     @pytest.mark.parametrize("body", [{"next_prompt": 3}, {"next_prompt": ["a"]}, {"next_prompt": True}], ids=["number", "list", "bool"])
     def test_a_next_prompt_that_is_not_text_is_refused_before_the_runner(self, calls, body):
@@ -801,6 +801,32 @@ class TestControlRoutePrompt:
             response = client.post("/jobs/job-1/controls/approve", json=body)
 
         assert response.status_code == 422
+        assert calls == []
+
+    @pytest.mark.parametrize(
+        ("action", "body", "expected"),
+        [
+            ("retake", {"scene": "A beach."}, (None, None, "A beach.")),
+            ("retake", {"prompt": "She turns.", "scene": ""}, ("She turns.", None, "")),
+            ("approve", {"next_prompt": "a", "scene": "A beach."}, (None, "a", "A beach.")),
+            ("approve", {"scene": ""}, (None, None, "")),
+            ("retake", {"scene": None}, (None, None, None)),
+        ],
+        ids=["retake-scene", "retake-both-blank-scene", "approve-both", "approve-blank-scene", "null"],
+    )
+    def test_a_scene_in_the_body_reaches_the_runner_blank_included(self, calls, action, body, expected):
+        with TestClient(web_server.app) as client:
+            response = client.post(f"/jobs/job-1/controls/{action}", json=body)
+
+        assert response.status_code == 200
+        assert calls == [("job-1", action, *expected)]
+
+    @pytest.mark.parametrize("body", [{"scene": 5}, {"scene": ["a"]}, {"scene": True}], ids=["number", "list", "bool"])
+    def test_a_scene_that_is_not_text_is_refused_before_the_runner(self, calls, body):
+        with TestClient(web_server.app) as client:
+            response = client.post("/jobs/job-1/controls/retake", json=body)
+
+        assert response.status_code == 422 and response.json()["detail"] == "scene must be text."
         assert calls == []
 
     @pytest.mark.parametrize("body", [["text"], "text", {"prompt": 3}, {"prompt": ["a"]}], ids=["list", "string", "number", "list-prompt"])
@@ -820,7 +846,7 @@ class TestControlRoutePrompt:
 
     @pytest.mark.parametrize(("error", "status"), [(ValueError("blank"), 422), (web_server.UnsupportedJobControlError("decided"), 409), (KeyError("job-1"), 404)])
     def test_the_runners_refusals_map_to_status_codes(self, monkeypatch, error, status):
-        def _refuse(job_id, action, *, prompt=None, next_prompt=None):
+        def _refuse(job_id, action, *, prompt=None, next_prompt=None, scene=None):
             raise error
 
         monkeypatch.setattr(web_server.web_runner, "queue_job_control", _refuse)

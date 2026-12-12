@@ -409,7 +409,7 @@ describe('ReviewStage', () => {
         expect(editorTitle()!.textContent).toBe('Retake');
         expect(editor()!.getAttribute('aria-labelledby')).toBe(editorTitle()!.id);
         expect(editorBox()!.value).toBe('She walks to the door.');
-        expect(editorBox()!.getAttribute('aria-label')).toBe('Prompt');
+        expect(editorBox()!.getAttribute('aria-label')).toBe('Action');
         expect(editorSubmit()!.dataset.action).toBe('retake');
         expect(editorSubmit()!.textContent?.trim()).toBe('Retake');
         editorSubmit()!.click();
@@ -654,7 +654,7 @@ describe('ReviewStage', () => {
         expect(editor()).not.toBeNull();
         expect(editorTitle()!.textContent).toBe('Part 3 of 3');
         expect(editorBox()!.value).toBe('She opens it.');
-        expect(editorBox()!.getAttribute('aria-label')).toBe('Prompt of part 3');
+        expect(editorBox()!.getAttribute('aria-label')).toBe('Action of part 3');
         expect(editorBox()!.getAttribute('placeholder')).toBe('Leave empty to carry on from this clip');
         expect(editorSubmit()!.dataset.action).toBe('approve-next');
         expect(editorSubmit()!.textContent?.trim()).toBe('Approve and continue');
@@ -811,6 +811,250 @@ describe('ReviewStage', () => {
         editorCancel()!.click();
         await settle();
         expect(document.activeElement).toBe(promptLine());
+      });
+    });
+
+    describe('the scene in the editor', () => {
+      const SCENE = 'A red fox in a snowy pine forest at dusk.';
+      const sceneReview = (scene: string | undefined, part = { part: 13, parts: 16, finished: 12 }, next: string | null = 'She opens it.') => reviewing({
+        review: {
+          iteration: 2, version: 1, prompt: 'She walks to the door.', start: 3.5, discard_label: 'Keep only parts 1–13',
+          ...(next === null ? {} : { next_prompt: next }), ...(scene === undefined ? {} : { scene }),
+        },
+        videoPart: part,
+      });
+      const sceneLine = () => editor()?.querySelector<HTMLButtonElement>('.review-scene button[aria-controls]') ?? null;
+      const sceneBox = () => editor()?.querySelector<HTMLTextAreaElement>('.review-scene textarea') ?? null;
+      const undo = () => [...(editor()?.querySelectorAll<HTMLButtonElement>('.review-scene button') ?? [])].find((el) => el.textContent?.trim() === 'Undo changes') ?? null;
+      // The editor puts focus in its box a frame after it opens; the user's click on the scene comes after that.
+      const openRetake = async () => { promptLine()!.click(); await settle(); await frame(); };
+      const openNext = async () => { press('e'); await settle(); await frame(); };
+      const openScene = async () => { sceneLine()!.click(); await settle(); await frame(); };
+
+      it('shows the scene as a closed line that names it, says Edit, and is described by the parts it reaches', async () => {
+        render(sceneReview(SCENE));
+        await openNext();
+        const line = sceneLine()!;
+        expect(line.getAttribute('aria-expanded')).toBe('false');
+        expect(line.textContent).toContain(SCENE);
+        expect(line.textContent).toContain('Edit');
+        expect(line.getAttribute('aria-controls')).toBe(`${editor()!.id}-scene-box`);
+        expect(document.getElementById(line.getAttribute('aria-describedby')!)!.textContent).toBe('Parts 14–16');
+        expect(sceneBox()).toBeNull();
+        expect(undo()).toBeNull();
+      });
+
+      it('shows None and Add for a blank scene', async () => {
+        render(sceneReview(''));
+        await openRetake();
+        expect(sceneLine()!.textContent).toContain('None');
+        expect(sceneLine()!.textContent).toContain('Add');
+      });
+
+      it('has no scene line for a review without a scene', async () => {
+        render(sceneReview(undefined));
+        await openRetake();
+        expect(editor()).not.toBeNull();
+        expect(sceneLine()).toBeNull();
+        expect(sceneBox()).toBeNull();
+      });
+
+      it('names the parts a retake reaches, and none for a single clip', async () => {
+        render(sceneReview(SCENE));
+        await openRetake();
+        expect(document.getElementById(sceneLine()!.getAttribute('aria-describedby')!)!.textContent).toBe('Parts 13–16');
+        await component!.unmount();
+        render(reviewing({ review: { iteration: 2, version: 1, prompt: 'A castle.', scene: SCENE } }));
+        await openRetake();
+        expect(sceneLine()!.hasAttribute('aria-describedby')).toBe(false);
+        await openScene();
+        expect(sceneBox()!.hasAttribute('aria-describedby')).toBe(false);
+      });
+
+      it('opens on Edit with the caret at the end of the scene box, and stays open', async () => {
+        render(sceneReview(SCENE));
+        await openNext();
+        await openScene();
+        expect(sceneLine()).toBeNull();
+        expect(sceneBox()!.value).toBe(SCENE);
+        expect(document.activeElement).toBe(sceneBox());
+        expect(sceneBox()!.selectionStart).toBe(SCENE.length);
+        expect(sceneBox()!.getAttribute('placeholder')).toBe('Who and where, look, style, camera');
+        const label = editor()!.querySelector<HTMLLabelElement>(`label[for="${sceneBox()!.id}"]`);
+        expect(label?.textContent).toBe('Scene');
+        expect(document.getElementById(sceneBox()!.getAttribute('aria-describedby')!)!.textContent).toBe('· Parts 14–16');
+        expect(editorBox()!.value).toBe('She opens it.');
+        type(sceneBox()!, SCENE);
+        expect(sceneBox()).not.toBeNull();
+      });
+
+      it('sends only the scene with the approve when only the scene changed', async () => {
+        render(sceneReview(SCENE));
+        await openNext();
+        await openScene();
+        type(sceneBox()!, 'A beach at noon.');
+        editorSubmit()!.click();
+        await settle();
+        expect(onapprove.mock.calls).toEqual([['job-review', { scene: 'A beach at noon.' }]]);
+      });
+
+      it('sends the action and the scene together, under the keys of each decision', async () => {
+        render(sceneReview(SCENE));
+        await openNext();
+        type(editorBox()!, 'She waits.');
+        await openScene();
+        type(sceneBox()!, 'A beach.');
+        editorSubmit()!.click();
+        await settle();
+        expect(onapprove.mock.calls).toEqual([['job-review', { next_prompt: 'She waits.', scene: 'A beach.' }]]);
+        await component!.unmount();
+
+        render(sceneReview(SCENE));
+        await openRetake();
+        type(editorBox()!, 'She stops.');
+        await openScene();
+        type(sceneBox()!, 'A beach.');
+        editorSubmit()!.click();
+        await settle();
+        expect(onretake.mock.calls).toEqual([['job-review', { prompt: 'She stops.', scene: 'A beach.' }]]);
+      });
+
+      it('sends a blank scene as an empty text', async () => {
+        render(sceneReview(SCENE));
+        await openRetake();
+        await openScene();
+        type(sceneBox()!, '');
+        editorSubmit()!.click();
+        await settle();
+        expect(onretake.mock.calls).toEqual([['job-review', { scene: '' }]]);
+      });
+
+      it('sends no body when the scene is opened and left as it was, or typed back', async () => {
+        render(sceneReview(SCENE));
+        await openRetake();
+        await openScene();
+        editorSubmit()!.click();
+        await settle();
+        expect(onretake.mock.calls).toEqual([['job-review']]);
+        await component!.unmount();
+
+        render(sceneReview(SCENE));
+        await openNext();
+        await openScene();
+        type(sceneBox()!, 'Other.');
+        type(sceneBox()!, SCENE);
+        editorSubmit()!.click();
+        await settle();
+        expect(onapprove.mock.calls).toEqual([['job-review']]);
+      });
+
+      it('submits with Ctrl+Enter from the scene box', async () => {
+        render(sceneReview(SCENE));
+        await openRetake();
+        await openScene();
+        type(sceneBox()!, 'A beach.');
+        sceneBox()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+        await settle();
+        expect(onretake.mock.calls).toEqual([['job-review', { scene: 'A beach.' }]]);
+      });
+
+      it('offers Undo changes only while the scene differs, restores it and puts the caret back in the scene box', async () => {
+        render(sceneReview(SCENE));
+        await openRetake();
+        await openScene();
+        expect(undo()).toBeNull();
+        type(sceneBox()!, `${SCENE} More.`);
+        expect(undo()).not.toBeNull();
+        type(editorBox()!, 'She stops.');
+        undo()!.click();
+        await settle();
+        expect(sceneBox()!.value).toBe(SCENE);
+        expect(editorBox()!.value).toBe('She stops.');
+        expect(undo()).toBeNull();
+        expect(document.activeElement).toBe(sceneBox());
+        expect(sceneBox()!.selectionStart).toBe(SCENE.length);
+        expect(sceneLine()).toBeNull();
+      });
+
+      it('drops the action and the scene edit on Cancel and on Esc', async () => {
+        render(sceneReview(SCENE));
+        await openRetake();
+        await openScene();
+        type(sceneBox()!, 'A beach.');
+        editorCancel()!.click();
+        await settle();
+        expect(editor()).toBeNull();
+        expect(onretake).not.toHaveBeenCalled();
+        await openRetake();
+        expect(sceneLine()!.textContent).toContain(SCENE);
+        await openScene();
+        type(sceneBox()!, 'A beach.');
+        sceneBox()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await settle();
+        expect(editor()).toBeNull();
+        expect(onretake).not.toHaveBeenCalled();
+      });
+
+      it('keeps both texts and the open scene when the server refuses, and locks the scene while sending', async () => {
+        let refuse!: (error: Error) => void;
+        onretake.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+        render(sceneReview(SCENE));
+        await openRetake();
+        type(editorBox()!, 'She stops.');
+        await openScene();
+        type(sceneBox()!, 'A beach.');
+        editorSubmit()!.click();
+        await settle();
+        expect(sceneBox()!.readOnly).toBe(true);
+        expect(undo()).toBeNull();
+        refuse(new Error('Not now.'));
+        await settle();
+        expect(editor()!.querySelector('[role="alert"]')?.textContent).toContain('Not now.');
+        expect(sceneBox()!.value).toBe('A beach.');
+        expect(sceneBox()!.readOnly).toBe(false);
+        expect(editorBox()!.value).toBe('She stops.');
+        expect(undo()).not.toBeNull();
+      });
+
+      it('disables the closed line while a decision is on its way', async () => {
+        onretake.mockReturnValueOnce(new Promise(() => {}));
+        render(sceneReview(SCENE));
+        await openRetake();
+        editorSubmit()!.click();
+        await settle();
+        expect(sceneLine()!.disabled).toBe(true);
+      });
+
+      it('closes the editor, scene included, when the review changes under it', async () => {
+        const props = reactiveProps({ job: sceneReview(SCENE), onapprove, onretake, ondiscard });
+        component = mountComponent(ReviewStage, props);
+        target = component.target;
+        await openNext();
+        await openScene();
+        type(sceneBox()!, 'A beach.');
+        props.job = sceneReview('A beach.', { part: 14, parts: 16, finished: 13 });
+        props.job.review!.version = 2;
+        await settle();
+        expect(editor()).toBeNull();
+        await openNext();
+        expect(sceneLine()!.textContent).toContain('A beach.');
+      });
+
+      it('leaves Y, R, N and E inert while the scene is open', async () => {
+        render(sceneReview(SCENE));
+        await openNext();
+        await openScene();
+        for (const key of ['y', 'r', 'n', 'e']) press(key, sceneBox()!);
+        expect(onapprove).not.toHaveBeenCalled();
+        expect(onretake).not.toHaveBeenCalled();
+        expect(ondiscard).not.toHaveBeenCalled();
+        expect(sceneBox()!.value).toBe(SCENE);
+      });
+
+      it('names the action box of a retake Action', async () => {
+        render(sceneReview(SCENE));
+        await openRetake();
+        expect(editorBox()!.getAttribute('aria-label')).toBe('Action');
       });
     });
 

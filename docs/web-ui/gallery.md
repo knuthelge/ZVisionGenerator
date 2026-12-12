@@ -10,7 +10,7 @@ Filter by kind and sort by date; with **All files** picked, the filter also offe
 
 ### Search { #search }
 
-The field under the title finds files by their prompt (every part's text of a video made in parts), scene, lyrics or file name; for an enhanced file it also looks at the words you typed. It combines with the kind filter, the **★** toggle and the project. <kbd>/</kbd> jumps to the field, and ++esc++ in it clears the search.
+The field under the title finds files by their prompt (every part's text and scene of a video made in parts), scene, lyrics or file name; for an enhanced file it also looks at the words you typed. It combines with the kind filter, the **★** toggle and the project. <kbd>/</kbd> jumps to the field, and ++esc++ in it clears the search.
 
 Each tile's **⋯** opens the [file panel](#the-file-panel), with the same actions as the viewer. Right-click a tile with a mouse, or press and hold it on a touch screen, for the same panel. A long name is cut in the middle, with the full name as its tooltip. Transparent images show over a checkerboard, which is only a display aid; the file holds real transparency.
 
@@ -100,7 +100,7 @@ What each one does is in [Use a frame of a video](../guides/video.md#a-frame-of-
 
 **Details** shows how the file was made. The fields are in [Output files](../reference/data-folder.md#output-files).
 
-- **Scene and parts:** a video shows its Scene, then the action sent to each part, labelled **Part 1** to **Part *N*** when it was made in parts.
+- **Scene and parts:** a video shows its Scene, then the action sent to each part, labelled **Part 1** to **Part *N*** when it was made in parts. A scene changed at a review shows as **Scene from part *k***.
 - **Your prompt** below the band is what you typed. A file whose prompt was written from an idea has none, and its enhancer line reads *From an idea*.
 - **Size** is the size of the file itself, so it changes after an adjusted crop.
 - **Made from** lists the files it started from.

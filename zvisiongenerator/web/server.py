@@ -1731,13 +1731,14 @@ def _parse_ltx_video_upscale(source: ExtendSource, recorded_config: dict[str, An
 async def control_job(job_id: str, action: str, request: Request) -> dict[str, Any]:
     """Queue a supported control action for an active Web job.
 
-    The optional JSON body carries the text that comes with a decision of a video review: ``{"prompt": "..."}`` the edited prompt of
-    a retake, ``{"next_prompt": "..."}`` the text the next part is sent when approving a part that has one (blank allowed); a plain
+    The optional JSON body carries the texts that come with a decision of a video review: ``{"prompt": "..."}`` the edited prompt of
+    a retake, ``{"next_prompt": "..."}`` the text the next part is sent when approving a part that has one (blank allowed), and
+    ``{"scene": "..."}`` the scene for that part (a retake) or the next part (an approve) and every later one (blank allowed); a plain
     control sends none.
     """
-    prompt, next_prompt = await _control_texts(request)
+    texts = await _control_texts(request)
     try:
-        return web_runner.queue_job_control(job_id, action, prompt=prompt, next_prompt=next_prompt)
+        return web_runner.queue_job_control(job_id, action, **texts)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}") from exc
     except UnsupportedJobControlError as exc:
@@ -1746,27 +1747,29 @@ async def control_job(job_id: str, action: str, request: Request) -> dict[str, A
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-async def _control_texts(request: Request) -> tuple[str | None, str | None]:
-    """Return the ``prompt`` and ``next_prompt`` of a control request's JSON body; ``None`` for a key it lacks or without a body.
+async def _control_texts(request: Request) -> dict[str, str]:
+    """Return the ``prompt``, ``next_prompt`` and ``scene`` a control request's JSON body has, by key; nothing for a key it lacks or without a body.
 
     Raises:
         HTTPException: With status 422 when the body is not a JSON object or a key it has is not a string.
     """
     if not await request.body():
-        return None, None
+        return {}
     try:
         payload = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise HTTPException(status_code=422, detail="Request body must be JSON.") from exc
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="Request body must be a JSON object.")
-    texts = []
-    for key in ("prompt", "next_prompt"):
+    texts: dict[str, str] = {}
+    for key in ("prompt", "next_prompt", "scene"):
         value = payload.get(key)
-        if value is not None and not isinstance(value, str):
+        if value is None:
+            continue
+        if not isinstance(value, str):
             raise HTTPException(status_code=422, detail=f"{key} must be text.")
-        texts.append(value)
-    return texts[0], texts[1]
+        texts[key] = value
+    return texts
 
 
 @app.get("/jobs/{job_id}")

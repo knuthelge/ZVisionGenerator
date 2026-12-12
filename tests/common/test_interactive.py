@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from zvisiongenerator.utils.interactive import DecisionTexts, SkipSignal
+
 
 def test_listen_unix_eof_breaks_loop():
     """_listen_unix should stop when stdin returns empty string (EOF)."""
@@ -492,93 +494,121 @@ class TestSkipSignalReviewEdges:
         assert signal._review_decision is None
 
 
-class TestSkipSignalRetakePrompt:
-    """A decision can carry a text (a retake's prompt, an approve's next part), kept with it under the same latch."""
+class TestSkipSignalDecisionTexts:
+    """A decision can carry a prompt and a scene (a retake's, or an approve's for the next part), kept with it under the same latch."""
 
     def test_a_retake_prompt_is_taken_once_with_the_decision(self):
-        from zvisiongenerator.utils.interactive import SkipSignal
-
         signal = SkipSignal()
         signal.begin_review()
         signal.set_review_decision("retake", prompt="She turns.")
 
         assert signal.wait_for_review() == "retake"
-        assert signal.take_prompt() == "She turns."
-        assert signal.take_prompt() is None
+        assert signal.take_texts() == DecisionTexts("She turns.", None)
+        assert signal.take_texts() == DecisionTexts()
 
     def test_a_plain_retake_keeps_the_text(self):
-        from zvisiongenerator.utils.interactive import SkipSignal
-
         signal = SkipSignal()
         signal.begin_review()
         signal.set_review_decision("retake")
 
         assert signal.wait_for_review() == "retake"
-        assert signal.take_prompt() is None
+        assert signal.take_texts() == DecisionTexts()
 
     def test_the_first_decision_wins_and_a_later_retake_prompt_is_not_kept(self):
-        from zvisiongenerator.utils.interactive import SkipSignal
-
         signal = SkipSignal()
         signal.begin_review()
         signal.set_review_decision("approve")
         signal.set_review_decision("retake", prompt="Too late.")
 
         assert signal.wait_for_review() == "approve"
-        assert signal.take_prompt() is None
+        assert signal.take_texts() == DecisionTexts()
 
     def test_a_retake_prompt_after_the_review_closed_is_not_kept(self):
-        from zvisiongenerator.utils.interactive import SkipSignal
-
         signal = SkipSignal()
         signal.begin_review()
         signal.set_review_decision("discard")
         signal.wait_for_review()
         signal.set_review_decision("retake", prompt="Too late.")
 
-        assert signal.take_prompt() is None
+        assert signal.take_texts() == DecisionTexts()
 
     def test_begin_review_clears_a_prompt_nobody_took(self):
-        from zvisiongenerator.utils.interactive import SkipSignal
-
         signal = SkipSignal()
         signal.begin_review()
         signal.set_review_decision("retake", prompt="Left over.")
         signal.wait_for_review()
         signal.begin_review()
 
-        assert signal.take_prompt() is None
+        assert signal.take_texts() == DecisionTexts()
 
     def test_quit_during_the_wait_returns_quit_and_no_prompt(self):
-        from zvisiongenerator.utils.interactive import SkipSignal
-
         signal = SkipSignal()
         signal.begin_review()
         signal.queue_action("quit")
 
         assert signal.wait_for_review() == "quit"
-        assert signal.take_prompt() is None
+        assert signal.take_texts() == DecisionTexts()
 
     def test_an_approve_carries_its_text_like_a_retake(self):
-        from zvisiongenerator.utils.interactive import SkipSignal
-
         signal = SkipSignal()
         signal.begin_review()
         signal.set_review_decision("approve", prompt="She turns.")
 
         assert signal.wait_for_review() == "approve"
-        assert signal.take_prompt() == "She turns."
-        assert signal.take_prompt() is None
+        assert signal.take_texts() == DecisionTexts("She turns.", None)
+        assert signal.take_texts() == DecisionTexts()
 
     def test_a_blank_text_is_kept_as_blank_and_not_as_none(self):
-        from zvisiongenerator.utils.interactive import SkipSignal
-
         signal = SkipSignal()
         signal.begin_review()
         signal.set_review_decision("approve", prompt="")
 
         signal.wait_for_review()
-        assert signal.take_prompt() == ""
+        assert signal.take_texts() == DecisionTexts("", None)
+
+    def test_a_scene_travels_with_the_prompt_in_one_value_taken_once(self):
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("retake", prompt="She turns.", scene="A beach.")
+
+        assert signal.wait_for_review() == "retake"
+        assert signal.take_texts() == DecisionTexts("She turns.", "A beach.")
+        assert signal.take_texts() == DecisionTexts()
+
+    def test_a_scene_alone_and_a_blank_scene_are_kept(self):
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("approve", scene="")
+
+        signal.wait_for_review()
+        assert signal.take_texts() == DecisionTexts(None, "")
+
+    def test_the_first_decision_wins_and_a_later_scene_is_not_kept(self):
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("approve")
+        signal.set_review_decision("retake", prompt="Too late.", scene="Too late.")
+
+        assert signal.wait_for_review() == "approve"
+        assert signal.take_texts() == DecisionTexts()
+
+    def test_a_scene_after_the_review_closed_is_not_kept(self):
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("discard")
+        signal.wait_for_review()
+        signal.set_review_decision("retake", scene="Too late.")
+
+        assert signal.take_texts() == DecisionTexts()
+
+    def test_begin_review_clears_texts_nobody_took(self):
+        signal = SkipSignal()
+        signal.begin_review()
+        signal.set_review_decision("retake", prompt="Left over.", scene="Left over.")
+        signal.wait_for_review()
+        signal.begin_review()
+
+        assert signal.take_texts() == DecisionTexts()
 
 
 class TestSkipSignalEditNextKey:
@@ -680,7 +710,7 @@ class TestSkipSignalReviewMessages:
 
 
 class TestSkipSignalReadLine:
-    """``read_line`` asks in the terminal with the key listener stopped, and starts it again afterwards."""
+    """``read_line`` and ``read_lines`` ask in the terminal with the key listener stopped, and starts it again afterwards."""
 
     @staticmethod
     def _listening_signal():
@@ -709,6 +739,45 @@ class TestSkipSignalReadLine:
 
         assert order == ["stop", "ask:Prompt: ", "start"]
         assert signal.pending() == "pause"
+
+    def test_read_lines_asks_in_order_with_one_stop_and_one_start(self):
+        signal = self._listening_signal()
+        order: list[str] = []
+        signal._stop_listener.side_effect = lambda: order.append("stop")
+        signal._start_listener.side_effect = lambda: order.append("start")
+        answers = iter(["first", "second"])
+
+        def _ask(text):
+            order.append(f"ask:{text}")
+            return next(answers)
+
+        with patch("builtins.input", _ask):
+            assert signal.read_lines("a: ", "b: ") == ("first", "second")
+
+        assert order == ["stop", "ask:a: ", "ask:b: ", "start"]
+
+    def test_read_lines_gives_blank_for_ctrl_d_on_either_question(self):
+        signal = self._listening_signal()
+        typed = iter(["first", EOFError()])
+
+        def _ask(_text):
+            value = next(typed)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        with patch("builtins.input", _ask), patch("builtins.print"):
+            assert signal.read_lines("a: ", "b: ") == ("first", "")
+
+        signal._start_listener.assert_called_once_with()
+
+    def test_read_line_is_the_first_answer_of_read_lines(self):
+        signal = self._listening_signal()
+
+        with patch.object(type(signal), "read_lines", return_value=("answer",)) as asked:
+            assert signal.read_line("Prompt: ") == "answer"
+
+        asked.assert_called_once_with("Prompt: ")
 
     @pytest.mark.parametrize("typed", [EOFError(), ""], ids=["ctrl-d", "enter"])
     def test_ctrl_d_and_enter_alone_both_return_blank_and_start_the_listener_again(self, typed):

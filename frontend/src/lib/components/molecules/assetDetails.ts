@@ -280,7 +280,7 @@ const NO_WORDS: Words = { lead: [], enhance: null, enhanceKind: 'enhanced', belo
 
 /** Split every long recorded text into the lead, how it was enhanced, and the texts below the card, in reading order. */
 function recordedWords(asset: GalleryAsset, recorded: Recorded, shown: Shown): Words {
-  for (const key of ['prompt', 'scene', 'negative_prompt', 'next_parts', 'next_parts_input', 'lyrics']) shown.add(key);
+  for (const key of ['prompt', 'scene', 'negative_prompt', 'next_parts', 'next_parts_input', 'next_scenes', 'lyrics']) shown.add(key);
   const isAudio = asset.media_type === 'audio';
   const main: TextBlock[] = [];
   // A video made in parts: its prompt is the first part's text, and the later parts follow it.
@@ -305,10 +305,19 @@ function recordedWords(asset: GalleryAsset, recorded: Recorded, shown: Shown): W
   } else {
     const negative = recordedText(recorded.negative_prompt);
     if (negative !== null) tail.push(textBlock('negative', 'Negative prompt', negative));
-    nextParts.forEach((part, index) => {
-      const text = recordedText(part);
-      if (text !== null) tail.push(textBlock(`part-${index + 2}`, `Part ${index + 2}`, text));
-    });
+    // A scene change shows before the part it starts at, even when that part's own text is blank.
+    const nextScenes = Array.isArray(recorded.next_scenes) ? recorded.next_scenes : [];
+    let sceneBefore = typeof recorded.scene === 'string' ? recorded.scene : '';
+    for (let index = 0; index < Math.max(nextParts.length, nextScenes.length); index += 1) {
+      const part = index + 2;
+      const sceneHere = nextScenes[index];
+      if (typeof sceneHere === 'string') {
+        if (sceneHere !== sceneBefore) tail.push(textBlock(`scene-part-${part}`, `Scene from part ${part}`, sceneHere.trim() === '' ? 'None' : sceneHere));
+        sceneBefore = sceneHere;
+      }
+      const text = recordedText(nextParts[index]);
+      if (text !== null) tail.push(textBlock(`part-${part}`, `Part ${part}`, text));
+    }
   }
   return { lead: main, enhance: own.summary, enhanceKind: own.kind, below: [...own.blocks, ...tail] };
 }

@@ -171,6 +171,7 @@ def chain_config_payload(
     longest_part: float | None = None,
     next_parts: Sequence[str] | None = None,
     next_parts_input: Sequence[str] | None = None,
+    next_scenes: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Return the config payload of a chain's file after part *parts*, made from part 1's payload *first*.
 
@@ -180,7 +181,8 @@ def chain_config_payload(
     never stands for a longer file), ``generation.time`` (the summed part times) and ``parts`` (the parts made so far, from 2 on).
     An Extend chain also takes ``extend_frames`` (the new frames so far). A chain made under a Longest part records it as ``longest_part`` (seconds as set; omitted without one).
     A part retaken with an edited prompt changes the texts sent to parts 2..N: *next_parts* (and *next_parts_input*, your own text per box, when the
-    payload records one) replace part 1's lists; ``None`` keeps them as *first* has them.
+    payload records one) replace part 1's lists; ``None`` keeps them as *first* has them. A review that changed the scene from some part on
+    records the scene sent to parts 2..N, by position and blank ones kept, as *next_scenes*; without one the key is not written.
     *first* is not modified: what changes is set on a copy, and
     ``generation`` is replaced rather than updated.
     """
@@ -200,6 +202,8 @@ def chain_config_payload(
         payload["next_parts"] = list(next_parts)
     if next_parts_input is not None:
         payload["next_parts_input"] = list(next_parts_input)
+    if next_scenes is not None:
+        payload["next_scenes"] = list(next_scenes)
     return payload
 
 
@@ -550,6 +554,8 @@ class RecordedSettings:
     # The text sent to parts 2..N of a video made in parts, by position, and the user's own text for each box when any was sent enhanced.
     next_parts: tuple[str, ...] = ()
     next_parts_input: tuple[str, ...] = ()
+    # The scene sent to parts 2..N of a video made in parts, by position; recorded only when a review changed a scene.
+    next_scenes: tuple[str, ...] = ()
     # The audio file a video followed, where in it the clip's sound started and where it ended.
     audio_track_path: str | None = None
     audio_track_start: float | None = None
@@ -599,6 +605,7 @@ def recorded_settings(config: dict[str, Any]) -> RecordedSettings:
         longest_part=optional_float(config.get("longest_part")),
         next_parts=_text_list(config.get("next_parts")),
         next_parts_input=_text_list(config.get("next_parts_input")),
+        next_scenes=_text_list(config.get("next_scenes")),
         audio_track_path=_local_path(optional_text(config.get("audio_track_path"))),
         audio_track_start=optional_float(config.get("audio_track_start")),
         audio_track_end=optional_float(config.get("audio_track_end")),

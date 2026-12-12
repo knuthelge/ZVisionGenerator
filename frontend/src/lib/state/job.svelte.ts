@@ -68,12 +68,13 @@ function reviewVersion(version: unknown): { version?: number } {
 }
 
 /** The fields only a video's review carries, as fields to spread into a `JobReview`; empty for an image's. */
-function reviewVideoFields(value: { prompt?: unknown; start?: unknown; discard_label?: unknown; next_prompt?: unknown }): Pick<JobReview, 'prompt' | 'start' | 'discard_label' | 'next_prompt'> {
+function reviewVideoFields(value: { prompt?: unknown; start?: unknown; discard_label?: unknown; next_prompt?: unknown; scene?: unknown }): Pick<JobReview, 'prompt' | 'start' | 'discard_label' | 'next_prompt' | 'scene'> {
   return {
     ...(typeof value.prompt === 'string' ? { prompt: value.prompt } : {}),
     ...(typeof value.start === 'number' && Number.isFinite(value.start) ? { start: value.start } : {}),
     ...(typeof value.discard_label === 'string' ? { discard_label: value.discard_label } : {}),
     ...(typeof value.next_prompt === 'string' ? { next_prompt: value.next_prompt } : {}),
+    ...(typeof value.scene === 'string' ? { scene: value.scene } : {}),
   };
 }
 

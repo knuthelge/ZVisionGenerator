@@ -5,7 +5,7 @@ import type { ActiveJobState, AudioWorkflow } from '$lib/types';
 import { downloadFromEvent, trackJobEvent } from './jobPhases';
 import {
   activeDownload, AUDIO_FIELD_LABELS, enhanceBadgeLabels, audioFraction, audioRows, documentTitle, downloadFraction, downloadRowKey, downloadView, etaLabel, failureToastText, finishingLabel, GENERIC_FAILURE_MESSAGE, headline, isFileJob, isHdrJob, isReviewing, isAudioJob, isSteppedStage, isVideo, isVideoUpscale, isVoiceDesignJob, itemActivity, itemFraction, iterations, itemNoun,
-  jobControls, jobTone, livePreviewNote, loadBody, outcome, phaseRows, positionLabel, readySummary, reviewDecisions, reviewFactor, reviewHasSound, reviewLine,
+  jobControls, jobTone, livePreviewNote, loadBody, outcome, phaseRows, positionLabel, readySummary, reviewDecisions, reviewFactor, reviewHasSound, reviewLine, reviewSceneScope,
   reviewVideoUrl, stageBars, stepUnit, timeLeft, voiceDesignLine, voiceDesignProgress
 } from './jobView';
 import { formatClock } from './clock';
@@ -367,6 +367,20 @@ describe('jobView', () => {
       const bars = stageBars(extending({ stageNames: ['extend_video', 'upscale'], currentStep: 2, totalSteps: 8 }));
       expect(bars.map((bar) => bar.label)).toEqual(['Generate', 'Upscale']);
     });
+  });
+});
+
+describe('reviewSceneScope', () => {
+  it.each([
+    ['next', { part: 13, parts: 16 }, 'Parts 14–16'],
+    ['next', { part: 15, parts: 16 }, 'Part 16'],
+    ['retake', { part: 13, parts: 16 }, 'Parts 13–16'],
+    ['retake', { part: 16, parts: 16 }, 'Part 16'],
+    ['retake', { part: 1, parts: 1 }, ''],
+    ['retake', undefined, ''],
+    ['next', null, ''],
+  ] as const)('names the parts a %s edit reaches in %j', (kind, videoPart, scope) => {
+    expect(reviewSceneScope(kind, videoPart)).toBe(scope);
   });
 });
 

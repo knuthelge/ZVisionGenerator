@@ -1261,6 +1261,30 @@ class TestChainConfigPayload:
         assert settings.workflow == "extend" and settings.generation["time"] == 45.0
 
 
+class TestChainNextScenes:
+    def test_the_scenes_a_review_changed_are_recorded_by_position_with_blank_ones_kept(self):
+        first = build_video_config_payload(_make_video_request(next_parts=("one", "two")), VideoWorkingArtifacts())
+
+        payload = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3, next_scenes=("A", ""))
+
+        assert payload["next_scenes"] == ["A", ""]
+        assert "next_scenes" not in first
+
+    def test_without_a_change_the_payload_has_no_next_scenes_and_keeps_every_other_key(self):
+        first = build_video_config_payload(_make_video_request(next_parts=("one", "two")), VideoWorkingArtifacts())
+
+        plain = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3)
+        none = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3, next_scenes=None)
+
+        assert plain == none and "next_scenes" not in plain
+
+    def test_recorded_next_scenes_are_read_back_and_anything_else_gives_none(self):
+        assert recorded_settings({"next_scenes": ["", "x"]}).next_scenes == ("", "x")
+        assert recorded_settings({}).next_scenes == ()
+        for value in ("one", 5, {"a": 1}, None):
+            assert recorded_settings({"next_scenes": value}).next_scenes == ()
+
+
 class TestRetakenChainTexts:
     def test_the_texts_of_a_part_retaken_with_an_edit_replace_part_ones_lists(self):
         first = build_video_config_payload(_make_video_request(next_parts=("one", "two"), next_parts_input=("a", "b")), VideoWorkingArtifacts())

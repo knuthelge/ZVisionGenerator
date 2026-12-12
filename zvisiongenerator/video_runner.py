@@ -239,7 +239,7 @@ def run_video_batch(
                         prompt_index=prompt_idx,
                         total_prompts=len(prompts),
                         # A single clip made again with an edited prompt shows that text, not the first take's rewrite.
-                        **({"prompt": edit.drawn, "enhanced_prompt": ""} if edit is not None and not chained else {"prompt": prompt}),
+                        **({"prompt": edit.drawn, "enhanced_prompt": ""} if edit is not None and edit.drawn is not None and not chained else {"prompt": prompt}),
                         seed=seed,
                         elapsed_secs=time.time() - batch_start,
                         avg_secs=avg,
@@ -339,6 +339,7 @@ def run_video_batch(
                     if review_factory is not None and not chained:
                         review = review_factory(
                             prompt=_sent_action(request),
+                            scene=request.sent_scene,
                             start=review_start(extend, num_frames=request.num_frames, upscale=bool(request.upscale)),
                             discard_label=discard_label(1, extend is not None),
                         )
@@ -404,10 +405,9 @@ def run_video_batch(
                         return None
                     except VideoRetaken as retaken:
                         # The take is thrown away and the same video is made again: the next attempt, not a finished item. An edited prompt
-                        # stays for the attempts after it, with its choices drawn once.
+                        # or scene stays for the attempts after it, with its choices drawn once.
                         seed = announce_retake(seed_min=seed_min, seed_max=seed_max)
-                        if retaken.prompt is not None:
-                            edit = _EditedPrompt(retaken.prompt, expand_random_choices(retaken.prompt))
+                        edit = _merge_edit(edit, retaken)
                         continue
                     except (VideoDiscarded, VideoSkipped) as stop:
                         next_stopped = isinstance(stop, VideoSkipped)
@@ -502,28 +502,49 @@ def run_video_batch(
 
 _CONTROL_EXCEPTIONS = (VideoCancelled, VideoSkipped, VideoDiscarded, VideoRetaken)
 
-# Builds the review of one clip or part from its ``prompt``, ``start`` and ``discard_label`` (``make_video_review`` with the iteration's own arguments).
+# Builds the review of one clip or part from its ``prompt``, ``scene``, ``start`` and ``discard_label`` (``make_video_review`` with the iteration's own arguments).
 ReviewFactory = Callable[..., Callable[[Path], None]]
 
 
 @dataclass(frozen=True)
 class _EditedPrompt:
-    """The prompt a retake of a single clip or part 1 was given, and the text its ``{a|b}`` choices were drawn as."""
+    """What the retakes of a single clip or part 1 changed: the prompt and the scene, each ``None`` while unchanged.
 
-    text: str
-    drawn: str
+    ``drawn`` and ``scene`` are the texts with their ``{a|b}`` choices made, once, when the retake happened.
+    """
+
+    text: str | None = None
+    drawn: str | None = None
+    scene: str | None = None
+
+
+def _merge_edit(edit: _EditedPrompt | None, retaken: VideoRetaken) -> _EditedPrompt | None:
+    """Return *edit* with what *retaken* changed; a text the retake leaves out stays as *edit* had it, and a new one has its choices drawn here."""
+    if retaken.prompt is None and retaken.scene is None:
+        return edit
+    earlier = edit or _EditedPrompt()
+    text, drawn = (earlier.text, earlier.drawn) if retaken.prompt is None else (retaken.prompt, expand_random_choices(retaken.prompt))
+    scene = earlier.scene if retaken.scene is None else expand_random_choices(retaken.scene)
+    return _EditedPrompt(text, drawn, scene)
 
 
 def _with_edited_prompt(request: VideoGenerationRequest, edit: _EditedPrompt) -> VideoGenerationRequest:
-    """Return *request* with *edit* as its prompt: the planned rewrite and your own text no longer apply, the scene stays as sent."""
+    """Return *request* with *edit* applied.
+
+    An edited prompt replaces the planned rewrite and your own text; the scene stays as sent. An edited scene replaces the sent one, rewrite
+    included, and the action stays as it is. Your own scene text is the edit when the request keeps your own prompt text (a rewrite made
+    before the job), so Reuse puts it in the own Scene box.
+    """
+    if edit.text is not None:
+        request = replace(request, prompt=edit.text, resolved_prompt=edit.drawn, enhanced_prompt=None, prompt_input=None)
+    if edit.scene is None:
+        return replace(request, resolved_scene=request.sent_scene, enhanced_scene=None)
     return replace(
         request,
-        prompt=edit.text,
-        resolved_prompt=edit.drawn,
-        enhanced_prompt=None,
-        prompt_input=None,
-        resolved_scene=request.sent_scene,
+        scene=edit.scene,
+        resolved_scene=edit.scene,
         enhanced_scene=None,
+        scene_input=edit.scene if request.prompt_input is not None else None,
     )
 
 
@@ -620,12 +641,17 @@ def _run_parts(
             part 1's is set on its request, so the backend finds it as it does every later part's. Without an upscale the runner
             calls each part's review after the part succeeds and before it becomes the newest part; with one the backend calls it.
             The text a part is approved with for the next part replaces that part's text only, and the saved record holds it.
+            A scene a part is approved or retaken with replaces the scene of the later parts (from the next one, or from the retaken one); the saved
+            record holds the scenes of parts 2..N as ``next_scenes`` once one changed.
 
     Returns:
         The outcome and the last request that ran (the end of the audio track range).
     """
     count = len(parts)
     texts = list(part_texts(request.next_parts, count - 1))
+    # The scene each part after part 1 is sent, drawn; a review changes the ones from its part on.
+    scenes = [request.sent_scene] * (count - 1)
+    scenes_changed = False
     # Your own text per box, kept in step with *texts* when the record holds one; an edited prompt replaces both entries.
     inputs = list(part_texts(request.next_parts_input, count - 1)) if request.next_parts_input else None
     edited = False
@@ -642,6 +668,7 @@ def _run_parts(
             if review is None
             else review(
                 prompt=_sent_action(request),
+                scene=request.sent_scene,
                 start=review_start(request.extend, num_frames=request.num_frames, upscale=bool(request.upscale)),
                 discard_label=discard_label(1, extends),
                 next_part=first_next,
@@ -660,6 +687,7 @@ def _run_parts(
             with _part_errors(1, count):
                 timed_review(first_request.review, artifacts)(Path(artifacts.video_path))
         edited = _apply_next_edit(first_next, texts, inputs, 0)
+        scenes_changed = _apply_scene_edit(scenes, first_next.edited_scene, 0)
         newest = Path(artifacts.video_path)
         first = build_video_config_payload(first_request, artifacts)
         spent = artifacts.generation_time
@@ -689,6 +717,7 @@ def _run_parts(
                             done=done,
                             seed=seed,
                             action=action,
+                            scene=scenes[index - 2],
                             step_callback=step_callback,
                         )
                         record = _chain_record(
@@ -701,12 +730,14 @@ def _run_parts(
                             longest_part=longest_part,
                             next_parts=clean_part_lines(texts) if edited else None,
                             next_parts_input=clean_part_lines(inputs) if edited and inputs is not None else None,
+                            next_scenes=tuple(scenes) if scenes_changed else None,
                         )
                         part_review = (
                             None
                             if review is None
                             else review(
                                 prompt=action,
+                                scene=scenes[index - 2],
                                 start=review_start(last.extend, num_frames=last.num_frames, upscale=bool(last.upscale)),
                                 discard_label=discard_label(index, extends),
                                 next_part=next_part,
@@ -721,7 +752,9 @@ def _run_parts(
                             timed_review(part_review, part_artifacts)(folder / last.filename)
                 except VideoRetaken as retaken:
                     # Only this part is made again, with a new seed and the edited prompt, if any; the finished parts and the later texts stay.
+                    # An edited scene goes to this part and every later one.
                     seed = announce_retake(seed_min=seeds[0], seed_max=seeds[1])
+                    scenes_changed = _apply_scene_edit(scenes, retaken.scene, index - 2) or scenes_changed
                     if retaken.prompt is not None:
                         texts[index - 2] = retaken.prompt
                         if inputs is not None:
@@ -740,6 +773,7 @@ def _run_parts(
                 _label_failure(artifacts, index, count, outcome)
                 return outcome, last
             edited = _apply_next_edit(next_part, texts, inputs, index - 1) or edited
+            scenes_changed = _apply_scene_edit(scenes, next_part.edited_scene if next_part is not None else None, index - 1) or scenes_changed
             newest = folder / last.filename
             spent += part_artifacts.generation_time
             done += part.frames
@@ -764,6 +798,17 @@ def _apply_next_edit(next_part: NextPart | None, texts: list[str], inputs: list[
     texts[slot] = next_part.edited
     if inputs is not None:
         inputs[slot] = next_part.edited
+    return True
+
+
+def _apply_scene_edit(scenes: list[str], scene: str | None, start: int) -> bool:
+    """Set *scene*, its ``{a|b}`` choices drawn once, on every entry of *scenes* from *start*; return whether there was one.
+
+    The review leaves the scene in ``NextPart.edited_scene`` or ``VideoRetaken.scene`` (``None`` keeps the scenes), and a blank scene is a change too.
+    """
+    if scene is None:
+        return False
+    scenes[start:] = [expand_random_choices(scene)] * len(scenes[start:])
     return True
 
 
@@ -873,11 +918,11 @@ def _between_parts(skip: SkipSignal, *, progress_callback: ProgressCallback | No
 
 
 def _part_request(
-    request: VideoGenerationRequest, part: ExtendPart, *, source: Any, folder: Path, name: str, done: int, seed: int, action: str, step_callback: ProgressCallback
+    request: VideoGenerationRequest, part: ExtendPart, *, source: Any, folder: Path, name: str, done: int, seed: int, action: str, scene: str, step_callback: ProgressCallback
 ) -> VideoGenerationRequest:
     """Return the request of an Extend part after part 1: it continues *source* and writes *name* in *folder*.
 
-    The part sends the one scene part 1 used (``VideoGenerationRequest.sent_scene``) and *action*, its own text with ``{a|b}`` choices made; an empty
+    The part sends its own *scene* (part 1's, unless a review changed it from some part on) and *action*, its own text with ``{a|b}`` choices made; an empty
     *action* sends the scene alone. The references and LoRAs stay; the start and last images belong to part 1, and the audio track
     starts where the *done* frames so far end. Nothing is enhanced again, so part 1's enhanced texts are not applied to it.
     """
@@ -892,7 +937,7 @@ def _part_request(
         audio_track=AudioTrack(track.path, round(track.start + done / source.fps, 6)) if track is not None else None,
         resolved_prompt=action,
         enhanced_prompt=None,
-        resolved_scene=request.sent_scene,
+        resolved_scene=scene,
         enhanced_scene=None,
         output_dir=str(folder),
         filename=name,
@@ -911,10 +956,12 @@ def _chain_record(
     longest_part: float | None,
     next_parts: tuple[str, ...] | None = None,
     next_parts_input: tuple[str, ...] | None = None,
+    next_scenes: tuple[str, ...] | None = None,
 ) -> Callable[[VideoWorkingArtifacts], dict[str, Any]]:
     """Return the builder of the payload a chain's file carries after part *parts* (part 1's payload brought up to date).
 
-    *next_parts* and *next_parts_input* replace the texts part 1's payload holds, when a part was retaken with an edited prompt.
+    *next_parts* and *next_parts_input* replace the texts part 1's payload holds, when a part was retaken with an edited prompt; *next_scenes*
+    records the scenes of parts 2..N once a review changed one.
     """
 
     def _record(artifacts: VideoWorkingArtifacts) -> dict[str, Any]:
@@ -928,6 +975,7 @@ def _chain_record(
             longest_part=longest_part,
             next_parts=next_parts,
             next_parts_input=next_parts_input,
+            next_scenes=next_scenes,
         )
 
     return _record

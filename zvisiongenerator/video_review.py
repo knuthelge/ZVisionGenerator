@@ -45,11 +45,13 @@ class VideoRetaken(Exception):
 
     Attributes:
         prompt: The edited prompt of the retake, or ``None`` to keep the text.
+        scene: The edited scene of the retake, stripped, for the part and every later one; ``""`` is a blank scene and ``None`` keeps it.
     """
 
-    def __init__(self, prompt: str | None = None) -> None:
-        super().__init__(prompt)
+    def __init__(self, prompt: str | None = None, scene: str | None = None) -> None:
+        super().__init__(prompt, scene)
         self.prompt = prompt
+        self.scene = scene
 
 
 @dataclass
@@ -59,10 +61,13 @@ class NextPart:
     Attributes:
         text: What the next part would be sent now (``{a|b}`` choices not drawn yet, blank for a part with no text).
         edited: The text the user approved the review with, stripped and possibly blank, or ``None`` to keep *text*.
+        edited_scene: The scene the user approved the review with for the next part and every one after it, stripped and possibly
+            blank, or ``None`` to keep it.
     """
 
     text: str
     edited: str | None = None
+    edited_scene: str | None = None
 
 
 def timed_review(review: Callable[[Path], None], artifacts: VideoWorkingArtifacts) -> Callable[[Path], None]:
@@ -118,6 +123,7 @@ def make_video_review(
     completed_iterations: int,
     total_iterations: int,
     prompt: str,
+    scene: str,
     start: float,
     discard_label: str,
     upscale: bool,
@@ -127,15 +133,16 @@ def make_video_review(
 
     The callable is called with the path of the clip (the decoded half-size render before an upscale), shows it and waits for the
     decision. It returns on approve only: it raises ``VideoDiscarded`` on the third action, ``VideoRetaken`` (with the edited
-    prompt, if any) on retake, ``VideoSkipped`` on Next and ``VideoCancelled`` on Quit (which stays queued).
+    prompt and scene, if any) on retake, ``VideoSkipped`` on Next and ``VideoCancelled`` on Quit (which stays queued).
 
     Without a *progress_callback* the job runs in a terminal: the path and the choices are printed, and after a retake the new
-    prompt is asked for with ``SkipSignal.read_line``, which also starts the key listener again. A web job's edit comes with its
-    decision.
+    prompt and the scene are asked for with ``SkipSignal.read_lines``, which also starts the key listener again. A web job's edit
+    comes with its decision.
 
     With a *next_part* the review offers its text (``next_prompt`` of the payload; the choices line lists ``e`` in a terminal),
-    and an approval may come with a replacement, which the callable leaves in ``next_part.edited``: an approve cannot return it,
-    as a backend calls the review in the middle of its workflow and ignores what it returns.
+    and an approval may come with a replacement text and scene, which the callable leaves in ``next_part.edited`` and
+    ``next_part.edited_scene``: an approve cannot return them, as a backend calls the review in the middle of its workflow and
+    ignores what it returns.
 
     Args:
         skip: The job's control signal; its review state carries the decision.
@@ -146,6 +153,7 @@ def make_video_review(
         completed_iterations: Finished iterations when the review starts.
         total_iterations: Iterations in the batch.
         prompt: The text of the clip or part, as it was sent.
+        scene: The scene of the clip or part, as it was sent and as later parts will be (``""`` without one).
         start: The second where the new footage starts (see :func:`review_start`).
         discard_label: What the third action is called (see :func:`discard_label`).
         upscale: Whether an upscale follows the approval.
@@ -171,6 +179,7 @@ def make_video_review(
                 "iteration": ran_iterations,
                 "attempt": attempt,
                 "prompt": prompt,
+                "scene": scene,
                 "start": start,
                 "discard_label": discard_label,
                 **next_prompt,
@@ -186,42 +195,72 @@ def make_video_review(
         if decision == "discard":
             raise VideoDiscarded
         if decision == "retake":
-            raise VideoRetaken(_retake_prompt(skip, prompt, terminal=terminal))
+            raise VideoRetaken(*_retake_texts(skip, prompt, scene, terminal=terminal, later=next_part is not None))
         if decision == "skip":
             raise VideoSkipped
         if next_part is not None:
             if decision == "approve_edit":
-                next_part.edited = _next_part_text(skip, next_part.text)
+                next_part.edited, next_part.edited_scene = _next_part_texts(skip, next_part.text, scene)
             elif decision == "approve" and not terminal:
-                text = skip.take_prompt()
-                next_part.edited = None if text is None else text.strip()
+                texts = skip.take_texts()
+                next_part.edited = None if texts.prompt is None else texts.prompt.strip()
+                next_part.edited_scene = _scene_edit(texts.scene, scene)
 
     return _review
 
 
-def _retake_prompt(skip: SkipSignal, current: str, *, terminal: bool) -> str | None:
-    """Return the edited prompt of a retake, or ``None`` to keep *current*.
+def _scene_edit(answer: str | None, shown: str) -> str | None:
+    """Return the scene a decision was given, stripped (``""`` is a blank scene), or ``None`` to keep the one *shown*.
 
-    In a terminal the ``r`` key has stopped the key listener, so ``read_line`` must always follow; it starts the listener again, also
-    when showing the text fails. A blank answer keeps the text. A web job's edit is read only here, for a retake.
+    ``None`` and a scene equal to *shown* once stripped are no change.
+    """
+    if answer is None:
+        return None
+    text = answer.strip()
+    return None if text == shown.strip() else text
+
+
+def _scene_question(*, next_part: bool, later: bool) -> str:
+    """Return the terminal question for the scene: of the next part and the ones after it (*next_part*), of this part and the ones after it (*later*), or of this clip."""
+    if next_part:
+        return "New scene for the next part and the ones after it (Enter keeps it): "
+    if later:
+        return "New scene for this part and the ones after it (Enter keeps it): "
+    return "New scene (Enter keeps it): "
+
+
+def _show_scene(scene: str) -> None:
+    """Print the scene a terminal review is about to ask for, ``(none)`` when blank."""
+    print(f"Scene: {scene if scene.strip() else '(none)'}", flush=True)
+
+
+def _retake_texts(skip: SkipSignal, current: str, scene: str, *, terminal: bool, later: bool) -> tuple[str | None, str | None]:
+    """Return the edited prompt and scene of a retake; ``None`` keeps *current* or *scene*.
+
+    *later* is whether parts follow the one under review, which a new scene also reaches. In a terminal the ``r`` key has stopped the
+    key listener, so ``read_lines`` must always follow; it starts the listener again, also when showing the texts fails. Enter keeps
+    a text (a terminal cannot blank the scene). A web job's edit is read only here, for a retake.
     """
     if not terminal:
-        return (skip.take_prompt() or "").strip() or None
+        texts = skip.take_texts()
+        return (texts.prompt or "").strip() or None, _scene_edit(texts.scene, scene)
     try:
         print(f"Prompt: {current}", flush=True)
+        _show_scene(scene)
     finally:
-        answer = skip.read_line("New prompt (Enter keeps it): ")
-    return answer.strip() or None
+        answers = skip.read_lines("New prompt (Enter keeps it): ", _scene_question(next_part=False, later=later))
+    return answers[0].strip() or None, _scene_edit(answers[1].strip() or None, scene)
 
 
-def _next_part_text(skip: SkipSignal, current: str) -> str | None:
-    """Return the text a terminal user typed for the next part, or ``None`` to keep *current*.
+def _next_part_texts(skip: SkipSignal, current: str, scene: str) -> tuple[str | None, str | None]:
+    """Return the text and the scene a terminal user typed for the next part (and the ones after it); ``None`` keeps *current* or *scene*.
 
-    The ``e`` key has stopped the key listener, so ``read_line`` must always follow; it starts the listener again, also when
-    showing the text fails. Enter keeps the text; anything else, stripped, replaces it.
+    The ``e`` key has stopped the key listener, so ``read_lines`` must always follow; it starts the listener again, also when
+    showing the texts fails. Enter keeps a text; anything else, stripped, replaces it.
     """
     try:
         print(f"Next part: {current}", flush=True)
+        _show_scene(scene)
     finally:
-        answer = skip.read_line("New text for the next part (Enter keeps it): ")
-    return answer.strip() or None
+        answers = skip.read_lines("New text for the next part (Enter keeps it): ", _scene_question(next_part=True, later=True))
+    return answers[0].strip() or None, _scene_edit(answers[1].strip() or None, scene)

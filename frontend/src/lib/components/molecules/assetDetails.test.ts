@@ -156,6 +156,29 @@ describe('the texts below the card', () => {
     expect(labels(asset)).toEqual([['Your scene', 'castle'], ['Your prompt', 'knight'], ['Negative prompt', 'blur'], ['Part 2', 'Dust floats.'], ['Part 3', 'An ear flicks.']]);
   });
 
+  describe('a scene changed at a later part', () => {
+    const parts = (recorded: Record<string, unknown>) => labels(clip({ prompt: 'One.', ...recorded }));
+
+    it('shows the new scene before the part it starts at, and nothing where the scene stays', () => {
+      expect(parts({ scene: 'A', next_parts: ['p2', 'p3'], next_scenes: ['A', 'B'] })).toEqual([['Part 2', 'p2'], ['Scene from part 3', 'B'], ['Part 3', 'p3']]);
+    });
+
+    it('shows a blank scene as None', () => {
+      expect(parts({ scene: 'A', next_parts: ['p2', 'p3'], next_scenes: ['', ''] })).toEqual([['Scene from part 2', 'None'], ['Part 2', 'p2'], ['Part 3', 'p3']]);
+    });
+
+    it('shows it once even when the part\'s own text is blank', () => {
+      expect(parts({ scene: 'A', next_parts: ['', ''], next_scenes: ['B', 'B'] })).toEqual([['Scene from part 2', 'B']]);
+    });
+
+    it('changes nothing for a file without it, and does not list it under More settings', () => {
+      expect(parts({ scene: 'A', next_parts: ['p2'] })).toEqual([['Part 2', 'p2']]);
+      const sections = assetDetailSections(clip({ scene: 'A', prompt: 'One.', next_parts: ['p2'], next_scenes: ['B'] }));
+      expect(sections.moreSettings.map((row) => row.label)).not.toContain('Next scenes');
+      expect(sections.texts.map((block) => block.id)).toEqual(['scene-part-2', 'part-2']);
+    });
+  });
+
   it('lists no text below the card for a file without settings', () => {
     expect(labels(image({}, { prompt: 'pic' }))).toEqual([]);
     expect(assetDetailSections(makeAudioAsset({ kind: null })).texts).toEqual([]);

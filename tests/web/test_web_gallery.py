@@ -1793,6 +1793,41 @@ def test_a_search_matches_the_texts_of_the_later_parts_sent_and_your_own(tmp_pat
     assert _search_ids([chain], "submarine") == set()
 
 
+def test_a_search_matches_the_scenes_a_review_changed_in_a_video_made_in_parts(tmp_path):
+    _make_plain_png(tmp_path / "plain.png")
+    base = list_gallery_assets(str(tmp_path))[0]
+    chain = replace(base, id="chain.mp4", name="chain.mp4", prompt="A busker plays.", scene="A square.", next_parts=("A crowd gathers.",), next_scenes=("A lighthouse at dusk.",))
+
+    assert _search_ids([chain], "lighthouse") == {"chain.mp4"}
+    assert _search_ids([chain], "submarine") == set()
+
+
+def test_the_recorded_next_scenes_reach_the_asset(tmp_path):
+    (tmp_path / "clip.mp4").write_bytes(b"\x00" * 8)
+    config = {
+        "schema": "zvisiongenerator.config.v1",
+        "workflow": "txt2vid",
+        "model": "ltx-8",
+        "scene": "A square.",
+        "frame_count": 121,
+        "parts": 3,
+        "next_parts": ["a", "b"],
+        "next_scenes": ["A square.", "A cave."],
+    }
+    with _video_probe_returning(config):
+        asset = _find_asset(list_gallery_assets(str(tmp_path)), "clip.mp4")
+
+    assert asset.next_scenes == ("A square.", "A cave.")
+
+
+def test_reuse_of_a_chain_whose_scene_changed_brings_back_part_ones_scene(tmp_path, monkeypatch):
+    monkeypatch.setattr("zvisiongenerator.web.gallery.supports_video_extend", lambda: True)
+
+    _, params = _video_reuse(tmp_path, {"frame_count": 481, "parts": 3, "scene": "A square.", "prompt": "A busker plays.", "next_parts": ["one", "two"], "next_scenes": ["A cave.", "A cave."]})
+
+    assert params["scene"] == "A square."
+
+
 def test_a_search_ignores_case_and_surrounding_spaces(tmp_path):
     _searchable_tree(tmp_path)
     assets = list_gallery_assets(str(tmp_path))

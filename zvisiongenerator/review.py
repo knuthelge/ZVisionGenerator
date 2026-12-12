@@ -58,9 +58,9 @@ def await_review_decision(
         review: The ``review`` payload of ``job_paused``.
         approved: The message the ``y`` key shows; the review's own default when ``None``.
         declined: The message the ``n`` key shows; the review's own default when ``None``.
-        asks_prompt: Whether the caller asks for a new prompt with ``SkipSignal.read_line`` after a retake (a video in a terminal).
+        asks_prompt: Whether the caller asks for a new prompt with ``SkipSignal.read_lines`` after a retake (a video in a terminal).
         edits_next: Whether the ``e`` key approves and lets the caller ask for the next part's text (a video part with a next part
-            in a terminal); the caller then asks with ``SkipSignal.read_line`` when the decision is ``"approve_edit"``.
+            in a terminal); the caller then asks with ``SkipSignal.read_lines`` when the decision is ``"approve_edit"``.
         **paused_extra: Further keys of ``job_paused``, such as the ``preview`` image.
 
     Returns:

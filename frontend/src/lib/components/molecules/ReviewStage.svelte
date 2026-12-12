@@ -5,7 +5,7 @@
   import { acceptsPageShortcut, hasOpenModal, inMenu, isPlainKey, isTyping, isUnfocusedTarget } from '$lib/keyboard';
   import { layout } from '$lib/state/layoutMode.svelte';
   import { claimPlayback, releasePlayback } from '$lib/state/nowPlaying';
-  import { isVideo, itemNoun, reviewDecisions, reviewHasSound, reviewLine, reviewVideoUrl, type ReviewSize } from '$lib/state/jobView';
+  import { isVideo, itemNoun, reviewDecisions, reviewHasSound, reviewLine, reviewSceneScope, reviewVideoUrl, type ReviewSize } from '$lib/state/jobView';
   import type { ActiveJobState } from '$lib/types';
   import ActionBar from './ActionBar.svelte';
   import ActionMenu, { type ActionMenuEntry } from './ActionMenu.svelte';
@@ -13,8 +13,8 @@
   import ReviewEditor from './ReviewEditor.svelte';
 
   type Decision = 'approve' | 'retake' | 'discard';
-  /** The edited prompt of a retake, or the edited text of the next part with an approve; a decision without one sends no body. */
-  type DecisionBody = { prompt: string } | { next_prompt: string };
+  /** The edited action of a retake or of the next part with an approve, and the edited scene; only what changed, and a decision without an edit sends no body. */
+  type DecisionBody = { prompt?: string; next_prompt?: string; scene?: string };
   type DecisionCallback = (jobId: string, body?: DecisionBody) => void | Promise<unknown>;
   /** Where a decision was made: the screen's buttons and keys, or the editor of the prompt. */
   type DecisionSource = 'screen' | 'editor';
@@ -49,6 +49,8 @@
   // Present, even empty, only when the video has a next part: Approve can then send it edited.
   const nextPrompt = $derived(video ? job.review?.next_prompt : undefined);
   const hasNext = $derived(nextPrompt !== undefined && decisions.includes('approve'));
+  // The scene the clip was sent with, present (even empty) for a video: the editor can then change it.
+  const scene = $derived(video ? job.review?.scene : undefined);
   const nextNumber = $derived(job.videoPart ? job.videoPart.part + 1 : null);
   const nextHeading = $derived(job.videoPart && nextNumber ? `Part ${nextNumber} of ${job.videoPart.parts}` : 'Next part');
 
@@ -138,9 +140,13 @@
     (again ?? root)?.focus();
   }
 
-  async function submitEdited(text: string | null): Promise<void> {
-    if (editing === 'retake') await decide('retake', text === null ? undefined : { prompt: text }, 'editor');
-    else await decide('approve', text === null ? undefined : { next_prompt: text }, 'editor');
+  async function submitEdited(text: string | null, newScene: string | null): Promise<void> {
+    const kind = editing;
+    const body: DecisionBody = {
+      ...(text === null ? {} : kind === 'retake' ? { prompt: text } : { next_prompt: text }),
+      ...(newScene === null ? {} : { scene: newScene })
+    };
+    await decide(kind === 'retake' ? 'retake' : 'approve', Object.keys(body).length > 0 ? body : undefined, 'editor');
   }
 
   /** A tap on the clip puts the keyboard away, so the clip grows back; the tap itself still lands. */
@@ -276,32 +282,36 @@
             <ReviewEditor
               id={EDITOR_ID}
               heading="Retake"
-              boxLabel="Prompt"
+              boxLabel="Action"
               placeholder="What happens"
               submitLabel="Retake"
               action="retake"
               text={prompt}
+              {scene}
+              sceneScope={reviewSceneScope('retake', job.videoPart)}
               focus={editorFocus}
               sending={busy}
               {offline}
               refusal={refusal?.source === 'editor' ? refusal.reason : null}
-              onsubmit={(text) => void submitEdited(text)}
+              onsubmit={(text, newScene) => void submitEdited(text, newScene)}
               onclose={() => void closeEditor()}
             />
           {:else if editing === 'next'}
             <ReviewEditor
               id={EDITOR_ID}
               heading={nextHeading}
-              boxLabel={nextNumber ? `Prompt of part ${nextNumber}` : 'Prompt of the next part'}
+              boxLabel={nextNumber ? `Action of part ${nextNumber}` : 'Action of the next part'}
               placeholder="Leave empty to carry on from this clip"
               submitLabel="Approve and continue"
               action="approve-next"
               text={nextPrompt ?? ''}
+              {scene}
+              sceneScope={reviewSceneScope('next', job.videoPart)}
               focus={editorFocus}
               sending={busy}
               {offline}
               refusal={refusal?.source === 'editor' ? refusal.reason : null}
-              onsubmit={(text) => void submitEdited(text)}
+              onsubmit={(text, newScene) => void submitEdited(text, newScene)}
               onclose={() => void closeEditor()}
             />
           {:else}

@@ -129,6 +129,8 @@ class GalleryAsset:
     # The text sent to parts 2..N of a video made with Auto chain, by position, and the user's own text for each box when any was sent enhanced.
     next_parts: tuple[str, ...] = ()
     next_parts_input: tuple[str, ...] = ()
+    # The scene sent to parts 2..N, by position; only when a review changed a scene.
+    next_scenes: tuple[str, ...] = ()
     # The image a first-and-last-frame clip ends on.
     end_image_path: str | None = None
     # The audio file a clip followed, where in it the clip's sound started and where it ended.
@@ -277,10 +279,10 @@ def _scan_output_root(root: Path) -> tuple[list[ScannedFile], bool]:
 def _matches_query(asset: GalleryAsset, needle: str) -> bool:
     """Return whether *needle* (already casefolded) is in what the search reads of the asset.
 
-    That is its recorded prompt and scene, the prompt and scene the user wrote for an enhanced file, the texts of its later parts (sent and
+    That is its recorded prompt and scene, the prompt and scene the user wrote for an enhanced file, the texts and scenes of its later parts (sent and
     your own), a song's lyrics and its file name.
     """
-    texts = (asset.prompt, asset.scene, asset.prompt_input, asset.scene_input, *asset.next_parts, *asset.next_parts_input, asset.audio.get("lyrics"), asset.name)
+    texts = (asset.prompt, asset.scene, asset.prompt_input, asset.scene_input, *asset.next_parts, *asset.next_parts_input, *asset.next_scenes, asset.audio.get("lyrics"), asset.name)
     return any(needle in text.casefold() for text in texts if text)
 
 
@@ -1034,6 +1036,7 @@ def _build_gallery_asset(root: Path, file: ScannedFile, facts: dict[str, Any], s
         longest_part=metadata["longest_part"],
         next_parts=metadata["next_parts"],
         next_parts_input=metadata["next_parts_input"],
+        next_scenes=metadata["next_scenes"],
         audio={**metadata["audio"], "bytes": file.size} if metadata["audio"] else metadata["audio"],
         starred=asset_id in starred,
         copied_from=_source_with_asset_id(root, {"path": metadata["copied_from"], "width": None, "height": None, "workflow": None}) if metadata["copied_from"] else None,
@@ -1121,6 +1124,7 @@ def _asset_metadata(asset_path: Path, kind: str, facts: dict[str, Any]) -> dict[
         "longest_part": recorded.longest_part,
         "next_parts": recorded.next_parts,
         "next_parts_input": recorded.next_parts_input,
+        "next_scenes": recorded.next_scenes,
         "audio": audio_asset_facts(config, facts.get("audio")) if kind == "audio" else {},
         "recorded": config,
         "fps": optional_float(video_metadata.get("fps")),
