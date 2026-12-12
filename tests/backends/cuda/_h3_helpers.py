@@ -81,6 +81,24 @@ def tiny_transformer(seed: int = 0):
     return model.eval()
 
 
+class RowwiseLinear(torch.nn.Module):
+    """A linear layer whose every output row is computed on its own, so its rounding does not depend on how many rows it is given."""
+
+    def __init__(self, linear: torch.nn.Linear) -> None:
+        super().__init__()
+        self.weight, self.bias, self.out_features = linear.weight, linear.bias, linear.out_features
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return (x[..., None, :] * self.weight).sum(-1) + self.bias
+
+
+def rowwise_projections(transformer):
+    """Replace the four fp32 patch projections and heads of *transformer* by row-wise linears with the same weights, and return it."""
+    for name in ("proj_in", "audio_proj_in", "proj_out", "audio_proj_out"):
+        setattr(transformer, name, RowwiseLinear(getattr(transformer, name)))
+    return transformer
+
+
 def tiny_layout() -> SimpleNamespace:
     """Return a tiny packed layout: 4 text rows, 6 audio rows and 4 video rows, with the structural tensors the forward takes."""
     from diffusers.modular_pipelines.minimax_h3.before_denoise import MiniMaxH3PrepareLayoutStep

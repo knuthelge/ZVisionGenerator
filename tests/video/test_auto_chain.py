@@ -56,18 +56,26 @@ class TestRealPlannerOnACudaCard:
         args.width, args.height = 1920, 1088
         return args
 
-    def test_an_upscaled_h3_clip_at_1920x1088_is_planned_in_379_frame_windows(self):
+    def test_an_upscaled_h3_clip_at_1920x1088_is_planned_in_549_frame_windows(self):
         decision = _decide(self._h3_args(685), machine=self._machine(), weights=MemoryWeights(), family="h3")
 
-        assert [part.frames for part in decision.parts] == [379, 306]  # 396-frame windows are Too large with the room
+        assert [part.frames for part in decision.parts] == [549, 136]  # 566-frame windows are Too large with the room
 
     def test_two_references_do_not_shorten_the_windows_of_an_upscaled_h3_clip_at_1920x1088(self):
+        args = self._h3_args(685)
+        args.reference_paths = ["first.png", "second.png"]
+
+        decision = _decide(args, machine=self._machine(), weights=MemoryWeights(), family="h3")
+
+        assert [part.frames for part in decision.parts] == [549, 136]  # the latent upscaler sets the window, whatever the references add to the transformer
+
+    def test_a_20_s_upscaled_h3_clip_at_1920x1088_with_two_references_is_one_clip(self):
         args = self._h3_args(481)
         args.reference_paths = ["first.png", "second.png"]
 
         decision = _decide(args, machine=self._machine(), weights=MemoryWeights(), family="h3")
 
-        assert [part.frames for part in decision.parts] == [379, 102]  # the latent upscaler sets the window, whatever the references add to the transformer
+        assert decision == AutoChainDecision()
 
     def test_the_room_is_taken_from_the_card_only_where_parts_are_sized(self):
         machine = self._machine()
@@ -76,16 +84,16 @@ class TestRealPlannerOnACudaCard:
         assert leave_room(machine).system_bytes == machine.system_bytes
 
     def test_a_clip_that_is_tight_but_would_be_too_large_with_the_room_is_split_when_auto_chain_is_on(self):
-        args = self._h3_args(396)
+        args = self._h3_args(566)
         job = args_memory_job(args, "h3")
 
         assert judge(job, self._machine(), MemoryWeights()).status == TIGHT  # the label of the clip itself, as without Auto chain
         assert judge(job, leave_room(self._machine()), MemoryWeights()).status == TOO_LARGE
         decision = _decide(args, machine=self._machine(), weights=MemoryWeights(), family="h3")
-        assert decision.parts is not None and max(part.window for part in decision.parts) < 396
+        assert decision.parts is not None and max(part.window for part in decision.parts) < 566
 
     def test_a_clip_that_is_tight_with_the_room_left_free_is_one_clip(self):
-        decision = _decide(self._h3_args(379), machine=self._machine(), weights=MemoryWeights(), family="h3")
+        decision = _decide(self._h3_args(549), machine=self._machine(), weights=MemoryWeights(), family="h3")
 
         assert decision == AutoChainDecision()
 
@@ -102,7 +110,7 @@ class TestRealPlannerOnACudaCard:
     def test_the_same_clip_without_auto_chain_keeps_its_own_label_on_the_whole_budget(self):
         machine = self._machine()
 
-        for frames, status in ((328, FITS), (345, FITS), (362, FITS), (379, TIGHT), (413, TIGHT), (430, TOO_LARGE)):
+        for frames, status in ((328, FITS), (481, FITS), (532, TIGHT), (549, TIGHT), (583, TIGHT), (600, TOO_LARGE)):
             assert judge(args_memory_job(self._h3_args(frames), "h3"), machine, MemoryWeights()).status == status
 
     def test_a_mac_plans_exactly_as_before(self):

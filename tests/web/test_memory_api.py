@@ -925,7 +925,7 @@ def test_the_memory_answer_and_the_auto_chain_decision_plan_a_job_alike(chain_mo
         assert decision.reason == answer["parts_reason"]
 
 
-@pytest.mark.parametrize(("frames", "status", "parts"), [(379, "tight", None), (396, "tight", 2), (685, "too_large", 2)])
+@pytest.mark.parametrize(("frames", "status", "parts"), [(549, "tight", None), (566, "tight", 2), (685, "too_large", 2)])
 def test_the_chain_of_a_row_is_the_plan_auto_chain_makes_with_room_left_for_other_programs(frames, status, parts):
     """A real H3 job on a 10 GB card: the row's own status is graded on the whole budget, yet a Tight row that Auto chain would not run as one clip is chained."""
     from tests._factories import video_config

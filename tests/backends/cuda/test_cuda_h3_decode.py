@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import weakref
 import warnings
 from unittest.mock import patch
 
@@ -19,7 +21,9 @@ from zvisiongenerator.backends.cuda.video.h3.audio import AUDIO_SAMPLE_RATE, dec
 from zvisiongenerator.backends.cuda.video.h3.decode import (  # noqa: E402
     PIXEL_MEAN,
     PIXEL_STD,
+    decode_chunked,
     decode_video,
+    denormalise,
     iter_decoded_chunks,
     load_video_vae,
     to_uint8,
@@ -108,6 +112,110 @@ class TestChunkedDecode:
             assert len(calls) == 1
             list(chunks)
         assert len(calls) == 2
+
+
+def _whole_tensor_to_uint8(video: torch.Tensor) -> torch.Tensor:
+    """Return what ``to_uint8`` produced before it worked in slices: three whole-tensor fp32 temporaries."""
+    mean = torch.tensor(PIXEL_MEAN).view(1, -1, 1, 1, 1)
+    std = torch.tensor(PIXEL_STD).view(1, -1, 1, 1, 1)
+    pixels = (video.float() * std + mean).clamp(0, 1)
+    return (pixels * 255).round().to(torch.uint8)[0].permute(1, 2, 3, 0)
+
+
+def _view_overlap_chunks(vae, z: torch.Tensor):
+    """Yield the chunks as ``iter_decoded_chunks`` did before the overlap was copied: the overlap is a view of its clip."""
+    tokens_chunk_size = vae.tokens_chunk_size
+    token_drop = vae.config.token_drop
+    chunk_num_frames = tokens_chunk_size * vae.temporal_compression_ratio
+    num_tokens = z.shape[2] + token_drop
+    pad_tokens = (-num_tokens) % tokens_chunk_size
+    num_chunks = (num_tokens + pad_tokens) // tokens_chunk_size - int(token_drop > 0)
+    if pad_tokens > 0:
+        z = torch.cat([z, z[:, :, -1:].repeat(1, 1, pad_tokens, 1, 1)], dim=2)
+    overlap = None
+    for index in range(num_chunks):
+        start = index * tokens_chunk_size
+        clip = vae._decode_clip(z[:, :, start : start + tokens_chunk_size + vae.token_overlap])
+        for part in range(int(token_drop > 0) + 1):
+            frame_start = part * chunk_num_frames
+            chunk = clip[:, :, frame_start : frame_start + chunk_num_frames][:, :, vae.frame_pre_padding :]
+            if part == 0:
+                if overlap is not None:
+                    chunk = vae._blend(overlap, chunk, vae.frame_overlap, dim=-3)
+                yield chunk
+            else:
+                overlap = chunk
+    if overlap is not None:
+        yield overlap
+
+
+class TestMemorySavingsKeepTheFramesIdentical:
+    @pytest.mark.parametrize("frames", [3, 4, 7, 9, 12, 17, 22])  # one, two, three and four clips; padded and pad-free lengths
+    def test_the_chunks_equal_the_ones_with_a_view_overlap_bitwise(self, vae, frames):
+        z = denormalise(vae, _latents(frames))
+        with torch.no_grad():
+            expected = [chunk.clone() for chunk in _view_overlap_chunks(vae, z)]
+            chunks = list(iter_decoded_chunks(vae, z))
+        assert len(chunks) == len(expected)
+        assert all(torch.equal(chunk, reference) for chunk, reference in zip(chunks, expected, strict=True))
+
+    @pytest.mark.parametrize("frames", [3, 4, 7, 9, 12, 17, 22])
+    def test_the_frames_equal_the_whole_tensor_conversion_of_the_old_chunks_bitwise(self, vae, frames):
+        latents = _latents(frames)
+        z = denormalise(vae, latents)
+        with torch.no_grad():
+            expected = np.concatenate([_whole_tensor_to_uint8(chunk).numpy() for chunk in _view_overlap_chunks(vae, z)])
+            decoded = np.stack(decode_chunked(vae, latents))
+        assert 0 <= expected.shape[0] - decoded.shape[0] < 17  # the trailing pad frames are cut
+        assert np.array_equal(decoded, expected[: decoded.shape[0]])
+
+    @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16])
+    @pytest.mark.parametrize("slice_frames", [1, 2, 3, 4, 100])
+    def test_to_uint8_slices_give_the_whole_tensor_output_whatever_their_size(self, slice_frames, dtype):
+        video = (torch.randn(1, 3, 7, 5, 6, generator=torch.Generator().manual_seed(3)) * 1.5).to(dtype)
+        assert torch.equal(to_uint8(video, slice_frames), _whole_tensor_to_uint8(video))
+
+    def test_to_uint8_leaves_an_fp32_input_unchanged(self):
+        video = torch.randn(1, 3, 5, 4, 4, generator=torch.Generator().manual_seed(4))
+        before = video.clone()
+        to_uint8(video, 2)
+        assert torch.equal(video, before)
+
+    def test_to_uint8_returns_one_contiguous_frame_batch(self):
+        out = to_uint8(torch.zeros(1, 3, 5, 4, 6), 2)
+        assert out.shape == (5, 4, 6, 3) and out.is_contiguous()
+
+
+class TestMemorySavingsFreeWhatIsDone:
+    def test_the_overlap_does_not_share_storage_with_its_clip(self, vae):
+        clips = []
+        decode_clip = vae._decode_clip
+        monkey_clip = lambda z: clips.append(decode_clip(z)) or clips[-1]  # noqa: E731
+        with patch.object(vae, "_decode_clip", monkey_clip), torch.no_grad():
+            chunks = list(iter_decoded_chunks(vae, denormalise(vae, _latents(17))))
+        clip_storages = {clip.untyped_storage().data_ptr() for clip in clips}
+        assert len(chunks) == 4 and len(clips) == 3
+        assert chunks[-1].untyped_storage().data_ptr() not in clip_storages  # the last chunk is the final overlap
+        assert not any(chunk.untyped_storage().data_ptr() in clip_storages for chunk in chunks[1:])  # blended chunks are new tensors
+
+    def test_each_clip_and_chunk_is_freed_before_the_next_clip_is_decoded(self, vae):
+        clip_refs, chunk_refs, alive_at_decode = [], [], []
+        decode_clip = vae._decode_clip
+
+        def recording_clip(z):
+            gc.collect()
+            alive_at_decode.append(sum(ref() is not None for ref in clip_refs + chunk_refs))
+            clip = decode_clip(z)
+            clip_refs.append(weakref.ref(clip))
+            return clip
+
+        def recording_to_uint8(chunk, *args):
+            chunk_refs.append(weakref.ref(chunk))
+            return to_uint8(chunk, *args)
+
+        with patch.object(vae, "_decode_clip", recording_clip), patch("zvisiongenerator.backends.cuda.video.h3.decode.to_uint8", recording_to_uint8):
+            decode_video(vae, _latents(22))  # four clips
+        assert alive_at_decode == [0, 0, 0, 0]
 
 
 # --- the public decode -------------------------------------------------------------------------------------------

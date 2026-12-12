@@ -183,10 +183,10 @@ class _FakePipeline:
 
     def __init__(self, env: SimpleNamespace) -> None:
         self.env = env
+        self.video_vae = object()  # the low-memory pipeline loads it just before the decode
 
     def _decode_video(self, rows: Any, num_latent_frames: int, latent_height: int, latent_width: int) -> np.ndarray:
-        self.env.decoded.append((np.array(rows), num_latent_frames, latent_height, latent_width))
-        return _clip(self.env, _grid(self.env.frames), latent_height * 16, latent_width * 16)[0]
+        raise AssertionError("the fork's whole-clip decode holds every chunk and three float32 copies of the clip; the backend decodes chunk by chunk instead")
 
     def __call__(self, prompt: str, **kwargs: Any) -> SimpleNamespace:
         env = self.env
@@ -207,6 +207,7 @@ def env(tmp_path, monkeypatch):
         calls=[],
         pipes=[],
         decoded=[],
+        decode_inputs=[],
         staged=[],
         loads=[],
         converts=[],
@@ -258,7 +259,14 @@ def env(tmp_path, monkeypatch):
         video, audio = _clip(state, frames, kwargs["height"], kwargs["width"])
         return StagedClip(video, audio, state.sample_rate, _tail_of(frames, kwargs["height"], kwargs["width"]))
 
+    def decode_video_rows(vae: Any, video_config: Any, patch_size: Any, rows: Any, num_latent_frames: int, latent_height: int, latent_width: int, *, release: Any) -> np.ndarray:
+        state.released_by_decode = release
+        state.decoded.append((np.array(rows), num_latent_frames, latent_height, latent_width))
+        state.decode_inputs.append((vae, video_config, patch_size))
+        return _clip(state, _grid(state.frames), latent_height * 16, latent_width * 16)[0]
+
     monkeypatch.setattr(h3_video, "generate_conditioned", generate_conditioned)
+    monkeypatch.setattr(h3_video, "decode_video_rows", decode_video_rows)
     state.files = _make_files(tmp_path)
     monkeypatch.setattr(h3_video, "resolve_mlx_files", lambda *_a, **_k: state.files)
     monkeypatch.setattr(h3_video, "release_memory", lambda: setattr(state, "released", state.released + 1))
@@ -716,9 +724,18 @@ class TestSavedTail:
         stored = _stored(output, width=64, height=32, frame_count=124)
         assert stored is not None and stored.half is None and stored.curves is None
         np.testing.assert_array_equal(stored.full, _tail_of(124, 32, 64))
-        # The original decode ran on the same rows, once.
+        # The chunked decode ran on the same rows, once, with the pipeline's own VAE, config and patch.
         assert len(env.decoded) == 1 and env.decoded[0][1:] == (_latent_frames(124), 2, 4)
+        (pipe,) = env.pipes
+        assert env.decode_inputs == [(pipe.video_vae, pipe._video_config, pipe._dit_config.patch_size)]
         assert written.frames.shape[0] == 124
+
+    def test_the_decode_releases_memory_between_chunks_through_the_backends_helper(self, env, written, tmp_path):
+        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
+
+        released = env.released
+        env.released_by_decode()
+        assert env.released == released + 1
 
     def test_the_decode_is_shadowed_on_the_instance_only(self, env, written, tmp_path):
         H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))

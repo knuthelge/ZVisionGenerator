@@ -11,7 +11,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("diffusers")
 
-from tests.backends.cuda._h3_helpers import layout_inputs, lora_factors, tiny_layout, tiny_transformer  # noqa: E402
+from tests.backends.cuda._h3_helpers import layout_inputs, lora_factors, rowwise_projections, tiny_layout, tiny_transformer  # noqa: E402
 
 from zvisiongenerator.backends.cuda.video.h3 import lora as h3_lora  # noqa: E402
 from zvisiongenerator.backends.cuda.video.h3.lean_forward import install_lean_forward  # noqa: E402
@@ -50,26 +50,31 @@ def _refined(transformer, call: dict) -> dict:
     return {**call, "encoder_hidden_states": refined}
 
 
+def _transformer():
+    """Return the tiny transformer with row-wise patch projections and heads, so the lean forward's chunked GEMMs round as the stock ones do."""
+    return rowwise_projections(tiny_transformer())
+
+
 class TestRefinedText:
     @pytest.mark.parametrize("timestep", [0.05, 0.5, 0.999])
     def test_a_forward_on_the_refined_text_is_bit_identical_to_one_that_refines_it_itself(self, timestep):
         call = _call(timestep)
-        want = _forward(tiny_transformer(), call)
+        want = _forward(_transformer(), call)
 
-        got = _forward(transformer := tiny_transformer(), _refined(transformer, call))
+        got = _forward(transformer := _transformer(), _refined(transformer, call))
 
         _assert_same(got, want)
 
     def test_every_forward_of_a_clip_takes_the_same_text_whatever_its_timestep(self):
-        transformer = tiny_transformer()
-        reference = tiny_transformer()
+        transformer = _transformer()
+        reference = _transformer()
         refined = _refined(transformer, _call())
 
         for timestep in (0.9, 0.4, 0.1):
             _assert_same(_forward(transformer, {**refined, "timestep": torch.tensor([timestep])}), _forward(reference, {**_call(), "timestep": torch.tensor([timestep])}))
 
     def test_the_embedder_and_the_refiner_run_once_for_all_the_forwards(self):
-        transformer = tiny_transformer()
+        transformer = _transformer()
         embedder, refiner = _count_calls(transformer.context_embedder), _count_calls(transformer.token_refiner)
         refined = _refined(transformer, _call())
 
@@ -82,7 +87,7 @@ class TestRefinedText:
         call = _call()
         assert call["encoder_hidden_states"].dtype == torch.float32
 
-        refined = detach_front_end(tiny_transformer()).refine(call["encoder_hidden_states"], _CPU)
+        refined = detach_front_end(_transformer()).refine(call["encoder_hidden_states"], _CPU)
 
         assert refined.dtype == torch.bfloat16 and refined.shape[:2] == call["encoder_hidden_states"].shape[:2]
 
@@ -133,11 +138,11 @@ class TestUserLoras:
         call = _call()
 
         def merged():
-            transformer = tiny_transformer()
+            transformer = _transformer()
             h3_lora.merge_refiner(transformer, {module: (down, up, 0.5) for module, (down, up) in factors.items()})
             return transformer
 
-        plain = _forward(tiny_transformer(), call)
+        plain = _forward(_transformer(), call)
         want = _forward(merged(), call)
         assert not torch.equal(plain[0], want[0])  # the merge changes the output
 
@@ -153,12 +158,12 @@ class TestUserLoras:
         call = _call()
 
         def adapted():
-            transformer = tiny_transformer()
+            transformer = _transformer()
             transformer.load_lora_adapter(state, prefix="transformer", adapter_name="style")
             transformer.set_adapters(["style"], [0.7])
             return transformer
 
-        plain = _forward(tiny_transformer(), call)
+        plain = _forward(_transformer(), call)
         want = _forward(adapted(), call)
         assert not torch.equal(plain[0], want[0])  # the adapter changes the output
 
