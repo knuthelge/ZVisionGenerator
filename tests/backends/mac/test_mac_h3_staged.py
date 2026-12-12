@@ -18,6 +18,8 @@ pytest.importorskip("mlx_vlm")
 
 from PIL import Image  # noqa: E402
 
+from minimax_h3_mlx.video_vae import VideoVAE  # noqa: E402
+
 from zvisiongenerator.backends.mac import h3_staged  # noqa: E402
 from zvisiongenerator.utils.h3_preset import H3Schedule  # noqa: E402
 
@@ -55,6 +57,8 @@ class _Component:
 
 
 class _VideoVae(_Component):
+    chunks = 0
+
     def _encode_clip(self, pixels: Any) -> Any:
         _, _, height, width, _ = pixels.shape
         return mx.zeros((1, 1, height // 8, width // 8, 2 * LATENT_CHANNELS))
@@ -66,10 +70,23 @@ class _VideoVae(_Component):
         grid = np.arange(_latent_frames(frames))[None, None, :, None, None] + 10 * np.arange(LATENT_CHANNELS)[None, :, None, None, None] + np.zeros((1, 1, 1, height // 8, width // 8))
         return mx.array(np.concatenate([grid, np.full_like(grid, -30.0)], axis=1).astype(np.float32))
 
-    def decode(self, latents: Any) -> Any:
-        assert latents.shape == (1, LATENT_CHANNELS, _latent_frames(self.rig.frames), SIZE // 8, SIZE // 8)
-        self.rig.decoded_video = np.array(latents)
-        return mx.zeros((1, 3, self.rig.frames, SIZE, SIZE))
+    # What the fork's ``VideoVAE`` gives the chunked decode: chunks of 5 latent frames, 3 dropped, so a clip's last 2 are cross-faded into the next chunk.
+    config = SimpleNamespace(token_drop=3, clip_length=17, temporal_compression_ratio=4)
+    tokens_chunk_size, token_overlap, frame_overlap, frame_pre_padding = 5, 2, 5, 3
+    _blend = staticmethod(VideoVAE._blend)
+
+    def _decode_clip(self, z: Any) -> Any:
+        """Record the chunk's latents (channels last), put them back in the whole clip's ``decoded_video`` and return black pictures of the clip's length."""
+        chunk = np.array(z).transpose(0, 4, 1, 2, 3)
+        start = self.tokens_chunk_size * self.chunks
+        self.chunks += 1
+        whole = getattr(self.rig, "decoded_video", None)
+        grown = np.zeros((*chunk.shape[:2], start + chunk.shape[2], *chunk.shape[3:]), dtype=chunk.dtype)
+        if whole is not None:
+            grown[:, :, : whole.shape[2]] = whole
+        grown[:, :, start:] = chunk
+        self.rig.decoded_video = grown
+        return mx.zeros((1, z.shape[1] * 4, SIZE, SIZE, 3))
 
 
 class _AudioVae(_Component):
@@ -288,10 +305,18 @@ class TestPhases:
             "load modulation cache",
             "release",
             "load video vae",
+            "release",  # before the clip's only chunk is decoded
             "release",
             "load audio vae",
             "release",
         ]
+
+    def test_the_video_decode_runs_one_chunk_at_a_time_and_releases_before_each(self, rig):
+        clip = _generate(rig, frames=39)
+
+        decode = rig.events[rig.events.index("load video vae", 1) : rig.events.index("load audio vae")]
+        assert decode == ["load video vae", "release", "release", "release"]  # a release before each of the 2 chunks, one after the phase
+        assert rig.decoded_video.shape[2] == _latent_frames(39) and clip.video.shape == (39, SIZE, SIZE, 3)
 
     def test_each_phases_components_are_collected_before_the_next_phase_loads(self, rig):
         _generate(rig)

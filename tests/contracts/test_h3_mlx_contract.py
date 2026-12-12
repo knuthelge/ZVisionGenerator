@@ -627,6 +627,59 @@ def test_the_video_vae_tiles_its_encode_by_default() -> None:
     assert defaults == {"use_tiling": True, "tile_sample_min_height": 256, "tile_sample_min_width": 256, "tile_sample_min_overlap_height": 64, "tile_sample_min_overlap_width": 64}
 
 
+def test_the_chunked_decode_mirrors_the_forks_chunk_loop_and_picture_arithmetic() -> None:
+    """``h3_decode`` copies ``VideoVAE.decode``'s chunk loop and the pipeline's post-process, so each piece it relies on is pinned.
+
+    It calls the VAE's ``_decode_clip`` and ``_blend`` itself and reads the chunking attributes the fork derives in ``__init__``;
+    the frames are only bit for bit the fork's while the loop and the arithmetic stay as they are.
+    """
+    video_vae = _video_vae()
+    decode = _function(video_vae, "decode")
+    assert list(_parameters(decode)) == ["z"]
+    assert {"config", "tokens_chunk_size", "token_overlap", "frame_pre_padding", "frame_overlap", "_decode_clip", "_blend"} <= _self_reads(decode)
+    assert {"tokens_chunk_size", "token_overlap", "frame_overlap", "frame_pre_padding"} <= _self_writes(_function(video_vae, "__init__"))
+    assert list(_parameters(_function(video_vae, "_decode_clip"))) == ["z"]
+    assert list(_parameters(_function(video_vae, "_blend"))) == ["a", "b", "blend_extent", "axis"]
+    source = ast.unparse(decode)
+    assert "self._blend(overlap, chunk, self.frame_overlap, axis=1)" in source
+    assert "self._decode_clip(z[:, start:start + chunk_tokens + self.token_overlap])" in source
+    assert "chunk[:, self.frame_pre_padding:]" in source
+    assert "(num_tokens + pad_tokens) // chunk_tokens - int(token_drop > 0)" in source
+    # The rest of the plan the copy repeats: channels-last latents, the pad with repeats of the last latent frame, the two parts of a clip, the overlap that is carried on, the minimum and the trailing trim.
+    for statement in (
+        "z = z.transpose(0, 2, 3, 4, 1)",
+        "token_drop = self.config.token_drop",
+        "ratio_t = self.config.temporal_compression_ratio",
+        "num_tokens = z.shape[1] + token_drop",
+        "pad_tokens = -num_tokens % chunk_tokens",
+        "minimum = 2 * chunk_tokens - token_drop",
+        "mx.broadcast_to(z[:, -1:], (z.shape[0], pad_tokens, *z.shape[2:]))",
+        "for j in range(int(token_drop > 0) + 1):",
+        "chunk = clip[:, frame_start:frame_start + chunk_num_frames]",
+        "overlap = chunk",
+        "decoded.append(overlap)",
+        "intra_tail = self.config.clip_length % ratio_t",
+        "before_pad = z.shape[1] - pad_tokens",
+        "intra_tail if intra_tail and (before_pad + k) % chunk_tokens == 0 else ratio_t",
+        "out = out[:, :-pad_frames]",
+    ):
+        assert statement in source, statement
+
+    pipeline = ast.unparse(_function(_pipeline_class(), "_decode_video"))
+    for statement in (
+        "latents = latents * std + mean",
+        "latents.astype(mx.float32)",
+        "frames = frames * pixel_std + pixel_mean",
+        "np.clip(frames, 0.0, 1.0)",
+        "(frames * 255.0 + 0.5).astype(np.uint8)",
+        "np.array(PIXEL_MEAN, np.float32).reshape(1, 3, 1, 1, 1)",
+        "np.array(PIXEL_STD, np.float32).reshape(1, 3, 1, 1, 1)",
+        "np.clip(frames, 0.0, 1.0)[0].transpose(1, 2, 3, 0)",
+        "np.array(self.video_vae.decode(latents.astype(mx.float32)))",
+    ):
+        assert statement in pipeline, statement
+
+
 def test_video_vae_weights_load_the_way_the_encoder_only_load_mirrors() -> None:
     source = ast.unparse(_module_function("load.py", "load_video_vae"))
     # 5-D conv weights move from torch's (C_out, C_in, kD, kH, kW) to channels-last, one at a time on the CPU stream.

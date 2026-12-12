@@ -437,18 +437,51 @@ class TestCudaEstimate:
 
         assert abs(figure - measured) <= max(0.10 * measured, GIB)
 
-    # The allocated peak of the transformer stage (the stage-1 denoise or the refine) on a 10 GB card, one fresh process per size on the app's own backend, with the text front end run once before the forwards,
-    # the embeddings released after packing and the in-place, prequantized INT8 attention: (rows of the stage, allocated GiB); the rows are those of the sequence the sampler packed.
-    # The line is conservative: no point reads more than 0.05 GiB above it, and it reads up to 0.2 GiB above the points. The slope of the far end rests on the single measurement at 52,872 rows.
+    # The video decode alone (the final uint8 conversion in slices, the overlap copied), in a fresh process each: (width, height, frames, allocated GiB, the card's peak GiB less the reading before CUDA). With the CUDA offset the
+    # estimate has to reach the card's peak, and the estimate alone the allocated peak.
+    @pytest.mark.parametrize(
+        ("width", "height", "frames", "allocated_gib", "card_gib"),
+        [(864, 480, 124, 4.88, 5.20), (1280, 704, 124, 5.22, 5.53), (1920, 1088, 124, 6.02, 6.33), (1920, 1088, 379, 6.16, 6.47)],
+    )
+    def test_the_decode_covers_the_measured_peaks(self, width, height, frames, allocated_gib, card_gib):
+        figure = h3_memory._cuda_decode_bytes(width, height, frames)
+
+        assert figure >= allocated_gib * GIB
+        assert figure + CUDA_OFFSET_LINUX_BYTES >= card_gib * GIB
+        assert figure + CUDA_OFFSET_LINUX_BYTES - card_gib * GIB <= 0.3 * GIB  # not wildly cautious either
+
+    def test_a_longer_clip_decodes_with_slightly_more_memory(self):
+        short = h3_memory._cuda_decode_bytes(1920, 1088, 124)
+        long = h3_memory._cuda_decode_bytes(1920, 1088, 379)
+
+        assert 0 < long - short < 0.3 * GIB
+
+    # The peak of the transformer stage (the stage-1 denoise or the refine) on a 10 GB card, one fresh process per size on the app's own backend, with the text front end run once before the forwards, the embeddings released after packing and the
+    # in-place, prequantized INT8 attention: (rows of the stage, allocated GiB); the rows are those of the sequence the sampler packed. The lean forward leaves the allocated peak where it was, so all seven points hold for it.
+    # The line covers every allocated point, and reads up to 0.25 GiB above it.
     @pytest.mark.parametrize(
         ("rows", "allocated_gib"),
-        [(19_272, 2.414), (19_704, 2.274), (19_704, 2.229), (24_050, 2.761), (52_872, 5.137)],
-        ids=["extend-2-refs-stage-1", "upscale-refine", "upscale-refine-reviewed", "extend-2-refs-refine-1280", "extend-2-refs-refine-1920"],
+        [(19_272, 2.414), (19_704, 2.274), (19_704, 2.229), (24_050, 2.761), (40_514, 4.11), (52_872, 5.137), (81_308, 7.47)],
+        ids=["extend-2-refs-stage-1", "upscale-refine", "upscale-refine-reviewed", "extend-2-refs-refine-1280", "t2v-2-refs-1280", "extend-2-refs-refine-1920", "upscale-1920-stage-1-481"],
     )
-    def test_the_transformer_line_is_conservative_to_the_measured_peak(self, rows, allocated_gib):
+    def test_the_transformer_line_covers_the_measured_allocated_peak(self, rows, allocated_gib):
         line = h3_memory._CUDA_DIT_REFERENCE_BYTES + h3_memory._CUDA_DIT_BYTES_PER_ROW * (rows - h3_memory._CUDA_REFERENCE_ROWS)
 
-        assert -0.05 * GIB <= line - allocated_gib * GIB <= 0.2 * GIB
+        assert 0 <= line - allocated_gib * GIB <= 0.25 * GIB
+
+    # The two forwards measured with the lean forward, alone in a fresh process: (width, height, frames, references, stage-1 upscale, the process's peak on the card with its CUDA context, GiB). The estimate plus the CUDA offset has to reach
+    # the process's peak, the highest of the forwards, without reading more than 0.1 GiB above it.
+    @pytest.mark.parametrize(
+        ("width", "height", "frames", "upscale", "process_gib"),
+        [(1280, 704, 124, False, 4.62), (1920, 1088, 481, True, 8.10)],
+        ids=["t2v-2-refs-1280", "upscale-1920-stage-1-481"],
+    )
+    def test_the_transformer_stage_plus_the_offset_covers_the_measured_process_peak(self, width, height, frames, upscale, process_gib):
+        work_width, work_height = h3_memory._stage_one_size(width, height, upscale=upscale)
+        rows = h3_memory._cuda_rows(work_width, work_height, frames, "t2v", h3_nominal_references(2, work_width, work_height))
+        figure = h3_memory._CUDA_DIT_REFERENCE_BYTES + h3_memory._CUDA_DIT_BYTES_PER_ROW * (rows - h3_memory._CUDA_REFERENCE_ROWS) + CUDA_OFFSET_LINUX_BYTES
+
+        assert 0 <= figure - process_gib * GIB <= 0.1 * GIB
 
     # An upscale to 1920x1088 with two references at the size the app prepares, as an Extend window of 73 frames: the text encoder's turn (about 2.4 GiB) stays below the full-size decode, which sets the peak.
     def test_the_peak_of_the_full_size_extend_window_with_two_references_is_the_full_size_decode(self):
@@ -653,8 +686,8 @@ class TestCudaEstimate:
         assert h3_memory.estimate_h3_cuda_clip_memory(1280, 704, 124, upscale=True).gpu_bytes > 0
 
     def test_the_upscale_gpu_estimate_covers_the_full_size_decode_peak(self):
-        # 5.7 GiB: the full-size decode at 1280x704, a reserved peak.
-        assert h3_memory.estimate_h3_cuda_clip_memory(1280, 704, 124, upscale=True).gpu_bytes + CUDA_OFFSET_LINUX_BYTES >= 5.7 * GIB
+        # 5.53 GiB: the card's peak of the full-size decode at 1280x704.
+        assert h3_memory.estimate_h3_cuda_clip_memory(1280, 704, 124, upscale=True).gpu_bytes + CUDA_OFFSET_LINUX_BYTES >= 5.53 * GIB
 
     def test_the_upscale_gpu_estimate_of_a_5_s_clip_is_the_full_size_decodes_peak(self):
         # 5 s at 1600x896, rendered at half size and refined at the full size: the refine's transformer is below the decode.
@@ -695,10 +728,30 @@ class TestCudaEstimate:
 
         assert short.gpu_bytes <= full_window.gpu_bytes
 
-    # The peaks of the latent upscaler measured alone: (width, height, frames, GiB).
-    @pytest.mark.parametrize(("width", "height", "frames", "measured_gib"), [(1280, 704, 124, 1.71), (1600, 896, 124, 2.28), (1600, 896, 243, 4.14), (1600, 896, 481, 7.44)])
-    def test_the_upsampler_stage_covers_the_measured_peaks(self, width, height, frames, measured_gib):
-        assert h3_memory._cuda_upsampler_bytes(width, height, frames) >= measured_gib * GIB
+    # The latent upscaler measured alone, in a fresh process each, on a 1920x1088 target (stage-1 latents of 22 to 142 latent frames) and on a 1600x896 one: (width, height, frames, allocated GiB, the card's peak GiB less the reading before CUDA).
+    # With the CUDA offset the figure plus the offset has to reach the card's peak, and the figure alone the allocated peak.
+    @pytest.mark.parametrize(
+        ("width", "height", "frames", "allocated_gib", "card_gib"),
+        [
+            (1920, 1088, 73, 1.70, 2.02),
+            (1920, 1088, 124, 2.40, 2.76),
+            (1920, 1088, 243, 4.04, 4.46),
+            (1920, 1088, 379, 5.91, 6.41),
+            (1920, 1088, 481, 7.32, 7.88),
+            (1920, 1088, 532, 8.02, 8.62),
+            (1920, 1088, 549, 8.26, 8.85),
+            (1600, 896, 124, 1.85, 2.19),
+            (1600, 896, 243, 2.98, 3.37),
+            (1600, 896, 379, 4.27, 4.69),
+            (1600, 896, 481, 5.23, 5.71),
+        ],
+    )
+    def test_the_upsampler_stage_covers_the_measured_peaks(self, width, height, frames, allocated_gib, card_gib):
+        figure = h3_memory._cuda_upsampler_bytes(width, height, frames)
+
+        assert figure >= allocated_gib * GIB
+        assert figure + CUDA_OFFSET_LINUX_BYTES >= card_gib * GIB
+        assert figure + CUDA_OFFSET_LINUX_BYTES - card_gib * GIB <= 0.5 * GIB  # not wildly cautious either
 
     def test_the_upsampler_stage_grows_linearly_with_the_latent_frames(self):
         steps = [h3_memory._cuda_upsampler_bytes(1600, 896, frames + 17) - h3_memory._cuda_upsampler_bytes(1600, 896, frames) for frames in (124, 141, 158)]

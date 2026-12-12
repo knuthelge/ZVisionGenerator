@@ -109,22 +109,28 @@ _CUDA_TEXT_ENCODER_BYTES = int(0.62 * GIB)  # the layers' phase of a short promp
 # at the same tokens. not measured with one reference, more than three, or a keyframe at another canvas (the same per-token term).
 _CUDA_VISION_BYTES = int(1.50 * GIB)
 _CUDA_VISION_BYTES_PER_TOKEN = 212 * 1024
-# The streamed transformer's allocated peak (the figure the CUDA offset the verdict adds is on top of) is one line over the sequence rows, with the feed-forward chunked: 2.05 GiB at the reference rows and 89.2 KiB per further row.
+# The streamed transformer's peak (the figure the CUDA offset the verdict adds is on top of) is one line over the sequence rows, with the feed-forward chunked: 2.12 GiB at the reference rows and 89.2 KiB per further row.
 # The text front end (the context embedder and the token refiner, about 1.4 GiB of bfloat16) runs once before the forwards and is let go of, and the forward lets go of the video and audio embeddings once they are packed and attends on quantized,
-# in-place rotated queries, keys and values, so none of those is on the GPU beside the blocks' activations. The line is the least-squares line through the six transformer-stage peaks of 19,272 to 52,872 rows (the stage-1 denoise of a 2-reference
-# clip, the refine of upscaled clips at 19,704 rows with and without a tail or references, and at 24,050 and 52,872 rows with two references, up to the full-size window of 1920x1088), measured on a 10 GB card, each size in a fresh process on
-# the app's own backend, with the intercept (1.96 GiB, free) raised by 0.09 GiB so that no point reads more than 0.05 GiB above it (the stage-1 denoise at 19,272 rows is the highest; the others read 0.02 to 0.18 below). Four distinct row counts carry the
-# slope, and the one at 52,872 rows alone fixes the far end: without it the slope of the other five is 104.8 KiB per row, so a clip near 52,872 rows rests on that one measurement. Not measured beyond 52,872 rows.
-# Clips below 19,000 rows read up to 0.6 GiB above the line (5,184 to 9,530 rows measured), which the video decode's floor covers: the line stays below the decode's 4.5 GiB up to about 44,000 rows.
-_CUDA_DIT_REFERENCE_BYTES = int(2.05 * GIB)
+# in-place rotated queries, keys and values, so none of those is on the GPU beside the blocks' activations. The attention phase of the blocks sets the allocated peak, and the lean forward (the fp32 patch projections and heads in token chunks)
+# leaves it where it was, so the allocated points of the older runs still hold. The line is the least-squares line through the six transformer-stage allocated peaks of 19,272 to 52,872 rows (the stage-1 denoise of a 2-reference clip, the refine of
+# upscaled clips at 19,704 rows with and without a tail or references, and at 24,050 and 52,872 rows with two references, up to the full-size window of 1920x1088), measured on a 10 GB card, each size in a fresh process on the app's own backend,
+# with the intercept (1.96 GiB, free) raised so that it also covers the process's peak on the card at the two clips measured with the lean forward, the forward alone in a fresh process: (rows, allocated GiB, reserved, the process's peak with its CUDA context)
+# 40,514 rows (1280x704, 124 frames, two references) 4.10 to 4.11, 4.35, 4.62; and 81,308 rows (the first pass of a 1920x1088 upscale at 481 frames, 960x544, two references) 7.44 to 7.47, 7.75 to 7.83, 8.02 to 8.10. With the Linux offset (0.40 GiB)
+# the line reads 4.65 and 8.12 GiB there, 0.03 and 0.02 over the process's peak: the reserved memory runs 0.25 to 0.36 GiB over the allocated peak, a gap that grows with the rows, and the intercept carries it as a constant. The line reads 0.03 to
+# 0.25 GiB over the allocated points. The reserved and process peaks of the older runs (up to 1.7 GiB over the allocated peak at 52,872 rows) are those of the forward before the lean one, whose heads fragmented the allocator, so they are not points.
+# Not measured beyond 81,308 rows. Clips below 19,000 rows read up to 0.6 GiB above the line (5,184 to 9,530 rows measured), which the video decode's floor covers: the line stays below the decode's 4.7 GiB up to about 46,000 rows.
+_CUDA_DIT_REFERENCE_BYTES = int(2.12 * GIB)
 _CUDA_DIT_BYTES_PER_ROW = int(89.2 * 1024)  # growth of the figure per further row, with the feed-forward chunked
 # A user LoRA adds to the transformer phase this many GPU bytes per byte of its file, the difference of the hold-probe brackets of h3-5s-1280-lora and h3-5s-1280. measured with one LoRA, at one size; the bracket's width allows 0 to 0.7.
 # The LoRA does not lift a small clip's peak above the decode: h3-5s-864-lora peaks where h3-5s-864 does.
 _CUDA_DIT_LORA_BYTES_PER_BYTE = 0.27
-# The video VAE decode, weights and working set. The base is the middle of the allocated peaks of the two plain clips (a peak no other stage of the estimate reaches) less the size term below. measured as a base: h3-s, h3-5s; the per-pixel term is
-# not measured as an allocated peak (the two clips' sizes differ by less than it predicts), and h3-5s-864 checks it.
-_CUDA_DECODE_BASE_BYTES = int(4.53 * GIB)
-_CUDA_DECODE_BYTES_PER_PIXEL = 9.48e-7 * GIB
+# The video VAE decode, weights and working set: the video VAE's weights, a term per output pixel and a small term per pixel and frame beyond _CUDA_REFERENCE_FRAMES (the latents and their copies grow with the pixel-frames). The line passes above the allocated peaks of the decode alone (the VAE's load
+# and the chunked decode, with the final uint8 conversion in slices and the overlap copied), the highest of each allocated peak and the card's peak less the Linux offset, and reads 0.03 to 0.04 GiB above them. measured on a 10 GB card, each
+# size in a fresh process: 864x480 4.88 GiB allocated (5.20 on the card), 1280x704 5.22 (5.53) and 1920x1088 6.02 (6.33) at 124 frames, and 6.16 (6.47) at 379 frames. The pixel-frame term is the 0.14 GiB between 124 and 379 frames at 1920x1088 (one size, so its
+# dependence on the size is assumed, not measured).
+_CUDA_DECODE_BASE_BYTES = int(4.63 * GIB)
+_CUDA_DECODE_BYTES_PER_PIXEL = 6.85e-7 * GIB
+_CUDA_DECODE_BYTES_PER_PIXEL_FRAME = 2.65e-10 * GIB  # per pixel and frame beyond _CUDA_REFERENCE_FRAMES
 # The app process's system memory (anonymous plus shared pages, the highest the two summed to in one sample) of a plain clip, less the decoded frames. The text encoder's anonymous memory and the pinned transformer blocks peak at different
 # moments, so the sum of their separate peaks overstates it. measured at one size: h3-5s.
 _CUDA_SYSTEM_BASE_BYTES = int(15.54 * GIB)
@@ -145,10 +151,13 @@ _CUDA_C1 = _CUDA_LINEAR_SHARE * _CUDA_FORWARD_SECONDS / _CUDA_REFERENCE_ROWS  # 
 _CUDA_C2 = (1 - _CUDA_LINEAR_SHARE) * _CUDA_FORWARD_SECONDS / _CUDA_REFERENCE_ROWS**2  # seconds per row squared
 _CUDA_IMAGE_ENCODE_SECONDS = 30  # the video VAE encoder (and the vision tower) of a keyframe or an extension tail
 _CUDA_LORA_FORWARD_FACTOR = 1.08  # a user LoRA is merged at run time
-# The latent upscale: the network runs unchunked, so its GPU peak is linear in the full-size latent volume ``cells = (width / 16) * (height / 16) * latent_frames``. The line passes above the four peaks measured with the network alone
-# (130,240 to 795,200 cells; h3-5s-1600-upscale is one of the sizes).
-_CUDA_UPSAMPLER_BASE_BYTES = int(0.75 * GIB)
-_CUDA_UPSAMPLER_BYTES_PER_CELL = 8.43e-6 * GIB
+# The latent upscale: the network runs unchunked, so its GPU peak is linear in the full-size latent volume ``cells = (width / 16) * (height / 16) * latent_frames``: the upscaler's fp16 weights (0.64 GiB) and a term per cell. measured with the
+# network alone on a 1920x1088 target (stage-1 latents of 22, 37, 72, 112 and 142 latent frames, 179,520 to 1,158,720 cells): 1.70, 2.40, 4.04, 5.91 and 7.32 GiB allocated, 2.02, 2.76, 4.46, 6.41 and 7.88 on the card. The line passes above the
+# highest of each allocated peak and the card's peak less the Linux offset (1.70, 2.40, 4.06, 6.01, 7.48) by 0.03 to 0.10 GiB. At 177 latent frames (600 frames) the card ran out of memory and spilled over, so that run is not a point; the line
+# reads 9.25 GiB there, above its card peak less the offset (8.73). A later stage-only re-measurement of the same code (it superseded earlier 1600x896 numbers) added 1920x1088 at 532 and 549 frames, 8.02 and 8.26 GiB allocated, 8.62 and 8.85 on the card
+# (the line reads 8.28 and 8.53), and 1600x896 at 124, 243, 379 and 481 frames: 1.85, 2.98, 4.27 and 5.23 allocated, 2.19, 3.37, 4.69 and 5.71 on the card (the line reads 1.89, 3.06, 4.39 and 5.39). No other width and height is measured.
+_CUDA_UPSAMPLER_BASE_BYTES = int(0.66 * GIB)
+_CUDA_UPSAMPLER_BYTES_PER_CELL = 5.95e-6 * GIB
 _CUDA_LATENT_UPSCALE_SECONDS = 10  # the network: 6.7 to 10.9 s measured for 37 to 72 latent frames
 _CUDA_REFINE_LOAD_SECONDS = 62  # the second load of the stored transformer copy for the refine: 35 to 62 s measured
 # An upscale without review keeps the transformer loaded from stage 1 to the refine (one load, not two), so it stays on the GPU while the waveform is decoded, the latents are enlarged and the keyframes are encoded. What stays is the part outside
@@ -156,7 +165,7 @@ _CUDA_REFINE_LOAD_SECONDS = 62  # the second load of the stored transformer copy
 _CUDA_RESIDENT_TRANSFORMER_BYTES = int(0.61 * GIB)
 _CUDA_AUDIO_DECODE_BYTES = GIB  # the audio VAE's 0.58 GiB of weights and a few seconds of audio
 _CUDA_ENCODE_BASE_BYTES = int(1.5 * GIB)  # the keyframe encode: the video VAE's encoder (0.67 GiB in float32) and slack
-_CUDA_ENCODE_BYTES_PER_PIXEL = 2 * _CUDA_DECODE_BYTES_PER_PIXEL  # one frame in float32 against the decoder's chunks in bfloat16
+_CUDA_ENCODE_BYTES_PER_PIXEL = 2 * 9.48e-7 * GIB  # one frame in float32 against the decoder's chunks in bfloat16 (twice the decode's former per-pixel term; the encode is not measured)
 
 
 def h3_latent_frames(num_frames: int) -> int:
@@ -380,6 +389,11 @@ def h3_cuda_system_bytes(*, loras_bytes: int = 0, frame_bytes: int = 0, vision: 
     return int(_CUDA_SYSTEM_BASE_BYTES + (_CUDA_VISION_SYSTEM_BYTES if vision else 0) + _CUDA_SYSTEM_LORA_BYTES_PER_BYTE * loras_bytes + frame_bytes)
 
 
+def _cuda_decode_bytes(width: int, height: int, frames: int) -> float:
+    """Return the GPU peak of the video VAE decode of a ``width x height x frames`` clip: the base, a term per pixel and a term per pixel and frame beyond the reference clip's."""
+    return _CUDA_DECODE_BASE_BYTES + _CUDA_DECODE_BYTES_PER_PIXEL * width * height + _CUDA_DECODE_BYTES_PER_PIXEL_FRAME * width * height * max(0, frames - _CUDA_REFERENCE_FRAMES)
+
+
 def _cuda_upsampler_bytes(width: int, height: int, frames: int) -> float:
     """Return the GPU peak of the latent upscaler on a ``width x height x frames`` output: linear in the full-size latent volume."""
     cells = (width // H3_SPATIAL_RATIO) * (height // H3_SPATIAL_RATIO) * h3_latent_frames(frames)
@@ -452,7 +466,7 @@ def estimate_h3_cuda_clip_memory(
     vision = _cuda_vision(mode, references)
     text_encoder = _cuda_text_encoder_bytes(work_width, work_height, mode, references)
     transformer = _CUDA_DIT_REFERENCE_BYTES + _CUDA_DIT_BYTES_PER_ROW * (rows - _CUDA_REFERENCE_ROWS) + lora
-    decode = _CUDA_DECODE_BASE_BYTES + _CUDA_DECODE_BYTES_PER_PIXEL * width * height
+    decode = _cuda_decode_bytes(width, height, frames)
     stages = [text_encoder, transformer, decode]
     if upscale:
         stages.append(_cuda_upsampler_bytes(width, height, frames))

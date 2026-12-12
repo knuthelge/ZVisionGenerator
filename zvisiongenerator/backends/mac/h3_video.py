@@ -37,6 +37,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from zvisiongenerator.backends.mac.h3_decode import decode_video_rows
 from zvisiongenerator.backends.mac.h3_staged import TRACK_SAMPLE_RATE, StagedClip, generate_conditioned, latent_tail
 from zvisiongenerator.backends.mac.memory import release_memory
 from zvisiongenerator.core.video_types import ExtendSegment
@@ -524,25 +525,27 @@ def _input_mode(images: Sequence[Image.Image], has_tail: bool) -> str:
 
 
 def _keep_decoded_rows(pipe: Any) -> dict[str, np.ndarray]:
-    """Shadow *pipe*'s ``_decode_video`` on the instance so that the last 7 latent frames of the rows it decodes are kept.
+    """Shadow *pipe*'s ``_decode_video`` on the instance: keep the last 7 latent frames of the rows it decodes, and decode chunk by chunk.
 
     The fork's low-memory pipeline returns no latents. Its decode is handed the clip's whole normalised video rows
-    ``(latent frames * rows per frame, 96)``; the shadow keeps the tail of them under ``"tail"`` and calls the original.
+    ``(latent frames * rows per frame, 96)``; the shadow keeps the tail of them under ``"tail"`` and decodes them with
+    :func:`~zvisiongenerator.backends.mac.h3_decode.decode_video_rows` instead of the fork's whole-clip decode, which holds
+    every chunk and three float32 copies of the clip at once.
     """
 
-    original = pipe._decode_video
     kept: dict[str, np.ndarray] = {}
 
     def decode(rows: Any, num_latent_frames: int, latent_height: int, latent_width: int) -> np.ndarray:
+        patch = pipe._dit_config.patch_size
         kept["tail"] = latent_tail(
             rows,
             latent_frames=num_latent_frames,
             latent_height=latent_height,
             latent_width=latent_width,
             channels=pipe._video_config.latent_channels,
-            patch=pipe._dit_config.patch_size,
+            patch=patch,
         )
-        return original(rows, num_latent_frames, latent_height, latent_width)
+        return decode_video_rows(pipe.video_vae, pipe._video_config, patch, rows, num_latent_frames, latent_height, latent_width, release=release_memory)
 
     pipe._decode_video = decode
     return kept

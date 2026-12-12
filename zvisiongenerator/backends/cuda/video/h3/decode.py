@@ -23,6 +23,7 @@ __all__ = ["PIXEL_MEAN", "PIXEL_STD", "decode_chunked", "decode_video", "denorma
 PIXEL_MEAN = (0.485, 0.456, 0.406)
 PIXEL_STD = (0.229, 0.224, 0.225)
 _VAE_INDEX = "diffusion_pytorch_model.safetensors.index.json"
+_UINT8_SLICE_FRAMES = 4
 
 
 def load_video_vae(vae_dir: Path, device: Any) -> Any:
@@ -80,13 +81,27 @@ def _stats(values: tuple[float, ...] | list[float], device: Any, dims: int) -> t
     return torch.tensor(list(values), device=device).view(1, -1, *([1] * (dims - 2)))
 
 
-def to_uint8(video: torch.Tensor) -> torch.Tensor:
-    """Return decoder output ``(1, 3, T, H, W)`` as ``(T, H, W, 3)`` uint8: ImageNet revert, clamp to [0, 1], scale and round."""
+def to_uint8(video: torch.Tensor, slice_frames: int = _UINT8_SLICE_FRAMES) -> torch.Tensor:
+    """Return decoder output ``(1, 3, T, H, W)`` as ``(T, H, W, 3)`` uint8: ImageNet revert, clamp to [0, 1], scale and round.
+
+    The fp32 arithmetic runs on *slice_frames* frames at a time, in place, so only one slice of fp32 exists at once
+    instead of three whole-chunk copies. Every element goes through the same operations in the same order whatever
+    the slice size, so the result does not depend on it.
+
+    Args:
+        video: Decoder output, any floating dtype; left unchanged.
+        slice_frames: Frames converted per step.
+    """
     import torch
 
     mean, std = _stats(PIXEL_MEAN, video.device, 5), _stats(PIXEL_STD, video.device, 5)
-    pixels = (video.float() * std + mean).clamp(0, 1)
-    return (pixels * 255).round().to(torch.uint8)[0].permute(1, 2, 3, 0)
+    frames, height, width = video.shape[2:]
+    out = torch.empty((frames, height, width, 3), dtype=torch.uint8, device=video.device)
+    for start in range(0, frames, slice_frames):
+        pixels = video[:, :, start : start + slice_frames].to(torch.float32, copy=True)  # a copy even when already fp32: the maths below is in place
+        pixels.mul_(std).add_(mean).clamp_(0, 1).mul_(255).round_()
+        out[start : start + slice_frames] = pixels[0].permute(1, 2, 3, 0)
+    return out
 
 
 def denormalise(vae: Any, latents: torch.Tensor) -> torch.Tensor:
@@ -120,15 +135,15 @@ def iter_decoded_chunks(vae: Any, z: torch.Tensor) -> Iterator[torch.Tensor]:
     for index in range(num_chunks):
         start = index * tokens_chunk_size
         clip = vae._decode_clip(z[:, :, start : start + tokens_chunk_size + vae.token_overlap])
-        for part in range(int(token_drop > 0) + 1):
-            frame_start = part * chunk_num_frames
-            chunk = clip[:, :, frame_start : frame_start + chunk_num_frames][:, :, vae.frame_pre_padding :]
-            if part == 0:
-                if overlap is not None:
-                    chunk = vae._blend(overlap, chunk, vae.frame_overlap, dim=-3)
-                yield chunk
-            else:
-                overlap = chunk
+        parts = [clip[:, :, part * chunk_num_frames : (part + 1) * chunk_num_frames][:, :, vae.frame_pre_padding :] for part in range(int(token_drop > 0) + 1)]
+        chunk = parts[0]
+        next_overlap = parts[1].clone() if len(parts) > 1 else None  # a copy, so the whole clip is freed below instead of living on through this view
+        del clip, parts
+        if overlap is not None:
+            chunk = vae._blend(overlap, chunk, vae.frame_overlap, dim=-3)
+        overlap = next_overlap
+        yield chunk
+        del chunk  # the consumer has had its turn: free the chunk before the next clip is decoded
     if overlap is not None:
         yield overlap
 
@@ -163,6 +178,7 @@ def decode_chunked(vae: Any, latents: torch.Tensor) -> list[np.ndarray]:
     frames: list[np.ndarray] = []
     for chunk in iter_decoded_chunks(vae, z):
         frames.extend(to_uint8(chunk).cpu().contiguous().numpy())
+        del chunk  # the loop variable would keep this chunk alive while the next one is decoded
     pad = _trailing_pad_frames(vae, int(z.shape[2]))
     return frames[:-pad] if pad else frames
 

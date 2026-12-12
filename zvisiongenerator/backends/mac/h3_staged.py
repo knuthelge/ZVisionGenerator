@@ -38,6 +38,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from zvisiongenerator.backends.mac.h3_decode import decode_video_rows
 from zvisiongenerator.backends.mac.h3_video_block import VideoBlock, continuation_tokens, video_block
 from zvisiongenerator.backends.mac.h3_video_encoder import load_video_vae_encoder
 from zvisiongenerator.backends.mac.memory import release_memory
@@ -644,13 +645,12 @@ def _ref2va_layout(text_tags: np.ndarray, reference_shapes: tuple[tuple[int, int
 
 
 def _decode_video(fl2va_dir: Path, canvas: _Canvas, rows: np.ndarray) -> np.ndarray:
-    """Return the RGB uint8 frames ``(frames, height, width, 3)`` of the generated video rows, decoded by the video VAE."""
+    """Return the RGB uint8 frames ``(frames, height, width, 3)`` of the generated video rows, decoded by the video VAE chunk by chunk."""
     import mlx.core as mx
     from minimax_h3_mlx.load import load_video_vae
-    from minimax_h3_mlx.pipeline import MiniMaxH3Pipeline
 
-    host = SimpleNamespace(video_vae=load_video_vae(fl2va_dir / "video_vae"), _video_config=canvas.video_config, _dit_config=canvas.dit_config)
-    return MiniMaxH3Pipeline._decode_video(host, mx.array(rows), canvas.latent_frames, canvas.latent_height, canvas.latent_width)
+    vae = load_video_vae(fl2va_dir / "video_vae")
+    return decode_video_rows(vae, canvas.video_config, canvas.dit_config.patch_size, mx.array(rows), canvas.latent_frames, canvas.latent_height, canvas.latent_width, release=release_memory)
 
 
 def _decode_audio(fl2va_dir: Path, canvas: _Canvas, rows: np.ndarray) -> np.ndarray:
