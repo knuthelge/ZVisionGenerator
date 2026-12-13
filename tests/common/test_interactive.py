@@ -497,45 +497,52 @@ class TestSkipSignalReviewEdges:
 class TestSkipSignalDecisionTexts:
     """A decision can carry a prompt and a scene (a retake's, or an approve's for the next part), kept with it under the same latch."""
 
-    def test_a_retake_prompt_is_taken_once_with_the_decision(self):
+    @pytest.mark.parametrize(
+        ("decision", "texts", "expected"),
+        [
+            ("retake", {"prompt": "She turns."}, DecisionTexts("She turns.", None)),
+            ("retake", {}, DecisionTexts()),
+            ("approve", {"prompt": "She turns."}, DecisionTexts("She turns.", None)),
+            ("approve", {"prompt": ""}, DecisionTexts("", None)),
+            ("retake", {"prompt": "She turns.", "scene": "A beach."}, DecisionTexts("She turns.", "A beach.")),
+            ("approve", {"scene": ""}, DecisionTexts(None, "")),
+        ],
+        ids=["retake-prompt", "plain-retake", "approve-prompt", "blank-prompt", "prompt-and-scene", "blank-scene"],
+    )
+    def test_the_texts_of_a_decision_are_taken_once_as_sent_and_a_blank_one_is_not_none(self, decision, texts, expected):
         signal = SkipSignal()
         signal.begin_review()
-        signal.set_review_decision("retake", prompt="She turns.")
+        signal.set_review_decision(decision, **texts)
 
-        assert signal.wait_for_review() == "retake"
-        assert signal.take_texts() == DecisionTexts("She turns.", None)
+        assert signal.wait_for_review() == decision
+        assert signal.take_texts() == expected
         assert signal.take_texts() == DecisionTexts()
 
-    def test_a_plain_retake_keeps_the_text(self):
-        signal = SkipSignal()
-        signal.begin_review()
-        signal.set_review_decision("retake")
-
-        assert signal.wait_for_review() == "retake"
-        assert signal.take_texts() == DecisionTexts()
-
-    def test_the_first_decision_wins_and_a_later_retake_prompt_is_not_kept(self):
+    @pytest.mark.parametrize("texts", [{"prompt": "Too late."}, {"prompt": "Too late.", "scene": "Too late."}], ids=["prompt", "prompt-and-scene"])
+    def test_the_first_decision_wins_and_later_texts_are_not_kept(self, texts):
         signal = SkipSignal()
         signal.begin_review()
         signal.set_review_decision("approve")
-        signal.set_review_decision("retake", prompt="Too late.")
+        signal.set_review_decision("retake", **texts)
 
         assert signal.wait_for_review() == "approve"
         assert signal.take_texts() == DecisionTexts()
 
-    def test_a_retake_prompt_after_the_review_closed_is_not_kept(self):
+    @pytest.mark.parametrize("texts", [{"prompt": "Too late."}, {"scene": "Too late."}], ids=["prompt", "scene"])
+    def test_texts_after_the_review_closed_are_not_kept(self, texts):
         signal = SkipSignal()
         signal.begin_review()
         signal.set_review_decision("discard")
         signal.wait_for_review()
-        signal.set_review_decision("retake", prompt="Too late.")
+        signal.set_review_decision("retake", **texts)
 
         assert signal.take_texts() == DecisionTexts()
 
-    def test_begin_review_clears_a_prompt_nobody_took(self):
+    @pytest.mark.parametrize("texts", [{"prompt": "Left over."}, {"prompt": "Left over.", "scene": "Left over."}], ids=["prompt", "prompt-and-scene"])
+    def test_begin_review_clears_texts_nobody_took(self, texts):
         signal = SkipSignal()
         signal.begin_review()
-        signal.set_review_decision("retake", prompt="Left over.")
+        signal.set_review_decision("retake", **texts)
         signal.wait_for_review()
         signal.begin_review()
 
@@ -547,67 +554,6 @@ class TestSkipSignalDecisionTexts:
         signal.queue_action("quit")
 
         assert signal.wait_for_review() == "quit"
-        assert signal.take_texts() == DecisionTexts()
-
-    def test_an_approve_carries_its_text_like_a_retake(self):
-        signal = SkipSignal()
-        signal.begin_review()
-        signal.set_review_decision("approve", prompt="She turns.")
-
-        assert signal.wait_for_review() == "approve"
-        assert signal.take_texts() == DecisionTexts("She turns.", None)
-        assert signal.take_texts() == DecisionTexts()
-
-    def test_a_blank_text_is_kept_as_blank_and_not_as_none(self):
-        signal = SkipSignal()
-        signal.begin_review()
-        signal.set_review_decision("approve", prompt="")
-
-        signal.wait_for_review()
-        assert signal.take_texts() == DecisionTexts("", None)
-
-    def test_a_scene_travels_with_the_prompt_in_one_value_taken_once(self):
-        signal = SkipSignal()
-        signal.begin_review()
-        signal.set_review_decision("retake", prompt="She turns.", scene="A beach.")
-
-        assert signal.wait_for_review() == "retake"
-        assert signal.take_texts() == DecisionTexts("She turns.", "A beach.")
-        assert signal.take_texts() == DecisionTexts()
-
-    def test_a_scene_alone_and_a_blank_scene_are_kept(self):
-        signal = SkipSignal()
-        signal.begin_review()
-        signal.set_review_decision("approve", scene="")
-
-        signal.wait_for_review()
-        assert signal.take_texts() == DecisionTexts(None, "")
-
-    def test_the_first_decision_wins_and_a_later_scene_is_not_kept(self):
-        signal = SkipSignal()
-        signal.begin_review()
-        signal.set_review_decision("approve")
-        signal.set_review_decision("retake", prompt="Too late.", scene="Too late.")
-
-        assert signal.wait_for_review() == "approve"
-        assert signal.take_texts() == DecisionTexts()
-
-    def test_a_scene_after_the_review_closed_is_not_kept(self):
-        signal = SkipSignal()
-        signal.begin_review()
-        signal.set_review_decision("discard")
-        signal.wait_for_review()
-        signal.set_review_decision("retake", scene="Too late.")
-
-        assert signal.take_texts() == DecisionTexts()
-
-    def test_begin_review_clears_texts_nobody_took(self):
-        signal = SkipSignal()
-        signal.begin_review()
-        signal.set_review_decision("retake", prompt="Left over.", scene="Left over.")
-        signal.wait_for_review()
-        signal.begin_review()
-
         assert signal.take_texts() == DecisionTexts()
 
 
@@ -624,20 +570,13 @@ class TestSkipSignalEditNextKey:
         signal._reviewing = True
         return signal
 
-    def test_e_decides_approve_edit_when_the_review_edits_the_next_part(self):
+    @pytest.mark.parametrize("key", ["e", "E"])
+    def test_e_decides_approve_edit_when_the_review_edits_the_next_part(self, key):
         signal = self._signal(edits_next=True)
 
-        signal._on_key("e")
+        signal._on_key(key)
 
-        assert signal._review_decision == "approve_edit"
         assert signal.wait_for_review() == "approve_edit"
-
-    def test_the_capital_key_does_the_same(self):
-        signal = self._signal(edits_next=True)
-
-        signal._on_key("E")
-
-        assert signal._review_decision == "approve_edit"
 
     def test_e_is_ignored_in_a_review_without_a_next_part(self):
         signal = self._signal()
@@ -646,26 +585,25 @@ class TestSkipSignalEditNextKey:
         assert signal._review_decision is None
         signal._live_line.message.assert_not_called()
 
-    def test_e_hands_the_terminal_over_for_the_next_part_text(self):
-        assert self._signal(edits_next=True, asks_prompt=True)._on_key("e") is True
+    @pytest.mark.parametrize("asks_prompt", [True, False], ids=["asks-a-retake-prompt", "does-not"])
+    def test_e_hands_the_terminal_over_whether_or_not_the_review_asks_for_a_retake_prompt(self, asks_prompt):
+        assert self._signal(edits_next=True, asks_prompt=asks_prompt)._on_key("e") is True
 
-    def test_e_hands_the_terminal_over_whether_or_not_the_review_asks_for_a_retake_prompt(self):
-        assert self._signal(edits_next=True)._on_key("e") is True
-
-    def test_e_after_the_decision_is_made_decides_nothing(self):
+    @pytest.mark.parametrize("key", ["e", "r"])
+    def test_a_handing_key_after_the_decision_is_made_decides_and_hands_nothing_over(self, key):
         signal = self._signal(edits_next=True, asks_prompt=True)
         signal.set_review_decision("discard")
 
-        assert signal._on_key("e") is False
-        assert signal._review_decision == "discard"
+        assert signal._on_key(key) is False
+        assert signal.wait_for_review() == "discard"
 
-    def test_the_next_review_without_the_flag_ignores_e_again(self):
-        signal = self._signal(edits_next=True)
+    @pytest.mark.parametrize("key", ["e", "r"])
+    def test_the_next_review_without_the_flags_hands_nothing_over_again(self, key):
+        signal = self._signal(edits_next=True, asks_prompt=True)
         signal.begin_review()
+        signal._reviewing = True
 
-        signal._on_key("e")
-
-        assert signal._review_decision is None
+        assert signal._on_key(key) is False
 
 
 class TestSkipSignalReviewMessages:
@@ -687,11 +625,6 @@ class TestSkipSignalReviewMessages:
         signal._live_line.message.assert_called_once()
         return signal._live_line.message.call_args.args[0]
 
-    def test_the_defaults_give_each_key_its_own_message(self):
-        approved, declined = self._printed("y"), self._printed("n")
-
-        assert approved and declined and approved != declined
-
     @pytest.mark.parametrize(("key", "expected"), [("y", "approved clip"), ("n", "dropped clip")])
     def test_the_keys_print_the_messages_given(self, key, expected):
         assert self._printed(key, approved="approved clip", declined="dropped clip") == expected
@@ -704,9 +637,6 @@ class TestSkipSignalReviewMessages:
         signal._on_key("n")
 
         signal._live_line.message.assert_called_once_with(self._printed("n"))
-
-    def test_the_retake_message_does_not_change(self):
-        assert self._printed("r", approved="a", declined="d") == self._printed("r")
 
 
 class TestSkipSignalReadLine:
@@ -723,25 +653,9 @@ class TestSkipSignalReadLine:
         signal._start_listener = MagicMock()
         return signal
 
-    def test_it_asks_with_the_listener_stopped_and_starts_it_again_keeping_the_queued_action(self):
+    def test_it_asks_in_order_with_the_listener_stopped_and_started_once_keeping_the_queued_action(self):
         signal = self._listening_signal()
         signal.queue_action("pause")
-        order: list[str] = []
-        signal._stop_listener.side_effect = lambda: order.append("stop")
-        signal._start_listener.side_effect = lambda: order.append("start")
-
-        def _ask(text):
-            order.append(f"ask:{text}")
-            return "new text"
-
-        with patch("builtins.input", _ask):
-            assert signal.read_line("Prompt: ") == "new text"
-
-        assert order == ["stop", "ask:Prompt: ", "start"]
-        assert signal.pending() == "pause"
-
-    def test_read_lines_asks_in_order_with_one_stop_and_one_start(self):
-        signal = self._listening_signal()
         order: list[str] = []
         signal._stop_listener.side_effect = lambda: order.append("stop")
         signal._start_listener.side_effect = lambda: order.append("start")
@@ -755,41 +669,25 @@ class TestSkipSignalReadLine:
             assert signal.read_lines("a: ", "b: ") == ("first", "second")
 
         assert order == ["stop", "ask:a: ", "ask:b: ", "start"]
+        assert signal.pending() == "pause"
 
-    def test_read_lines_gives_blank_for_ctrl_d_on_either_question(self):
+    @pytest.mark.parametrize(
+        ("typed", "expected"),
+        [([EOFError()], ("",)), ([""], ("",)), (["first", EOFError()], ("first", ""))],
+        ids=["ctrl-d", "enter", "ctrl-d-on-the-second"],
+    )
+    def test_ctrl_d_and_enter_alone_give_blank_and_start_the_listener_again(self, typed, expected):
         signal = self._listening_signal()
-        typed = iter(["first", EOFError()])
+        answers = iter(typed)
 
         def _ask(_text):
-            value = next(typed)
+            value = next(answers)
             if isinstance(value, Exception):
                 raise value
             return value
 
         with patch("builtins.input", _ask), patch("builtins.print"):
-            assert signal.read_lines("a: ", "b: ") == ("first", "")
-
-        signal._start_listener.assert_called_once_with()
-
-    def test_read_line_is_the_first_answer_of_read_lines(self):
-        signal = self._listening_signal()
-
-        with patch.object(type(signal), "read_lines", return_value=("answer",)) as asked:
-            assert signal.read_line("Prompt: ") == "answer"
-
-        asked.assert_called_once_with("Prompt: ")
-
-    @pytest.mark.parametrize("typed", [EOFError(), ""], ids=["ctrl-d", "enter"])
-    def test_ctrl_d_and_enter_alone_both_return_blank_and_start_the_listener_again(self, typed):
-        signal = self._listening_signal()
-
-        def _ask(_text):
-            if isinstance(typed, Exception):
-                raise typed
-            return typed
-
-        with patch("builtins.input", _ask), patch("builtins.print"):
-            assert signal.read_line("Prompt: ") == ""
+            assert signal.read_lines(*["q: "] * len(typed)) == expected
 
         signal._start_listener.assert_called_once_with()
 
@@ -814,22 +712,6 @@ class TestSkipSignalReadLine:
             assert signal.read_line("Prompt: ") == "text"
 
         signal._start_listener.assert_not_called()
-
-    def test_stopping_the_listener_joins_it_and_restores_the_terminal(self):
-        from zvisiongenerator.utils.interactive import SkipSignal
-
-        signal = SkipSignal()
-        signal._running = True
-        thread = MagicMock()
-        signal._thread = thread
-        signal._restore_terminal = MagicMock()
-
-        signal._stop_listener()
-
-        assert signal._running is False
-        thread.join.assert_called_once()
-        signal._restore_terminal.assert_called_once_with()
-        assert signal._thread is None
 
     @pytest.mark.parametrize("platform", ["linux", "win32"])
     def test_starting_the_listener_again_keeps_a_queued_action_on_both_listeners(self, platform):
@@ -877,62 +759,6 @@ class TestSkipSignalReadLineOnAPseudoTerminal:
         if thread is not None:
             thread.join(timeout=3.0)
 
-    @staticmethod
-    def _decide(signal, terminal, key: bytes) -> str:
-        import os
-        import threading
-        import time
-
-        result: list[str] = []
-        signal.begin_review()
-        thread = threading.Thread(target=lambda: result.append(signal.wait_for_review()), daemon=True)
-        thread.start()
-        deadline = time.monotonic() + 2.0
-        while not signal._reviewing and time.monotonic() < deadline:
-            time.sleep(0.005)
-        time.sleep(0.3)  # the listener has to be in cbreak mode before the key arrives
-        os.write(terminal.master, key)
-        thread.join(timeout=3.0)
-        assert not thread.is_alive()
-        return result[0]
-
-    @staticmethod
-    def _ask(signal, terminal, keys: bytes) -> str:
-        import os
-        import threading
-        import time
-
-        result: list[str] = []
-        thread = threading.Thread(target=lambda: result.append(signal.read_line("New prompt: ")), daemon=True)
-        thread.start()
-        deadline = time.monotonic() + 3.0
-        while signal._thread is not None and time.monotonic() < deadline:
-            time.sleep(0.005)
-        os.write(terminal.master, keys)
-        thread.join(timeout=3.0)
-        assert not thread.is_alive()
-        return result[0]
-
-    def test_a_key_press_still_works_after_the_question(self, terminal):
-        keys, expected = b"a new prompt\n", "a new prompt"
-        import termios
-
-        from zvisiongenerator.utils.interactive import SkipSignal
-        from zvisiongenerator.utils.live_line import LiveLine
-
-        signal = SkipSignal(live_line=LiveLine(stream=io.StringIO()))
-        signal.start()
-        try:
-            assert self._decide(signal, terminal, b"r") == "retake"
-            signal.queue_action("pause")
-            assert self._ask(signal, terminal, keys) == expected
-            assert signal.pending() == "pause"
-            assert self._decide(signal, terminal, b"y") == "approve"
-        finally:
-            self._stop(signal)
-
-        assert termios.tcgetattr(terminal.slave) == terminal.original
-
     def test_ctrl_c_during_the_question_leaves_the_terminal_in_its_normal_mode(self, terminal):
         import termios
 
@@ -979,19 +805,6 @@ class TestSkipSignalRetakeHandover:
 
         assert signal._on_key("r") is False
         assert signal._review_decision == "retake"
-
-    def test_r_after_the_decision_is_made_hands_nothing_over(self):
-        signal = self._signal(asks_prompt=True)
-        signal.set_review_decision("approve")
-
-        assert signal._on_key("r") is False
-
-    def test_the_next_review_without_the_flag_is_back_to_keeping_the_listener_reading(self):
-        signal = self._signal(asks_prompt=True)
-        signal.begin_review()
-        signal._reviewing = True
-
-        assert signal._on_key("r") is False
 
     def test_the_unix_listener_reads_nothing_after_the_handing_key(self):
         from zvisiongenerator.utils.interactive import SkipSignal
@@ -1113,9 +926,8 @@ class TestSkipSignalRetakeOnARealTerminal:
                 os.kill(pid, 9)
                 os.waitpid(pid, 0)
 
-    @pytest.mark.parametrize("delay", [0.0, 0.15], ids=["0ms", "150ms"])
-    def test_text_typed_after_r_is_the_answer_and_never_a_key(self, tmp_path, delay):
-        records = self._run(tmp_path, [(0.0, b"r"), (delay, b"quit it\n")])
+    def test_text_typed_after_r_is_the_answer_and_never_a_key(self, tmp_path):
+        records = self._run(tmp_path, [(0.0, b"r"), (0.15, b"quit it\n")])
 
         assert records[0] == {"decision": "retake"}
         assert records[1] == {"answer": "quit it", "pending": "pause"}

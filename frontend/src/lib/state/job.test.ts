@@ -1492,11 +1492,25 @@ describe('jobStore review before upscaling', () => {
       expect(reviewVideoUrl(jobStore.current!)).not.toBe(first);
     });
 
-    it('keeps the prompt, the opening point and the third button’s text of a video review, from the event and from a snapshot', async () => {
-      const review = { iteration: 1, version: 2, prompt: 'She walks to the door.', start: 3.5, discard_label: 'Keep only parts 1–12' };
-      source().emit('job_paused', { type: 'job_paused', mode: 'video', review });
-      expect(jobStore.current?.review).toEqual({ ...review, attempt: 1 });
+    it.each([
+      ['prompt', 'She walks to the door.', 'She walks to the door.'],
+      ['start', 3.5, 3.5],
+      ['discard_label', 'Keep only parts 1–12', 'Keep only parts 1–12'],
+      ['next_prompt', 'She opens it.', 'She opens it.'],
+      ['next_prompt', '', ''],
+      ['next_prompt', 5, undefined],
+      ['next_prompt', undefined, undefined],
+      ['scene', 'A red fox.', 'A red fox.'],
+      ['scene', '', ''],
+      ['scene', 5, undefined],
+      ['scene', undefined, undefined],
+    ])('keeps the %s of a video review from the event: %j kept as %j', (field, sent, kept) => {
+      source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { iteration: 1, version: 2, [field]: sent } });
+      expect((jobStore.current?.review as Record<string, unknown> | null)?.[field]).toBe(kept);
+    });
 
+    it('keeps the fields of a video review from a reconnect snapshot, the empty next text and scene included', async () => {
+      const review = { iteration: 1, version: 2, prompt: 'She walks to the door.', start: 3.5, discard_label: 'Keep only parts 1–12', next_prompt: '', scene: '' };
       jobStore.clearJob();
       await jobStore.reconnectActiveJob({ snapshot: {
         id: 'job-vkeep', job_id: 'job-vkeep', workflow: 'txt2vid', job_type: 'txt2vid', status: 'paused', prompt: 'P', model: 'ltx', runs: 1,
@@ -1504,53 +1518,6 @@ describe('jobStore review before upscaling', () => {
         last_event: { type: 'job_paused', event_id: 7, review },
       } });
       expect(jobStore.current?.review).toEqual({ ...review, attempt: 1 });
-      expect(jobStore.current?.message).toBe('Waiting for your review.');
-    });
-
-    it('keeps the next part’s text of a review, empty or not, from the event and from a snapshot, and leaves it out when absent or not text', async () => {
-      const review = { iteration: 1, version: 2, prompt: 'She walks to the door.', start: 3.5, discard_label: 'Keep only parts 1–12' };
-      source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { ...review, next_prompt: 'She opens it.' } });
-      expect(jobStore.current?.review?.next_prompt).toBe('She opens it.');
-      source().emit('job_resumed', { type: 'job_resumed' });
-      source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { ...review, version: 3, next_prompt: '' } });
-      expect(jobStore.current?.review?.next_prompt).toBe('');
-      source().emit('job_resumed', { type: 'job_resumed' });
-      source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { ...review, version: 4, next_prompt: 5 } });
-      expect(jobStore.current?.review?.next_prompt).toBeUndefined();
-      source().emit('job_resumed', { type: 'job_resumed' });
-      source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { ...review, version: 5 } });
-      expect(jobStore.current?.review?.next_prompt).toBeUndefined();
-
-      for (const next_prompt of ['Then she leaves.', '']) {
-        jobStore.clearJob();
-        const snapshotReview = { ...review, next_prompt };
-        await jobStore.reconnectActiveJob({ snapshot: {
-          id: 'job-vnext', job_id: 'job-vnext', workflow: 'txt2vid', job_type: 'txt2vid', status: 'paused', prompt: 'P', model: 'ltx', runs: 1,
-          created_at: '', event_count: 7, paused: true, review: snapshotReview, supported_controls: ['approve', 'retake', 'discard', 'quit'],
-          last_event: { type: 'job_paused', event_id: 7, review: snapshotReview },
-        } });
-        expect(jobStore.current?.review?.next_prompt).toBe(next_prompt);
-      }
-    });
-
-    it('keeps the scene of a video review, empty or not, from the event and from a snapshot, and leaves it out when absent or not text', async () => {
-      const review = { iteration: 1, version: 2, prompt: 'She walks to the door.' };
-      for (const [index, [sent, kept]] of ([['A red fox.', 'A red fox.'], ['', ''], [5, undefined], [undefined, undefined]] as const).entries()) {
-        source().emit('job_paused', { type: 'job_paused', mode: 'video', review: { ...review, version: index + 2, scene: sent } });
-        expect(jobStore.current?.review?.scene).toBe(kept);
-        source().emit('job_resumed', { type: 'job_resumed' });
-      }
-
-      for (const scene of ['A red fox.', '']) {
-        jobStore.clearJob();
-        const snapshotReview = { ...review, scene };
-        await jobStore.reconnectActiveJob({ snapshot: {
-          id: 'job-vscene', job_id: 'job-vscene', workflow: 'txt2vid', job_type: 'txt2vid', status: 'paused', prompt: 'P', model: 'ltx', runs: 1,
-          created_at: '', event_count: 7, paused: true, review: snapshotReview, supported_controls: ['approve', 'retake', 'discard', 'quit'],
-          last_event: { type: 'job_paused', event_id: 7, review: snapshotReview },
-        } });
-        expect(jobStore.current?.review?.scene).toBe(scene);
-      }
     });
 
     it('leaves out the fields a review lacks or sends in the wrong form', () => {

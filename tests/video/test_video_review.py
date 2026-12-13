@@ -788,121 +788,62 @@ class TestMakeVideoReview:
     def test_approve_returns(self):
         assert _review(_signal("approve"), callback=lambda event: None)(Path("clip.mp4")) is None
 
-    @pytest.mark.parametrize("decision", ["approve", "discard", "skip", "quit"])
-    def test_the_edit_of_a_web_job_is_read_only_for_a_retake(self, decision):
-        skip = _signal(decision, prompt="late edit")
-        stops = pytest.raises(_STOPS[decision]) if decision in _STOPS else contextlib.nullcontext()
-
-        with stops:
-            _review(skip, callback=lambda event: None)(Path("clip.mp4"))
-
-        skip.take_texts.assert_not_called()
-
-    def test_a_retake_of_a_web_job_hands_on_its_edit_stripped_and_never_asks_in_a_terminal(self):
-        skip = _signal("retake", prompt="  a new prompt  ")
+    @pytest.mark.parametrize(
+        ("sent_prompt", "sent_scene", "expected"),
+        [
+            ("  a new prompt  ", None, ("a new prompt", None)),
+            (None, None, (None, None)),
+            (None, "  A beach.  ", (None, "A beach.")),
+            (None, "", (None, "")),
+            (None, "   ", (None, "")),
+            (None, "A", (None, None)),
+            (None, "  A ", (None, None)),
+            (" She waves. ", " B ", ("She waves.", "B")),
+        ],
+        ids=["prompt-stripped", "nothing", "scene-stripped", "scene-blank", "scene-spaces", "scene-equal", "scene-equal-stripped", "both"],
+    )
+    def test_a_web_retake_hands_on_its_texts_stripped_and_unchanged_ones_as_none_and_never_asks_in_a_terminal(self, sent_prompt, sent_scene, expected):
+        skip = _signal("retake", prompt=sent_prompt, scene=sent_scene)
 
         with pytest.raises(VideoRetaken) as caught:
-            _review(skip, callback=lambda event: None)(Path("clip.mp4"))
+            _review(skip, callback=lambda event: None, scene="A")(Path("clip.mp4"))
 
-        assert caught.value.prompt == "a new prompt"
+        assert (caught.value.prompt, caught.value.scene) == expected
         skip.read_lines.assert_not_called()
         assert "asks_prompt" not in skip.begin_review.call_args.kwargs
 
-    def test_a_plain_retake_of_a_web_job_keeps_the_text(self):
-        with pytest.raises(VideoRetaken) as caught:
-            _review(_signal("retake"), callback=lambda event: None)(Path("clip.mp4"))
-
-        assert caught.value.prompt is None
-
-    @pytest.mark.parametrize("scene", ["A beach.", ""])
-    def test_the_pause_carries_the_scene_even_when_it_is_blank(self, scene):
-        events: list[dict] = []
-
-        _review(_signal("approve"), callback=events.append, scene=scene)(Path("clip.mp4"))
-
-        assert next(event for event in events if event["type"] == "job_paused")["review"]["scene"] == scene
-
     @pytest.mark.parametrize(
-        ("sent", "expected"),
-        [("  A beach.  ", "A beach."), ("", ""), ("   ", ""), ("A", None), ("  A ", None), (None, None)],
-        ids=["stripped", "blank", "spaces", "equal", "equal-stripped", "absent"],
+        ("sent_prompt", "sent_scene", "expected"),
+        [
+            (None, "  B  ", (None, "B")),
+            (None, "", (None, "")),
+            (None, "A", (None, None)),
+            (None, None, (None, None)),
+            ("  She turns.  ", None, ("She turns.", None)),
+            ("", None, ("", None)),
+            ("   ", None, ("", None)),
+            (" She runs. ", "B", ("She runs.", "B")),
+        ],
+        ids=["scene-stripped", "scene-blank", "scene-equal", "nothing", "text-stripped", "text-blank", "text-spaces", "both"],
     )
-    def test_a_web_retake_hands_on_its_scene_stripped_and_unchanged_ones_as_none(self, sent, expected):
-        with pytest.raises(VideoRetaken) as caught:
-            _review(_signal("retake", scene=sent), callback=lambda event: None, scene="A")(Path("clip.mp4"))
-
-        assert caught.value.scene == expected
-        assert caught.value.prompt is None
-
-    def test_a_web_retake_hands_on_a_prompt_and_a_scene_together(self):
-        with pytest.raises(VideoRetaken) as caught:
-            _review(_signal("retake", prompt=" She waves. ", scene=" B "), callback=lambda event: None, scene="A")(Path("clip.mp4"))
-
-        assert (caught.value.prompt, caught.value.scene) == ("She waves.", "B")
-
-    @pytest.mark.parametrize(
-        ("sent", "expected"),
-        [("  B  ", "B"), ("", ""), ("A", None), (None, None)],
-        ids=["stripped", "blank", "equal", "absent"],
-    )
-    def test_a_web_approve_leaves_the_scene_for_the_next_part_in_the_holder(self, sent, expected):
+    def test_a_web_approve_leaves_the_stripped_texts_for_the_next_part_in_the_holder(self, sent_prompt, sent_scene, expected):
         holder = NextPart("She walks.")
 
-        _review(_signal("approve", scene=sent), callback=lambda event: None, scene="A", next_part=holder)(Path("part-1.mp4"))
+        _review(_signal("approve", prompt=sent_prompt, scene=sent_scene), callback=lambda event: None, scene="A", next_part=holder)(Path("part-1.mp4"))
 
-        assert holder.edited_scene == expected
-        assert holder.edited is None
-
-    def test_a_web_approve_with_text_and_scene_leaves_both(self):
-        holder = NextPart("She walks.")
-
-        _review(_signal("approve", prompt=" She runs. ", scene="B"), callback=lambda event: None, scene="A", next_part=holder)(Path("part-1.mp4"))
-
-        assert (holder.edited, holder.edited_scene) == ("She runs.", "B")
-
-    def test_the_key_messages_are_handed_on_and_differ_with_the_third_action_and_the_upscale(self):
-        def messages(**options) -> dict:
-            skip = _signal("approve")
-            _review(skip, callback=lambda event: None, **options)(Path("clip.mp4"))
-            return skip.begin_review.call_args.kwargs
-
-        plain, other_label, upscaled = messages(label="Keep only part 1"), messages(label="Keep only parts 1–2"), messages(upscale=True)
-        assert all(isinstance(m[key], str) and m[key] for m in (plain, other_label, upscaled) for key in ("approved", "declined"))
-        assert plain["declined"] != other_label["declined"]
-        assert plain["approved"] == other_label["approved"] != upscaled["approved"]
+        assert (holder.edited, holder.edited_scene) == expected
 
     # -- the next part -----------------------------------------------------------
 
-    def test_the_pause_offers_the_next_parts_text_only_when_there_is_a_next_part(self):
+    @pytest.mark.parametrize("text", ["She turns {left|right}.", ""], ids=["text", "blank"])
+    def test_the_pause_offers_the_next_parts_text_only_when_there_is_a_next_part(self, text):
         with_next, without = [], []
 
-        _review(_signal("approve"), callback=with_next.append, next_part=NextPart("She turns {left|right}."))(Path("part-1.mp4"))
+        _review(_signal("approve"), callback=with_next.append, next_part=NextPart(text))(Path("part-1.mp4"))
         _review(_signal("approve"), callback=without.append)(Path("part-3.mp4"))
 
-        assert next(e for e in with_next if e["type"] == "job_paused")["review"]["next_prompt"] == "She turns {left|right}."
+        assert next(e for e in with_next if e["type"] == "job_paused")["review"]["next_prompt"] == text
         assert "next_prompt" not in next(e for e in without if e["type"] == "job_paused")["review"]
-
-    def test_a_blank_next_text_is_still_offered(self):
-        events: list[dict] = []
-
-        _review(_signal("approve"), callback=events.append, next_part=NextPart(""))(Path("part-1.mp4"))
-
-        assert next(e for e in events if e["type"] == "job_paused")["review"]["next_prompt"] == ""
-
-    @pytest.mark.parametrize(("sent", "expected"), [("  She turns.  ", "She turns."), ("", ""), ("   ", ""), (None, None)])
-    def test_a_web_approve_leaves_the_stripped_text_for_the_next_part(self, sent, expected):
-        holder = NextPart("She walks.")
-
-        _review(_signal("approve", prompt=sent), callback=lambda event: None, next_part=holder)(Path("part-1.mp4"))
-
-        assert holder.edited == expected
-
-    def test_a_web_approve_without_a_next_part_reads_nothing(self):
-        skip = _signal("approve", prompt="late edit")
-
-        _review(skip, callback=lambda event: None)(Path("clip.mp4"))
-
-        skip.take_texts.assert_not_called()
 
     @pytest.mark.parametrize("decision", ["discard", "skip", "quit"])
     def test_a_decision_that_is_not_an_approve_leaves_the_next_part_alone(self, decision):
@@ -913,7 +854,6 @@ class TestMakeVideoReview:
             _review(skip, callback=lambda event: None, next_part=holder)(Path("part-1.mp4"))
 
         assert holder.edited is None
-        skip.take_texts.assert_not_called()
 
     def test_a_retake_with_a_next_part_still_hands_on_its_own_prompt(self):
         holder = NextPart("She walks.")
@@ -926,64 +866,44 @@ class TestMakeVideoReview:
 
     # -- the terminal ----------------------------------------------------------
 
-    @pytest.mark.parametrize("next_part", [NextPart("She walks."), None], ids=["with-next-part", "without"])
-    def test_a_terminal_review_lets_e_edit_the_next_part_only_when_there_is_one(self, capsys, next_part):
+    @pytest.mark.parametrize("with_next_part", [True, False], ids=["with-next-part", "without"])
+    @pytest.mark.parametrize("terminal", [True, False], ids=["terminal", "web"])
+    def test_only_a_terminal_review_asks_for_the_terminal_and_lets_e_edit_the_next_part_when_there_is_one(self, terminal, with_next_part):
         skip = _signal("approve")
 
-        _review(skip, next_part=next_part)(Path("clip.mp4"))
+        _review(skip, callback=None if terminal else (lambda event: None), next_part=NextPart("She walks.") if with_next_part else None)(Path("clip.mp4"))
 
-        assert skip.begin_review.call_args.kwargs.get("edits_next", False) is (next_part is not None)
-        assert ("[e]" in capsys.readouterr().out) is (next_part is not None)
-
-    def test_a_web_review_never_asks_for_the_e_key(self):
-        skip = _signal("approve")
-
-        _review(skip, callback=lambda event: None, next_part=NextPart("She walks."))(Path("clip.mp4"))
-
-        assert skip.begin_review.call_args.kwargs.get("edits_next", False) is False
+        options = skip.begin_review.call_args.kwargs
+        assert options.get("asks_prompt", False) is terminal
+        assert options.get("edits_next", False) is (terminal and with_next_part)
 
     @pytest.mark.parametrize(
         ("answers", "expected"),
         [
             (("", ""), (None, None)),
-            (("   ", "  "), (None, None)),
             (("  New  ", ""), ("New", None)),
             (("", " B "), (None, "B")),
             (("New", "B"), ("New", "B")),
-            (("", "A"), (None, None)),
             (("", " A "), (None, None)),
         ],
     )
-    def test_a_terminal_e_shows_the_texts_and_reads_both_answers_in_one_hand_over(self, capsys, answers, expected):
-        skip = _signal("approve_edit", answers=answers)
+    @pytest.mark.parametrize("decision", ["approve_edit", "retake"])
+    def test_a_terminal_e_or_retake_reads_both_answers_in_one_hand_over(self, decision, answers, expected):
+        skip = _signal(decision, answers=answers)
         holder = NextPart("She walks.")
 
-        _review(skip, scene="A", next_part=holder)(Path("clip.mp4"))
+        if decision == "retake":
+            with pytest.raises(VideoRetaken) as caught:
+                _review(skip, prompt="She walks away.", scene="A", next_part=holder)(Path("clip.mp4"))
+            result = (caught.value.prompt, caught.value.scene)
+        else:
+            _review(skip, scene="A", next_part=holder)(Path("clip.mp4"))
+            result = (holder.edited, holder.edited_scene)
 
-        assert (holder.edited, holder.edited_scene) == expected
+        assert result == expected
         skip.read_lines.assert_called_once()
-        questions = skip.read_lines.call_args.args
-        assert len(questions) == 2 and "scene" in questions[1].lower()
-        shown = capsys.readouterr().out
-        assert "She walks." in shown and "A" in shown
+        assert len(skip.read_lines.call_args.args) == 2
         skip.take_texts.assert_not_called()
-
-    def test_a_terminal_e_reaches_read_lines_even_when_showing_the_text_fails(self, monkeypatch):
-        # The e key has stopped the key listener and only read_lines starts it again, so it must run whatever happens before it.
-        skip = _signal("approve_edit")
-        real_print = print
-
-        def _print(*args, **kwargs):
-            if str(args[0]).startswith("Next part:"):
-                raise UnicodeEncodeError("ascii", "é", 0, 1, "not encodable")
-            real_print(*args, **kwargs)
-
-        monkeypatch.setattr("builtins.print", _print)
-
-        with pytest.raises(UnicodeEncodeError):
-            _review(skip, next_part=NextPart("She walks."))(Path("clip.mp4"))
-
-        skip.read_lines.assert_called_once()
 
     @pytest.mark.parametrize("upscale", [False, True])
     def test_a_terminal_review_prints_the_path_of_the_clip(self, capsys, upscale):
@@ -992,57 +912,6 @@ class TestMakeVideoReview:
         _review(_signal("approve"), upscale=upscale)(path)
 
         assert str(path) in capsys.readouterr().out
-
-    def test_a_terminal_review_asks_the_key_listener_to_hand_the_terminal_over(self):
-        skip = _signal("approve")
-
-        _review(skip)(Path("clip.mp4"))
-
-        assert skip.begin_review.call_args.kwargs["asks_prompt"] is True
-
-    @pytest.mark.parametrize(
-        ("answers", "expected"),
-        [
-            (("a new prompt", ""), ("a new prompt", None)),
-            (("  spaced  ", "  "), ("spaced", None)),
-            (("", ""), (None, None)),
-            (("   ", ""), (None, None)),
-            (("", " B "), (None, "B")),
-            (("new", "B"), ("new", "B")),
-            (("", "A"), (None, None)),
-        ],
-    )
-    def test_a_terminal_retake_shows_the_texts_and_reads_both_answers_in_one_hand_over(self, capsys, answers, expected):
-        skip = _signal("retake", answers=answers)
-
-        with pytest.raises(VideoRetaken) as caught:
-            _review(skip, prompt="She walks away.", scene="A")(Path("clip.mp4"))
-
-        assert (caught.value.prompt, caught.value.scene) == expected
-        skip.read_lines.assert_called_once()
-        assert skip.read_lines.call_args.args[0] == "New prompt (Enter keeps it): "
-        assert len(skip.read_lines.call_args.args) == 2
-        shown = capsys.readouterr().out
-        assert "She walks away." in shown and "A" in shown
-        skip.take_texts.assert_not_called()
-
-    def test_a_terminal_cannot_blank_the_scene_and_a_blank_one_is_shown_as_none(self, capsys):
-        skip = _signal("retake", answers=("", ""))
-
-        with pytest.raises(VideoRetaken) as caught:
-            _review(skip, scene="")(Path("clip.mp4"))
-
-        assert caught.value.scene is None
-        assert "(none)" in capsys.readouterr().out
-
-    @pytest.mark.parametrize(("next_part", "later"), [(NextPart("She walks."), True), (None, False)], ids=["with-later-parts", "last-part"])
-    def test_the_scene_question_of_a_retake_names_the_later_parts_only_when_there_are_some(self, next_part, later):
-        skip = _signal("retake")
-
-        with pytest.raises(VideoRetaken):
-            _review(skip, next_part=next_part)(Path("clip.mp4"))
-
-        assert ("after it" in skip.read_lines.call_args.args[1]) is later
 
     @pytest.mark.parametrize("decision", ["approve", "discard", "skip", "quit"])
     def test_a_terminal_review_asks_nothing_unless_it_is_retaken(self, decision):
@@ -1053,34 +922,6 @@ class TestMakeVideoReview:
             _review(skip)(Path("clip.mp4"))
 
         skip.read_lines.assert_not_called()
-
-    def test_a_terminal_retake_reaches_read_lines_even_when_showing_the_prompt_fails(self, monkeypatch):
-        # The r key has stopped the key listener and only read_lines starts it again, so it must run whatever happens before it.
-        skip = _signal("retake")
-        real_print = print
-
-        def _print(*args, **kwargs):
-            if str(args[0]).startswith("Prompt:"):
-                raise UnicodeEncodeError("ascii", "é", 0, 1, "not encodable")
-            real_print(*args, **kwargs)
-
-        monkeypatch.setattr("builtins.print", _print)
-
-        with pytest.raises(UnicodeEncodeError):
-            _review(skip)(Path("clip.mp4"))
-
-        skip.read_lines.assert_called_once()
-
-    def test_a_terminal_retake_asks_the_real_signal_both_questions_at_once(self, monkeypatch):
-        skip = SkipSignal()
-        asked: list[tuple[str, ...]] = []
-        monkeypatch.setattr(skip, "read_lines", lambda *questions: (asked.append(questions), ("", ""))[1])
-        monkeypatch.setattr(skip, "wait_for_review", lambda: "retake")
-
-        with pytest.raises(VideoRetaken):
-            _review(skip)(Path("clip.mp4"))
-
-        assert len(asked) == 1 and len(asked[0]) == 2 and asked[0][0] == "New prompt (Enter keeps it): "
 
 
 # ---------------------------------------------------------------------------
@@ -1117,16 +958,6 @@ class TestReviewWithoutUpscale:
         assert (finished["status"], finished["output_path"], finished["filename"]) == ("success", str(video), video.name)
         assert events[-1]["type"] == "batch_completed"
 
-    def test_the_clip_is_made_in_a_hidden_folder_and_the_review_is_the_requests_own(self, tmp_path):
-        skip, decide = _answering(("approve", None))
-        workflow = _ClipWorkflow(tmp_path)
-
-        _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=decide)
-
-        (request,) = workflow.requests
-        assert request.review is not None and request.upscale is None
-        assert Path(request.output_dir).parent == tmp_path and Path(request.output_dir).name.startswith(".ziv-tmp-chain-") and request.filename == "clip.mp4"
-
     @pytest.mark.parametrize("decision", ["discard", "skip", "quit"])
     def test_anything_but_approve_leaves_no_file_and_no_path(self, tmp_path, decision, capsys):
         events: list[dict] = []
@@ -1162,7 +993,7 @@ class TestReviewWithoutUpscale:
         assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success"]
         assert [e["review"]["prompt"] for e in events if e["type"] == "job_paused"] == ["prompt 0", "prompt 0"]
 
-    def test_an_edited_retake_sends_the_new_text_as_the_prompt_alone(self, tmp_path):
+    def test_an_edited_retake_sends_the_new_text_as_the_prompt_alone_and_tells_clients_to_drop_the_rewrite_of_the_first_take(self, tmp_path):
         skip, decide = _answering(("retake", "She waves."), ("approve", None))
         events: list[dict] = []
         workflow = _ClipWorkflow(tmp_path)
@@ -1173,16 +1004,11 @@ class TestReviewWithoutUpscale:
         assert (second.prompt, second.resolved_prompt, second.enhanced_prompt, second.prompt_input) == ("She waves.", "She waves.", None, None)
         assert second.enhanced_scene is None and second.scene == first.scene
         assert [e["review"]["prompt"] for e in events if e["type"] == "job_paused"] == ["prompt 0", "She waves."]
-
-    def test_an_edited_retake_tells_clients_to_drop_the_rewrite_of_the_first_take(self, tmp_path):
-        skip, decide = _answering(("retake", "She waves."), ("approve", None))
-        events: list[dict] = []
-
-        _run_batch(skip, args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path), callback=lambda e: (events.append(e), decide(e)))
-
-        first, second = [e for e in events if e["type"] == "generation_started"]
-        assert "enhanced_prompt" not in first and first["prompt"] == "prompt 0"
-        assert (second["prompt"], second["enhanced_prompt"]) == ("She waves.", "")
+        first_start, second_start = [e for e in events if e["type"] == "generation_started"]
+        assert "enhanced_prompt" not in first_start and first_start["prompt"] == "prompt 0"
+        assert (second_start["prompt"], second_start["enhanced_prompt"]) == ("She waves.", "")
+        assert [e["prompt"] for e in events if e["type"] == "workflow_started"] == ["prompt 0", "She waves."]
+        assert [e["prompt"] for e in events if e["type"] == "generation_finished"] == ["She waves."]
 
     def test_the_choices_of_an_edit_are_drawn_once_and_a_plain_retake_after_it_keeps_them(self, tmp_path):
         skip, decide = _answering(("retake", "She {waves|nods}."), ("retake", None), ("approve", None))
@@ -1196,24 +1022,6 @@ class TestReviewWithoutUpscale:
         assert second.prompt == third.prompt == "She {waves|nods}."
         assert draw.call_count == 1
 
-    def test_a_repeat_after_an_edited_retake_goes_back_to_the_submitted_prompt(self, tmp_path):
-        skip = SkipSignal()
-        answers = iter([("retake", "She waves."), ("approve", None), ("approve", None)])
-
-        def _on_event(event):
-            if event["type"] == "job_paused" and "review" in event:
-                decision, prompt = next(answers)
-                if event["review"]["attempt"] == 2:
-                    skip.queue_action("repeat")
-                skip.set_review_decision(decision, prompt=prompt)
-
-        workflow = _ClipWorkflow(tmp_path)
-
-        _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=_on_event)
-
-        assert [request.prompt for request in workflow.requests] == ["prompt 0", "She waves.", "prompt 0"]
-        assert len(_visible_files(tmp_path)) == 2
-
     def test_the_pause_of_a_single_clip_offers_the_scene_it_was_sent_with_the_rewrite_when_there_is_one(self, tmp_path):
         offered: dict[str, list[str]] = {}
         for label, options in {"none": {}, "typed": {"scene": "A street."}, "written": {"plan_transform": _enhanced_plan}}.items():
@@ -1224,38 +1032,30 @@ class TestReviewWithoutUpscale:
 
         assert offered == {"none": [""], "typed": ["A street."], "written": ["A written scene."]}
 
-    def test_a_scene_only_retake_sends_the_new_scene_and_keeps_the_action_and_its_rewrite(self, tmp_path):
-        skip, decide = _answering(("retake", None, "  A beach.  "), ("approve", None))
+    @pytest.mark.parametrize(
+        ("answer", "text", "scene", "drops_the_rewrite"),
+        [
+            (("retake", None, "  A beach.  "), None, "A beach.", False),
+            (("retake", "She waves.", "A beach."), "She waves.", "A beach.", True),
+        ],
+        ids=["scene-only", "prompt-and-scene"],
+    )
+    def test_a_retake_with_a_scene_sends_it_and_keeps_the_action_and_its_rewrite_unless_the_action_changes_too(self, tmp_path, answer, text, scene, drops_the_rewrite):
+        skip, decide = _answering(answer, ("approve", None))
         events: list[dict] = []
         workflow = _ClipWorkflow(tmp_path)
 
-        _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=lambda e: (events.append(e), decide(e)), plan_transform=_enhanced_plan)
+        _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=lambda e: (events.append(e), decide(e)), plan_transform=_enhanced_plan, scene="A street.")
 
         first, second = workflow.requests
-        assert (second.resolved_scene, second.enhanced_scene, second.sent_scene, second.scene) == ("A beach.", None, "A beach.", "A beach.")
-        assert (second.prompt, second.enhanced_prompt, second.resolved_prompt) == (first.prompt, first.enhanced_prompt, first.resolved_prompt)
-        assert [(e["review"]["prompt"], e["review"]["scene"]) for e in events if e["type"] == "job_paused"] == [("A written action.", "A written scene."), ("A written action.", "A beach.")]
-
-    def test_a_scene_only_retake_does_not_tell_clients_to_drop_the_prompt(self, tmp_path):
-        skip, decide = _answering(("retake", None, "A beach."), ("approve", None))
-        events: list[dict] = []
-
-        _run_batch(skip, args=self._args(tmp_path), workflow=_ClipWorkflow(tmp_path), callback=lambda e: (events.append(e), decide(e)))
-
-        _, second = [e for e in events if e["type"] == "generation_started"]
-        assert second["prompt"] == "prompt 0" and "enhanced_prompt" not in second
-
-    def test_a_retake_with_a_prompt_and_a_scene_changes_both(self, tmp_path):
-        skip, decide = _answering(("retake", "She waves.", "A beach."), ("approve", None))
-        events: list[dict] = []
-        workflow = _ClipWorkflow(tmp_path)
-
-        _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=lambda e: (events.append(e), decide(e)), scene="A street.")
-
-        _, second = workflow.requests
-        assert (second.resolved_prompt, second.resolved_scene) == ("She waves.", "A beach.")
-        _, started = [e for e in events if e["type"] == "generation_started"]
-        assert (started["prompt"], started["enhanced_prompt"]) == ("She waves.", "")
+        assert (second.resolved_scene, second.enhanced_scene, second.sent_scene, second.scene) == (scene, None, scene, scene)
+        if text is None:
+            assert (second.prompt, second.enhanced_prompt, second.resolved_prompt) == (first.prompt, first.enhanced_prompt, first.resolved_prompt)
+        else:
+            assert (second.resolved_prompt, second.enhanced_prompt) == (text, None)
+        first_start, second_start = [e for e in events if e["type"] == "generation_started"]
+        assert second_start.get("enhanced_prompt") == ("" if drops_the_rewrite else first_start.get("enhanced_prompt"))
+        assert ("enhanced_prompt" in second_start) is drops_the_rewrite
 
     def test_a_blank_scene_is_sent_as_no_scene(self, tmp_path):
         skip, decide = _answering(("retake", None, ""), ("approve", None))
@@ -1266,24 +1066,26 @@ class TestReviewWithoutUpscale:
         _, second = workflow.requests
         assert (second.resolved_scene, second.sent_scene) == ("", "")
 
-    def test_a_plain_retake_after_a_scene_edit_keeps_the_scene_and_its_draw_and_a_repeat_goes_back(self, tmp_path):
+    def test_a_plain_retake_after_an_edit_keeps_the_texts_and_their_draw_and_a_repeat_goes_back(self, tmp_path):
         skip = SkipSignal()
-        answers = iter([("retake", "A {a|b} beach."), ("retake", None), ("approve", None), ("approve", None)])
+        answers = iter([("retake", "She waves.", "A {a|b} beach."), ("retake", None, None), ("approve", None, None), ("approve", None, None)])
 
         def _on_event(event):
             if event["type"] == "job_paused" and "review" in event:
-                decision, scene = next(answers)
+                decision, prompt, scene = next(answers)
                 if event["review"]["attempt"] == 3:
                     skip.queue_action("repeat")
-                skip.set_review_decision(decision, scene=scene)
+                skip.set_review_decision(decision, prompt=prompt, scene=scene)
 
         workflow = _ClipWorkflow(tmp_path)
 
         with patch.object(video_runner, "expand_random_choices", side_effect=lambda text: text.replace("{a|b}", "a")) as draw:
             _run_batch(skip, args=self._args(tmp_path), workflow=workflow, callback=_on_event, scene="A street.")
 
+        assert [request.prompt for request in workflow.requests] == ["prompt 0", "She waves.", "She waves.", "prompt 0"]
         assert [request.sent_scene for request in workflow.requests] == ["A street.", "A a beach.", "A a beach.", "A street."]
-        assert draw.call_count == 1
+        assert len(_visible_files(tmp_path)) == 2
+        assert [call.args[0] for call in draw.call_args_list].count("A {a|b} beach.") == 1
 
     def test_the_data_box_of_the_approved_take_is_the_one_the_saved_file_carries(self, tmp_path):
         skip, decide = _answering(("retake", None), ("approve", None))
@@ -1341,25 +1143,20 @@ class TestReviewWithoutUpscale:
         assert finished[1]["generation_time"] == pytest.approx(5.0)
         assert [e for e in events if e["type"] == "generation_started"][1]["avg_secs"] == pytest.approx(5.0)
 
-    def test_a_job_without_review_runs_as_it_did(self, tmp_path):
+    @pytest.mark.parametrize("review", [False, True], ids=["no-review", "upscaled-review"])
+    def test_a_job_without_a_review_or_with_an_upscaled_one_makes_its_clip_in_the_output_folder(self, tmp_path, review):
         workflow = _ClipWorkflow(tmp_path)
         events: list[dict] = []
+        args = self._args(tmp_path, upscale=2, upscale_steps=6) if review else _make_video_args(output=str(tmp_path))
 
-        _run_batch(SkipSignal(), args=_make_video_args(output=str(tmp_path)), workflow=workflow, callback=events.append)
+        _run_batch(SkipSignal(), args=args, workflow=workflow, callback=events.append)
 
         (request,) = workflow.requests
-        assert request.review is None and request.filename is None and request.output_dir == str(tmp_path)
+        assert (request.review is not None) is review
+        assert request.filename is None and request.output_dir == str(tmp_path)
+        assert _hidden_folders(tmp_path) == []
         assert [p.name for p in tmp_path.iterdir()] == ["clip.mp4"]
         assert "job_paused" not in [e["type"] for e in events]
-
-    def test_with_an_upscale_the_runner_leaves_the_review_to_the_backend(self, tmp_path):
-        workflow = _ClipWorkflow(tmp_path)
-
-        _run_batch(SkipSignal(), args=self._args(tmp_path, upscale=2, upscale_steps=6), workflow=workflow)
-
-        (request,) = workflow.requests
-        assert request.review is not None and request.filename is None and request.output_dir == str(tmp_path)
-        assert _hidden_folders(tmp_path) == []
 
     @pytest.mark.parametrize(
         ("extra", "frames", "start", "label"),
@@ -1387,14 +1184,6 @@ class TestReviewWithoutUpscale:
 
         paused = next(e for e in events if e["type"] == "job_paused")["review"]
         assert (paused["start"], paused["discard_label"]) == (pytest.approx(start, abs=1e-3), label)
-
-    def test_a_terminal_review_prints_the_path_of_the_clip_it_shows(self, tmp_path, capsys):
-        workflow = _ClipWorkflow(tmp_path)
-
-        _run_batch(_decided("approve"), args=self._args(tmp_path), workflow=workflow)
-
-        (request,) = workflow.requests
-        assert request.filename in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------

@@ -310,19 +310,13 @@ describe('imagesView reference lists', () => {
     expect(references?.rows[0]!.file?.name).toBe('image-up.png');
   });
 
-  it('shows the first `max` of the Video list and keeps the rest out of sight', () => {
-    const references = own('txt2vid', { videoReferencePaths: ['/in/1.png', '/in/2.png', '/in/3.png'] });
+  it.each([2, 9])('shows the first `max` of the Video list and keeps the rest out of sight, on a model that takes %i', (max) => {
+    const paths = Array.from({ length: max + 1 }, (_, index) => `/in/${index + 1}.png`);
+    const references = view('txt2vid', { videoReferencePaths: paths }, { caps: { maxReferences: max } }).references;
 
-    expect(references?.rows.map((row) => row.path)).toEqual(['/in/1.png', '/in/2.png']);
-  });
-
-  it('lists nine rows on a model that takes nine, with no room for a tenth', () => {
-    const paths = Array.from({ length: 9 }, (_, index) => `/in/${index + 1}.png`);
-    const references = view('txt2vid', { videoReferencePaths: [...paths, '/in/10.png'] }, { caps: { maxReferences: 9 } }).references;
-
-    expect(references?.rows.map((row) => row.path)).toEqual(paths);
-    expect([references?.max, references?.hasRoom]).toEqual([9, false]);
-    expect(view('txt2vid', { videoReferencePaths: paths.slice(0, 8) }, { caps: { maxReferences: 9 } }).references?.hasRoom).toBe(true);
+    expect(references?.rows.map((row) => row.path)).toEqual(paths.slice(0, max));
+    expect([references?.max, references?.hasRoom]).toEqual([max, false]);
+    expect(view('txt2vid', { videoReferencePaths: paths.slice(0, max - 1) }, { caps: { maxReferences: max } }).references?.hasRoom).toBe(true);
   });
 
   it('hides the list on a model without references, in Extend too', () => {

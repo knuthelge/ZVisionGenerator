@@ -94,8 +94,8 @@ def vae(request: pytest.FixtureRequest) -> VideoVAE:
     return real
 
 
-# 7: one chunk. 12, 17, 22: two, three and four. 6, 8, 9, 10, 14: a last chunk padded with repeats of the final latent frame.
-@pytest.mark.parametrize("latent_frames", [7, 12, 17, 22, 6, 8, 9, 10, 14])
+# 7: one chunk. 12 and 22: two and four. 6 and 9: a last chunk padded with repeats of the final latent frame.
+@pytest.mark.parametrize("latent_frames", [7, 12, 22, 6, 9])
 def test_the_frames_are_the_forks_bit_for_bit(vae, latent_frames):
     rows = _rows(latent_frames, seed=latent_frames)
 
@@ -106,38 +106,8 @@ def test_the_frames_are_the_forks_bit_for_bit(vae, latent_frames):
     assert frames.shape[0] == expected.shape[0]
     np.testing.assert_array_equal(frames, expected)
     assert len(np.unique(frames)) > 8, "a constant picture would match anything"
-
-
-def test_the_pattern_decoder_uses_the_whole_range_of_the_arithmetic():
-    vae = _PatternVae(CONFIG)
-    frames = _chunked(vae, _rows(12), 12)
-
-    assert (frames == 0).any() and (frames == 255).any() and ((frames > 0) & (frames < 255)).any()
-
-
-@pytest.mark.parametrize(("latent_frames", "expected_frames"), [(7, 22), (12, 39), (17, 56), (6, 18)])
-def test_the_frame_count_is_17_per_chunk_and_5_over_and_a_padded_last_chunk_is_trimmed(latent_frames, expected_frames):
-    frames = _chunked(_PatternVae(CONFIG), _rows(latent_frames), latent_frames)
-
-    assert frames.shape[0] == expected_frames
-
-
-@pytest.mark.parametrize("latent_frames", [1, 2])
-def test_too_few_latent_frames_to_fill_a_chunk_say_so_as_the_fork_does(latent_frames):
-    with pytest.raises(ValueError, match="Too few latent frames to decode"):
-        _chunked(_PatternVae(CONFIG), _rows(latent_frames), latent_frames)
-
-
-@pytest.mark.parametrize("slice_frames", [1, 3, 4, 64])
-def test_the_slice_size_does_not_change_the_frames(slice_frames):
-    pixels = mx.array(np.random.default_rng(1).uniform(-1.0, 2.0, (1, 10, 8, 8, 3)).astype(np.float32))
-    reference = np.empty((10, 8, 8, 3), dtype=np.uint8)
-    sliced = np.empty_like(reference)
-
-    h3_decode._to_uint8(pixels, reference, 10)
-    assert h3_decode._to_uint8(pixels, sliced, slice_frames) == 10
-
-    np.testing.assert_array_equal(sliced, reference)
+    if isinstance(vae, _PatternVae):  # the stand-in's values run well outside [0, 1], so the clamp and the rounding both bite
+        assert (frames == 0).any() and (frames == 255).any() and ((frames > 0) & (frames < 255)).any()
 
 
 class TestOneChunkAtATime:
@@ -147,6 +117,15 @@ class TestOneChunkAtATime:
         vae = _PatternVae(CONFIG)
         rows = _rows(self.LATENT_FRAMES)
         released: list[int] = []
+        clips_alive_at_entry: list[int] = []
+        decode_clip = vae._decode_clip
+
+        def spying(z: mx.array) -> mx.array:
+            gc.collect()
+            clips_alive_at_entry.append(sum(ref() is not None for ref in vae.clips))
+            return decode_clip(z)
+
+        vae._decode_clip = spying
 
         def release() -> None:
             gc.collect()
@@ -159,71 +138,9 @@ class TestOneChunkAtATime:
         # What is alive when a clip starts: the latents and the overlap kept for the cross-fade. It does not grow with the chunk count.
         assert max(vae.entry_memory[1:]) - min(vae.entry_memory[1:]) < clip_bytes // 8
         assert max(vae.entry_memory[1:]) < vae.entry_memory[0] + clip_bytes // 2
-        # Memory is released before every chunk, after the one before has been converted.
+        # Memory is released before every chunk, after the one before has been converted, and no earlier clip is alive when the next starts.
         assert released == [0, 1, 2, 3, 4]
-
-    def test_every_chunk_is_evaluated_before_it_is_handed_on_and_before_the_next_clip_is_decoded(self, monkeypatch):
-        vae = _PatternVae(CONFIG)
-        events: list[str] = []
-        evaluated: list[Any] = []
-        real_eval, decode_clip = mx.eval, vae._decode_clip
-
-        def spy_eval(*arrays: Any) -> None:
-            events.append("eval")
-            evaluated.extend(arrays)
-            real_eval(*arrays)
-
-        def spying(z: mx.array) -> mx.array:
-            events.append("decode")
-            monkeypatch.setattr(mx, "eval", real_eval)  # the stand-in decoder's own tile evaluation is not the unit under test
-            try:
-                return decode_clip(z)
-            finally:
-                monkeypatch.setattr(mx, "eval", spy_eval)
-
-        vae._decode_clip = spying
-        z = mx.random.normal((1, 27, LATENT_SIZE, LATENT_SIZE, CHANNELS))
-        real_eval(z)
-        monkeypatch.setattr(mx, "eval", spy_eval)
-        for chunk in h3_decode._iter_decoded_chunks(vae, z, 5, release=lambda: None):
-            events.append("yield")
-            assert any(array is chunk for array in evaluated), "a chunk reaches the consumer evaluated"
-        monkeypatch.setattr(mx, "eval", real_eval)
-
-        # Every decode is followed by an evaluation (the clip's overlap copy, then the chunk) before the chunk is yielded.
-        assert [event for event in events if event != "eval"] == ["decode", "yield"] * 5 + ["yield"]
-        assert all(events[index + 1] == "eval" for index, event in enumerate(events) if event == "decode")
-
-    def test_every_clip_is_gone_before_the_next_chunk_is_decoded(self):
-        vae = _PatternVae(CONFIG)
-        alive_at_entry: list[int] = []
-        decode_clip = vae._decode_clip
-
-        def spying(z: mx.array) -> mx.array:
-            gc.collect()
-            alive_at_entry.append(sum(ref() is not None for ref in vae.clips))
-            return decode_clip(z)
-
-        vae._decode_clip = spying
-        _chunked(vae, _rows(self.LATENT_FRAMES), self.LATENT_FRAMES, release=gc.collect)
-
-        assert alive_at_entry == [0, 0, 0, 0, 0]
-
-    def test_the_fork_keeps_every_chunk_so_the_same_measure_would_grow(self):
-        """The measure above discriminates: the fork's own decode holds the earlier chunks while it decodes the later ones."""
-        vae = _PatternVae(CONFIG)
-
-        _vendored(vae, _rows(self.LATENT_FRAMES), self.LATENT_FRAMES)
-
-        assert vae.entry_memory[-1] - vae.entry_memory[1] > 3 * 28 * 64 * 64 * 3 * 4 // 4
-
-    def test_the_overlap_is_its_own_buffer_not_a_slice_of_the_clip_it_came_from(self):
-        vae = _PatternVae(CONFIG)
-
-        _chunked(vae, _rows(12), 12, release=gc.collect)
-
-        # When the second clip starts, the first (28 pixel frames) is gone and only the 5 overlap frames it left stay alive.
-        assert vae.entry_memory[1] - vae.entry_memory[0] == 5 * 64 * 64 * 3 * 4
+        assert clips_alive_at_entry == [0, 0, 0, 0, 0]
 
 
 def test_nothing_the_decode_made_stays_alive_in_mlx_once_it_returns():

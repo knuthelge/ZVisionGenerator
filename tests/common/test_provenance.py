@@ -622,22 +622,6 @@ class TestMp4CommandIsUnchanged:
 
         assert mp4_config_args(payload) == ["-movflags", "+use_metadata_tags+faststart", "-metadata", 'zvisiongenerator.config={"prompt": "a"}']
 
-    def test_embedding_asks_ffmpeg_to_put_the_index_first(self, tmp_path):
-        video_path = _write_stub(tmp_path / "out.mp4")
-        commands: list[list[str]] = []
-
-        def run(cmd, **kwargs):
-            commands.append(cmd)
-            Path(cmd[-1]).write_bytes(_MP4_STUB)
-            return MagicMock(returncode=0)
-
-        with patch("zvisiongenerator.utils.provenance.subprocess.run", side_effect=run):
-            embed_mp4_config(video_path, {"schema": VIDEO_CONFIG_SCHEMA})
-
-        (command,) = commands
-        flags = command[command.index("-movflags") + 1]
-        assert {"faststart", "use_metadata_tags"} <= set(flags.split("+"))
-
 
 class TestReadMp4Config:
     def test_returns_none_when_config_tag_is_missing(self, tmp_path):
@@ -1270,19 +1254,10 @@ class TestChainNextScenes:
         assert payload["next_scenes"] == ["A", ""]
         assert "next_scenes" not in first
 
-    def test_without_a_change_the_payload_has_no_next_scenes_and_keeps_every_other_key(self):
-        first = build_video_config_payload(_make_video_request(next_parts=("one", "two")), VideoWorkingArtifacts())
-
-        plain = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3)
-        none = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3, next_scenes=None)
-
-        assert plain == none and "next_scenes" not in plain
-
     def test_recorded_next_scenes_are_read_back_and_anything_else_gives_none(self):
         assert recorded_settings({"next_scenes": ["", "x"]}).next_scenes == ("", "x")
         assert recorded_settings({}).next_scenes == ()
-        for value in ("one", 5, {"a": 1}, None):
-            assert recorded_settings({"next_scenes": value}).next_scenes == ()
+        assert recorded_settings({"next_scenes": "one"}).next_scenes == ()
 
 
 class TestRetakenChainTexts:
@@ -1294,12 +1269,14 @@ class TestRetakenChainTexts:
         assert (payload["next_parts"], payload["next_parts_input"]) == (["edited", "two"], ["edited", "b"])
         assert (first["next_parts"], first["next_parts_input"]) == (["one", "two"], ["a", "b"])
 
-    def test_none_keeps_the_texts_part_one_recorded(self):
+    def test_without_a_change_the_payload_keeps_the_texts_part_one_recorded_has_no_next_scenes_and_keeps_every_other_key(self):
         first = build_video_config_payload(_make_video_request(next_parts=("one", "two"), next_parts_input=("a", "b")), VideoWorkingArtifacts())
 
-        payload = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3, next_parts=None, next_parts_input=None)
+        plain = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3)
+        none = chain_config_payload(first, frame_count=129, audio_track_end=None, generation_time=20.0, parts=3, next_scenes=None, next_parts=None, next_parts_input=None)
 
-        assert (payload["next_parts"], payload["next_parts_input"]) == (["one", "two"], ["a", "b"])
+        assert plain == none and "next_scenes" not in plain
+        assert (none["next_parts"], none["next_parts_input"]) == (["one", "two"], ["a", "b"])
 
     def test_the_inputs_stay_out_when_only_the_texts_are_given(self):
         first = build_video_config_payload(_make_video_request(next_parts=("one", "two")), VideoWorkingArtifacts())

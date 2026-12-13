@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 
+import functools
 import os
 import threading
 import time
@@ -787,28 +788,6 @@ class TestVideoControls:
         assert len([e for e in events if e["type"] == "generation_started"]) == 2
         assert {key: events[-1][key] for key in ("type", "completed_iterations", "total_iterations")} == {"type": "batch_completed", "completed_iterations": 1, "total_iterations": 1}
 
-    def test_the_events_of_a_clip_made_again_with_an_edited_prompt_show_that_prompt(self):
-        skip_signal = SkipSignal()
-        answers = iter([("retake", "She {x|y}."), ("approve", None)])
-
-        def _render(request, artifacts):
-            request.review(Path("small.mp4"))
-            return StageOutcome.success
-
-        def _on_event(event):
-            if event["type"] == "job_paused" and "review" in event:
-                decision, prompt = next(answers)
-                skip_signal.set_review_decision(decision, prompt=prompt)
-
-        workflow = MagicMock()
-        workflow.run.side_effect = _render
-
-        events = self._run(workflow, runs=1, skip_signal=skip_signal, on_event=_on_event, upscale=2, review=True, seed=7)
-
-        starts = [e["prompt"] for e in events if e["type"] == "workflow_started"]
-        assert starts[0] == "a sunset" and starts[1] in ("She x.", "She y.")
-        assert [e["prompt"] for e in events if e["type"] == "generation_finished"] == [starts[1]]
-
 
 class TestEndImageBatch:
     """An end image in the arguments reaches each run's request."""
@@ -965,6 +944,54 @@ class _ChainWorkflow:
         return StageOutcome.success if outcome is None else outcome
 
 
+def _answer_the_pauses(skip_signal, answers, *, on_pause=None, record=None):
+    """Return an event handler that answers the nth review pause as ``answers[n]`` says.
+
+    An answer is a decision or ``(decision[, text[, scene]])``; a ``skip`` or ``quit`` is queued as the action it is.
+    ``record(event, folder)`` sees each pause first and ``on_pause(event, skip_signal)`` just before it is answered.
+    """
+    pending = iter(answers)
+
+    def _decide(event, folder):
+        if event["type"] != "job_paused" or "review" not in event:
+            return
+        if record is not None:
+            record(event, folder)
+        if on_pause is not None:
+            on_pause(event, skip_signal)
+        answer = next(pending)
+        decision, text, scene = (answer, None, None) if isinstance(answer, str) else (*answer, *([None] * (3 - len(answer))))
+        if decision in ("skip", "quit"):
+            skip_signal.queue_action(decision)
+        else:
+            skip_signal.set_review_decision(decision, prompt=text, scene=scene)
+
+    return _decide
+
+
+def _review_like_a_backend(number, request, artifacts):
+    """Review the part's small render as the backend of an upscaled chain does."""
+    request.review(Path(f"small-{number}.mp4"))
+
+
+def _run_reviewed_chain(run, tmp_path, answers, *, backend=False, on_pause=None, **kwargs):
+    """Run a reviewed chain with *run* and answer its pauses as *answers* say, returning ``(runs, events, failure, pauses)``.
+
+    The review is called by the runner or, with *backend*, by the backend of an upscaled chain. The pauses are the ``review`` payloads.
+    """
+    skip_signal = SkipSignal()
+    pauses: list[dict] = []
+    if backend:
+        kwargs.update(upscale=2, upscale_steps=6, script_new=_review_like_a_backend, script_extend=_review_like_a_backend)
+    decide = _answer_the_pauses(skip_signal, answers, on_pause=on_pause, record=lambda event, _folder: pauses.append(event["review"]))
+    runs, events, failure, _ = run(tmp_path, review=True, skip_signal=skip_signal, on_event=decide, **kwargs)
+    return runs, events, failure, pauses
+
+
+# The few tests that run a reviewed chain both ways: the runner calls the review, or the backend of an upscaled chain does.
+BOTH_REVIEWS = pytest.mark.parametrize("reviewed", ["runner", "backend"], indirect=True)
+
+
 class TestVideoChains:
     """Verify a job with ``args.video_parts`` makes each video in parts, each part a file in a hidden folder; when the chain ends the newest part is the one video."""
 
@@ -1046,6 +1073,8 @@ class TestVideoChains:
         assert [r.audio_track.start for r in (one, two, three)] == [10.0, pytest.approx(10.0 + 65 / 24), pytest.approx(10.0 + 129 / 24)]
         assert [r.filename for r in (one, two, three)] == ["part-1.mp4", "part-2.mp4", "part-3.mp4"]
         assert {r.output_dir for r in (one, two, three)} == {str(folder)}
+        assert [r.review for r in (one, two, three)] == [None] * 3 and "job_paused" not in [e["type"] for e in events]
+        assert "next_parts" not in three.record(VideoWorkingArtifacts())
 
     @pytest.mark.parametrize("new", [True, False], ids=["new-chain", "extend-chain"])
     def test_an_upscaled_chain_upscales_every_part(self, tmp_path, new):
@@ -1664,20 +1693,19 @@ class TestVideoChainControls:
         self._run(tmp_path, script_new=lambda number, request, artifacts: StageOutcome.failed)
         assert "Video saved:" not in capsys.readouterr().out
 
-    @staticmethod
-    def _review_part(number, request, artifacts):
-        request.review(Path(f"small-{number}.mp4"))
-
     def _run_reviewed(self, tmp_path, decisions, **kwargs):
         """Run an upscaled chain with Review on; the nth review pause is decided as ``decisions[n]`` says."""
         skip_signal = SkipSignal()
-        pending = iter(decisions)
-
-        def _decide(event, _folder):
-            if event["type"] == "job_paused" and "review" in event:
-                skip_signal.set_review_decision(next(pending))
-
-        return self._run(tmp_path, upscale=2, review=True, skip_signal=skip_signal, on_event=_decide, script_new=self._review_part, script_extend=self._review_part, **kwargs)
+        return self._run(
+            tmp_path,
+            upscale=2,
+            review=True,
+            skip_signal=skip_signal,
+            on_event=_answer_the_pauses(skip_signal, decisions),
+            script_new=_review_like_a_backend,
+            script_extend=_review_like_a_backend,
+            **kwargs,
+        )
 
     def test_every_part_of_a_reviewed_chain_pauses_for_review(self, tmp_path):
         runs, events, failure, _ = self._run_reviewed(tmp_path, ["approve"] * 3)
@@ -1861,7 +1889,6 @@ class TestVideoChainReviewWithoutUpscale:
     def _run_reviewed(self, tmp_path, answers, *, on_pause=None, wait: float | None = None, monkeypatch=None, **kwargs):
         """Run a chain with Review on and no upscale; the nth pause is answered ``answers[n]``, a decision or ``(decision, edited prompt)``."""
         skip_signal = SkipSignal()
-        pending = iter(answers)
         pauses: list[dict] = []
         clock = _WaitClock()
         if wait is not None:
@@ -1874,21 +1901,12 @@ class TestVideoChainReviewWithoutUpscale:
 
             skip_signal.wait_for_review = _wait  # type: ignore[method-assign]
 
-        def _decide(event, folder):
-            if event["type"] != "job_paused" or "review" not in event:
-                return
+        def _record(event, folder):
             pauses.append({**event, "visible": sorted(p.name for p in folder.iterdir() if not p.name.startswith(".ziv-tmp-")), "exists": Path(event["review_path"]).exists()})
-            if on_pause is not None:
-                on_pause(event, skip_signal)
-            answer = next(pending)
-            decision, prompt = (answer, None) if isinstance(answer, str) else answer
-            if decision in ("skip", "quit"):
-                skip_signal.queue_action(decision)
-            else:
-                skip_signal.set_review_decision(decision, prompt=prompt)
 
         kwargs.setdefault("next_parts", self.TEXTS)
-        result = self._run(tmp_path, review=True, skip_signal=skip_signal, on_event=_decide, **kwargs)
+        decide = _answer_the_pauses(skip_signal, answers, on_pause=on_pause, record=_record)
+        result = self._run(tmp_path, review=True, skip_signal=skip_signal, on_event=decide, **kwargs)
         return (*result, pauses)
 
     # -- one pause per part ------------------------------------------------------
@@ -1975,15 +1993,6 @@ class TestVideoChainReviewWithoutUpscale:
         assert three.resolved_prompt == "two three"
         assert three.record(VideoWorkingArtifacts())["next_parts"] == ["She jumps.", "two three"]
 
-    def test_the_choices_of_a_part_are_drawn_once_and_those_of_an_edit_once(self, tmp_path):
-        with patch.object(_video_runner, "expand_random_choices", side_effect=lambda text: f"<{text}>") as draw:
-            runs, _, _, _, _ = self._run_reviewed(tmp_path, ["approve", "retake", ("retake", "She {a|b}."), "approve", "approve"])
-
-        _, two, plain, edited, three = (request for _, request in runs)
-        assert two.resolved_prompt == plain.resolved_prompt == "<She turns.>"
-        assert edited.resolved_prompt == "<She {a|b}.>" and three.resolved_prompt == "<She leaves.>"
-        assert draw.call_count == 3
-
     def test_a_plain_retake_of_part_one_keeps_its_text_and_the_chain_follows_the_new_seed(self, tmp_path):
         with patch("zvisiongenerator.job_controls.random.randint", return_value=55):
             runs, _, failure, _, pauses = self._run_reviewed(tmp_path, ["retake", "approve", "approve", "approve"])
@@ -2008,23 +2017,6 @@ class TestVideoChainReviewWithoutUpscale:
         assert (record["prompt"], record["next_parts"]) == ("She dances.", list(self.TEXTS))
         assert [p["review"]["prompt"] for p in pauses][:2] == ['She says "hello" loudly. She walks away.', "She dances."]
         assert [e["prompt"] for e in events if e["type"] == "workflow_started"][:2] == ['She says "hello" loudly. She walks away.', "She dances."]
-
-    def test_a_repeat_after_edited_retakes_goes_back_to_the_prompts_as_submitted_for_every_part(self, tmp_path):
-        def _repeat_after_the_last_part(event, skip_signal):
-            if event["review"]["discard_label"] == "Keep only parts 1–2" and not getattr(_repeat_after_the_last_part, "done", False):
-                _repeat_after_the_last_part.done = True
-                skip_signal.queue_action("repeat")
-
-        answers = [("retake", "She dances."), "approve", ("retake", "She jumps."), "approve", "approve", "approve", "approve", "approve"]
-        runs, events, failure, _, _ = self._run_reviewed(tmp_path, answers, on_pause=_repeat_after_the_last_part)
-
-        assert failure is None and len(runs) == 8
-        repeated = [request for _, request in runs[5:]]
-        assert [request.prompt for request in repeated][:1] == ['She says "hello" loudly. She walks away.']
-        assert [request.resolved_prompt for request in repeated][1:] == list(self.TEXTS)
-        assert repeated[-1].record(VideoWorkingArtifacts())["next_parts"] == list(self.TEXTS)
-        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success", "success"]
-        assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4", "chain_2.mp4"]
 
     # -- time and failures --------------------------------------------------------
 
@@ -2067,14 +2059,6 @@ class TestVideoChainReviewWithoutUpscale:
         assert (tmp_path / "chain.mp4").read_text() == "part 2"
         assert sorted(path.name for path in tmp_path.iterdir()) == ["chain.mp4"]
 
-    def test_a_job_without_review_runs_its_parts_with_no_pause_and_one_name_each(self, tmp_path):
-        runs, events, failure, _ = self._run(tmp_path)
-
-        assert failure is None and "job_paused" not in [e["type"] for e in events]
-        assert [request.review for _, request in runs] == [None, None, None]
-        assert [request.filename for _, request in runs] == ["part-1.mp4", "part-2.mp4", "part-3.mp4"]
-        assert "next_parts" not in runs[2][1].record(VideoWorkingArtifacts())
-
     def test_an_upscaled_chain_leaves_each_review_to_its_backend_which_reviews_the_window(self, tmp_path):
         def _review_like_a_backend(number, request, artifacts):
             request.review(Path(f"small-{number}.mp4"))
@@ -2089,16 +2073,6 @@ class TestVideoChainReviewWithoutUpscale:
         assert [e["type"] for e in events if e["type"] in ("job_paused", "part_finished")] == ["job_paused", "part_finished"] * 3
 
 
-def test_an_edit_replaces_the_prompt_and_the_rewrite_and_keeps_the_scene_as_sent():
-    request = make_video_request(prompt="{a|b} walks", resolved_prompt="a walks", enhanced_prompt="A woman walks.", prompt_input="mine", resolved_scene="Plain.", enhanced_scene="Written scene.")
-
-    edited = _video_runner._with_edited_prompt(request, _video_runner._EditedPrompt("She {x|y}.", "She x."))
-
-    assert (edited.prompt, edited.resolved_prompt, edited.enhanced_prompt, edited.prompt_input) == ("She {x|y}.", "She x.", None, None)
-    assert (edited.resolved_scene, edited.enhanced_scene) == ("Written scene.", None)
-    assert _video_runner._sent_action(request) == "A woman walks." and _video_runner._sent_action(edited) == "She x."
-
-
 class TestVideoChainNextPartEdit:
     """A part approved with a text for the next part sends that part the text; the video's other parts and the saved record follow it."""
 
@@ -2108,40 +2082,14 @@ class TestVideoChainNextPartEdit:
     _run = TestVideoChains._run
     _source_at = staticmethod(TestVideoChains._source_at)
 
-    @staticmethod
-    def _review_like_a_backend(number, request, artifacts):
-        request.review(Path(f"small-{number}.mp4"))
-
-    @pytest.fixture(params=["runner", "backend"])
+    @pytest.fixture
     def reviewed(self, request, tmp_path):
         """Return ``run(answers, **kwargs)``: a reviewed chain whose review the runner calls or, with an upscale, the backend does.
 
         The nth pause is answered ``answers[n]``: a decision or ``(decision, text)``. It returns ``(runs, events, failure, pauses)``,
         the pauses being the ``review`` payloads. ``on_pause(event, skip_signal)`` runs before each answer.
         """
-
-        def _run(answers, *, on_pause=None, **kwargs):
-            skip_signal = SkipSignal()
-            pending = iter(answers)
-            pauses: list[dict] = []
-
-            def _decide(event, _folder):
-                if event["type"] != "job_paused" or "review" not in event:
-                    return
-                pauses.append(event["review"])
-                if on_pause is not None:
-                    on_pause(event, skip_signal)
-                answer = next(pending)
-                decision, text = (answer, None) if isinstance(answer, str) else answer
-                skip_signal.set_review_decision(decision, prompt=text)
-
-            if request.param == "backend":
-                kwargs.update(upscale=2, upscale_steps=6, script_new=self._review_like_a_backend, script_extend=self._review_like_a_backend)
-            kwargs.setdefault("next_parts", self.TEXTS)
-            runs, events, failure, _ = self._run(tmp_path, review=True, skip_signal=skip_signal, on_event=_decide, **kwargs)
-            return runs, events, failure, pauses
-
-        return _run
+        return functools.partial(_run_reviewed_chain, self._run, tmp_path, backend=getattr(request, "param", "runner") == "backend", next_parts=self.TEXTS)
 
     @staticmethod
     def _record(runs):
@@ -2149,49 +2097,22 @@ class TestVideoChainNextPartEdit:
 
     # -- the review offers the next part's text ------------------------------------
 
-    def test_each_review_offers_the_text_the_next_part_would_be_sent_and_the_last_offers_none(self, reviewed):
-        _, _, failure, pauses = reviewed(["approve"] * 3)
+    @BOTH_REVIEWS
+    def test_each_review_offers_the_text_the_next_part_would_be_sent_with_its_choices_undrawn_and_the_last_offers_none(self, reviewed):
+        _, _, failure, pauses = reviewed(["approve"] * 3, next_parts=("She turns {left|right}.", "She leaves."))
 
         assert failure is None
-        assert [p.get("next_prompt") for p in pauses] == [self.TEXTS[0], self.TEXTS[1], None]
+        assert [p.get("next_prompt") for p in pauses] == ["She turns {left|right}.", "She leaves.", None]
         assert "next_prompt" not in pauses[2]
-
-    def test_every_part_has_its_review_on_its_request_part_one_included(self, reviewed):
-        runs, *_ = reviewed(["approve"] * 3)
-
-        assert all(request.review is not None for _, request in runs)
 
     def test_an_enhanced_chain_offers_the_written_text_not_the_typed_one(self, reviewed):
         _, _, _, pauses = reviewed(["approve"] * 3, next_parts=("typed 2", "typed 3"), plan_transform=TestVideoChains._enhanced)
 
         assert [p.get("next_prompt") for p in pauses] == ["written 2", "", None]
 
-    def test_a_next_text_keeps_its_choices_undrawn(self, reviewed):
-        _, _, _, pauses = reviewed(["approve"] * 3, next_parts=("She turns {left|right}.", "She leaves."))
-
-        assert pauses[0]["next_prompt"] == "She turns {left|right}."
-
-    def test_a_single_clip_offers_no_next_text(self, tmp_path):
-        events: list[dict] = []
-        skip_signal = SkipSignal()
-
-        def _approve(event):
-            events.append(event)
-            if event["type"] == "job_paused" and "review" in event:
-                skip_signal.set_review_decision("approve")
-
-        args = _make_video_args(output=str(tmp_path), steps=8, review=True)
-        prompts = {"default": [("a sunset", None)]}
-        plan = _make_plan(prompts, args)
-        run_video_batch(
-            _make_mock_video_backend(), MagicMock(), make_ltx_info(), _ChainWorkflow("new", [], tmp_path), prompts, {}, args, progress_callback=_approve, plan=plan, skip_signal=skip_signal
-        )
-
-        (paused,) = [e for e in events if e["type"] == "job_paused"]
-        assert "next_prompt" not in paused["review"]
-
     # -- an approved text replaces the next part's text -----------------------------
 
+    @BOTH_REVIEWS
     def test_an_approved_text_is_what_the_next_part_sends_with_its_choices_drawn_when_it_starts(self, reviewed):
         with patch.object(_video_runner, "expand_random_choices", side_effect=lambda text: f"<{text}>"):
             runs, _, failure, pauses = reviewed([("approve", "She turns {left|right}."), "approve", "approve"])
@@ -2217,53 +2138,43 @@ class TestVideoChainNextPartEdit:
         assert [request.resolved_prompt for _, request in runs][1:] == [self.TEXTS[0], "She runs."]
         assert pauses[2]["prompt"] == "She runs."
 
-    def test_the_saved_record_holds_the_approved_text_in_its_slot(self, reviewed):
-        runs, *_ = reviewed([("approve", "She runs."), "approve", "approve"], next_parts_input=("in one", "in two"))
+    @pytest.mark.parametrize(("next_parts_input", "expected"), [(("in one", "in two"), ["She runs.", "in two"]), (None, None)], ids=["with-your-own-texts", "without"])
+    def test_the_saved_record_holds_the_approved_text_in_its_slot_and_your_own_texts_only_when_you_typed_them(self, reviewed, next_parts_input, expected):
+        runs, *_ = reviewed([("approve", "She runs."), "approve", "approve"], next_parts_input=next_parts_input)
 
         record = self._record(runs)
-        assert (record["next_parts"], record["next_parts_input"]) == (["She runs.", self.TEXTS[1]], ["She runs.", "in two"])
+        assert record["next_parts"] == ["She runs.", self.TEXTS[1]]
+        assert record.get("next_parts_input") == expected
 
-    def test_without_your_own_texts_the_record_holds_only_the_edited_ones(self, reviewed):
-        runs, *_ = reviewed([("approve", "She runs."), "approve", "approve"])
-
-        record = self._record(runs)
-        assert record["next_parts"] == ["She runs.", self.TEXTS[1]] and "next_parts_input" not in record
-
-    def test_an_enhanced_chain_sends_and_records_the_edited_text_in_place_of_the_written_one(self, reviewed):
-        runs, _, failure, pauses = reviewed(
-            [("approve", "My own words."), "approve", "approve"], next_parts=("typed 2", "typed 3"), next_parts_input=("typed 2", "typed 3"), plan_transform=TestVideoChains._enhanced
-        )
+    @pytest.mark.parametrize(
+        ("typed", "third_text", "expected_input"),
+        [(("typed 2", "typed 3"), "", ["My own words.", "typed 3"]), ((), None, None)],
+        ids=["typed-texts", "idea-chain"],
+    )
+    def test_an_enhanced_chain_sends_and_records_the_edited_text_in_place_of_the_written_one(self, reviewed, typed, third_text, expected_input):
+        runs, _, failure, pauses = reviewed([("approve", "My own words."), "approve", "approve"], next_parts=typed, next_parts_input=typed or None, plan_transform=TestVideoChains._enhanced)
 
         assert failure is None
         _, two, three = (request for _, request in runs)
-        assert (two.resolved_prompt, three.resolved_prompt) == ("My own words.", "")  # the part after it keeps its written (blank) text
+        assert two.resolved_prompt == "My own words."
         assert pauses[1]["prompt"] == "My own words."
+        if third_text is not None:
+            assert three.resolved_prompt == third_text  # the part after it keeps its written (blank) text
         record = self._record(runs)
         # Trailing blank texts are not recorded; your own text of the part after it stays as you typed it.
-        assert (record["next_parts"], record["next_parts_input"]) == (["My own words."], ["My own words.", "typed 3"])
+        assert record["next_parts"][0] == "My own words."
+        assert record.get("next_parts_input") == expected_input
 
-    def test_an_enhanced_idea_chain_records_the_edited_text_and_no_texts_of_its_own(self, reviewed):
-        runs, *_ = reviewed([("approve", "My own words."), "approve", "approve"], next_parts=(), plan_transform=TestVideoChains._enhanced)
-
-        record = self._record(runs)
-        assert record["next_parts"][0] == "My own words." and "next_parts_input" not in record
-
-    def test_an_approve_without_a_text_changes_nothing_and_leaves_the_record_unedited(self, reviewed):
-        runs, _, failure, _ = reviewed(["approve"] * 3)
-
-        assert failure is None
-        assert [request.resolved_prompt for _, request in runs][1:] == list(self.TEXTS)
-        assert self._record(runs)["next_parts"] == list(self.TEXTS)
-
-    def test_a_plain_retake_of_the_edited_part_keeps_the_text_and_the_draw(self, reviewed):
+    def test_the_choices_of_a_text_are_drawn_once_whether_approved_or_edited_and_a_plain_retake_keeps_them(self, reviewed):
         with patch.object(_video_runner, "expand_random_choices", side_effect=lambda text: f"<{text}>") as draw:
-            runs, _, failure, _ = reviewed([("approve", "She {a|b}."), "retake", "approve", "approve"])
+            runs, _, failure, _ = reviewed([("approve", "She {a|b}."), "retake", ("retake", "She {c|d}."), "retake", "approve", "approve"])
 
         assert failure is None
-        _, two, two_again, three = (request for _, request in runs)
-        assert two.resolved_prompt == two_again.resolved_prompt == "<She {a|b}.>"
+        _, two, plain, edited, edited_plain, three = (request for _, request in runs)
+        assert two.resolved_prompt == plain.resolved_prompt == "<She {a|b}.>"
+        assert edited.resolved_prompt == edited_plain.resolved_prompt == "<She {c|d}.>"
         assert three.resolved_prompt == "<She leaves.>"
-        assert draw.call_count == 2
+        assert draw.call_count == 3
 
     def test_an_edited_retake_of_the_edited_part_replaces_the_text_again(self, reviewed):
         runs, *_ = reviewed([("approve", "She runs."), ("retake", "She jumps."), "approve", "approve"])
@@ -2280,52 +2191,7 @@ class TestVideoChainNextPartEdit:
         assert (two.resolved_prompt, three.resolved_prompt) == ("She runs.", self.TEXTS[1])
         assert [p.get("next_prompt") for p in pauses] == [self.TEXTS[0], self.TEXTS[0], self.TEXTS[1], None]
 
-    def test_a_repeat_after_the_video_starts_again_from_the_texts_as_submitted(self, reviewed):
-        def _repeat_after_the_last_part(event, skip_signal):
-            if "next_prompt" not in event["review"] and not getattr(_repeat_after_the_last_part, "done", False):
-                _repeat_after_the_last_part.done = True
-                skip_signal.queue_action("repeat")
-
-        answers = [("approve", "She runs."), "approve", "approve", "approve", "approve", "approve"]
-        runs, events, failure, pauses = reviewed(answers, on_pause=_repeat_after_the_last_part)
-
-        assert failure is None and len(runs) == 6
-        assert [p.get("next_prompt") for p in pauses[3:]] == [self.TEXTS[0], self.TEXTS[1], None]
-        assert [request.resolved_prompt for _, request in runs][4:] == list(self.TEXTS)
-        assert self._record(runs)["next_parts"] == list(self.TEXTS)
-
     # -- failures and stops --------------------------------------------------------
-
-    @pytest.mark.filterwarnings("ignore::UserWarning")
-    def test_an_edit_is_not_applied_when_the_part_it_came_with_fails_afterwards(self, tmp_path):
-        skip_signal = SkipSignal()
-
-        def _approve_then_fail(number, request, artifacts):
-            request.review(Path("small-1.mp4"))
-            artifacts.failure_message = "upscale failed"
-            return StageOutcome.failed
-
-        def _decide(event, _folder):
-            if event["type"] == "job_paused" and "review" in event:
-                skip_signal.set_review_decision("approve", prompt="She runs.")
-
-        runs, _, failure, _ = self._run(tmp_path, review=True, upscale=2, upscale_steps=6, skip_signal=skip_signal, on_event=_decide, next_parts=self.TEXTS, script_new=_approve_then_fail)
-
-        assert failure is not None and "upscale failed" in failure
-        assert len(runs) == 1
-
-    @pytest.mark.parametrize("stop", ["quit", "skip"])
-    def test_a_stop_queued_with_an_approved_text_ends_the_video_before_the_next_part(self, tmp_path, stop):
-        skip_signal = SkipSignal()
-
-        def _decide(event, _folder):
-            if event["type"] == "job_paused" and "review" in event:
-                skip_signal.set_review_decision("approve", prompt="She runs.")
-                skip_signal.queue_action(stop)
-
-        runs, *_ = self._run(tmp_path, review=True, skip_signal=skip_signal, on_event=_decide, next_parts=self.TEXTS)
-
-        assert len(runs) == 1
 
 
 class TestPartErrors:
@@ -2411,11 +2277,6 @@ class TestEditedPromptHelpers:
 
         return VideoRetaken(prompt, scene)
 
-    def test_a_retake_that_changes_nothing_keeps_the_edit_as_it_was(self):
-        assert _video_runner._merge_edit(None, self._retaken()) is None
-        edit = _video_runner._EditedPrompt("She waves.", "She waves.", "B")
-        assert _video_runner._merge_edit(edit, self._retaken()) is edit
-
     def test_a_text_the_retake_leaves_out_stays_as_the_edit_had_it_and_choices_are_drawn_once(self):
         with patch.object(_video_runner, "expand_random_choices", side_effect=lambda text: f"<{text}>") as draw:
             first = _video_runner._merge_edit(None, self._retaken(prompt="She {a|b}."))
@@ -2427,68 +2288,26 @@ class TestEditedPromptHelpers:
         assert again == _video_runner._EditedPrompt("Again.", "<Again.>", "<{x|y}>")
         assert draw.call_count == 3
 
-    def test_a_blank_scene_is_an_edit_too(self):
-        assert _video_runner._merge_edit(None, self._retaken(scene="")) == _video_runner._EditedPrompt(None, None, "")
-
-    def test_a_scene_edit_replaces_the_sent_scene_and_keeps_the_action_and_its_rewrite(self):
-        request = make_video_request(
-            prompt="{a|b} walks", resolved_prompt="a walks", enhanced_prompt="A woman walks.", scene="Mine.", resolved_scene="Plain.", enhanced_scene="Written scene.", prompt_input=None
-        )
-
-        edited = _video_runner._with_edited_prompt(request, _video_runner._EditedPrompt(scene="A beach."))
-
-        assert (edited.prompt, edited.resolved_prompt, edited.enhanced_prompt) == (request.prompt, request.resolved_prompt, request.enhanced_prompt)
-        assert (edited.scene, edited.resolved_scene, edited.enhanced_scene, edited.sent_scene) == ("A beach.", "A beach.", None, "A beach.")
-        assert edited.scene_input is None
-
-    def test_a_scene_edit_of_a_job_that_arrived_enhanced_keeps_your_own_scene_text_in_step(self):
-        request = make_video_request(prompt="Written.", prompt_input="mine", scene="Written scene.", scene_input="my scene")
-
-        edited = _video_runner._with_edited_prompt(request, _video_runner._EditedPrompt(scene="A beach."))
-
-        assert (edited.prompt_input, edited.scene_input) == ("mine", "A beach.")
-
-    def test_a_scene_edit_recorded_after_a_prompt_edit_drops_your_own_texts(self):
-        request = make_video_request(prompt="Written.", prompt_input="mine", scene="Written scene.", scene_input="my scene")
-
-        edited = _video_runner._with_edited_prompt(request, _video_runner._EditedPrompt("She waves.", "She waves.", "A beach."))
-
-        assert (edited.prompt_input, edited.scene_input, edited.resolved_prompt, edited.sent_scene) == (None, None, "She waves.", "A beach.")
-
     @pytest.mark.parametrize(
-        ("scene", "start", "expected", "changed"),
+        ("edit", "expected"),
         [
-            ("B", 0, ["B", "B", "B"], True),
-            ("B", 1, ["A", "B", "B"], True),
-            ("", 2, ["A", "A", ""], True),
-            (None, 0, ["A", "A", "A"], False),
+            (_video_runner._EditedPrompt(scene="A beach."), ("mine", "A beach.")),
+            (_video_runner._EditedPrompt("She waves.", "She waves.", "A beach."), (None, None)),
         ],
+        ids=["scene-edit-keeps-your-prompt", "prompt-edit-drops-your-texts"],
     )
-    def test_a_scene_goes_on_every_entry_from_its_slot(self, scene, start, expected, changed):
-        scenes = ["A", "A", "A"]
-
-        assert _video_runner._apply_scene_edit(scenes, scene, start) is changed
-        assert scenes == expected
-
-    def test_a_scene_of_choices_is_drawn_once_for_every_entry(self):
-        scenes = ["A", "A", "A"]
-
-        with patch.object(_video_runner, "expand_random_choices", side_effect=["x", "y"]) as draw:
-            _video_runner._apply_scene_edit(scenes, "{x|y}", 0)
-
-        assert scenes == ["x", "x", "x"] and draw.call_count == 1
-
-    def test_the_record_of_a_scene_edit_survives_the_provenance_round_trip_of_a_pre_enhanced_clip(self):
+    def test_the_record_of_an_edit_keeps_or_drops_your_own_texts(self, edit, expected):
         from zvisiongenerator.utils.provenance import build_video_config_payload
 
         request = make_video_request(prompt="Written.", enhanced_prompt=None, prompt_input="mine", scene="Written scene.", scene_input="my scene")
-        edited = _video_runner._with_edited_prompt(request, _video_runner._EditedPrompt(scene="A beach."))
+        edited = _video_runner._with_edited_prompt(request, edit)
         artifacts = VideoWorkingArtifacts()
-        artifacts.metadata["scene"] = "A beach."
+        artifacts.metadata["scene"] = edited.sent_scene
 
         payload = build_video_config_payload(edited, artifacts)
 
-        assert payload["scene"] == "A beach." and payload["scene_input"] == "A beach."
+        assert (payload.get("prompt_input"), payload.get("scene_input")) == expected
+        assert payload["scene"] == "A beach."
 
 
 class TestVideoChainSceneEdit:
@@ -2501,37 +2320,10 @@ class TestVideoChainSceneEdit:
     _run = TestVideoChains._run
     _source_at = staticmethod(TestVideoChains._source_at)
 
-    @staticmethod
-    def _review_like_a_backend(number, request, artifacts):
-        request.review(Path(f"small-{number}.mp4"))
-
-    @pytest.fixture(params=["runner", "backend"])
+    @pytest.fixture
     def reviewed(self, request, tmp_path):
         """Return ``run(answers, **kwargs)`` as the next-part edit tests do, with answers of ``(decision, text, scene)`` too."""
-
-        def _run(answers, *, on_pause=None, **kwargs):
-            skip_signal = SkipSignal()
-            pending = iter(answers)
-            pauses: list[dict] = []
-
-            def _decide(event, _folder):
-                if event["type"] != "job_paused" or "review" not in event:
-                    return
-                pauses.append(event["review"])
-                if on_pause is not None:
-                    on_pause(event, skip_signal)
-                answer = next(pending)
-                decision, text, scene = (answer, None, None) if isinstance(answer, str) else (*answer, *([None] * (3 - len(answer))))
-                skip_signal.set_review_decision(decision, prompt=text, scene=scene)
-
-            if request.param == "backend":
-                kwargs.update(upscale=2, upscale_steps=6, script_new=self._review_like_a_backend, script_extend=self._review_like_a_backend)
-            kwargs.setdefault("next_parts", self.TEXTS)
-            kwargs.setdefault("scene", self.OLD)
-            runs, events, failure, _ = self._run(tmp_path, review=True, skip_signal=skip_signal, on_event=_decide, **kwargs)
-            return runs, events, failure, pauses
-
-        return _run
+        return functools.partial(_run_reviewed_chain, self._run, tmp_path, backend=getattr(request, "param", "runner") == "backend", next_parts=self.TEXTS, scene=self.OLD)
 
     @staticmethod
     def _record(request):
@@ -2543,40 +2335,13 @@ class TestVideoChainSceneEdit:
 
     # -- the review offers the scene -----------------------------------------------
 
-    def test_every_review_of_a_plain_chain_offers_the_scene_part_one_was_sent(self, reviewed):
-        _, _, failure, pauses = reviewed(["approve"] * 3)
+    @BOTH_REVIEWS
+    def test_every_review_offers_the_scene_part_one_was_sent_the_written_one_of_an_enhanced_chain_or_a_blank_one(self, reviewed):
+        for options, expected in (({}, self.OLD), ({"plan_transform": TestVideoChains._enhanced}, "A written scene."), ({"scene": None}, "")):
+            _, _, failure, pauses = reviewed(["approve"] * 3, **options)
 
-        assert failure is None
-        assert [p["scene"] for p in pauses] == [self.OLD] * 3
-
-    def test_an_enhanced_chain_offers_the_written_scene(self, reviewed):
-        _, _, _, pauses = reviewed(["approve"] * 3, plan_transform=TestVideoChains._enhanced)
-
-        assert [p["scene"] for p in pauses] == ["A written scene."] * 3
-
-    def test_a_chain_without_a_scene_offers_a_blank_one(self, reviewed):
-        _, _, _, pauses = reviewed(["approve"] * 3, scene=None)
-
-        assert [p["scene"] for p in pauses] == [""] * 3
-
-    def test_a_single_clip_offers_its_scene(self, tmp_path):
-        events: list[dict] = []
-        skip_signal = SkipSignal()
-
-        def _approve(event):
-            events.append(event)
-            if event["type"] == "job_paused" and "review" in event:
-                skip_signal.set_review_decision("approve")
-
-        args = _make_video_args(output=str(tmp_path), steps=8, review=True)
-        prompts = {"default": [("a sunset", None)]}
-        plan = _make_plan(prompts, args, scene=self.OLD)
-        run_video_batch(
-            _make_mock_video_backend(), MagicMock(), make_ltx_info(), _ChainWorkflow("new", [], tmp_path), prompts, {}, args, progress_callback=_approve, plan=plan, skip_signal=skip_signal
-        )
-
-        (paused,) = [e for e in events if e["type"] == "job_paused"]
-        assert paused["review"]["scene"] == self.OLD
+            assert failure is None
+            assert [p["scene"] for p in pauses] == [expected] * 3
 
     # -- an approval with a scene --------------------------------------------------
 
@@ -2613,24 +2378,14 @@ class TestVideoChainSceneEdit:
         assert [p["scene"] for p in pauses] == [self.OLD, "", ""]
         assert self._record(runs[-1][1])["next_scenes"] == ["", ""]
 
-    def test_an_approve_without_a_scene_changes_nothing_and_writes_no_next_scenes(self, reviewed):
-        runs, *_ = reviewed(["approve"] * 3)
+    def test_an_approve_without_a_text_or_a_scene_changes_nothing_and_leaves_the_record_unedited(self, reviewed):
+        runs, _, failure, _ = reviewed(["approve"] * 3)
 
+        assert failure is None
+        assert [request.resolved_prompt for _, request in runs][1:] == list(self.TEXTS)
         assert self._scenes(runs) == [self.OLD] * 3
+        assert self._record(runs[-1][1])["next_parts"] == list(self.TEXTS)
         assert all("next_scenes" not in self._record(request) for _, request in runs[1:])
-
-    def test_choices_in_a_scene_are_drawn_once_for_every_part_and_the_record(self, reviewed):
-        draws = iter(["She x.", "She y."])
-
-        def _draw(text):
-            return next(draws) if "{" in text else text
-
-        with patch.object(_video_runner, "expand_random_choices", side_effect=_draw):
-            runs, _, _, pauses = reviewed([("approve", None, "{x|y}"), "approve", "approve"])
-
-        assert self._scenes(runs)[1:] == ["She x."] * 2
-        assert [p["scene"] for p in pauses][1:] == ["She x."] * 2
-        assert self._record(runs[-1][1])["next_scenes"] == ["She x."] * 2
 
     # -- a retake with a scene -----------------------------------------------------
 
@@ -2660,16 +2415,18 @@ class TestVideoChainSceneEdit:
         _, _, two_again, three = (request for _, request in runs)
         assert (two_again.resolved_prompt, two_again.sent_scene, three.sent_scene) == ("She jumps.", "A beach.", "A beach.")
 
-    def test_a_plain_retake_after_a_scene_edit_keeps_the_scene_and_its_draw(self, reviewed):
+    def test_choices_in_a_scene_are_drawn_once_for_every_part_and_the_record_and_a_plain_retake_keeps_them(self, reviewed):
         draws = iter(["She x.", "She y."])
 
         def _draw(text):
             return next(draws) if "{" in text else text
 
         with patch.object(_video_runner, "expand_random_choices", side_effect=_draw):
-            runs, *_ = reviewed(["approve", ("retake", None, "{x|y}"), "retake", "approve", "approve"])
+            runs, _, _, pauses = reviewed(["approve", ("retake", None, "{x|y}"), "retake", "approve", "approve"])
 
         assert self._scenes(runs)[2:] == ["She x."] * 3
+        assert [p["scene"] for p in pauses][2:] == ["She x."] * 3
+        assert self._record(runs[-1][1])["next_scenes"] == ["She x."] * 2
 
     def test_a_retake_of_part_one_with_a_scene_makes_the_whole_video_again_from_it(self, reviewed):
         runs, _, failure, pauses = reviewed([("retake", None, "A beach."), "approve", "approve", "approve"])
@@ -2685,33 +2442,6 @@ class TestVideoChainSceneEdit:
         assert self._scenes(runs) == [self.OLD, "A beach.", "A cave.", "A cave."]
 
     # -- stops, failures, repeat ---------------------------------------------------
-
-    @pytest.mark.filterwarnings("ignore::UserWarning")
-    def test_a_scene_is_not_applied_when_the_part_it_came_with_fails_afterwards(self, tmp_path):
-        skip_signal = SkipSignal()
-
-        def _approve_then_fail(number, request, artifacts):
-            request.review(Path("small-1.mp4"))
-            artifacts.failure_message = "upscale failed"
-            return StageOutcome.failed
-
-        def _decide(event, _folder):
-            if event["type"] == "job_paused" and "review" in event:
-                skip_signal.set_review_decision("approve", scene="A beach.")
-
-        runs, _, failure, _ = self._run(tmp_path, review=True, upscale=2, upscale_steps=6, skip_signal=skip_signal, on_event=_decide, next_parts=self.TEXTS, script_new=_approve_then_fail)
-
-        assert failure is not None and "upscale failed" in failure
-        assert len(runs) == 1
-
-    @pytest.mark.parametrize("stop", ["quit", "skip"])
-    def test_a_stop_queued_with_an_approved_scene_ends_the_video_before_the_next_part(self, reviewed, stop):
-        def _stop(event, skip_signal):
-            skip_signal.queue_action(stop)
-
-        runs, *_ = reviewed([("approve", None, "A beach.")], on_pause=_stop)
-
-        assert len(runs) == 1
 
     @pytest.mark.parametrize(("stop", "kept"), [("quit", "part 1"), ("skip", "part 2")])
     def test_a_stop_after_a_scene_edit_saves_the_part_it_leaves_and_that_file_says_where_the_scene_changed(self, reviewed, tmp_path, stop, kept):
@@ -2729,27 +2459,22 @@ class TestVideoChainSceneEdit:
         if kept == "part 2":  # the file made after the edit carries it; one made before it does not need to
             assert self._record(runs[1][1])["next_scenes"] == ["A beach.", "A beach."]
 
-    def test_a_repeat_remakes_the_video_from_the_scene_as_submitted(self, reviewed):
+    def test_a_repeat_remakes_the_video_from_the_texts_and_scene_as_submitted_after_edits_and_a_retake(self, reviewed):
         def _repeat_after_the_last_part(event, skip_signal):
             if "next_prompt" not in event["review"] and not getattr(_repeat_after_the_last_part, "done", False):
                 _repeat_after_the_last_part.done = True
                 skip_signal.queue_action("repeat")
 
-        answers = [("approve", None, "A beach."), "approve", "approve", "approve", "approve", "approve"]
-        runs, _, failure, pauses = reviewed(answers, on_pause=_repeat_after_the_last_part)
+        answers = [("retake", "She dances."), ("approve", "She runs.", "A beach."), "approve", "approve", "approve", "approve", "approve"]
+        runs, events, failure, pauses = reviewed(answers, on_pause=_repeat_after_the_last_part)
 
-        assert failure is None and len(runs) == 6
-        assert self._scenes(runs)[3:] == [self.OLD] * 3
-        assert [p["scene"] for p in pauses[3:]] == [self.OLD] * 3
-        assert "next_scenes" not in self._record(runs[-1][1])
-
-    def test_a_repeat_after_a_part_one_retake_with_a_scene_goes_back_to_the_submitted_scene(self, reviewed):
-        def _repeat_after_the_last_part(event, skip_signal):
-            if "next_prompt" not in event["review"] and not getattr(_repeat_after_the_last_part, "done", False):
-                _repeat_after_the_last_part.done = True
-                skip_signal.queue_action("repeat")
-
-        answers = [("retake", None, "A beach."), "approve", "approve", "approve", "approve", "approve", "approve"]
-        runs, *_ = reviewed(answers, on_pause=_repeat_after_the_last_part)
-
-        assert self._scenes(runs) == [self.OLD, "A beach.", "A beach.", "A beach.", self.OLD, self.OLD, self.OLD]
+        assert failure is None and len(runs) == 7
+        edited, repeated = runs[:4], [request for _, request in runs[4:]]
+        assert edited[1][1].prompt == "She dances." and self._scenes(edited) == [self.OLD, self.OLD, "A beach.", "A beach."]
+        assert repeated[0].prompt == runs[0][1].prompt != "She dances."
+        assert [request.resolved_prompt for request in repeated][1:] == list(self.TEXTS)
+        assert self._scenes(runs)[4:] == [self.OLD] * 3
+        assert [p["scene"] for p in pauses[4:]] == [self.OLD] * 3
+        record = self._record(runs[-1][1])
+        assert record["next_parts"] == list(self.TEXTS) and "next_scenes" not in record
+        assert [e["status"] for e in events if e["type"] == "generation_finished"] == ["success", "success"]

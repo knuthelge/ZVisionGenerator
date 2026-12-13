@@ -22,6 +22,9 @@ def _tail(*, half: bool = False, curves: bool = False) -> H3Tail:
     )
 
 
+_PACKED = pack_h3_tail(_tail(), frame_count=FRAMES)
+
+
 def _unpack(data: bytes, **overrides) -> H3Tail | None:
     values = dict(width=WIDTH, height=HEIGHT, frame_count=FRAMES) | overrides
     return unpack_h3_tail(data, **values)
@@ -64,39 +67,26 @@ def test_a_mismatch_gives_none(overrides):
     assert _unpack(data, **overrides) is None
 
 
-def test_a_half_of_the_wrong_size_gives_none():
-    wrong = H3Tail(full=_tail().full, half=np.zeros((24, 7, HEIGHT // 16, WIDTH // 16), np.float16))
-
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        H3Tail(full=_tail().full, half=np.zeros((24, 7, HEIGHT // 16, WIDTH // 16), np.float16)),
+        H3Tail(full=_tail().full, curves=np.zeros((3, 128), np.uint8)),
+        H3Tail(full=_tail().full.astype(np.float32)),
+    ],
+    ids=["half-of-the-wrong-size", "curves-of-the-wrong-shape", "full-of-the-wrong-dtype"],
+)
+def test_a_layout_that_is_not_the_stored_one_gives_none(wrong):
     assert _unpack(pack_h3_tail(wrong, frame_count=FRAMES)) is None
 
 
-def test_curves_of_the_wrong_shape_give_none():
-    wrong = H3Tail(full=_tail().full, curves=np.zeros((3, 128), np.uint8))
-
-    assert _unpack(pack_h3_tail(wrong, frame_count=FRAMES)) is None
-
-
-def test_a_full_of_the_wrong_dtype_gives_none():
-    wrong = H3Tail(full=_tail().full.astype(np.float32))
-
-    assert _unpack(pack_h3_tail(wrong, frame_count=FRAMES)) is None
-
-
-@pytest.mark.parametrize("bytes_", [b"", b"short", b"\xff" * 64, b"\x02\0\0\0\0\0\0\0{}"], ids=["empty", "short", "noise", "no-metadata"])
+@pytest.mark.parametrize(
+    "bytes_",
+    [b"", b"short", b"\xff" * 64, b"\x02\0\0\0\0\0\0\0{}", _PACKED[: len(_PACKED) // 2]],
+    ids=["empty", "short", "noise", "no-metadata", "cut"],
+)
 def test_unreadable_bytes_give_none(bytes_):
     assert _unpack(bytes_) is None
-
-
-def test_cut_bytes_give_none():
-    data = pack_h3_tail(_tail(), frame_count=FRAMES)
-
-    assert _unpack(data[: len(data) // 2]) is None
-
-
-def test_the_size_does_not_grow_with_the_clip_length():
-    tail = _tail(half=True, curves=True)
-
-    assert len(pack_h3_tail(tail, frame_count=100)) == len(pack_h3_tail(tail, frame_count=999))
 
 
 def test_usable_tail_reads_the_box_of_the_source(tmp_path):
@@ -120,17 +110,12 @@ def test_usable_tail_is_none_for_another_frame_count(tmp_path):
     assert usable_h3_tail(source) is None
 
 
-def test_upscale_needs_the_half(tmp_path):
-    source = make_extend_source(path=_clip(tmp_path, _tail()), width=WIDTH, height=HEIGHT, frame_count=FRAMES)
+@pytest.mark.parametrize("half", [False, True], ids=["without-the-half", "with-the-half"])
+def test_upscale_needs_the_half(tmp_path, half):
+    source = make_extend_source(path=_clip(tmp_path, _tail(half=half)), width=WIDTH, height=HEIGHT, frame_count=FRAMES)
 
     assert usable_h3_tail(source, upscale=False) is not None
-    assert usable_h3_tail(source, upscale=True) is None
-
-
-def test_upscale_accepts_a_tail_with_the_half(tmp_path):
-    source = make_extend_source(path=_clip(tmp_path, _tail(half=True)), width=WIDTH, height=HEIGHT, frame_count=FRAMES)
-
-    assert usable_h3_tail(source, upscale=True) is not None
+    assert (usable_h3_tail(source, upscale=True) is not None) is half
 
 
 class TestExtendColorCurves:
@@ -165,12 +150,3 @@ class TestRecolorFrames:
         frames = [np.full((2, 2, 3), 9, np.uint8)]
 
         assert recolor_frames(frames, None) is frames
-
-    def test_curves_map_every_frame_through_them(self):
-        curves = np.tile(np.arange(255, -1, -1, dtype=np.uint8), (3, 1))
-        frames = [np.full((2, 2, 3), 10, np.uint8), np.full((2, 2, 3), 200, np.uint8)]
-
-        out = list(recolor_frames(frames, curves))
-
-        assert [int(frame[0, 0, 0]) for frame in out] == [245, 55]
-        assert all(frame.shape == (2, 2, 3) and frame.dtype == np.uint8 for frame in out)

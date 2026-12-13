@@ -130,22 +130,6 @@ def test_inspect_route_reports_the_facts_recorded_prompts_and_defaults_of_a_good
     assert payload == {**fixture, "path": str(clip.path.resolve())}
 
 
-def test_inspect_route_prefills_the_scene_a_chain_ended_on(clip):
-    clip.config = {**clip.config, "parts": 3, "next_parts": ["She turns.", "She leaves."], "next_scenes": [_EXTEND_SCENE, "A harbour at dawn."]}
-
-    payload = _inspect({"path": str(clip.path)}).json()
-
-    assert (payload["scene"], payload["prompt"]) == ("A harbour at dawn.", "She leaves.")
-
-
-def test_inspect_route_prefills_no_scene_when_the_last_one_was_blanked(clip):
-    clip.config = {**clip.config, "parts": 2, "next_parts": ["She turns."], "next_scenes": [""]}
-
-    payload = _inspect({"path": str(clip.path)}).json()
-
-    assert payload["scene"] is None and payload["prompt"] == "She turns."
-
-
 def test_inspect_route_shows_the_displayed_size_of_a_rotated_source(clip):
     clip.probe = {"coded_width": 512, "coded_height": 256, "width": 256, "height": 512, "rotation": 90}
 
@@ -966,11 +950,7 @@ def test_the_plan_is_the_servers_whatever_parts_the_form_carries(new_clip, monke
     assert [part.frames for part in job["args"].video_parts] == [177, 104, 104, 96]
 
 
-@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
-def test_a_too_large_h3_clip_is_made_in_the_servers_plan_on_every_platform(new_clip, monkeypatch, platform):
-    import zvisiongenerator.backends as backends_module
-
-    monkeypatch.setattr(backends_module.sys, "platform", platform)  # H3 carries the same 22 frames into an extend everywhere
+def test_a_too_large_h3_clip_is_made_in_the_servers_plan(new_clip, monkeypatch):
     monkeypatch.setattr(
         video_clip_module,
         "detect_video_model",

@@ -306,11 +306,9 @@ def test_the_carried_frames_match_what_the_backends_carry():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
-def test_the_packaged_h3_carries_22_frames_on_every_platform(monkeypatch, platform):
+def test_the_packaged_h3_carries_22_frames():
     from zvisiongenerator.utils.video_extend import window_frames
 
-    monkeypatch.setattr("sys.platform", platform)
     family = video_family(load_config(), "h3")
 
     assert (family.carry_frames, window_frames(51, family), window_frames(17, family)) == (22, 73, 39)

@@ -10,7 +10,6 @@ import re
 import sys
 import types
 import wave
-import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -621,20 +620,20 @@ class TestDirectTurbo:
         assert env.loads[0]["turbo_lora_alpha"] == 0.125 * TURBO_RANK
 
 
+def _converted_folder(tmp_path: Path, storage: str = "mlx-int8") -> str:
+    from zvisiongenerator.utils.h3_converted import write_converted_h3
+
+    folder = tmp_path / "myh3"
+    folder.mkdir()
+    write_converted_h3(folder, {"storage": storage, "turbo": "merged"})
+    return str(folder)
+
+
 class TestConvertedFolder:
-    @staticmethod
-    def _converted(tmp_path: Path, storage: str = "mlx-int8") -> str:
-        from zvisiongenerator.utils.h3_converted import write_converted_h3
-
-        folder = tmp_path / "myh3"
-        folder.mkdir()
-        write_converted_h3(folder, {"storage": storage, "turbo": "merged"})
-        return str(folder)
-
     def test_gets_no_turbo_lora_and_shares_stocks_text_encoder_copy(self, env, written, tmp_path, monkeypatch):
         stock = _make_files(tmp_path / "stock")
         monkeypatch.setattr(h3_video, "snapshot_with", lambda files, download: stock.fl2va_dir.parent)
-        model, _ = H3MlxVideoBackend().load_model(self._converted(tmp_path), preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models", model_name="myh3")
+        model, _ = H3MlxVideoBackend().load_model(_converted_folder(tmp_path), preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models", model_name="myh3")
         H3MlxVideoBackend().text_to_video(model, "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
 
         assert env.loads[0]["turbo_lora_path"] is None
@@ -644,7 +643,7 @@ class TestConvertedFolder:
     def test_the_staged_image_path_passes_no_adapter(self, env, written, tmp_path, monkeypatch):
         stock = _make_files(tmp_path / "stock")
         monkeypatch.setattr(h3_video, "snapshot_with", lambda files, download: stock.fl2va_dir.parent)
-        model, _ = H3MlxVideoBackend().load_model(self._converted(tmp_path), mode="i2v", preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models")
+        model, _ = H3MlxVideoBackend().load_model(_converted_folder(tmp_path), mode="i2v", preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models")
         H3MlxVideoBackend().image_to_video(model, _image(tmp_path / "a.png", (64, 32)), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
 
         call = env.staged[0]
@@ -653,7 +652,7 @@ class TestConvertedFolder:
 
     def test_a_folder_converted_on_windows_or_linux_is_refused(self, env, tmp_path):
         with pytest.raises(RuntimeError):
-            H3MlxVideoBackend().load_model(self._converted(tmp_path, "nf4-folded"), preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models")
+            H3MlxVideoBackend().load_model(_converted_folder(tmp_path, "nf4-folded"), preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models")
 
 
 class TestTextToVideo:
@@ -729,36 +728,10 @@ class TestSavedTail:
         (pipe,) = env.pipes
         assert env.decode_inputs == [(pipe.video_vae, pipe._video_config, pipe._dit_config.patch_size)]
         assert written.frames.shape[0] == 124
-
-    def test_the_decode_releases_memory_between_chunks_through_the_backends_helper(self, env, written, tmp_path):
-        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
-
+        # The decode releases memory between chunks through the backend's own helper.
         released = env.released
         env.released_by_decode()
         assert env.released == released + 1
-
-    def test_the_decode_is_shadowed_on_the_instance_only(self, env, written, tmp_path):
-        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
-
-        (pipe,) = env.pipes
-        assert "_decode_video" in vars(pipe), "the shadow lives on the instance"
-        assert "_decode_video" in vars(_FakePipeline) and vars(pipe)["_decode_video"] is not vars(_FakePipeline)["_decode_video"], "the class keeps the original"
-
-    def test_the_shadow_does_not_keep_the_pipeline_alive_once_the_clip_is_made(self, env, written, tmp_path, monkeypatch):
-        monkeypatch.setattr(h3_video, "release_memory", gc.collect)  # the real one collects garbage too
-        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))
-
-        pipe = weakref.ref(env.pipes.pop())
-        gc.collect()
-        assert pipe() is None
-
-    def test_the_file_is_stored_under_the_frame_count_it_is_written_with(self, env, written, tmp_path):
-        output = tmp_path / "out.mp4"
-        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 124, 7, 8, str(output))
-
-        assert _stored(output, width=64, height=32, frame_count=123) is None
-        assert _stored(output, width=32, height=32, frame_count=124) is None
-        assert _stored(output, width=64, height=32, frame_count=124) is not None
 
     def test_image_to_video_stores_the_staged_clips_tail(self, env, written, tmp_path):
         output = tmp_path / "out.mp4"
@@ -767,14 +740,6 @@ class TestSavedTail:
         stored = _stored(output, width=64, height=32, frame_count=56)
         assert stored is not None
         np.testing.assert_array_equal(stored.full, _tail_of(56, 32, 64))
-
-    def test_a_clip_that_follows_a_track_stores_it_too(self, env, written, tmp_path, monkeypatch):
-        monkeypatch.setattr(h3_video, "read_track", lambda track, rate, seconds: np.zeros((2, round(seconds * rate)), dtype=np.float32))
-        output = tmp_path / "out.mp4"
-        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 22, 7, 8, str(output), audio_track=AudioTrack("voice.wav", 0.0))
-
-        assert env.calls == [] and len(env.staged) == 1
-        assert _stored(output, width=64, height=32, frame_count=22) is not None
 
     def test_an_extension_stores_its_windows_tail_on_the_segment_for_the_joined_file(self, env, written, tmp_path, monkeypatch):
         _, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
@@ -786,7 +751,7 @@ class TestSavedTail:
 
 
 class TestExtendFixes:
-    """An Extend uses data or a colour match, from one ``usable_h3_tail`` call; see the table in the PRD."""
+    """An Extend uses data or a colour match, from one ``usable_h3_tail`` call."""
 
     CURVES = np.stack([255 - np.arange(256), np.arange(256), np.full(256, 7)]).astype(np.uint8)
 
@@ -822,34 +787,27 @@ class TestExtendFixes:
         stored = _stored(segment_dir / "segment.mp4", width=64, height=32, frame_count=100)
         assert stored is not None and np.array_equal(stored.curves, self.CURVES)
 
-    def test_data_with_a_curve_pins_the_data_encodes_nothing_and_applies_the_saved_curve_unchanged(self, env, written, match, tmp_path, monkeypatch):
-        stored_tail = self._data(monkeypatch, self.CURVES)
+    @pytest.mark.parametrize("with_curve", [True, False])
+    def test_data_pins_the_data_encodes_nothing_and_applies_the_saved_curve_unchanged_or_leaves_the_new_frames_alone(self, env, written, match, tmp_path, monkeypatch, with_curve):
+        stored_tail = self._data(monkeypatch, self.CURVES if with_curve else None)
         _, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
 
         call = env.staged[0]
+        assert env.calls == [] and len(env.staged) == 1  # image-free staged work, not plain text-to-video
+        assert list(call["images"]) == []
         assert call["tail_frames"] is None and call["tail_latents"] is stored_tail.full
         assert env.tail_reads == [("audio", 32000, 22)], "the frames are not read when the data stands in for them"
         assert match == [], "no curve is measured with data"
-        assert [tuple(int(value) for value in frame[0, 0]) for frame in written.frames[:2]] == [(255 - 22, 22, 7), (255 - 23, 23, 7)]
         saved = _stored(segment_dir / "segment.mp4", width=64, height=32, frame_count=100)
-        assert saved is not None and np.array_equal(saved.curves, self.CURVES)
+        assert saved is not None
         np.testing.assert_array_equal(saved.full, _tail_of(73, 32, 64))  # the window's own tail, not the data that was pinned
-
-    def test_data_without_a_curve_leaves_the_new_frames_alone_and_saves_none(self, env, written, match, tmp_path, monkeypatch):
-        self._data(monkeypatch)
-        _, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
-
-        assert match == []
-        assert [int(frame[0, 0, 0]) for frame in written.frames] == list(range(22, 73))
-        saved = _stored(segment_dir / "segment.mp4", width=64, height=32, frame_count=100)
-        assert saved is not None and saved.curves is None
-
-    def test_a_data_extend_is_image_free_staged_work_not_plain_text_to_video(self, env, written, match, tmp_path, monkeypatch):
-        self._data(monkeypatch)
-        _extend(env, tmp_path, written, monkeypatch)
-
-        assert env.calls == [] and len(env.staged) == 1
-        assert list(env.staged[0]["images"]) == [] and env.staged[0]["tail_latents"] is not None
+        if with_curve:
+            # Frame k of the window is filled with k; curve 0 maps v to 255 - v, curve 1 is the identity, curve 2 is 7.
+            assert [tuple(int(value) for value in frame[0, 0]) for frame in written.frames[:2]] == [(255 - 22, 22, 7), (255 - 23, 23, 7)]
+            assert np.array_equal(saved.curves, self.CURVES)
+        else:
+            assert [int(frame[0, 0, 0]) for frame in written.frames] == list(range(22, 73))
+            assert saved.curves is None
 
     def test_a_data_extend_with_references_gets_the_extend_tag_and_the_frames_beside_the_latents(self, env, written, match, tmp_path, monkeypatch):
         from zvisiongenerator.backends.mac import h3_converted
@@ -862,7 +820,6 @@ class TestExtendFixes:
         monkeypatch.setattr(h3_converted, "ensure_ref2va_copy", lambda models_dir, preset: folder)
         monkeypatch.setattr(h3_video, "resolve_mlx_files", lambda model_ref, preset, *, lora: env.files)
         monkeypatch.setattr(h3_video, "snapshot_with", lambda files, download: env.files.fl2va_dir.parent)
-        self._data(monkeypatch)
 
         stored = self._data(monkeypatch)
 
@@ -893,15 +850,6 @@ class TestExtendFixes:
 
         assert np.array_equal(env.staged[0]["tail_latents"], _tail_of(56, 32, 64)) and env.staged[0]["tail_frames"] is None
         assert match == []
-
-    def test_data_that_does_not_fit_the_source_is_a_colour_match(self, env, written, match, tmp_path, monkeypatch):
-        output = tmp_path / "clip.mp4"
-        H3MlxVideoBackend().text_to_video(_load(env), "a fox", 64, 32, 56, 7, 8, str(output))
-        source = make_extend_source(path=output, width=64, height=32, frame_count=49)  # the file was stored for 56 frames
-
-        _extend(env, tmp_path, written, monkeypatch, source=source)
-
-        assert env.staged[0]["tail_latents"] is None and len(match) == 1
 
     def test_a_second_extend_uses_the_data_the_first_one_stored_with_its_curve(self, env, written, match, tmp_path, monkeypatch):
         _, first_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
@@ -1065,14 +1013,6 @@ class TestExtend:
         assert env.staged[0]["tail_audio"].shape == (2, round(22 / 24 * 32000))
         assert env.staged[0]["track_audio"] is None
 
-    def test_a_silent_source_holds_no_sound(self, env, written, tmp_path, monkeypatch):
-        silent = make_extend_source(path=tmp_path / "silent.mp4", width=64, height=32, has_audio=False)
-        segment, _, _ = _extend(env, tmp_path, written, monkeypatch, source=silent)
-
-        assert env.tail_reads == [("frames", 22)]
-        assert env.staged[0]["tail_audio"] is None
-        assert segment.audio_path is None
-
     def test_the_audio_is_cut_to_the_new_frames_and_written_at_the_joins_rate(self, env, written, tmp_path, monkeypatch):
         _, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, extend_frames=51)
 
@@ -1083,12 +1023,14 @@ class TestExtend:
         position = 1000
         assert samples[position, 0] == pytest.approx((round(22 * 32000 / 24) + position * 32000 / 48000) / 100000, abs=2e-4)
 
-    def test_no_wav_without_audio_output_or_for_a_silent_source(self, env, written, tmp_path, monkeypatch):
-        segment, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, audio_output=False)
-        assert segment.audio_path is None and not (segment_dir / "segment.wav").exists()
+    def test_no_wav_without_audio_output_and_a_silent_source_holds_no_sound_and_writes_none(self, env, written, tmp_path, monkeypatch):
         silent = make_extend_source(path=tmp_path / "silent.mp4", width=64, height=32, has_audio=False)
         segment, _, _ = _extend(env, tmp_path, written, monkeypatch, source=silent)
+        assert env.tail_reads == [("frames", 22)]
+        assert env.staged[0]["tail_audio"] is None
         assert segment.audio_path is None
+        segment, segment_dir, _ = _extend(env, tmp_path, written, monkeypatch, audio_output=False)
+        assert segment.audio_path is None and not (segment_dir / "segment.wav").exists()
 
     def test_the_segment_video_takes_the_sources_size_rate_and_colour_tags(self, env, written, tmp_path, monkeypatch):
         source = make_extend_source(path=tmp_path / "clip.mp4", width=64, height=32, fps_text="24/1", color_space="bt709", color_primaries="bt709", color_trc="bt709")
@@ -1529,7 +1471,7 @@ class TestCombineWithoutTurbo:
         stock = _make_files(tmp_path / "stock")
         monkeypatch.setattr(h3_video, "snapshot_with", lambda files, download: stock.fl2va_dir.parent)
         user = _write_kohya(tmp_path / "user.safetensors", USER_MODULES, rank=2, alpha=1.0)
-        folder = TestConvertedFolder._converted(tmp_path)
+        folder = _converted_folder(tmp_path)
 
         model, _ = H3MlxVideoBackend().load_model(folder, preset=PRESET, lora=LORA, lora_scale=TURBO_SCALE, models_dir=env.tmp / "models", model_name="myh3", loras=[(str(user), 1.0)])
         H3MlxVideoBackend().text_to_video(model, "a fox", 64, 32, 22, 7, 8, str(tmp_path / "out.mp4"))

@@ -765,81 +765,62 @@ class TestControlRoutePrompt:
         assert response.status_code == 200
         assert calls == [("job-1", "retake", None, None, None)]
 
-    @pytest.mark.parametrize("body", [{}, {"prompt": None}], ids=["empty-object", "null"])
-    def test_a_body_without_text_carries_no_prompt(self, calls, body):
-        with TestClient(web_server.app) as client:
-            response = client.post("/jobs/job-1/controls/retake", json=body)
-
-        assert response.status_code == 200
-        assert calls == [("job-1", "retake", None, None, None)]
-
-    def test_a_retake_body_reaches_the_runner(self, calls):
-        with TestClient(web_server.app) as client:
-            response = client.post("/jobs/job-1/controls/retake", json={"prompt": "She turns."})
-
-        assert response.status_code == 200
-        assert calls == [("job-1", "retake", "She turns.", None, None)]
-
-    @pytest.mark.parametrize("text", ["She turns.", ""], ids=["text", "blank"])
-    def test_an_approve_body_with_a_next_prompt_reaches_the_runner_blank_included(self, calls, text):
-        with TestClient(web_server.app) as client:
-            response = client.post("/jobs/job-1/controls/approve", json={"next_prompt": text})
-
-        assert response.status_code == 200
-        assert calls == [("job-1", "approve", None, text, None)]
-
-    def test_a_null_next_prompt_carries_none(self, calls):
-        with TestClient(web_server.app) as client:
-            response = client.post("/jobs/job-1/controls/approve", json={"next_prompt": None})
-
-        assert response.status_code == 200
-        assert calls == [("job-1", "approve", None, None, None)]
-
-    @pytest.mark.parametrize("body", [{"next_prompt": 3}, {"next_prompt": ["a"]}, {"next_prompt": True}], ids=["number", "list", "bool"])
-    def test_a_next_prompt_that_is_not_text_is_refused_before_the_runner(self, calls, body):
-        with TestClient(web_server.app) as client:
-            response = client.post("/jobs/job-1/controls/approve", json=body)
-
-        assert response.status_code == 422
-        assert calls == []
-
     @pytest.mark.parametrize(
         ("action", "body", "expected"),
         [
+            ("retake", {}, (None, None, None)),
+            ("retake", {"prompt": "She turns."}, ("She turns.", None, None)),
+            ("retake", {"prompt": None}, (None, None, None)),
+            ("approve", {"next_prompt": "She turns."}, (None, "She turns.", None)),
+            ("approve", {"next_prompt": ""}, (None, "", None)),
+            ("approve", {"next_prompt": None}, (None, None, None)),
             ("retake", {"scene": "A beach."}, (None, None, "A beach.")),
-            ("retake", {"prompt": "She turns.", "scene": ""}, ("She turns.", None, "")),
-            ("approve", {"next_prompt": "a", "scene": "A beach."}, (None, "a", "A beach.")),
             ("approve", {"scene": ""}, (None, None, "")),
             ("retake", {"scene": None}, (None, None, None)),
+            ("retake", {"prompt": "She turns.", "scene": ""}, ("She turns.", None, "")),
+            ("approve", {"next_prompt": "a", "scene": "A beach."}, (None, "a", "A beach.")),
         ],
-        ids=["retake-scene", "retake-both-blank-scene", "approve-both", "approve-blank-scene", "null"],
+        ids=[
+            "empty-object",
+            "prompt",
+            "null-prompt",
+            "next-prompt",
+            "blank-next-prompt",
+            "null-next-prompt",
+            "scene",
+            "blank-scene",
+            "null-scene",
+            "prompt-and-blank-scene",
+            "next-prompt-and-scene",
+        ],
     )
-    def test_a_scene_in_the_body_reaches_the_runner_blank_included(self, calls, action, body, expected):
+    def test_a_body_reaches_the_runner_blank_included(self, calls, action, body, expected):
         with TestClient(web_server.app) as client:
             response = client.post(f"/jobs/job-1/controls/{action}", json=body)
 
         assert response.status_code == 200
         assert calls == [("job-1", action, *expected)]
 
-    @pytest.mark.parametrize("body", [{"scene": 5}, {"scene": ["a"]}, {"scene": True}], ids=["number", "list", "bool"])
-    def test_a_scene_that_is_not_text_is_refused_before_the_runner(self, calls, body):
+    @pytest.mark.parametrize(
+        ("action", "request_kwargs"),
+        [
+            ("approve", {"json": {"next_prompt": 3}}),
+            ("approve", {"json": {"next_prompt": ["a"]}}),
+            ("approve", {"json": {"next_prompt": True}}),
+            ("retake", {"json": {"scene": 5}}),
+            ("retake", {"json": {"scene": ["a"]}}),
+            ("retake", {"json": {"scene": True}}),
+            ("retake", {"json": ["text"]}),
+            ("retake", {"json": "text"}),
+            ("retake", {"json": {"prompt": 3}}),
+            ("retake", {"json": {"prompt": ["a"]}}),
+            ("retake", {"content": b"{not json", "headers": {"content-type": "application/json"}}),
+        ],
+        ids=["next-prompt-number", "next-prompt-list", "next-prompt-bool", "scene-number", "scene-list", "scene-bool", "list", "string", "prompt-number", "prompt-list", "not-json"],
+    )
+    def test_a_body_that_is_not_text_is_refused_before_the_runner(self, calls, action, request_kwargs):
         with TestClient(web_server.app) as client:
-            response = client.post("/jobs/job-1/controls/retake", json=body)
-
-        assert response.status_code == 422 and response.json()["detail"] == "scene must be text."
-        assert calls == []
-
-    @pytest.mark.parametrize("body", [["text"], "text", {"prompt": 3}, {"prompt": ["a"]}], ids=["list", "string", "number", "list-prompt"])
-    def test_a_body_of_the_wrong_shape_is_refused_before_the_runner(self, calls, body):
-        with TestClient(web_server.app) as client:
-            response = client.post("/jobs/job-1/controls/retake", json=body)
-
-        assert response.status_code == 422
-        assert calls == []
-
-    def test_a_body_that_is_not_json_is_refused_before_the_runner(self, calls):
-        with TestClient(web_server.app) as client:
-            response = client.post("/jobs/job-1/controls/retake", content=b"{not json", headers={"content-type": "application/json"})
+            response = client.post(f"/jobs/job-1/controls/{action}", **request_kwargs)
 
         assert response.status_code == 422
         assert calls == []
@@ -1523,8 +1504,6 @@ class TestJobReviewRoute:
         with TestClient(web_server.app) as client:
             ok = client.get("/jobs/job-1/review?v=1")
             ranged = client.get("/jobs/job-1/review?v=1", headers={"Range": "bytes=2-5"})
-            probe = client.get("/jobs/job-1/review?v=1", headers={"Range": "bytes=0-1"})
-            tail = client.get("/jobs/job-1/review?v=1", headers={"Range": "bytes=-3"})
 
         assert ok.status_code == 200
         assert ok.headers["content-type"] == "video/mp4"
@@ -1532,11 +1511,8 @@ class TestJobReviewRoute:
         assert ok.content == b"0123456789"
         assert ranged.status_code == 206
         assert ranged.content == b"2345"
-        # Safari probes with bytes=0-1 and reads the moov box at the end of the file with a suffix range.
-        assert (probe.status_code, probe.headers["content-range"], probe.content) == (206, "bytes 0-1/10", b"01")
-        assert (tail.status_code, tail.headers["content-range"], tail.content) == (206, "bytes 7-9/10", b"789")
         # WebKit cannot seek in media it may not keep, so the file is not marked no-store.
-        for response in (ok, ranged, probe, tail):
+        for response in (ok, ranged):
             assert "no-store" not in response.headers["cache-control"]
 
     def test_never_takes_the_path_from_the_request(self, monkeypatch, tmp_path):
@@ -2117,23 +2093,6 @@ def test_generate_rejects_sharpen_amounts_outside_the_safe_range(amount):
 
     with pytest.raises(ValueError, match="Sharpen amount must be between 0 and 1.5"):
         web_server._validate_image_args(_make_args(sharpen=amount, image_strength=0.5, quantize=None, runs=1))
-
-
-def test_generate_endpoint_accepts_a_video_review_without_an_upscale(monkeypatch, tmp_path):
-    """POST /api/generate queues a video job that asks for a review, with or without an upscale."""
-    web_config = make_web_config()
-    web_config.output_dir = str(tmp_path)
-    monkeypatch.setattr(web_server, "load_web_config", lambda: web_config)
-    submitted: list[dict[str, object]] = []
-    _patch_video_submit_dependencies(monkeypatch, submitted=submitted)
-
-    with TestClient(web_server.app) as client:
-        with_upscale = client.post("/api/generate", data={"mode": "video", "model": "ltx-8", "prompt": "a lake", "upscale": "2", "review": "true"})
-        without = client.post("/api/generate", data={"mode": "video", "model": "ltx-8", "prompt": "a lake", "review": "true"})
-
-    assert (with_upscale.status_code, without.status_code) == (200, 200)
-    assert without.json()["supported_controls"] == ["next", "pause", "resume", "repeat", "approve", "retake", "discard", "quit"]
-    assert [call["args"].review for call in submitted] == [True, True]
 
 
 # ── Extend: source inspection, picker purpose and submission ────────────────

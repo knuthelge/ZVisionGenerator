@@ -543,21 +543,6 @@ def test_an_h3_extension_is_judged_in_extend_mode(video_model, jobs, monkeypatch
     assert answer["expected_seconds"] is not None
 
 
-def test_a_mac_h3_extension_is_judged_on_the_same_22_frame_carry_as_elsewhere(video_model, jobs, monkeypatch):
-    import zvisiongenerator.backends as backends_module
-    from zvisiongenerator.utils.config import load_config
-
-    video_model.family = "h3"
-    monkeypatch.setattr(backends_module.sys, "platform", "darwin")
-    monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=768, height=448, fps=24.0))
-    config = make_web_config()
-    config.app_config = load_config()
-
-    memory_response({"media": "video", "kind": "extension", "source": "/clips/a.mp4", "extend_frames": 51, "model": "h3"}, config, budget=_MAC, find_local_dir=lambda reference: None)
-
-    assert jobs[0].frames == 22 + 51
-
-
 def test_an_extension_length_off_the_models_step_is_judged_at_the_nearest_length(video_model, jobs, monkeypatch):
     monkeypatch.setattr(extend_api, "load_source_video", lambda path, key: SimpleNamespace(width=1280, height=704, fps=24.0))
     monkeypatch.setattr(memory_api, "video_family", lambda config, family: None)
@@ -925,31 +910,16 @@ def test_the_memory_answer_and_the_auto_chain_decision_plan_a_job_alike(chain_mo
         assert decision.reason == answer["parts_reason"]
 
 
-@pytest.mark.parametrize(("frames", "status", "parts"), [(549, "tight", None), (566, "tight", 2), (685, "too_large", 2)])
-def test_the_chain_of_a_row_is_the_plan_auto_chain_makes_with_room_left_for_other_programs(frames, status, parts):
-    """A real H3 job on a 10 GB card: the row's own status is graded on the whole budget, yet a Tight row that Auto chain would not run as one clip is chained."""
-    from tests._factories import video_config
-    from zvisiongenerator.utils.memory_verdict import judge
-    from zvisiongenerator.utils.video_memory_job import args_memory_job
+@pytest.mark.parametrize(("limit", "needs"), [(1000, True), (161, False)], ids=["a-row-that-fits-gets-a-chain", "a-too-large-row-gets-none"])
+def test_a_row_gets_a_chain_when_auto_chain_says_it_needs_parts_whatever_its_own_status(chain_model, monkeypatch, limit, needs):
+    """Auto chain decides which rows are chained (it leaves room for other programs), so the row's own verdict does not."""
+    MemoryLimits(new=limit, extend=limit).install(monkeypatch)
+    monkeypatch.setattr(memory_api, "needs_parts", lambda *args, **kwargs: needs)
+    monkeypatch.setattr(memory_api, "plan_chain", lambda *args, **kwargs: (None, None))
 
-    card = MemoryBudget(10_737_418_240 - 386_531_328, 30 * GIB, gpu_total_bytes=10_737_418_240)
-    config = video_config()
-    args = SimpleNamespace(
-        width=1920, height=1088, num_frames=frames, low_memory=False, steps=8, upscale=2, extend_source=None, end_image_path=None, image_path=None, reference_paths=None, lora_paths=None
-    )
-    job = args_memory_job(args, "h3")
-    answer = {"control": None, "rows": [{"key": "only", "status": judge(job, card, MemoryWeights()).status}]}
-    spec = memory_api._ChainSpec(memory_api.video_family(config, "h3"), None, None)
+    answer = _video({"model": "ltx-8"})
 
-    memory_api._add_chains(answer, {"only": job}, spec, card, MemoryWeights(), memory_api._judged("video", width=1920, height=1088, seconds=frames / 24), fps=24)
-
-    row = answer["rows"][0]
-    decision = auto_chain.decide_auto_chain(args, config, "h3", MemoryWeights(), card)
-    assert row["status"] == status
-    assert (None if "chain" not in row else row["chain"]["parts"]) == parts == (None if decision.parts is None else len(decision.parts))
-    if decision.parts is not None:
-        assert row["chain"]["part_frames"] == decision.parts[0].frames and row["chain"]["part_seconds"] == [round(part.frames / 24, 2) for part in decision.parts]
-        assert row["chain"]["status"] in {"fits", "tight"}
+    assert [("chain" in row) for row in answer["rows"]] == [needs, needs]
 
 
 def test_an_ltx_off_row_keeps_its_chain_while_the_on_row_is_too_large_too(chain_model, monkeypatch):

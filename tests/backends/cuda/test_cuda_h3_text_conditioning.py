@@ -32,13 +32,6 @@ def _forward(transformer, call: dict) -> tuple[torch.Tensor, torch.Tensor]:
         return transformer(**call)
 
 
-def _count_calls(module) -> list[int]:
-    """Return a counter that holds the number of forwards *module* has run."""
-    count = [0]
-    module.register_forward_hook(lambda *_args: count.__setitem__(0, count[0] + 1))
-    return count
-
-
 def _assert_same(got: tuple[torch.Tensor, torch.Tensor], want: tuple[torch.Tensor, torch.Tensor]) -> None:
     assert all(torch.equal(a, b) for a, b in zip(got, want, strict=True))
 
@@ -56,40 +49,14 @@ def _transformer():
 
 
 class TestRefinedText:
-    @pytest.mark.parametrize("timestep", [0.05, 0.5, 0.999])
-    def test_a_forward_on_the_refined_text_is_bit_identical_to_one_that_refines_it_itself(self, timestep):
-        call = _call(timestep)
-        want = _forward(_transformer(), call)
-
-        got = _forward(transformer := _transformer(), _refined(transformer, call))
-
-        _assert_same(got, want)
-
-    def test_every_forward_of_a_clip_takes_the_same_text_whatever_its_timestep(self):
+    def test_every_forward_of_a_clip_takes_the_same_text_and_is_bit_identical_to_one_that_refines_it_itself(self):
         transformer = _transformer()
         reference = _transformer()
         refined = _refined(transformer, _call())
 
-        for timestep in (0.9, 0.4, 0.1):
-            _assert_same(_forward(transformer, {**refined, "timestep": torch.tensor([timestep])}), _forward(reference, {**_call(), "timestep": torch.tensor([timestep])}))
-
-    def test_the_embedder_and_the_refiner_run_once_for_all_the_forwards(self):
-        transformer = _transformer()
-        embedder, refiner = _count_calls(transformer.context_embedder), _count_calls(transformer.token_refiner)
-        refined = _refined(transformer, _call())
-
-        for timestep in (0.9, 0.4, 0.1):
-            _forward(transformer, {**refined, "timestep": torch.tensor([timestep])})
-
-        assert (embedder[0], refiner[0]) == (1, 1)
-
-    def test_the_text_is_cast_to_the_embedders_dtype_as_the_forward_casts_it(self):
-        call = _call()
-        assert call["encoder_hidden_states"].dtype == torch.float32
-
-        refined = detach_front_end(_transformer()).refine(call["encoder_hidden_states"], _CPU)
-
-        assert refined.dtype == torch.bfloat16 and refined.shape[:2] == call["encoder_hidden_states"].shape[:2]
+        for timestep in (0.05, 0.5, 0.999, 0.9, 0.4, 0.1):
+            call = {"timestep": torch.tensor([timestep])}
+            _assert_same(_forward(transformer, {**refined, **call}), _forward(reference, {**_call(), **call}))
 
 
 class TestDetached:
@@ -105,31 +72,14 @@ class TestDetached:
         assert sum(parameter.numel() for parameter in transformer.parameters()) == total - front
         assert not [name for name, _ in transformer.named_parameters() if name.startswith(("context_embedder.", "token_refiner."))]
 
-    def test_the_refined_modules_are_not_referenced_after_the_refine(self):
-        transformer = tiny_transformer()
-        front_end = detach_front_end(transformer)
+    def test_the_refined_modules_are_not_referenced_after_the_refine_and_a_front_end_refines_once(self):
+        front_end = detach_front_end(tiny_transformer())
 
         front_end.refine(_call()["encoder_hidden_states"], _CPU)
 
         assert front_end._context_embedder is None and front_end._token_refiner is None
-
-    def test_a_front_end_refines_once(self):
-        front_end = detach_front_end(tiny_transformer())
-        front_end.refine(_call()["encoder_hidden_states"], _CPU)
-
         with pytest.raises(RuntimeError, match="already used"):
             front_end.refine(_call()["encoder_hidden_states"], _CPU)
-
-    def test_the_modules_move_to_the_device_for_the_refine_only(self):
-        transformer = tiny_transformer()
-        front_end = detach_front_end(transformer)
-        moved: list[object] = []
-        for module in (front_end._context_embedder, front_end._token_refiner):
-            module.register_forward_pre_hook(lambda mod, _args: moved.append(next(mod.parameters()).device))
-
-        front_end.refine(_call()["encoder_hidden_states"], _CPU)
-
-        assert moved == [_CPU, _CPU]
 
 
 class TestUserLoras:

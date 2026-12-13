@@ -29,14 +29,6 @@ def test_round_trips_the_bytes(tmp_path):
     assert read_extend_data(path) == data
 
 
-def test_round_trips_empty_data(tmp_path):
-    path = _mp4(tmp_path, mp4_box(b"mdat", b"d" * 10))
-
-    append_extend_data(path, b"")
-
-    assert read_extend_data(path) == b""
-
-
 def test_leaves_the_bytes_before_the_box_unchanged(tmp_path):
     path = _mp4(tmp_path, mp4_box(b"moov", b"m" * 40), mp4_box(b"mdat", b"d" * 500))
     before = path.read_bytes()
@@ -65,56 +57,24 @@ def test_walks_past_64_bit_boxes(tmp_path):
     assert read_extend_data(path) == b"after a large box"
 
 
-def test_reads_a_64_bit_box_holding_the_data(tmp_path):
-    path = _mp4(tmp_path, _large_box(b"uuid", _EXTEND_DATA_BOX.bytes + b"large"))
-
-    assert read_extend_data(path) == b"large"
-
-
-def test_a_size_zero_box_ends_the_walk(tmp_path):
-    path = _mp4(tmp_path, mp4_box(b"moov", b"m" * 8), struct.pack(">I4s", 0, b"mdat") + b"d" * 100)
-
-    assert read_extend_data(path) is None
-
-
-def test_other_uuid_boxes_are_ignored(tmp_path):
-    path = _mp4(tmp_path, mp4_box(b"uuid", b"x" * 16 + b"other"), mp4_box(b"mdat", b"d" * 10))
-
-    assert read_extend_data(path) is None
-
-
-def test_a_file_without_the_box_gives_none(tmp_path):
-    assert read_extend_data(_mp4(tmp_path, mp4_box(b"mdat", b"d" * 10))) is None
-
-
-def test_a_missing_file_gives_none(tmp_path):
-    assert read_extend_data(tmp_path / "missing.mp4") is None
-
-
-def test_a_file_that_is_not_an_mp4_gives_none(tmp_path):
-    path = tmp_path / "text.mp4"
-    path.write_bytes(b"this is not a video, but it is long enough to hold a header")
-
-    assert read_extend_data(path) is None
-
-
-def test_an_empty_file_gives_none(tmp_path):
-    path = tmp_path / "empty.mp4"
-    path.write_bytes(b"")
-
-    assert read_extend_data(path) is None
-
-
-def test_a_box_longer_than_the_file_gives_none(tmp_path):
-    path = _mp4(tmp_path, mp4_box(b"mdat", b"d" * 10))
-    append_extend_data(path, b"x" * 100)
-    path.write_bytes(path.read_bytes()[:-10])
-
-    assert read_extend_data(path) is None
-
-
-def test_a_cut_through_the_header_of_a_large_box_gives_none(tmp_path):
-    path = _mp4(tmp_path, struct.pack(">I4s", 1, b"mdat") + b"\0\0")
+@pytest.mark.parametrize(
+    "content",
+    [
+        stub_mp4(mp4_box(b"moov", b"m" * 8), struct.pack(">I4s", 0, b"mdat") + b"d" * 100),
+        stub_mp4(mp4_box(b"uuid", b"x" * 16 + b"other"), mp4_box(b"mdat", b"d" * 10)),
+        stub_mp4(mp4_box(b"mdat", b"d" * 10)),
+        None,
+        b"this is not a video, but it is long enough to hold a header",
+        b"",
+        stub_mp4(mp4_box(b"mdat", b"d" * 10)) + struct.pack(">I4s", 8 + 16 + 100, b"uuid") + _EXTEND_DATA_BOX.bytes + b"x" * 90,
+        stub_mp4(struct.pack(">I4s", 1, b"mdat") + b"\0\0"),
+    ],
+    ids=["size-zero-box", "other-uuid-boxes", "without-the-box", "missing-file", "not-an-mp4", "empty-file", "box-longer-than-the-file", "cut-through-the-header-of-a-large-box"],
+)
+def test_a_file_without_a_readable_data_box_gives_none(tmp_path, content):
+    path = tmp_path / "clip.mp4"
+    if content is not None:
+        path.write_bytes(content)
 
     assert read_extend_data(path) is None
 

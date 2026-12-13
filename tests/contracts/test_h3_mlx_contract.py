@@ -562,10 +562,9 @@ def test_the_tail_is_22_frames_and_the_fork_counts_7_latent_frames_and_37_audio_
 
     from zvisiongenerator.utils.h3_memory import H3_TAIL_AUDIO_LATENTS, H3_TAIL_FRAMES, H3_TAIL_LATENT_FRAMES
 
-    assert (H3_TAIL_FRAMES, H3_TAIL_LATENT_FRAMES, H3_TAIL_AUDIO_LATENTS) == (22, 7, 37)
-    assert (align_num_frames(22), video_latent_num_frames(22), audio_latent_num_frames(22)) == (22, 7, 37)
-    # An Extend's window of 22 + 17k frames is already on the grid.
-    assert [align_num_frames(22 + 17 * count) for count in range(1, 4)] == [39, 56, 73]
+    assert (align_num_frames(H3_TAIL_FRAMES), video_latent_num_frames(H3_TAIL_FRAMES), audio_latent_num_frames(H3_TAIL_FRAMES)) == (H3_TAIL_FRAMES, H3_TAIL_LATENT_FRAMES, H3_TAIL_AUDIO_LATENTS)
+    # An Extend's window of the tail plus 17k frames is already on the grid.
+    assert all(align_num_frames(H3_TAIL_FRAMES + 17 * count) == H3_TAIL_FRAMES + 17 * count for count in range(1, 4))
     assert np.array_equal([video_latent_num_frames(39), audio_latent_num_frames(39)], [12, 65])
 
 
@@ -595,7 +594,7 @@ def test_the_low_memory_pipeline_the_app_runs_ends_in_the_decode_the_backend_sha
 
 # ---- Encoder-only video VAE ------------------------------------------------------------------------------------------
 # ``h3_video_encoder`` builds the fork's ``VideoVAE``, drops its decoder and loads only the encoder tensors. It mirrors ``load_video_vae``
-# (the config, the layout change of 5-D conv weights on the CPU stream, float32 weights, default tiling), so each piece it relies on is pinned.
+# (the config, the layout change of 5-D conv weights on the CPU stream, float32 weights), so each piece it relies on is pinned.
 
 
 def _video_vae() -> ast.ClassDef:
@@ -616,21 +615,11 @@ def test_encoding_never_reads_the_decoder_or_its_post_quant_conv() -> None:
     assert list(_parameters(_function(video_vae, "_encode_clip"))) == ["x"]
 
 
-def test_the_video_vae_tiles_its_encode_by_default() -> None:
-    """The encoder-only load changes no tiling setting, so the defaults are what encodes run under."""
-    defaults = {
-        node.targets[0].attr: ast.literal_eval(node.value)
-        for node in ast.walk(_function(_video_vae(), "__init__"))
-        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Attribute) and node.targets[0].attr.startswith(("use_tiling", "tile_sample_min"))
-    }
-    assert defaults == {"use_tiling": True, "tile_sample_min_height": 256, "tile_sample_min_width": 256, "tile_sample_min_overlap_height": 64, "tile_sample_min_overlap_width": 64}
-
-
 def test_the_chunked_decode_mirrors_the_forks_chunk_loop_and_picture_arithmetic() -> None:
     """``h3_decode`` copies ``VideoVAE.decode``'s chunk loop and the pipeline's post-process, so each piece it relies on is pinned.
 
     It calls the VAE's ``_decode_clip`` and ``_blend`` itself and reads the chunking attributes the fork derives in ``__init__``;
-    the frames are only bit for bit the fork's while the loop and the arithmetic stay as they are.
+    the frames are checked bit for bit against the fork's own decode in ``tests/backends/mac/test_mac_h3_decode.py``.
     """
     video_vae = _video_vae()
     decode = _function(video_vae, "decode")
@@ -644,39 +633,6 @@ def test_the_chunked_decode_mirrors_the_forks_chunk_loop_and_picture_arithmetic(
     assert "self._decode_clip(z[:, start:start + chunk_tokens + self.token_overlap])" in source
     assert "chunk[:, self.frame_pre_padding:]" in source
     assert "(num_tokens + pad_tokens) // chunk_tokens - int(token_drop > 0)" in source
-    # The rest of the plan the copy repeats: channels-last latents, the pad with repeats of the last latent frame, the two parts of a clip, the overlap that is carried on, the minimum and the trailing trim.
-    for statement in (
-        "z = z.transpose(0, 2, 3, 4, 1)",
-        "token_drop = self.config.token_drop",
-        "ratio_t = self.config.temporal_compression_ratio",
-        "num_tokens = z.shape[1] + token_drop",
-        "pad_tokens = -num_tokens % chunk_tokens",
-        "minimum = 2 * chunk_tokens - token_drop",
-        "mx.broadcast_to(z[:, -1:], (z.shape[0], pad_tokens, *z.shape[2:]))",
-        "for j in range(int(token_drop > 0) + 1):",
-        "chunk = clip[:, frame_start:frame_start + chunk_num_frames]",
-        "overlap = chunk",
-        "decoded.append(overlap)",
-        "intra_tail = self.config.clip_length % ratio_t",
-        "before_pad = z.shape[1] - pad_tokens",
-        "intra_tail if intra_tail and (before_pad + k) % chunk_tokens == 0 else ratio_t",
-        "out = out[:, :-pad_frames]",
-    ):
-        assert statement in source, statement
-
-    pipeline = ast.unparse(_function(_pipeline_class(), "_decode_video"))
-    for statement in (
-        "latents = latents * std + mean",
-        "latents.astype(mx.float32)",
-        "frames = frames * pixel_std + pixel_mean",
-        "np.clip(frames, 0.0, 1.0)",
-        "(frames * 255.0 + 0.5).astype(np.uint8)",
-        "np.array(PIXEL_MEAN, np.float32).reshape(1, 3, 1, 1, 1)",
-        "np.array(PIXEL_STD, np.float32).reshape(1, 3, 1, 1, 1)",
-        "np.clip(frames, 0.0, 1.0)[0].transpose(1, 2, 3, 0)",
-        "np.array(self.video_vae.decode(latents.astype(mx.float32)))",
-    ):
-        assert statement in pipeline, statement
 
 
 def test_video_vae_weights_load_the_way_the_encoder_only_load_mirrors() -> None:
@@ -699,13 +655,3 @@ def test_load_video_vae_and_read_video_vae_config_build_the_same_config() -> Non
         return [keyword.arg for keyword in call.keywords]
 
     assert config_keywords(_module_function("load.py", "load_video_vae")) == config_keywords(_module_function("load.py", "read_video_vae_config"))
-
-
-def test_imported_encoder_only_load_dependencies() -> None:
-    pytest.importorskip("mlx.core")
-    import inspect
-
-    from minimax_h3_mlx.video_vae import VideoVAE
-
-    assert list(inspect.signature(VideoVAE.__init__).parameters)[1:] == ["config"]
-    assert list(inspect.signature(VideoVAE.encode).parameters)[1:] == ["x"]

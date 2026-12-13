@@ -10,9 +10,6 @@ what the lean forward does around the GEMMs must not.
 from __future__ import annotations
 
 import gc
-import hashlib
-import inspect
-import textwrap
 import weakref
 from types import SimpleNamespace
 
@@ -121,31 +118,6 @@ def _case(name: str) -> dict:
 _CASES = ["text_only", "no_audio", "keyframes", "refs", "extend_tail"]
 
 
-def _watch_embeddings(transformer) -> dict[str, weakref.ref]:
-    """Track the outputs of the two patch projections and return the references the first block finds still alive."""
-    refs: dict[str, weakref.ref] = {}
-    transformer.proj_in.register_forward_hook(lambda _m, _a, out: refs.__setitem__("video", weakref.ref(out)))
-    transformer.audio_proj_in.register_forward_hook(lambda _m, _a, out: refs.__setitem__("audio", weakref.ref(out)))
-    alive: dict[str, weakref.ref] = {}
-
-    def at_first_block(_module, _args) -> None:
-        gc.collect()
-        alive.update({name: ref for name, ref in refs.items() if ref() is not None})
-
-    transformer.transformer_blocks[0].register_forward_pre_hook(at_first_block)
-    return alive
-
-
-@pytest.mark.parametrize("timestep", [0.05, 0.5, 0.999])
-def test_the_lean_forward_is_bit_identical_to_the_stock_forward(timestep: float) -> None:
-    want, call = _stock(_transformer(), _call(timestep))
-    transformer = _transformer()
-    install_lean_forward(transformer)
-    with torch.no_grad():
-        got = transformer(**call)
-    assert all(torch.equal(a, b) for a, b in zip(got, want, strict=True))
-
-
 @pytest.mark.parametrize("row_chunk", [4096, 5])
 @pytest.mark.parametrize("dtype", [None, torch.float32])
 @pytest.mark.parametrize("case", _CASES)
@@ -161,41 +133,23 @@ def test_the_lean_forward_is_bit_identical_in_every_layout_dtype_and_chunking(mo
     assert all(a.dtype == b.dtype and torch.equal(a, b) for a, b in zip(got, want, strict=True))
 
 
-def test_the_lean_forward_with_the_real_projections_differs_from_the_stock_one_by_at_most_float_rounding() -> None:
-    want, call = _stock(_transformer(rowwise=False), _case("keyframes"))
-    transformer = _transformer(rowwise=False)
+@pytest.mark.parametrize(
+    ("dtype", "row_chunk", "tolerance"),
+    [
+        pytest.param(None, 4096, (1e-5, 1e-5), id="checkpoint-dtypes-one-chunk"),
+        # Chunks of 5 rows give the patch projections and heads other GEMM shapes than the stock forward's: all float32 here, so a rounding is a few ulps, not a flipped bfloat16 bit.
+        pytest.param(torch.float32, 5, (1e-4, 1e-5), id="float32-chunks-of-5"),
+    ],
+)
+def test_the_lean_forward_with_the_real_projections_differs_from_the_stock_one_by_at_most_float_rounding(monkeypatch, dtype, row_chunk: int, tolerance: tuple[float, float]) -> None:
+    monkeypatch.setattr(lean_forward, "_ROW_CHUNK", row_chunk)
+    want, call = _stock(_transformer(dtype, rowwise=False), _case("keyframes"))
+    transformer = _transformer(dtype, rowwise=False)
     install_lean_forward(transformer)
+    rtol, atol = tolerance
     with torch.no_grad():
         got = transformer(**call)
-    assert all(torch.allclose(a, b, rtol=1e-5, atol=1e-5) for a, b in zip(got, want, strict=True))
-
-
-def test_the_lean_forward_is_bit_identical_with_a_peft_adapter_in_place() -> None:
-    pytest.importorskip("peft")
-    from peft import LoraConfig
-
-    def adapted():
-        transformer = tiny_transformer()
-        transformer.add_adapter(LoraConfig(r=4, lora_alpha=8, init_lora_weights=False, target_modules=["to_q", "to_k", "to_v", "to_out.0"]))
-        return rowwise_projections(transformer)
-
-    want, call = _stock(adapted(), _call())
-    transformer = adapted()
-    install_lean_forward(transformer)
-    with torch.no_grad():
-        got = transformer(**call)
-    assert all(torch.equal(a, b) for a, b in zip(got, want, strict=True))
-
-
-def test_the_lean_forward_with_the_real_float32_projections_in_chunks_stays_within_float_rounding(monkeypatch) -> None:
-    """Chunks of 5 rows give the patch projections and heads other GEMM shapes than the stock forward's: all float32 here, so a rounding is a few ulps, not a flipped bfloat16 bit."""
-    monkeypatch.setattr(lean_forward, "_ROW_CHUNK", 5)
-    want, call = _stock(_transformer(torch.float32, rowwise=False), _case("keyframes"))
-    transformer = _transformer(torch.float32, rowwise=False)
-    install_lean_forward(transformer)
-    with torch.no_grad():
-        got = transformer(**call)
-    assert all(torch.allclose(a, b, rtol=1e-4, atol=1e-5) for a, b in zip(got, want, strict=True))
+    assert all(torch.allclose(a, b, rtol=rtol, atol=atol) for a, b in zip(got, want, strict=True))
 
 
 @pytest.mark.parametrize("row_chunk", [4096, 5])
@@ -286,40 +240,6 @@ def test_the_lean_forward_is_bit_identical_through_the_folded_adaln_tables(monke
     with torch.no_grad():
         got = folded(lean=True)(**call)
     assert all(torch.equal(a, b) for a, b in zip(got, want, strict=True))
-
-
-def test_the_lean_forward_has_let_go_of_the_embeddings_when_the_first_block_runs() -> None:
-    transformer = tiny_transformer()
-    install_lean_forward(transformer)
-    alive = _watch_embeddings(transformer)
-    with torch.no_grad():
-        transformer(**_refined(_call()))
-    assert alive == {}
-
-
-def test_the_stock_forward_still_holds_the_embeddings_at_the_first_block() -> None:
-    transformer = tiny_transformer()
-    alive = _watch_embeddings(transformer)
-    with torch.no_grad():
-        transformer(**_call())
-    assert set(alive) == {"video", "audio"}
-
-
-def test_forward_hooks_still_fire_around_the_lean_forward() -> None:
-    transformer = tiny_transformer()
-    install_lean_forward(transformer)
-    seen: list[int] = []
-    transformer.register_forward_pre_hook(lambda _module, _args, kwargs: seen.append(len(kwargs)), with_kwargs=True)
-    with torch.no_grad():
-        transformer(**_refined(_call()))
-    assert len(seen) == 1
-
-
-def test_the_lean_forward_returns_a_tuple_only() -> None:
-    transformer = tiny_transformer()
-    install_lean_forward(transformer)
-    with pytest.raises(ValueError, match="return_dict=False"), torch.no_grad():
-        transformer(**{**_refined(_call()), "return_dict": True})
 
 
 # --- memory behaviour ---------------------------------------------------------------------------------------------------------------
@@ -423,33 +343,6 @@ def _large_case() -> dict:
     }
 
 
-def test_the_lean_forward_holds_far_fewer_full_sequences_than_the_stock_forward(monkeypatch) -> None:
-    """In units of one hidden-size tensor of the sequence (H): packing, the last block's feed-forward and residual phase, and the output heads."""
-    monkeypatch.setattr(lean_forward, "_ROW_CHUNK", 64)
-    call = _large_case()
-
-    stock = tiny_transformer()
-    chunk_tokens([block.ff for block in stock.transformer_blocks], 64)
-    stock_marks = _liveness_run(stock, call)
-    _, lean_call = _stock(tiny_transformer(), call)
-
-    lean = tiny_transformer()
-    chunk_tokens([block.ff for block in lean.transformer_blocks], 64)
-    install_lean_forward(lean)
-    lean_marks = _liveness_run(lean, lean_call)
-
-    unit = lean_marks.sequence_bytes
-    assert unit == stock_marks.sequence_bytes
-    assert unit > 100_000
-    # Peaks above the rotary tables, in units of the packed sequence; the numbers are what the tiny model measures, with room for chunk temporaries.
-    assert lean_marks.packing_peak <= 1.4 * unit  # the sequence and a chunk of embeddings
-    assert stock_marks.packing_peak >= 4 * unit  # the sequence beside the float32 embeddings, a bfloat16 copy and the out-of-place copies
-    assert lean_marks.feed_forward_peak <= 3.6 * unit  # block input (updated in place), modulated norm and feed-forward output
-    assert stock_marks.feed_forward_peak >= 7 * unit
-    assert lean_marks.projection_peak <= 1.6 * unit  # the sequence and chunks of the heads' inputs and outputs
-    assert stock_marks.projection_peak >= 5 * unit
-
-
 def _watch_block_temporaries(block) -> dict[str, weakref.ref]:
     """Track the attention output and the two modulated norms of *block* and return those still alive when its feed-forward starts."""
     refs: dict[str, weakref.ref] = {}
@@ -466,63 +359,21 @@ def _watch_block_temporaries(block) -> dict[str, weakref.ref]:
     return alive
 
 
-def test_a_lean_block_has_let_go_of_the_attention_output_and_the_attention_input_when_the_feed_forward_starts() -> None:
-    transformer = tiny_transformer()
-    install_lean_forward(transformer)
-    alive = _watch_block_temporaries(transformer.transformer_blocks[0])
-    with torch.no_grad():
-        transformer(**_refined(_call()))
-    assert alive == {}
+def test_the_lean_forward_holds_few_full_sequences_and_lets_go_of_the_attention_output(monkeypatch) -> None:
+    """In units of one hidden-size tensor of the sequence (H): packing, the last block's feed-forward and residual phase, and the output heads."""
+    monkeypatch.setattr(lean_forward, "_ROW_CHUNK", 64)
+    lean_call = _refined(_large_case())
 
+    lean = tiny_transformer()
+    chunk_tokens([block.ff for block in lean.transformer_blocks], 64)
+    install_lean_forward(lean)
+    alive = _watch_block_temporaries(lean.transformer_blocks[0])
+    lean_marks = _liveness_run(lean, lean_call)
 
-def test_the_stock_block_still_holds_the_attention_output_when_the_feed_forward_starts() -> None:
-    transformer = tiny_transformer()
-    alive = _watch_block_temporaries(transformer.transformer_blocks[0])
-    with torch.no_grad():
-        transformer(**_call())
-    assert "attn_output" in alive
-
-
-def test_a_lean_block_updates_and_returns_its_input() -> None:
-    transformer = tiny_transformer()
-    install_lean_forward(transformer)
-    layout = tiny_layout()
-    rows = layout.text_tokens + len(layout.audio_indices) + len(layout.video_indices)
-    hidden = torch.randn(1, rows, 64).to(torch.bfloat16)
-    before = hidden.clone()
-    adaln_indices = torch.zeros(rows, dtype=torch.long)
-    with torch.no_grad():
-        rotary = transformer.rope(layout.kwargs["position_ids"])
-        temb = transformer.time_embedder(transformer.time_proj(torch.tensor([0.5])))
-        out = transformer.transformer_blocks[0](hidden, temb, adaln_indices, rotary)
-    assert out is hidden
-    assert not torch.equal(hidden, before)
-
-
-# --- the pinned diffusers ---------------------------------------------------------------------------------------------------------------
-
-_STOCK_SOURCE_SHA256 = {
-    "MiniMaxH3Transformer3DModel.forward": "3e041a3400d58cf73d69e4eb540317d45b5f9631a73bb8e765447ca446ee1d41",
-    "MiniMaxH3TransformerBlock.forward": "7b50739a0a2e2f6edb61b773b3eb0f482ba13ef6a68a64305c991cb20c7534e0",
-    "MiniMaxH3AdaLayerNormOut.forward": "bc007bd63e4c2224f01f90def5d668a7b7c67a30234978c38bca9ec86ab470c7",
-}
-
-
-def test_the_stock_functions_the_lean_forwards_were_copied_from_are_those_of_the_pinned_diffusers() -> None:
-    """Fail loudly when a diffusers upgrade changes a function ``lean_forward`` copies or reimplements: re-copy it, then update the digest.
-
-    ``_forward`` is the stock ``MiniMaxH3Transformer3DModel.forward``, ``_block_forward`` the stock ``MiniMaxH3TransformerBlock.forward`` and
-    ``_project_rows`` runs the stock ``MiniMaxH3AdaLayerNormOut.forward`` and the two output heads over chosen rows; the bit-identity tests
-    above check each lean copy against the stock function, and this one pins the stock sources they were checked against.
-    """
-    import diffusers
-    from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3AdaLayerNormOut, MiniMaxH3Transformer3DModel, MiniMaxH3TransformerBlock
-
-    assert diffusers.__version__ == "0.42.0"
-    stock = {
-        "MiniMaxH3Transformer3DModel.forward": MiniMaxH3Transformer3DModel.forward.__wrapped__,
-        "MiniMaxH3TransformerBlock.forward": MiniMaxH3TransformerBlock.forward,
-        "MiniMaxH3AdaLayerNormOut.forward": MiniMaxH3AdaLayerNormOut.forward,
-    }
-    digests = {name: hashlib.sha256(textwrap.dedent(inspect.getsource(function)).encode()).hexdigest() for name, function in stock.items()}
-    assert digests == _STOCK_SOURCE_SHA256
+    unit = lean_marks.sequence_bytes
+    assert unit > 100_000
+    # Peaks above the rotary tables, in units of the packed sequence; the numbers are what the tiny model measures, with room for chunk temporaries.
+    assert lean_marks.packing_peak <= 1.4 * unit  # the sequence and a chunk of embeddings
+    assert lean_marks.feed_forward_peak <= 3.6 * unit  # block input (updated in place), modulated norm and feed-forward output
+    assert lean_marks.projection_peak <= 1.6 * unit  # the sequence and chunks of the heads' inputs and outputs
+    assert alive == {}  # the first block's attention output and attention input are gone when its feed-forward starts

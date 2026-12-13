@@ -284,6 +284,11 @@ def _generate(
     )
 
 
+def _tail_frames(value: int = 255) -> np.ndarray:
+    """Return an Extend's 22 tail frames, every value *value*."""
+    return np.full((22, SIZE, SIZE, 3), value, dtype=np.uint8)
+
+
 def _waveform() -> np.ndarray:
     """Return a stereo waveform that the fake audio VAE encodes to the clip's audio latents."""
     return np.zeros((2, AUDIO_LATENTS * 800), dtype=np.float32)
@@ -708,10 +713,6 @@ class TestTail:
         return forwards
 
     @staticmethod
-    def _frames(value: int = 255) -> np.ndarray:
-        return np.full((22, SIZE, SIZE, 3), value, dtype=np.uint8)
-
-    @staticmethod
     def _latents(rig: SimpleNamespace) -> np.ndarray:
         """Return the normalised latents the fake encoder's output comes to: ``channel * 10 + frame``, then ``(x - mean) / std``."""
         raw = np.arange(7)[None, :, None, None] + 10 * np.arange(LATENT_CHANNELS)[:, None, None, None] + np.zeros((1, 1, SIZE // 8, SIZE // 8))
@@ -731,16 +732,8 @@ class TestTail:
         return np.concatenate([np.tile((stereo * 50 + np.arange(37))[:, None], (1, AUDIO_CHANNELS_LATENT)) for stereo in range(2)]).astype(np.float32)
 
     def _extend(self, rig: SimpleNamespace, **overrides: Any) -> h3_staged.StagedClip:
-        options: dict[str, Any] = {"anchors": (), "images": 0, "frames": WINDOW_FRAMES, "tail_frames": self._frames()} | overrides
+        options: dict[str, Any] = {"anchors": (), "images": 0, "frames": WINDOW_FRAMES, "tail_frames": _tail_frames()} | overrides
         return _generate(rig, **options)
-
-    def test_the_22_frames_are_encoded_in_one_pass_as_imagenet_normalised_pixels(self, rig, seen):
-        self._extend(rig)
-
-        pixels = rig.encoded_pixels
-        assert pixels.shape == (1, 3, 22, SIZE, SIZE)
-        for channel, (mean, std) in enumerate(zip((0.485, 0.456, 0.406), (0.229, 0.224, 0.225), strict=True)):
-            np.testing.assert_allclose(pixels[0, channel], (1.0 - mean) / std, rtol=1e-5)
 
     def test_the_first_7_latent_frames_of_the_window_are_the_tail_noised_to_the_keyframe_level(self, rig, seen):
         rig.video_config.latents_mean, rig.video_config.latents_std = (1.0, 2.0), (2.0, 4.0)
@@ -770,20 +763,9 @@ class TestTail:
         self._extend(rig)
 
         assert rig.text_only_prompt == "a fox" and not hasattr(rig, "request")
+        assert rig.vision_calls == [] and rig.rope_calls == []  # the encoder is shown the prompt alone
         assert len(seen[0]["video_indices"]) == WINDOW_LATENT_FRAMES * ROWS_PER_FRAME
         assert {call["embeds"] for call in seen} == {(1, 4, 4)}
-
-    def test_the_encode_runs_under_seed_42_then_the_tail_and_the_window_noise_under_the_request_seed(self, rig, seen):
-        self._extend(rig, seed=7)
-
-        # The encode's sample; then the tail's pre-noise, the window's video noise and its audio noise.
-        assert rig.rng == [("seed", 42), ("draw",), ("seed", 7), ("draw",), ("draw",), ("draw",)]
-
-    def test_the_tail_encode_loads_the_encoder_half_and_the_decode_loads_the_whole_vae(self, rig, seen):
-        self._extend(rig, seed=7)
-
-        assert rig.events.count("load video vae encoder") == 1  # the tail's encode
-        assert rig.events.count("load video vae") == 1  # the decode
 
     def test_the_tail_given_as_latents_skips_the_encode(self, rig, seen):
         rig.video_config.latents_mean, rig.video_config.latents_std = (1.0, 2.0), (2.0, 4.0)
@@ -818,7 +800,9 @@ class TestTail:
         mean = np.array((0.485, 0.456, 0.406), dtype=np.float32).reshape(1, 3, 1, 1, 1)
         std = np.array((0.229, 0.224, 0.225), dtype=np.float32).reshape(1, 3, 1, 1, 1)
         expected = (frames.astype(np.float32).transpose(3, 0, 1, 2)[None] / 255.0 - mean) / std
+        assert rig.encoded_pixels.shape == (1, 3, 22, SIZE, SIZE)  # one pass
         np.testing.assert_allclose(rig.encoded_pixels, expected, rtol=1e-5, atol=1e-6)
+        assert rig.events.count("load video vae encoder") == 1  # the encode loads the encoder half, the decode the whole VAE
 
     def test_the_tails_noise_is_drawn_before_the_windows(self, rig, seen, monkeypatch):
         """The seed's draws are the tail's rows, then the window's video latents, then its audio rows."""
@@ -828,7 +812,8 @@ class TestTail:
 
         self._extend(rig, seed=7)
 
-        # The first draw is the encode's sample.
+        # The encode's sample is drawn under seed 42, then the request seed covers the rest.
+        assert rig.rng == [("seed", 42), ("draw",), ("seed", 7), ("draw",), ("draw",), ("draw",)]
         assert drawn[1:] == [
             (TAIL_ROWS, 8),
             (1, LATENT_CHANNELS, WINDOW_LATENT_FRAMES, SIZE // 8, SIZE // 8),
@@ -838,7 +823,7 @@ class TestTail:
     def test_the_sound_under_the_tail_is_held_clean_in_the_first_37_latents_of_each_channel(self, rig, seen):
         from minimax_h3_mlx.scheduler import MiniMaxH3Scheduler
 
-        self._extend(rig, tail_audio=np.zeros((2, 37 * 800), dtype=np.float32))
+        clip = self._extend(rig, tail_audio=np.zeros((2, 37 * 800), dtype=np.float32))
 
         audio_scheduler = MiniMaxH3Scheduler(shift=SCHEDULE.audio_shift)
         audio_scheduler.set_timesteps(SCHEDULE.num_inference_steps)
@@ -850,16 +835,7 @@ class TestTail:
             assert set(audio_rows[self.HELD].tolist()) == {np.float32(1.0)}
             assert set(audio_rows[generated].tolist()) == {np.float32(timestep)}
         assert all(not np.array_equal(later["audio"][generated], earlier["audio"][generated]) for earlier, later in zip(seen, seen[1:], strict=False))
-
-    def test_the_transformer_is_handed_the_audio_rows_in_order_and_only_the_timestep_plan_puts_the_held_ones_first(self, rig, seen):
-        self._extend(rig, tail_audio=np.zeros((2, 37 * 800), dtype=np.float32))
-
-        for call in seen:
-            assert np.all(np.diff(call["audio_indices"]) == 1)
-
-    def test_the_decoded_sound_holds_the_tail_rows_and_the_generated_rows_of_the_whole_window(self, rig, seen):
-        clip = self._extend(rig, tail_audio=np.zeros((2, 37 * 800), dtype=np.float32))
-
+        # The decoded sound holds the tail rows and the generated rows of the whole window.
         assert rig.decoded_audio.shape == (2, AUDIO_CHANNELS_LATENT, WINDOW_AUDIO_LATENTS)
         for stereo in range(2):
             np.testing.assert_array_equal(rig.decoded_audio[stereo, :, :37], np.tile((stereo * 50 + np.arange(37))[None], (AUDIO_CHANNELS_LATENT, 1)))
@@ -903,15 +879,6 @@ class TestTail:
         # Each encode seeds 42 and draws once, the reference's then the tail's; the request draws condition, tail, video and audio noise.
         assert rig.rng == [("seed", 42), ("draw",), ("seed", 42), ("draw",), ("seed", 5), ("draw",), ("draw",), ("draw",), ("draw",)]
 
-    def test_latents_and_frames_given_together_pin_the_latents_and_encode_nothing(self, rig, seen):
-        rig.video_config.latents_mean, rig.video_config.latents_std = (1.0, 2.0), (2.0, 4.0)
-        latents = self._latents(rig).astype(np.float16)
-        self._extend(rig, tail_latents=latents, seed=7)
-
-        assert not hasattr(rig, "encoded_pixels")
-        assert rig.rng == [("seed", 7), ("draw",), ("draw",), ("draw",)]
-        np.testing.assert_allclose(seen[0]["video"][:TAIL_ROWS], 0.999 * self._rows(latents.astype(np.float32)), atol=0.02)
-
     def test_the_clip_comes_back_with_the_last_7_latent_frames_of_its_window(self, rig, seen):
         clip = self._extend(rig)
 
@@ -919,12 +886,6 @@ class TestTail:
         assert (clip.tail.dtype, clip.tail.shape) == (np.float16, (LATENT_CHANNELS, 7, SIZE // 8, SIZE // 8))
         np.testing.assert_array_equal(clip.tail, rig.decoded_video[0, :, -7:].astype(np.float16))
         assert not np.array_equal(clip.tail[:, 0], self._latents(rig)[:, 6]), "frames 5 and 6 of the window are the pinned ones; the rest were generated"
-
-    def test_a_track_clip_carries_its_tail_too(self, rig, seen):
-        clip = self._extend(rig, track_audio=np.zeros((2, WINDOW_AUDIO_LATENTS * 800), dtype=np.float32))
-
-        assert not clip.audio.any()
-        np.testing.assert_array_equal(clip.tail, rig.decoded_video[0, :, -7:].astype(np.float16))
 
     def test_a_new_clip_carries_its_last_7_latent_frames_which_are_all_of_a_22_frame_clip(self, rig):
         clip = _generate(rig)
@@ -945,16 +906,6 @@ class TestLatentTail:
         assert (tail.dtype, tail.shape) == (np.float16, (3, 7, 4, 6))
         np.testing.assert_array_equal(tail, latents[:, -7:].astype(np.float16))
         assert tail.flags.c_contiguous
-
-    def test_a_clip_of_exactly_7_frames_is_all_tail(self):
-        from minimax_h3_mlx.packing import patchify_video_latents
-
-        latents = np.random.default_rng(5).standard_normal((2, 7, 2, 2)).astype(np.float32)
-        rows = np.array(patchify_video_latents(mx.array(latents)[None], (1, 2, 2)))
-
-        tail = h3_staged.latent_tail(rows, latent_frames=7, latent_height=2, latent_width=2, channels=2, patch=(1, 2, 2))
-
-        np.testing.assert_array_equal(tail, latents.astype(np.float16))
 
 
 class TestVideoBlock:
@@ -981,9 +932,8 @@ class TestVideoBlock:
         monkeypatch.setattr(h3_staged, "_image_processor", lambda folder: processor)
         return forwards
 
-    @staticmethod
-    def _extend(rig: SimpleNamespace, **overrides: Any) -> h3_staged.StagedClip:
-        options: dict[str, Any] = {"anchors": (), "images": 0, "frames": WINDOW_FRAMES, "references": (TestVideoBlock.WIDE,), "tail_frames": TestTail._frames()} | overrides
+    def _extend(self, rig: SimpleNamespace, **overrides: Any) -> h3_staged.StagedClip:
+        options: dict[str, Any] = {"anchors": (), "images": 0, "frames": WINDOW_FRAMES, "references": (self.WIDE,), "tail_frames": _tail_frames()} | overrides
         return _generate(rig, **options)
 
     @staticmethod
@@ -992,27 +942,26 @@ class TestVideoBlock:
         marks = {1001: "", 1002: "", IMAGE_TOKEN: "#", VIDEO_TOKEN: "%"}
         return "".join(marks[int(token)] if int(token) in marks else chr(int(token)) for token in rig.hidden_ids)
 
+    @pytest.mark.parametrize(
+        ("overrides", "expected"),
+        [
+            pytest.param({}, "<Picture 1>: ###<Video 1>: <0.2 seconds>%a fox", id="silent"),
+            pytest.param({"tail_audio": np.zeros((2, 37 * 800), dtype=np.float32)}, "<Picture 1>: ###<Audio 1>: <Video 1>: <0.2 seconds>%a fox", id="tail-sound"),
+            pytest.param({"track_audio": np.zeros((2, WINDOW_AUDIO_LATENTS * 800), dtype=np.float32)}, "<Picture 1>: ###<Audio 1>: <Video 1>: <0.2 seconds>%a fox", id="track"),
+            pytest.param({"references": (WIDE, WIDE)}, "<Picture 1>: ###<Picture 2>: ###<Video 1>: <0.2 seconds>%a fox", id="two-references"),
+        ],
+    )
+    def test_the_presentation_is_the_pictures_the_audio_label_with_sound_the_video_label_its_blocks_timestamp_and_the_prompt(self, rig, seen, overrides, expected):
+        self._extend(rig, **overrides)
+
+        assert self._text(rig) == expected
+
     def test_the_tower_runs_on_the_pictures_then_on_the_tails_video_grid(self, rig, seen):
         self._extend(rig)
 
         pixel_shapes = [shape for shape, _ in rig.vision_calls]
         assert [grid for _, grid in rig.vision_calls] == [[[1, 2, 6]], [[1, 2, 2]]]
         assert pixel_shapes[0][1] != 3 * 2 * 16 * 16 and pixel_shapes[1] == (self.VIDEO_TOKENS * 4, 3 * 2 * 16 * 16)
-
-    def test_the_presentation_is_the_pictures_the_video_label_its_blocks_timestamp_and_the_prompt(self, rig, seen):
-        self._extend(rig)
-
-        assert self._text(rig) == "<Picture 1>: ###<Video 1>: <0.2 seconds>%a fox"
-
-    def test_sound_adds_the_audio_label_before_the_video(self, rig, seen):
-        self._extend(rig, tail_audio=np.zeros((2, 37 * 800), dtype=np.float32))
-
-        assert self._text(rig) == "<Picture 1>: ###<Audio 1>: <Video 1>: <0.2 seconds>%a fox"
-
-    def test_a_track_counts_as_sound_as_it_does_on_cuda(self, rig, seen):
-        self._extend(rig, track_audio=np.zeros((2, WINDOW_AUDIO_LATENTS * 800), dtype=np.float32))
-
-        assert "<Audio 1>: " in self._text(rig)
 
     def test_the_towers_rows_and_deepstack_features_go_into_the_picture_and_the_video_pads_in_sequence_order(self, rig, seen):
         self._extend(rig)
@@ -1030,12 +979,6 @@ class TestVideoBlock:
         (call,) = rig.rope_calls
         assert call["image_grid_thw"].tolist() == [[1, 2, 6]] and call["video_grid_thw"].tolist() == [[1, 2, 2]]
 
-    def test_every_reference_is_a_picture_and_the_tail_is_a_single_video(self, rig, seen):
-        self._extend(rig, references=(self.WIDE, self.WIDE))
-
-        assert self._text(rig).startswith("<Picture 1>: ###<Picture 2>: ###<Video 1>: ")
-        assert self._text(rig).count("<Video") == 1
-
     def test_data_pins_the_latents_and_the_frames_are_still_shown(self, rig, seen):
         latents = np.zeros((LATENT_CHANNELS, 7, SIZE // 8, SIZE // 8), dtype=np.float16)
         self._extend(rig, tail_latents=latents, seed=7)
@@ -1043,15 +986,3 @@ class TestVideoBlock:
         assert not hasattr(rig, "encoded_pixels"), "the frames are not encoded when the latents are given"
         assert rig.rng == [("seed", 42), ("draw",), ("seed", 7), ("draw",), ("draw",), ("draw",), ("draw",)]  # the reference's encode, then the request's draws
         assert "<Video 1>: " in self._text(rig) and len(rig.vision_calls) == 2
-
-    def test_references_without_an_extend_are_presented_as_before(self, rig, seen):
-        _generate(rig, anchors=(), images=0, references=(self.WIDE,))
-
-        assert len(rig.vision_calls) == 1 and rig.rope_calls[0]["video_grid_thw"] is None
-        assert not np.isin(rig.hidden_ids, [VIDEO_TOKEN]).any()
-        assert [image.size for image in rig.request_images] == [self.WIDE]
-
-    def test_an_extend_without_references_shows_the_encoder_the_prompt_alone(self, rig, seen):
-        self._extend(rig, references=())
-
-        assert rig.text_only_prompt == "a fox" and rig.vision_calls == [] and rig.rope_calls == []

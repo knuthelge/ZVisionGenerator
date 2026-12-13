@@ -203,20 +203,19 @@ class TestRecordedPrompts:
 
         assert recorded_prompts(recorded) == ("A castle at dusk.", "A knight rides in.")
 
-    def test_a_clip_whose_scene_changed_at_a_review_gives_the_last_scene_it_was_sent(self):
-        recorded = RecordedSettings(scene="A castle at dusk.", prompt="A knight rides in.", next_parts=("He dismounts.", "He bows."), next_scenes=("A castle at dusk.", "A hall at night."))
+    @pytest.mark.parametrize(
+        ("changes", "expected"),
+        [
+            (dict(next_parts=("He dismounts.", "He bows."), next_scenes=("A castle at dusk.", "A hall at night.")), ("A hall at night.", "He bows.")),
+            (dict(next_scenes=("A castle at dusk.", "")), (None, "A knight rides in.")),
+            (dict(next_scenes=()), ("A castle at dusk.", "A knight rides in.")),
+        ],
+        ids=["changed-at-a-review", "last-scene-blanked", "without-changed-scenes"],
+    )
+    def test_a_clip_gives_the_last_scene_it_was_sent(self, changes, expected):
+        recorded = RecordedSettings(scene="A castle at dusk.", prompt="A knight rides in.", **changes)
 
-        assert recorded_prompts(recorded) == ("A hall at night.", "He bows.")
-
-    def test_a_clip_whose_last_scene_was_blanked_continues_with_no_scene(self):
-        recorded = RecordedSettings(scene="A castle at dusk.", prompt="A knight rides in.", next_scenes=("A castle at dusk.", ""))
-
-        assert recorded_prompts(recorded) == (None, "A knight rides in.")
-
-    def test_a_clip_without_changed_scenes_gives_its_scene(self):
-        recorded = RecordedSettings(scene="A castle at dusk.", prompt="A knight rides in.", next_scenes=())
-
-        assert recorded_prompts(recorded) == ("A castle at dusk.", "A knight rides in.")
+        assert recorded_prompts(recorded) == expected
 
     @pytest.mark.parametrize("recorded", [None, RecordedSettings(), RecordedSettings(scene="  ", prompt="")])
     def test_a_clip_without_settings_gives_none(self, recorded):

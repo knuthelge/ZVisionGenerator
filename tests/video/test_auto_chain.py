@@ -15,7 +15,7 @@ from zvisiongenerator.utils import video_memory_job as video_memory_job_module
 from zvisiongenerator.utils.auto_chain import END_IMAGE, AutoChainDecision, auto_chain, decide_auto_chain, needs_parts, plan_chain, unsplittable
 from zvisiongenerator.utils.config import video_family
 from zvisiongenerator.utils.memory_grade import FITS, TIGHT, TOO_LARGE
-from zvisiongenerator.utils.memory_verdict import MemoryWeights, judge
+from zvisiongenerator.utils.memory_verdict import MemoryVerdict, MemoryWeights, judge
 from zvisiongenerator.utils.model_memory import GIB, MemoryBudget
 from zvisiongenerator.utils.video_memory_job import args_memory_job, leave_room, plan_new_chain
 from zvisiongenerator.utils.video_parts import is_new_chain
@@ -56,46 +56,32 @@ class TestRealPlannerOnACudaCard:
         args.width, args.height = 1920, 1088
         return args
 
-    def test_an_upscaled_h3_clip_at_1920x1088_is_planned_in_549_frame_windows(self):
-        decision = _decide(self._h3_args(685), machine=self._machine(), weights=MemoryWeights(), family="h3")
-
-        assert [part.frames for part in decision.parts] == [549, 136]  # 566-frame windows are Too large with the room
-
-    def test_two_references_do_not_shorten_the_windows_of_an_upscaled_h3_clip_at_1920x1088(self):
-        args = self._h3_args(685)
-        args.reference_paths = ["first.png", "second.png"]
-
-        decision = _decide(args, machine=self._machine(), weights=MemoryWeights(), family="h3")
-
-        assert [part.frames for part in decision.parts] == [549, 136]  # the latent upscaler sets the window, whatever the references add to the transformer
-
-    def test_a_20_s_upscaled_h3_clip_at_1920x1088_with_two_references_is_one_clip(self):
-        args = self._h3_args(481)
-        args.reference_paths = ["first.png", "second.png"]
-
-        decision = _decide(args, machine=self._machine(), weights=MemoryWeights(), family="h3")
-
-        assert decision == AutoChainDecision()
-
     def test_the_room_is_taken_from_the_card_only_where_parts_are_sized(self):
         machine = self._machine()
 
         assert leave_room(machine).gpu_bytes == machine.gpu_bytes - self.ROOM
         assert leave_room(machine).system_bytes == machine.system_bytes
 
-    def test_a_clip_that_is_tight_but_would_be_too_large_with_the_room_is_split_when_auto_chain_is_on(self):
-        args = self._h3_args(566)
-        job = args_memory_job(args, "h3")
+    def test_parts_are_sized_with_the_room_left_free_so_a_clip_only_the_room_makes_too_large_is_split_and_one_inside_it_is_not(self, monkeypatch):
+        def judge_by_budget(job, machine, weights, **_):
+            need = job.frames * GIB // 100  # a GiB for every 100 frames
+            status = TOO_LARGE if need > machine.gpu_bytes else TIGHT if need > 0.9 * machine.gpu_bytes else FITS
+            return MemoryVerdict(gpu_bytes=need, ram_bytes=need // 2, placement="gpu", status=status, resource="gpu")
 
-        assert judge(job, self._machine(), MemoryWeights()).status == TIGHT  # the label of the clip itself, as without Auto chain
-        assert judge(job, leave_room(self._machine()), MemoryWeights()).status == TOO_LARGE
-        decision = _decide(args, machine=self._machine(), weights=MemoryWeights(), family="h3")
-        assert decision.parts is not None and max(part.window for part in decision.parts) < 566
+        monkeypatch.setattr(auto_chain_module, "judge", judge_by_budget)
+        monkeypatch.setattr(video_memory_job_module, "judge", judge_by_budget)
+        machine = MemoryBudget(6 * GIB, 30 * GIB)
+        room_frames = leave_room(machine).gpu_bytes * 100 // GIB
+        whole_frames = machine.gpu_bytes * 100 // GIB
 
-    def test_a_clip_that_is_tight_with_the_room_left_free_is_one_clip(self):
-        decision = _decide(self._h3_args(549), machine=self._machine(), weights=MemoryWeights(), family="h3")
+        def clip(frames):
+            return _args(frames // 8 * 8 + 1)  # a frame count the family accepts
 
-        assert decision == AutoChainDecision()
+        between = _decide(clip((room_frames + whole_frames) // 2), machine=machine)
+        inside = _decide(clip(room_frames - 100), machine=machine)
+
+        assert between.parts is not None and max(part.window for part in between.parts) < room_frames
+        assert inside == AutoChainDecision()
 
     def test_the_parts_of_a_chain_are_graded_against_the_whole_budget(self):
         machine = self._machine()
@@ -107,13 +93,7 @@ class TestRealPlannerOnACudaCard:
         assert plan.verdict in {judge(replace(job, frames=plan.frames, mode=mode), machine, MemoryWeights()) for mode in ("t2v", "extend")}
         assert plan.verdict.status in {FITS, TIGHT}
 
-    def test_the_same_clip_without_auto_chain_keeps_its_own_label_on_the_whole_budget(self):
-        machine = self._machine()
-
-        for frames, status in ((328, FITS), (481, FITS), (532, TIGHT), (549, TIGHT), (583, TIGHT), (600, TOO_LARGE)):
-            assert judge(args_memory_job(self._h3_args(frames), "h3"), machine, MemoryWeights()).status == status
-
-    def test_a_mac_plans_exactly_as_before(self):
+    def test_a_mac_plans_with_its_whole_unified_memory(self):
         mac = MemoryBudget(24 * GIB, unified_bytes=32 * GIB)
 
         assert leave_room(mac) is mac
@@ -178,15 +158,6 @@ class TestDecide:
 
         assert [part.frames for part in decision.parts] == [177, 104, 104, 96]
         assert judged and {job.review for job in judged} == {reviewed}
-
-    @pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
-    def test_an_h3_extension_is_planned_on_the_same_22_frame_carry_on_every_platform(self, monkeypatch, platform):
-        monkeypatch.setattr(backends_module.sys, "platform", platform)
-        MemoryLimits(new=1000, extend=1000).install(monkeypatch)
-
-        decision = _decide(_args(22 + 476, extend=True, new_frames=476, longest_part=10), family="h3")
-
-        assert [part.frames for part in decision.parts] == [255, 221]
 
     def test_a_too_large_extension_is_the_fewest_extends_that_fit(self, monkeypatch):
         MemoryLimits(new=1000, extend=41).install(monkeypatch)

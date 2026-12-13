@@ -1813,17 +1813,6 @@ class TestVideoCliAutoChain:
         assert two != three
         assert note(1) is None
 
-    @pytest.mark.parametrize("count", [2, 3])
-    def test_the_lone_prompt_line_depends_on_whether_the_job_has_a_scene(self, count):
-        def note(scene):
-            args = Namespace(video_parts=(ExtendPart(80, 80),) * count, idea=False, enhance=None, next_parts=(), prompt="She walks.", scene=scene)
-            return video_cli._lone_action_note(args)
-
-        with_scene, without_scene = note("A street."), note(None)
-        assert with_scene is not None and without_scene is not None
-        assert with_scene != without_scene
-        assert note("  ") == without_scene
-
     @pytest.mark.parametrize(
         "extra",
         [
@@ -1849,25 +1838,20 @@ class TestVideoCliAutoChain:
 
         assert self._LONE_ACTION not in capsys.readouterr().out
 
-    def test_a_prompts_file_chain_without_enhance_says_once_that_later_parts_have_no_action(self, monkeypatch, tmp_path, capsys):
+    @pytest.mark.parametrize(
+        ("extra", "split", "printed"),
+        [([], True, 1), (["--enhance"], True, 0), ([], False, 0)],
+        ids=["chain", "chain-with-enhance", "one-clip"],
+    )
+    def test_a_prompts_file_chain_without_enhance_says_once_that_later_parts_have_no_action(self, monkeypatch, tmp_path, capsys, extra, split, printed):
         prompts = tmp_path / "mine.yaml"
         prompts.write_text("s:\n  - prompt: one\n  - prompt: two\n")
-
-        self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "-p", str(prompts), "--auto-chain"], **self._too_large_beyond(clip=161, extend=121))
-
-        out = capsys.readouterr().out
-        assert out.count(self._LONE_ACTION) == 1
-        assert "Parts 2-5 have no action" in out
-
-    def test_a_prompts_file_chain_with_enhance_or_in_one_clip_prints_no_lone_prompt_line(self, monkeypatch, tmp_path, capsys):
-        prompts = tmp_path / "mine.yaml"
-        prompts.write_text("s:\n  - prompt: one\n")
         monkeypatch.setattr(video_cli, "run_preflight", MagicMock(return_value=MagicMock(cancelled=False, has_rewrites=False)))
+        options = self._too_large_beyond(clip=161, extend=121) if split else dict(default_frames=481, chain_judge=lambda *_: _verdict("fits"))
 
-        self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "-p", str(prompts), "--auto-chain", "--enhance"], **self._too_large_beyond(clip=161, extend=121))
-        self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "-p", str(prompts), "--auto-chain"], default_frames=481, chain_judge=lambda *_: _verdict("fits"))
+        self._main(monkeypatch, tmp_path, ["-m", "ltx-8", "-p", str(prompts), "--auto-chain", *extra], **options)
 
-        assert self._LONE_ACTION not in capsys.readouterr().out
+        assert capsys.readouterr().out.count(self._LONE_ACTION) == printed
 
     def test_next_part_is_refused_with_a_prompts_file(self, monkeypatch, tmp_path, capsys):
         prompts = tmp_path / "mine.yaml"

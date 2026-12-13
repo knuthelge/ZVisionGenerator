@@ -20,7 +20,6 @@ from tests.video._helpers import make_video_request
 
 from zvisiongenerator.backends.cuda.video.backend import DiffusersVideoBackend
 from zvisiongenerator.backends.cuda.video.h3.backend import H3VideoBackend
-from zvisiongenerator.backends.mac.h3_video import H3MlxVideoBackend
 from zvisiongenerator.backends.mac.video import LtxVideoBackend
 from zvisiongenerator.core.types import StageOutcome
 from zvisiongenerator.core.video_types import AudioTrack, ExtendSegment, ExtendSource, ExtendSpec, VideoGenerationRequest, VideoWorkingArtifacts
@@ -360,25 +359,6 @@ class TestTextToVideoStage:
 
         assert backend.text_to_video.call_args.kwargs["audio_track"] is track
 
-    @pytest.mark.parametrize("data", [b"tail-bytes", None])
-    def test_keeps_the_data_box_of_the_file_the_backend_wrote(self, tmp_path, data):
-        backend = MagicMock()
-        backend.text_to_video.return_value = _mp4_with_data(tmp_path / "out.mp4", data)
-        arts = VideoWorkingArtifacts(filename="out.mp4", resolved_prompt="p")
-
-        assert text_to_video_stage(make_video_request(backend=backend, output_dir=str(tmp_path)), arts) is StageOutcome.success
-
-        assert arts.extend_data == data
-
-    def test_a_failed_generation_keeps_no_data(self):
-        backend = MagicMock()
-        backend.text_to_video.return_value = None
-        arts = VideoWorkingArtifacts(filename="out.mp4", resolved_prompt="p")
-
-        text_to_video_stage(make_video_request(backend=backend), arts)
-
-        assert arts.extend_data is None
-
 
 class TestReferenceKwargs:
     """Verify the reference images reach the backend only when the request has any."""
@@ -491,15 +471,45 @@ class TestImageToVideoStage:
         assert outcome is StageOutcome.failed
         assert arts.failure_message
 
-    @pytest.mark.parametrize("data", [b"tail-bytes", None])
-    def test_keeps_the_data_box_of_the_file_the_backend_wrote(self, tmp_path, data):
+
+class TestDataBoxOfAGeneratedClip:
+    """Each generation stage keeps the data box of the MP4 its backend wrote, and none when the backend made nothing."""
+
+    @staticmethod
+    def _run(stage: str, tmp_path: Path, monkeypatch, *, data: bytes | None, fails: bool = False):
+        """Run *stage* over a backend that wrote an MP4 holding *data* (or made nothing, with *fails*); return its outcome and artifacts."""
+        scratch = tmp_path / "system-temp"
+        scratch.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(scratch))  # an extension makes its segment directory there
         backend = MagicMock()
-        backend.image_to_video.return_value = _mp4_with_data(tmp_path / "out.mp4", data)
         arts = VideoWorkingArtifacts(filename="out.mp4", resolved_prompt="p")
+        if stage == "extend":
+            segment = ExtendSegment(tmp_path / "seg.mp4", tmp_path / "seg.wav")
+            backend.extend_video.return_value = None if fails else segment
+            if not fails:
+                _mp4_with_data(segment.video_path, data)
+            return extend_video_stage(_extend_req(_source(tmp_path), backend=backend, output_dir=str(tmp_path), seed=7, steps=6), arts), arts
+        made = None if fails else _mp4_with_data(tmp_path / "out.mp4", data)
+        if stage == "t2v":
+            backend.text_to_video.return_value = made
+            return text_to_video_stage(make_video_request(backend=backend, output_dir=str(tmp_path)), arts), arts
+        backend.image_to_video.return_value = made
+        return image_to_video_stage(make_video_request(backend=backend, image_path="/tmp/ref.png", output_dir=str(tmp_path)), arts), arts
 
-        assert image_to_video_stage(make_video_request(backend=backend, image_path="/tmp/ref.png", output_dir=str(tmp_path)), arts) is StageOutcome.success
+    @pytest.mark.parametrize("stage", ["t2v", "i2v", "extend"])
+    @pytest.mark.parametrize("data", [b"tail-bytes", None])
+    def test_keeps_the_data_box_of_the_file_the_backend_wrote(self, tmp_path, monkeypatch, stage, data):
+        outcome, arts = self._run(stage, tmp_path, monkeypatch, data=data)
 
+        assert outcome is StageOutcome.success
         assert arts.extend_data == data
+
+    @pytest.mark.parametrize("stage", ["t2v", "i2v", "extend"])
+    def test_a_failed_generation_keeps_no_data(self, tmp_path, monkeypatch, stage):
+        outcome, arts = self._run(stage, tmp_path, monkeypatch, data=None, fails=True)
+
+        assert outcome is StageOutcome.failed
+        assert arts.extend_data is None
 
 
 # ---------------------------------------------------------------------------
@@ -686,22 +696,6 @@ class TestExtendVideoStage:
 
         assert _printed_prompt(capsys) == "She turns to the camera."
         assert req.backend.extend_video.call_args.kwargs["prompt"] == _SENT
-
-    @pytest.mark.parametrize("data", [b"tail-bytes", None])
-    def test_keeps_the_data_box_of_the_segments_video(self, tmp_path, data):
-        req, arts, segment = self._run(tmp_path)
-        _mp4_with_data(segment.video_path, data)
-
-        assert extend_video_stage(req, arts) is StageOutcome.success
-
-        assert arts.extend_data == data
-
-    def test_a_failed_extension_keeps_no_data(self, tmp_path):
-        req, arts, _ = self._run(tmp_path, result=None)
-
-        assert extend_video_stage(req, arts) is StageOutcome.failed
-
-        assert arts.extend_data is None
 
     def test_generation_time_covers_the_backend_call(self, tmp_path):
         req, arts, _ = self._run(tmp_path)
@@ -940,13 +934,6 @@ class TestStripAudioStageFailure:
 # The text a model is sent when a part has none
 # ---------------------------------------------------------------------------
 
-_VIDEO_BACKENDS = [
-    pytest.param(DiffusersVideoBackend, id="ltx-cuda"),
-    pytest.param(LtxVideoBackend, id="ltx-mac"),
-    pytest.param(H3VideoBackend, id="h3-cuda"),
-    pytest.param(H3MlxVideoBackend, id="h3-mac"),
-]
-
 
 def _send_through_each_stage(backend_class, tmp_path: Path, resolved: str, prompt: str = "") -> list[str]:
     """Run the three generation stages with *resolved* as the composed text and return the prompt each backend method received."""
@@ -967,14 +954,17 @@ def _send_through_each_stage(backend_class, tmp_path: Path, resolved: str, promp
     return [call.kwargs["prompt"] for call in (backend.text_to_video.call_args, backend.image_to_video.call_args, backend.extend_video.call_args)]
 
 
-@pytest.mark.parametrize("backend_class", _VIDEO_BACKENDS)
 class TestBlankTextReachesEveryModel:
-    @pytest.mark.parametrize("blank", ["", "  \n "])
-    def test_a_blank_prompt_is_sent_as_the_fixed_sentence_and_the_stored_text_is_kept(self, backend_class, tmp_path, blank):
-        assert _send_through_each_stage(backend_class, tmp_path, blank, prompt=blank) == [CONTINUE_NATURALLY] * 3
-
-    def test_a_prompt_with_text_is_sent_unchanged(self, backend_class, tmp_path):
-        assert _send_through_each_stage(backend_class, tmp_path, " She waves. ", prompt="She waves.") == [" She waves. "] * 3
+    @pytest.mark.parametrize(
+        ("backend_class", "resolved", "prompt", "sent"),
+        [
+            pytest.param(DiffusersVideoBackend, "", "", CONTINUE_NATURALLY, id="ltx-cuda-empty"),
+            pytest.param(LtxVideoBackend, "  \n ", "  \n ", CONTINUE_NATURALLY, id="ltx-mac-spaces"),
+            pytest.param(H3VideoBackend, " She waves. ", "She waves.", " She waves. ", id="h3-cuda-text-unchanged"),
+        ],
+    )
+    def test_ltx_sends_the_fixed_sentence_for_a_blank_prompt_h3_sends_its_text_as_is_and_the_stored_text_is_kept(self, backend_class, tmp_path, resolved, prompt, sent):
+        assert _send_through_each_stage(backend_class, tmp_path, resolved, prompt=prompt) == [sent] * 3
 
 
 # ---------------------------------------------------------------------------

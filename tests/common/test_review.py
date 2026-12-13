@@ -37,23 +37,19 @@ def test_await_review_decision_opens_the_review_before_announcing_it():
     assert calls == ["begin", "job_paused", "wait", "job_resumed"]
 
 
-def test_await_review_decision_passes_the_key_messages_on():
+@pytest.mark.parametrize(
+    ("messages", "expected_call"),
+    [({"approved": "approved", "declined": "dropped"}, {"approved": "approved", "declined": "dropped"}), ({}, {})],
+    ids=["given", "default"],
+)
+def test_await_review_decision_passes_the_key_messages_on_only_when_given(messages, expected_call):
     skip = MagicMock()
     skip.wait_for_review.return_value = "retake"
 
-    decision = await_review_decision(skip, progress_callback=None, mode="video", completed_iterations=0, total_iterations=1, review={"iteration": 1}, approved="approved", declined="dropped")
+    decision = await_review_decision(skip, progress_callback=None, mode="video", completed_iterations=0, total_iterations=1, review={"iteration": 1}, **messages)
 
     assert decision == "retake"
-    skip.begin_review.assert_called_once_with(approved="approved", declined="dropped")
-
-
-def test_await_review_decision_leaves_the_default_messages_when_none_are_given():
-    skip = MagicMock()
-    skip.wait_for_review.return_value = "approve"
-
-    await_review_decision(skip, progress_callback=None, mode="image", completed_iterations=0, total_iterations=1, review={"iteration": 1})
-
-    skip.begin_review.assert_called_once_with()
+    skip.begin_review.assert_called_once_with(**expected_call)
 
 
 def test_the_key_messages_are_not_part_of_the_job_paused_event():

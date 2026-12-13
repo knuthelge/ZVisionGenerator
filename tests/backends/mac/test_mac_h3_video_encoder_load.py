@@ -91,15 +91,12 @@ def test_a_conv_weight_moves_to_the_mlx_layout_and_stays_float32(rig: SimpleName
     assert bool(mx.array_equal(model.quant_conv.bias, rig.checkpoint["quant_conv.bias"]))
 
 
-def test_a_missing_encoder_tensor_is_an_error(rig: SimpleNamespace) -> None:
-    del rig.checkpoint["quant_conv.bias"]
+@pytest.mark.parametrize(("change", "message"), [("missing", "1 missing"), ("unexpected", "1 unexpected")])
+def test_a_missing_or_unexpected_encoder_tensor_is_an_error(rig: SimpleNamespace, change: str, message: str) -> None:
+    if change == "missing":
+        del rig.checkpoint["quant_conv.bias"]
+    else:
+        rig.checkpoint["encoder.extra.weight"] = mx.zeros((2,))
 
-    with pytest.raises(KeyError, match="1 missing"):
-        load_video_vae_encoder(rig.folder)
-
-
-def test_an_encoder_tensor_the_model_lacks_is_an_error(rig: SimpleNamespace) -> None:
-    rig.checkpoint["encoder.extra.weight"] = mx.zeros((2,))
-
-    with pytest.raises(KeyError, match="1 unexpected"):
+    with pytest.raises(KeyError, match=message):
         load_video_vae_encoder(rig.folder)

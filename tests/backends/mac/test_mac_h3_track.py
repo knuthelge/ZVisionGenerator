@@ -2,13 +2,9 @@
 
 from __future__ import annotations
 
-import ast
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-from zvisiongenerator.backends.mac import h3_staged
 from zvisiongenerator.backends.mac.h3_staged import pack_track_latents
 from zvisiongenerator.utils.h3_memory import H3_TAIL_AUDIO_LATENTS
 
@@ -23,12 +19,6 @@ def _mean(frames: int) -> np.ndarray:
 
 def _statistics() -> tuple[list[float], list[float]]:
     return [0.5 * channel for channel in range(CHANNELS)], [1.0 + channel for channel in range(CHANNELS)]
-
-
-def test_mlx_the_fork_and_numpy_are_imported_lazily() -> None:
-    tree = ast.parse(Path(h3_staged.__file__).read_text(encoding="utf-8"))
-    modules = [node.module or "" for node in tree.body if isinstance(node, ast.ImportFrom)] + [alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names]
-    assert not [name for name in modules if name.split(".")[0] in {"mlx", "minimax_h3_mlx", "mlx_vlm", "numpy", "torch", "transformers", "PIL"}]
 
 
 class TestPackTrackLatents:

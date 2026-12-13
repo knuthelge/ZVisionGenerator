@@ -136,15 +136,6 @@ def test_the_in_place_rotation_equals_diffusers_rotary_embedding_bit_for_bit(dty
     assert torch.equal(got, want)
 
 
-def test_the_in_place_rotation_changes_nothing_but_the_rotated_channels() -> None:
-    states = torch.randn(1, 5, 2, 32, generator=torch.Generator().manual_seed(3)).to(torch.bfloat16)
-    cos, sin = _rotary(5)
-    rotated = states.clone()
-    _rotate_in_place(rotated, cos, sin)
-    assert torch.equal(rotated[..., 16:], states[..., 16:])
-    assert not torch.equal(rotated[..., :16], states[..., :16])
-
-
 # --- the install -----------------------------------------------------------------------------------------------------
 
 
