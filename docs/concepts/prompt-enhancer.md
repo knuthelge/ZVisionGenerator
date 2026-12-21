@@ -16,12 +16,12 @@ A red fox curled in fresh powder snow at the edge of a birch forest, soft overca
 
 ## Fast and Smart { #fast-and-smart }
 
-There are two built-in enhancer models. **Fast** is the default. **Smart** is larger and follows your options and wording more closely: it keeps counts, adds fewer things you didn't ask for, and writes better JSON captions. It needs more memory and a larger download: about 24 GB on Windows and Linux (it needs about 9 GB of graphics memory) and 16 GB on macOS (it needs about 20 GB).
+There are two built-in enhancer models. **Fast** is the default. **Smart** is larger and follows your options and wording more closely: it keeps counts, adds fewer things you didn't ask for, and writes better JSON captions. It needs more memory and a larger download: about 24 GB on Windows and Linux (it needs about 9 GB of graphics memory) and 6.8 GB on macOS (it needs a Mac with 16 GB or more).
 
 | Platform | | Model |
 |---|---|---|
 | macOS | Fast | `TheCluster/Qwen3.5-4B-Heretic-MLX-mxfp4` |
-| macOS | Smart | `mlx-community/gemma-4-26B-A4B-it-heretic-4bit` |
+| macOS | Smart | `ailexleon/gemma-4-12B-it-qat-uncensored-heretic-mlx-4Bit` |
 | Windows, Linux | Fast | `coder3101/Qwen3.5-4B-heretic` |
 | Windows, Linux | Smart | `coder3101/gemma-4-12B-it-qat-q4_0-unquantized-heretic` |
 

@@ -563,11 +563,11 @@ models:
   enhancer-smart:
     kind: enhancer
     name: "Smart enhancer model"
-    download_size: { darwin: 16 GB, win32: 24 GB, linux: 24 GB }
-    memory_gb: { darwin: 20, win32: 9, linux: 9 }
+    download_size: { darwin: 6.8 GB, win32: 24 GB, linux: 24 GB }
+    memory_gb: { darwin: 10, win32: 9, linux: 9 }
     licences: [gemma4-apache]
     downloads:
-      darwin: [{ ref: "mlx-community/gemma-4-26B-A4B-it-heretic-4bit@1f1ae59040a78b1d717618f44c82757255925d26", files_from: loader }]
+      darwin: [{ ref: "ailexleon/gemma-4-12B-it-qat-uncensored-heretic-mlx-4Bit@99ec021f001f8ef0d66e265159893be766f44406", files_from: loader }]
       win32: &smart_cuda [{ ref: "coder3101/gemma-4-12B-it-qat-q4_0-unquantized-heretic@87e953323d9ae3940299c5a1303e1716de0ddc88", files_from: loader }]
       linux: *smart_cuda
 

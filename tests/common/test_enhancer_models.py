@@ -11,7 +11,7 @@ from zvisiongenerator.utils.paths import join_huggingface_revision
 _FAST_CUDA = ("coder3101/Qwen3.5-4B-heretic", "dc69b95668662490d2f84db1cf0bb61f8743f806")
 _FAST_MAC = ("TheCluster/Qwen3.5-4B-Heretic-MLX-mxfp4", "e4b5f5774588676976564333a9a9bb68e4888ef1")
 _SMART_CUDA = ("coder3101/gemma-4-12B-it-qat-q4_0-unquantized-heretic", "87e953323d9ae3940299c5a1303e1716de0ddc88")
-_SMART_MAC = ("mlx-community/gemma-4-26B-A4B-it-heretic-4bit", "1f1ae59040a78b1d717618f44c82757255925d26")
+_SMART_MAC = ("ailexleon/gemma-4-12B-it-qat-uncensored-heretic-mlx-4Bit", "99ec021f001f8ef0d66e265159893be766f44406")
 
 
 @pytest.mark.parametrize("platform_key", ["linux", "win32"])
