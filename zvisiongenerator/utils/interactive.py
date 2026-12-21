@@ -310,12 +310,14 @@ class SkipSignal:
         Args:
             *questions: The questions, each printed on a fresh row.
         """
-        with contextlib.suppress(ImportError):
-            import readline  # noqa: F401 - makes input() edit the line, so arrow keys do not end up in the answer
-
         was_listening = self._running
         self._stop_listener()
         self._live_line.end()
+        # After the listener has handed the terminal back: editline (macOS) reads the terminal mode when it loads and never edits
+        # the line if echo is off then.
+        with contextlib.suppress(ImportError):
+            import readline  # noqa: F401 - makes input() edit the line, so arrow keys do not end up in the answer
+
         answers: list[str] = []
         for text in questions:
             try:

@@ -854,10 +854,21 @@ class TestSkipSignalRetakeHandover:
 
 # What a real pseudo-terminal child does: listen, wait for a review that asks for a prompt, read the answer, wait for a second review.
 _RETAKE_CHILD = """
-import json, os, sys, termios
+import json, os, sys, termios, threading, time
 
 sys.path.insert(0, sys.argv[1])
 from zvisiongenerator.utils.interactive import SkipSignal
+
+if sys.argv[5] == "late":
+    # The listener hands the terminal back a moment late, as under load.
+    restore = SkipSignal._restore_terminal
+
+    def late_restore(self):
+        if threading.current_thread() is not threading.main_thread():
+            time.sleep(0.1)
+        restore(self)
+
+    SkipSignal._restore_terminal = late_restore
 
 out = open(sys.argv[2], "w")
 
@@ -889,7 +900,7 @@ class TestSkipSignalRetakeOnARealTerminal:
     """The retake question in a child process on a pseudo-terminal, with text typed at once, soon and late after the ``r``."""
 
     @staticmethod
-    def _run(tmp_path, steps: list[tuple[float | bytes, bytes]]) -> list[dict]:
+    def _run(tmp_path, steps: list[tuple[float | bytes, bytes]], *, late_restore: bool = False) -> list[dict]:
         """Run the child, send *steps* once its review is announced; return what it logged.
 
         Each step is a pause in seconds, or a question to wait for until line editing has taken the terminal, then the bytes to type.
@@ -911,7 +922,7 @@ class TestSkipSignalRetakeOnARealTerminal:
         ready, ready2 = tmp_path / "ready", tmp_path / "ready2"
         pid, master = pty.fork()
         if pid == 0:
-            os.execv(sys.executable, [sys.executable, str(script), str(REPO_ROOT), str(log), str(ready), str(ready2)])
+            os.execv(sys.executable, [sys.executable, str(script), str(REPO_ROOT), str(log), str(ready), str(ready2), "late" if late_restore else "now"])
         done = threading.Event()
         output = bytearray()
 
@@ -993,7 +1004,7 @@ class TestSkipSignalRetakeOnARealTerminal:
 
     def test_arrow_keys_edit_the_answer_instead_of_entering_it(self, tmp_path):
         pytest.importorskip("readline")
-        records = self._run(tmp_path, [(0.0, b"r"), (b"New prompt: ", b"abc\x1b[D\x1b[DX\x1b[C\x1b[A\n")])
+        records = self._run(tmp_path, [(0.0, b"r"), (b"New prompt: ", b"abc\x1b[D\x1b[DX\x1b[C\x1b[A\n")], late_restore=True)
 
         assert records[1] == {"answer": "aXbc", "pending": "pause"}
         assert records[2] == {"decision2": "approve", "pending": "pause"}
