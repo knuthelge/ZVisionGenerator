@@ -730,6 +730,15 @@ class TestSkipSignalReadLine:
         assert signal.pending() == "skip"
 
 
+def _modes(fd: int) -> list:
+    """Return the terminal settings of *fd* without ``PENDIN``, which macOS sets by itself when a terminal returns to line mode."""
+    import termios
+
+    modes = termios.tcgetattr(fd)
+    modes[3] &= ~getattr(termios, "PENDIN", 0)
+    return modes
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a pseudo-terminal")
 class TestSkipSignalReadLineOnAPseudoTerminal:
     """The real listener and the real terminal modes, on a pseudo-terminal, as the command-line review uses them."""
@@ -738,14 +747,13 @@ class TestSkipSignalReadLineOnAPseudoTerminal:
     def terminal(self, monkeypatch):
         import os
         import pty
-        import termios
 
         master, slave = pty.openpty()
         reader = os.fdopen(os.dup(slave), "r")
         writer = os.fdopen(os.dup(slave), "w", buffering=1)
         monkeypatch.setattr(sys, "stdin", reader)
         monkeypatch.setattr(sys, "stdout", writer)
-        yield SimpleNamespace(master=master, slave=slave, original=termios.tcgetattr(slave))
+        yield SimpleNamespace(master=master, slave=slave, original=_modes(slave))
         reader.close()
         writer.close()
         os.close(master)
@@ -760,8 +768,6 @@ class TestSkipSignalReadLineOnAPseudoTerminal:
             thread.join(timeout=3.0)
 
     def test_ctrl_c_during_the_question_leaves_the_terminal_in_its_normal_mode(self, terminal):
-        import termios
-
         from zvisiongenerator.utils.interactive import SkipSignal
         from zvisiongenerator.utils.live_line import LiveLine
 
@@ -770,11 +776,11 @@ class TestSkipSignalReadLineOnAPseudoTerminal:
         try:
             with patch("builtins.input", side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
                 signal.read_line("New prompt: ")
-            assert termios.tcgetattr(terminal.slave) == terminal.original
+            assert _modes(terminal.slave) == terminal.original
         finally:
             self._stop(signal)
 
-        assert termios.tcgetattr(terminal.slave) == terminal.original
+        assert _modes(terminal.slave) == terminal.original
 
 
 class TestSkipSignalRetakeHandover:
@@ -883,12 +889,18 @@ class TestSkipSignalRetakeOnARealTerminal:
     """The retake question in a child process on a pseudo-terminal, with text typed at once, soon and late after the ``r``."""
 
     @staticmethod
-    def _run(tmp_path, steps: list[tuple[float, bytes]]) -> list[dict]:
-        """Run the child, send *steps* (a pause, then bytes) once its review is announced; return what it logged."""
+    def _run(tmp_path, steps: list[tuple[float | bytes, bytes]]) -> list[dict]:
+        """Run the child, send *steps* once its review is announced; return what it logged.
+
+        Each step is a pause in seconds, or a question to wait for until line editing has taken the terminal, then the bytes to type.
+        """
         import contextlib
         import json
         import os
         import pty
+        import select
+        import termios
+        import threading
         import time
 
         from tests._paths import REPO_ROOT
@@ -900,27 +912,66 @@ class TestSkipSignalRetakeOnARealTerminal:
         pid, master = pty.fork()
         if pid == 0:
             os.execv(sys.executable, [sys.executable, str(script), str(REPO_ROOT), str(log), str(ready), str(ready2)])
+        done = threading.Event()
+        output = bytearray()
+
+        def _read_output() -> None:
+            # A terminal reads what the child writes; on macOS, restoring the terminal mode waits until it has.
+            while not done.is_set():
+                if select.select([master], [], [], 0.05)[0]:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError:
+                        return
+                    if not chunk:  # the child has exited
+                        return
+                    output.extend(chunk)
+
+        reader = threading.Thread(target=_read_output, daemon=True)
+        reader.start()
         try:
 
-            def _wait(path, timeout=20.0) -> bool:
+            def _until(condition, timeout=20.0) -> bool:
                 deadline = time.monotonic() + timeout
-                while not path.exists() and time.monotonic() < deadline:
+                while not condition() and time.monotonic() < deadline:
                     time.sleep(0.01)
-                return path.exists()
+                return condition()
 
-            assert _wait(ready)
-            time.sleep(0.5)  # the listener is in cbreak mode
-            for pause, keys in steps:
-                time.sleep(pause)
+            def _line_mode() -> bool:
+                return bool(termios.tcgetattr(master)[3] & termios.ICANON)
+
+            def _listening() -> None:
+                # tty.setcbreak discards unread input, so a key typed before the listener is in cbreak mode would be lost.
+                assert _until(lambda: not _line_mode()), "the child's listener never left line mode"
+
+            def _asked(question: bytes) -> None:
+                # input() prints the question before line editing leaves line mode; keys typed in between are not edited.
+                if _until(lambda: question in output and not _line_mode()):
+                    return
+                if question not in output:
+                    reason = f"the child never asked {question!r}"
+                else:
+                    reason = f"line editing never turned on after {question!r}"
+                raise AssertionError(f"{reason}; the output ended with {bytes(output[-200:])!r}")
+
+            assert _until(ready.exists)
+            _listening()
+            for wait, keys in steps:
+                if isinstance(wait, bytes):
+                    _asked(wait)
+                else:
+                    time.sleep(wait)
                 os.write(master, keys)
-            assert _wait(ready2), "the child never reached its second review"
-            time.sleep(0.3)
+            assert _until(ready2.exists), "the child never reached its second review"
+            _listening()
             os.write(master, b"y")
             deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline and (not log.exists() or "normal" not in log.read_text()):
                 time.sleep(0.02)
             return [json.loads(line) for line in log.read_text().splitlines()]
         finally:
+            done.set()
+            reader.join(timeout=1.0)
             os.close(master)
             with contextlib.suppress(ChildProcessError, ProcessLookupError):
                 os.kill(pid, 9)
@@ -942,7 +993,7 @@ class TestSkipSignalRetakeOnARealTerminal:
 
     def test_arrow_keys_edit_the_answer_instead_of_entering_it(self, tmp_path):
         pytest.importorskip("readline")
-        records = self._run(tmp_path, [(0.0, b"r"), (0.6, b"abc\x1b[D\x1b[DX\x1b[C\x1b[A\n")])
+        records = self._run(tmp_path, [(0.0, b"r"), (b"New prompt: ", b"abc\x1b[D\x1b[DX\x1b[C\x1b[A\n")])
 
         assert records[1] == {"answer": "aXbc", "pending": "pause"}
         assert records[2] == {"decision2": "approve", "pending": "pause"}
