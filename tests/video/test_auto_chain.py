@@ -103,7 +103,8 @@ class TestRealPlannerOnACudaCard:
             job = args_memory_job(args, "h3")
             assert needs_parts(job, mac, MemoryWeights(), length=frames, longest=None) == (judge(job, mac, MemoryWeights()).status == TOO_LARGE)
 
-    def test_the_decision_and_the_plan_of_the_memory_answer_are_the_same_parts(self):
+    def test_the_decision_and_the_plan_of_the_memory_answer_are_the_same_parts(self, monkeypatch):
+        monkeypatch.setattr(backends_module.sys, "platform", "linux")  # H3 has no upscale on macOS, so the card's jobs would be refused there
         args = self._h3_args(685)
         job = args_memory_job(args, "h3")
         family = video_family(CONFIG, "h3")

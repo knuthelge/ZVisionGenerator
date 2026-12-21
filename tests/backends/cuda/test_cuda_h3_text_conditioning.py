@@ -100,6 +100,7 @@ class TestUserLoras:
         _assert_same(_forward(transformer, _refined(transformer, call)), want)
 
     def test_a_peft_adapter_on_the_context_embedder_is_in_the_refined_text(self):
+        pytest.importorskip("peft")  # installed on Windows and Linux only
         generator = torch.Generator().manual_seed(3)
         state = {
             "transformer.context_embedder.lora_A.weight": torch.randn(4, 48, generator=generator),
